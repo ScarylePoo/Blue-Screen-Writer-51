@@ -176,7 +176,9 @@ pub fn default_paper() -> (i32, i32) {
                 return (9921, 14031); // A4
             }
         }
-        // macOS / Linux: the locale (LC_PAPER, LC_ALL, LANG); tests: Letter
+        // macOS / Linux: the locale (LC_PAPER, LC_ALL, LANG); tests: Letter.
+        // A Mac app started from Finder has none of these: use the region
+        // set in System Settings.
         #[cfg(not(windows))]
         {
             if cfg!(test) {
@@ -184,6 +186,8 @@ pub fn default_paper() -> (i32, i32) {
             }
             let loc = ["LC_PAPER", "LC_ALL", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())).unwrap_or_default();
             let region = loc.split(['.', '@']).next().unwrap_or("").rsplit('_').next().unwrap_or("").to_ascii_uppercase();
+            #[cfg(target_os = "macos")]
+            let region = if loc.is_empty() { crate::macprint::system_region().unwrap_or_default() } else { region };
             if matches!(region.as_str(), "US" | "CA" | "MX" | "PH" | "CL" | "CO" | "VE" | "CR" | "GT" | "PR" | "SV" | "PA") {
                 return (10200, 13200); // Letter
             }

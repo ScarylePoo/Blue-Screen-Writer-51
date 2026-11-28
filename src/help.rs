@@ -372,7 +372,10 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "the printer with \"s\".  6 View Document shows the pages as they",
                 "will be printed.",
                 "",
+                #[cfg(not(target_os = "macos"))]
                 "To make a PDF, choose \"Microsoft Print to PDF\" as the printer,",
+                #[cfg(target_os = "macos")]
+                "To make a PDF, choose \"macOS: PDF to Desktop\" as the printer,",
                 "or use Text In/Out (Ctrl-F5), 3 Save As, 2 PDF.",
             ],
         ),

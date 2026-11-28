@@ -54,6 +54,8 @@ mod linedraw;
 mod links;
 mod macros;
 mod marktext;
+#[cfg(target_os = "macos")]
+mod macprint;
 mod math;
 mod merge;
 mod menubar;

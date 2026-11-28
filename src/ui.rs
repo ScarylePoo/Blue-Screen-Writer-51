@@ -535,7 +535,7 @@ impl Wp {
         if !self.settings.printer.is_empty() {
             return self.settings.printer.clone();
         }
-        crate::print::winprint::default_printer().unwrap_or_else(|| "(no printer)".into())
+        crate::print::sysprint::default_printer().unwrap_or_else(|| "(no printer)".into())
     }
 
     /// Let the topmost graphical screen draw pixels.
