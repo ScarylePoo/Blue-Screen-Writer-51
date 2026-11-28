@@ -26,7 +26,7 @@ fn face(family: &str, bold: bool, italic: bool) -> std::rc::Rc<Face> {
         }
         let loaded = crate::fonts::find_face(family, bold, italic).and_then(|ff| {
             let data = std::fs::read(&ff.path).ok()?;
-            let font = fontdue::Font::from_bytes(data, fontdue::FontSettings { collection_index: ff.index, ..Default::default() }).ok()?;
+            let font = crate::fonts::load_font(data, ff.index)?;
             let st = ff.style.to_lowercase();
             Some(Face {
                 font,

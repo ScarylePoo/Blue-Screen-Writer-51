@@ -234,6 +234,62 @@ pub fn find_face(family: &str, bold: bool, italic: bool) -> Option<&'static Font
     cands.into_iter().max_by_key(|f| want(f))
 }
 
+// ------------------------------------------------------------ font loading
+
+/// Take the Macintosh character maps out of face `index` of a font file,
+/// if it also has a Unicode one; true if any were removed.  fontdue merges
+/// all the maps, later ones winning, and reads their codes as Unicode:
+/// Apple's fonts (Helvetica, Courier, Menlo …) list Mac Roman last, so 'é'
+/// would find another glyph.  (Windows fonts list their Unicode map last.)
+fn drop_mac_cmaps(data: &mut [u8], index: u32) -> bool {
+    let base = if data.starts_with(b"ttcf") {
+        match be32(data, 12 + index as usize * 4) {
+            Some(o) => o as usize,
+            None => return false,
+        }
+    } else {
+        0
+    };
+    let num = be16(data, base + 4).unwrap_or(0) as usize;
+    let Some(table) = (0..num).map(|i| base + 12 + i * 16).find(|&r| data.get(r..r + 4) == Some(b"cmap")) else { return false };
+    let Some(t) = be32(data, table + 8).map(|o| o as usize) else { return false };
+    let count = be16(data, t + 2).unwrap_or(0) as usize;
+    if data.get(t + 4..t + 4 + count * 8).is_none() {
+        return false;
+    }
+    // (platform, encoding) of each record; (0, 5) only holds variation sequences
+    let ids: Vec<(u16, u16)> = (0..count).map(|i| (be16(data, t + 4 + i * 8).unwrap_or(0), be16(data, t + 6 + i * 8).unwrap_or(0))).collect();
+    if !ids.iter().any(|&(p, e)| (p == 0 && e != 5) || (p == 3 && (e == 1 || e == 10))) {
+        return false;
+    }
+    let mut kept = 0;
+    for (i, &(platform, _)) in ids.iter().enumerate() {
+        if platform != 1 {
+            data.copy_within(t + 4 + i * 8..t + 12 + i * 8, t + 4 + kept * 8);
+            kept += 1;
+        }
+    }
+    data[t + 2..t + 4].copy_from_slice(&(kept as u16).to_be_bytes());
+    kept < count
+}
+
+/// Parse face `index` of an installed font file.  Use this, not
+/// `fontdue::Font::from_bytes`, so characters map to the right glyphs.
+pub fn load_font(mut data: Vec<u8>, index: u32) -> Option<fontdue::Font> {
+    let parse = |data: &[u8]| fontdue::Font::from_bytes(data, fontdue::FontSettings { collection_index: index, ..Default::default() }).ok();
+    let original = data.clone();
+    if !drop_mac_cmaps(&mut data, index) {
+        return parse(&data);
+    }
+    let font = parse(&data)?;
+    // Symbol, Zapf Dingbats …: only the Mac map puts their signs on the
+    // keyboard's letters, so these keep it
+    if font.lookup_glyph_index('A') == 0 && font.lookup_glyph_index('a') == 0 {
+        return parse(&original);
+    }
+    Some(font)
+}
+
 // ------------------------------------------------- CJK font substitution
 
 thread_local! {
@@ -247,7 +303,7 @@ pub fn has_glyph(family: &str, ch: char) -> bool {
         let f = m.entry(family.to_lowercase()).or_insert_with(|| {
             let face = find_face(family, false, false)?;
             let data = std::fs::read(&face.path).ok()?;
-            fontdue::Font::from_bytes(data, fontdue::FontSettings { collection_index: face.index, ..Default::default() }).ok()
+            load_font(data, face.index)
         });
         f.as_ref().is_some_and(|f| f.lookup_glyph_index(ch) != 0)
     })
@@ -284,7 +340,7 @@ impl TtfMetrics {
         let f = fonts.entry(family.to_lowercase()).or_insert_with(|| {
             let face = find_face(family, false, false)?;
             let data = std::fs::read(&face.path).ok()?;
-            fontdue::Font::from_bytes(data, fontdue::FontSettings { collection_index: face.index, ..Default::default() }).ok()
+            load_font(data, face.index)
         });
         let font = f.as_ref()?;
         Some(if font.lookup_glyph_index(ch) == 0 && ch != ' ' {
@@ -472,6 +528,87 @@ impl Screen for FontList {
             let c = g.text_mn(0, fr, "1 ~Select; ~N Name search: ", st, wp.theme.bold);
             g.text(c, fr, "1", st);
             g.cursor = Some((c, fr));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A bare font file whose only table is a 'cmap' with these records.
+    fn font_with_cmaps(records: &[(u16, u16)]) -> Vec<u8> {
+        let mut b = vec![0u8; 28];
+        b[4..6].copy_from_slice(&1u16.to_be_bytes());
+        b[12..16].copy_from_slice(b"cmap");
+        b[20..24].copy_from_slice(&28u32.to_be_bytes());
+        b.extend([0, 0]);
+        b.extend((records.len() as u16).to_be_bytes());
+        for (i, &(p, e)) in records.iter().enumerate() {
+            b.extend(p.to_be_bytes());
+            b.extend(e.to_be_bytes());
+            b.extend((100 + i as u32).to_be_bytes());
+        }
+        b
+    }
+
+    /// The (platform, encoding, offset) records left in such a file.
+    fn cmaps(b: &[u8]) -> Vec<(u16, u16, u32)> {
+        (0..be16(b, 30).unwrap() as usize).map(|i| (be16(b, 32 + i * 8).unwrap(), be16(b, 34 + i * 8).unwrap(), be32(b, 36 + i * 8).unwrap())).collect()
+    }
+
+    #[test]
+    fn mac_cmaps_go_only_when_there_is_a_unicode_one() {
+        let kept = |records: &[(u16, u16)]| {
+            let mut b = font_with_cmaps(records);
+            drop_mac_cmaps(&mut b, 0);
+            cmaps(&b)
+        };
+        // Apple's order, and Windows'
+        assert_eq!(kept(&[(0, 3), (1, 0), (1, 29)]), [(0, 3, 100)]);
+        assert_eq!(kept(&[(0, 3), (1, 0), (3, 1)]), [(0, 3, 100), (3, 1, 102)]);
+        assert_eq!(kept(&[(1, 0), (3, 10)]), [(3, 10, 101)]);
+        // no Unicode map (symbol fonts; variation sequences alone): unchanged
+        assert_eq!(kept(&[(1, 0), (3, 0)]), [(1, 0, 100), (3, 0, 101)]);
+        assert_eq!(kept(&[(0, 5), (1, 0)]), [(0, 5, 100), (1, 0, 101)]);
+        // damaged files must not panic
+        let whole = font_with_cmaps(&[(0, 3), (1, 0)]);
+        for n in 0..whole.len() {
+            drop_mac_cmaps(&mut whole[..n].to_vec(), 0);
+        }
+        drop_mac_cmaps(&mut b"ttcf".to_vec(), 7);
+    }
+
+    /// Symbol's Unicode map has no Latin letters; typing 'a' must still
+    /// give its alpha.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn symbol_fonts_keep_their_letters() {
+        for family in ["Symbol", "Zapf Dingbats"] {
+            if find_face(family, false, false).is_some() {
+                assert!(has_glyph(family, 'a') && has_glyph(family, 'A'), "{family}");
+            }
+        }
+    }
+
+    /// Apple's fonts list Mac Roman after Unicode; accented letters must
+    /// still be the Unicode map's.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn accented_letters_in_apple_fonts() {
+        let metrics = TtfMetrics::new();
+        for family in ["Helvetica", "Courier", "Menlo", "Times"] {
+            let Some(face) = find_face(family, false, false) else { continue };
+            let font = load_font(std::fs::read(&face.path).unwrap(), face.index).unwrap();
+            let spec = FontSpec { name: family.to_string(), size_cpt: 1200 };
+            for (accented, base) in [('é', 'e'), ('É', 'E'), ('à', 'a'), ('ñ', 'n'), ('ü', 'u'), ('Ç', 'C')] {
+                assert!(has_glyph(family, accented), "{family} {accented}");
+                assert_eq!(metrics.width(&spec, 1200, accented), metrics.width(&spec, 1200, base), "{family} {accented}");
+                let (a, b) = (font.metrics(accented, 200.0), font.metrics(base, 200.0));
+                assert_eq!(a.advance_width, b.advance_width, "{family} {accented}");
+                // the same letter plus a mark above or below it
+                assert!(a.width.abs_diff(b.width) <= 20 && a.height > b.height + 10, "{family} {accented}: {a:?} {b:?}");
+            }
         }
     }
 }
