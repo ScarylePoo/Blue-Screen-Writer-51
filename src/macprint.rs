@@ -95,6 +95,34 @@ fn make_unique(list: &mut [Printer]) {
     }
 }
 
+// A label can change when another printer is added or removed (see
+// make_unique), so the settings keep the queue name.
+
+/// What to save in the settings for the printer shown as `label`.
+pub fn saved_name(label: &str) -> String {
+    queue_for(&printers(), label)
+}
+
+/// The label of the printer saved in the settings as `saved`.
+pub fn shown_name(saved: &str) -> String {
+    label_for(&printers(), saved)
+}
+
+fn queue_for(list: &[Printer], label: &str) -> String {
+    list.iter().find(|p| p.label == label).map_or_else(|| label.to_string(), |p| p.queue.clone())
+}
+
+fn label_for(list: &[Printer], saved: &str) -> String {
+    if saved == PDF_DESKTOP {
+        return saved.to_string();
+    }
+    match list.iter().find(|p| p.queue == saved) {
+        Some(p) => p.label.clone(),
+        // marked, so that it can't pass for another printer's label
+        None => format!("{saved} (not installed)"),
+    }
+}
+
 pub fn default_printer() -> Option<String> {
     printers().into_iter().find(|p| p.is_default).map(|p| p.label)
 }
@@ -109,7 +137,8 @@ pub fn list_printers() -> Vec<String> {
 pub fn print_pages(printer: &str, title: &str, pages: &[Page]) -> Result<(), String> {
     let queue = printers().into_iter().find(|p| p.label == printer).map(|p| p.queue);
     let Some(queue) = queue else {
-        return Err(format!("cannot open printer \"{printer}\""));
+        // short: the status line shows only 42 characters
+        return Err("reselect printer".to_string());
     };
     let queue = cstring(&queue);
     let name = job_title(title);
@@ -641,6 +670,34 @@ mod tests {
         make_unique(&mut v);
         let labels: Vec<&str> = v.iter().map(|p| p.label.as_str()).collect();
         assert_eq!(labels, ["Laser (Laser)", "Laser (Laser_2)", "Inkjet"]);
+    }
+
+    /// A choice stays on the same queue when a printer with the same
+    /// description is added or removed.
+    #[test]
+    fn saved_printers_survive_changes_to_other_printers() {
+        let list = |queues: &[(&str, &str)]| {
+            let mut v: Vec<Printer> = queues.iter().map(|&(label, queue)| Printer { label: label.into(), queue: queue.into(), is_default: false }).collect();
+            make_unique(&mut v);
+            v
+        };
+        let one = list(&[("Laser", "Laser")]);
+        let two = list(&[("Laser", "Laser"), ("Laser", "Laser_2")]);
+        // chosen among two, then the other one is removed
+        let saved = queue_for(&two, "Laser (Laser)");
+        assert_eq!(saved, "Laser");
+        assert_eq!(label_for(&one, &saved), "Laser");
+        // chosen alone, then a duplicate is added
+        let saved = queue_for(&one, "Laser");
+        assert_eq!(label_for(&two, &saved), "Laser (Laser)");
+        // the chosen one is removed: never switch to its namesake
+        let only_second = list(&[("Laser", "Laser_2")]);
+        let shown = label_for(&only_second, "Laser");
+        assert_eq!(shown, "Laser (not installed)");
+        assert!(only_second.iter().all(|p| p.label != shown));
+        // PDF to Desktop is not a queue
+        assert_eq!(queue_for(&two, PDF_DESKTOP), PDF_DESKTOP);
+        assert_eq!(label_for(&two, PDF_DESKTOP), PDF_DESKTOP);
     }
 
     #[test]

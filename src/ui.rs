@@ -533,6 +533,9 @@ impl Wp {
 
     pub fn printer_name(&self) -> String {
         if !self.settings.printer.is_empty() {
+            #[cfg(target_os = "macos")]
+            return crate::macprint::shown_name(&self.settings.printer);
+            #[cfg(not(target_os = "macos"))]
             return self.settings.printer.clone();
         }
         crate::print::sysprint::default_printer().unwrap_or_else(|| "(no printer)".into())

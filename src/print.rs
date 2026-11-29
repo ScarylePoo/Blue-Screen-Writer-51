@@ -357,6 +357,8 @@ impl Screen for SelectPrinter {
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
             Input::Char('1') | Input::Char('s') | Input::Char('S') | Input::Func(Func::Enter) => {
                 if let Some(name) = self.names.get(self.sel) {
+                    #[cfg(target_os = "macos")]
+                    let name = &crate::macprint::saved_name(name);
                     wp.settings.printer = name.clone();
                     let _ = wp.settings.save();
                 }
@@ -372,8 +374,9 @@ impl Screen for SelectPrinter {
         g.clear(st);
         g.text(0, 0, "Print: Select Printer", st);
         let def = sysprint::default_printer().unwrap_or_default();
+        let cur = wp.printer_name();
         for (k, n) in self.names.iter().enumerate() {
-            let mark = if *n == wp.printer_name() { '*' } else { ' ' };
+            let mark = if *n == cur { '*' } else { ' ' };
             let s = format!("{mark} {n}{}", if *n == def { format!("   ({OS} default)") } else { String::new() });
             g.text(1, 2 + k, &s, if k == self.sel { wp.theme.block } else { st });
             wp.hit(2 + k, 0, g.cols, crate::ui::HitAction::Select(k));
