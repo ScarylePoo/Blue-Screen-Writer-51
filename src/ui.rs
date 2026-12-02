@@ -2650,7 +2650,9 @@ impl Wp {
         let e = &self.docs[k];
         let fs = e.format_state_at(e.cursor);
         let left = e.left_col;
-        g.fill_row(row, 0, g.cols, '▀', Style::new(pal::LGRAY, pal::BLUE));
+        // a solid bar in the Block (reverse) colours, as in 5.1
+        let bar = th.block;
+        g.fill_row(row, 0, g.cols, ' ', bar);
         // WP 5.1: tab stops shown as ▲, margins as [ ] (or { } when a tab
         // falls on the margin).
         let base = if fs.tabs.relative { fs.left } else { 0 };
@@ -2669,14 +2671,14 @@ impl Wp {
                     crate::doc::TabKind::Right => 'R',
                     crate::doc::TabKind::Decimal => 'D',
                 };
-                g.put(c as usize, row, ch, th.ruler);
+                g.put(c as usize, row, ch, bar);
             }
         }
         if lcol >= 0 && (lcol as usize) < g.cols {
-            g.put(lcol as usize, row, if tabcols.contains(&lcol) { '{' } else { '[' }, th.ruler);
+            g.put(lcol as usize, row, if tabcols.contains(&lcol) { '{' } else { '[' }, bar);
         }
         if rcol >= 0 && (rcol as usize) < g.cols {
-            g.put(rcol as usize, row, if tabcols.contains(&rcol) { '}' } else { ']' }, th.ruler);
+            g.put(rcol as usize, row, if tabcols.contains(&rcol) { '}' } else { ']' }, bar);
         }
     }
 
@@ -2793,13 +2795,13 @@ impl Wp {
 }
 
 /// The name F10 offers.  A document opened from an old or foreign format
-/// (BRIEF.WP5, LETTER.DOC, a WP file without extension …) is offered as a
+/// (LETTER.DOC, BRIEF.WP, a WP file without extension …) is offered as a
 /// new .docx next to it, so the original file is never overwritten with a
 /// Word document under its old name.
 pub fn save_label(path: Option<&std::path::Path>) -> String {
     let Some(p) = path else { return String::new() };
     let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    const WRITTEN: [&str; 12] = ["docx", "txt", "asc", "bsw", "rtf", "odt", "ott", "fodt", "htm", "html", "md", "markdown"];
+    const WRITTEN: [&str; 13] = ["docx", "txt", "asc", "bsw", "rtf", "odt", "ott", "fodt", "htm", "html", "md", "markdown", "wp5"];
     if WRITTEN.contains(&ext.as_str()) {
         p.display().to_string()
     } else {
@@ -2812,7 +2814,9 @@ mod save_label_tests {
     use std::path::Path;
     #[test]
     fn old_formats_become_docx() {
-        assert_eq!(super::save_label(Some(Path::new("C:\\x\\BRIEF.WP5"))), "C:\\x\\BRIEF.docx");
+        assert_eq!(super::save_label(Some(Path::new("C:\\x\\BRIEF.WP"))), "C:\\x\\BRIEF.docx");
+        // .wp5 is written as a real 5.1 file, so it keeps its name
+        assert_eq!(super::save_label(Some(Path::new("C:\\x\\BRIEF.WP5"))), "C:\\x\\BRIEF.WP5");
         assert_eq!(super::save_label(Some(Path::new("LETTER.DOC"))), "LETTER.docx");
         assert_eq!(super::save_label(Some(Path::new("BRIEF"))), "BRIEF.docx");
         assert_eq!(super::save_label(Some(Path::new("Vertrag.docx"))), "Vertrag.docx");

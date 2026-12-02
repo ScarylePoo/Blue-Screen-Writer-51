@@ -687,7 +687,8 @@ pub mod winprint {
         if hdc == 0 {
             return Err(format!("cannot open printer \"{printer}\""));
         }
-        let name = wide(title);
+        // a PDF printer names its file after the job
+        let name = wide(if title.trim().is_empty() { "Untitled" } else { title });
         let di = DocInfoW {
             cb_size: std::mem::size_of::<DocInfoW>() as i32,
             doc_name: name.as_ptr(),
@@ -792,10 +793,10 @@ pub mod sysprint {
         vec![]
     }
     pub fn print_pages(_printer: &str, _title: &str, _pages: &[Page]) -> Result<(), String> {
-        Err("printing is only implemented on Windows and macOS so far".into())
+        Err("not on Linux yet".into())
     }
     pub fn print_pages_to(_printer: &str, _title: &str, _pages: &[Page], _out: Option<&str>) -> Result<(), String> {
-        Err("printing is only implemented on Windows and macOS so far".into())
+        Err("not on Linux yet".into())
     }
 }
 

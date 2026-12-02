@@ -112,7 +112,13 @@ fn display() -> Box<dyn Screen> {
             '3',
             "~Text Screen Type",
             |wp| vec![format!("80x{} 16 Color", wp.settings.rows)],
-            Edit::Choice(vec!["80x25", "80x43", "80x50"], Rc::new(|wp, k| set(wp, |s| s.rows = [25, 43, 50][k]))),
+            Edit::Choice(vec!["80x25", "80x43", "80x50"], Rc::new(|wp, k| {
+                set(wp, |s| {
+                    s.rows = [25, 43, 50][k];
+                    // the choice only shows on the fixed text screen
+                    s.screen_mode = "classic".into();
+                })
+            })),
         ),
         item('4', "~Menu Options", |_| vec![], Edit::Sub(Rc::new(|_| menu_options()))),
         item(

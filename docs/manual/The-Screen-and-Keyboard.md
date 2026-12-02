@@ -65,7 +65,7 @@ To choose a fixed screen size, go to **Shift-F1**, **2** Display, **5** Screen S
 4. Larger text;
 5. Smaller text.
 
-**Shift-F1**, **2**, **3** Text Screen Type chooses how many lines the classic screen has: 80x25, 80x43 or 80x50. When you choose 43 or 50 lines, the window takes the shape of that screen, so the letters keep their natural proportions (they are not squeezed as on old graphics cards).
+**Shift-F1**, **2**, **3** Text Screen Type chooses how many lines the classic screen has: 80x25, 80x43 or 80x50, and switches to the classic screen (choice 3 above) if another one was in use. (If you edit `settings.txt` by hand: `rows=43` only counts together with `screen_mode=classic`.) When you choose 43 or 50 lines, the window takes the shape of that screen, so the letters keep their natural proportions (they are not squeezed as on old graphics cards).
 
 As in 5.1, a start-up switch sets a text screen of any size for one session: `/ss=rows,columns`, for example `bsw51 /ss=43,80` (on a Mac: `open -a "Blue Screen Writer 51" --args /ss=43,80`). Rows can be 25 to 200, columns 80 to 400.
 
