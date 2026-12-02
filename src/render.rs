@@ -33,6 +33,8 @@ pub struct Renderer {
     /// Draw bold/italic/underline as real typography (true) or only as
     /// colours like DOS text mode (false).
     pub typographic: bool,
+    /// Own RGB values of the 16 colours (custom colour set), if any.
+    pub palette: Option<[u32; 16]>,
 }
 
 impl Renderer {
@@ -49,6 +51,7 @@ impl Renderer {
             px: 14.0,
             ascent: 12.0,
             typographic: true,
+            palette: None,
         }
     }
 
@@ -226,6 +229,13 @@ impl Renderer {
     }
 
     pub fn render(&mut self, g: &Grid, buf: &mut [u32], w: usize, h: usize, blink_on: bool, bg: u32) {
+        // the last step from a colour to a pixel: the custom palette
+        let own = self.palette;
+        let rgb = |c: Rgb| match &own {
+            Some(p) => pal::remap(c.0, p),
+            None => c.0,
+        };
+        let bg = rgb(Rgb(bg));
         for p in buf.iter_mut() {
             *p = bg;
         }
@@ -241,7 +251,7 @@ impl Renderer {
                     continue;
                 }
                 for y in y0..y0 + chh {
-                    buf[y * w + x0..y * w + x0 + cw].fill(cell.bg.0);
+                    buf[y * w + x0..y * w + x0 + cw].fill(rgb(cell.bg));
                 }
             }
             for col in 0..g.cols {
@@ -254,7 +264,7 @@ impl Renderer {
                 let visible = !(cell.flags & F_BLINK != 0 && !blink_on);
                 // '\0' = right half of a double-width character
                 if cell.ch != ' ' && cell.ch != '\0' && visible {
-                    let fg = cell.fg.0;
+                    let fg = rgb(cell.fg);
                     if !Self::draw_box_char(buf, w, x0, y0, cw, chh, cell.ch, fg) {
                         let face = if self.typographic {
                             (cell.flags & F_BOLD != 0) as u8 | (((cell.flags & F_ITALIC != 0) as u8) << 1)
@@ -291,7 +301,7 @@ impl Renderer {
                     }
                 }
                 if visible && self.typographic {
-                    let fg = cell.fg.0;
+                    let fg = rgb(cell.fg);
                     let t = (chh / 16).max(1);
                     if cell.flags & (F_UNDER | F_DUNDER) != 0 {
                         let y = y0 + chh - 2 * t;
@@ -346,7 +356,7 @@ impl Renderer {
                 let x0 = self.off_x + cc * cw;
                 let y0 = self.off_y + cr * chh;
                 let t = (chh / 8).max(2);
-                let color = cell.fg.0;
+                let color = rgb(cell.fg);
                 for y in y0 + chh - t - 1..y0 + chh - 1 {
                     if y < h && x0 + cw <= w {
                         buf[y * w + x0..y * w + x0 + cw].fill(color);

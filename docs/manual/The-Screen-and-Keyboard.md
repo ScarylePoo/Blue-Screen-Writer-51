@@ -77,11 +77,12 @@ When a document contains Chinese, Japanese or Korean text, the screen uses a few
 
 ### Colours
 
-**Shift-F1**, **2** Display, **1** Colors/Fonts/Attributes chooses one of three colour sets:
+**Shift-F1**, **2** Display, **1** Colors/Fonts/Attributes chooses a colour set:
 
-1. **Your own colours** — the standard set: bright white text on blue, each attribute (bold, underline, italics, redline…) in its own colour, and Doc 2 in white on cyan;
+1. **Standard colours** — bright white text on blue, each attribute (bold, underline, italics, redline…) in its own colour, and Doc 2 in white on cyan;
 2. **Classic blue** — the factory colours of WordPerfect 5.1 (light grey on blue);
-3. **Black & White**.
+3. **Black & White**;
+4. **Custom…** — your own colours. You choose a foreground and a background colour for each attribute, and you can change the 16 colours themselves (a darker blue, a lighter grey). See [Setup](Setup).
 
 **Shift-F1**, **2**, **2** Screen Font Attributes decides whether bold, italics and underline are shown with real bold, slanted and underlined letters on top of the colours ("Real bold/italic/underline", the standard), or with colours only, as on a DOS screen.
 

@@ -1492,6 +1492,50 @@ fn combining(c: char) -> char {
 
 // ------------------------------------------------------------------ entry
 
+// ------------------------------------------------- password protection
+// (wp5_document.md §2.2; not checked against a file from real 5.1)
+
+/// The password as 5.1 uses it: upper case, one byte per character.
+fn pw_bytes(pw: &str) -> Vec<u8> {
+    pw.chars().map(|c| c.to_ascii_uppercase()).map(|c| if (c as u32) < 256 { c as u8 } else { b'?' }).collect()
+}
+
+/// The check value of a password, kept at offset 12 of the header.
+pub fn pw_key(pw: &str) -> u16 {
+    pw_bytes(pw).iter().fold(0u16, |c, &p| c.rotate_right(1) ^ ((p as u16) << 8))
+}
+
+/// Encrypt or decrypt (the same operation) everything after the 16-byte
+/// header: each byte XOR a password byte XOR a running counter.
+pub fn pw_crypt(file: &mut [u8], pw: &str) {
+    let p = pw_bytes(pw);
+    if p.is_empty() {
+        return;
+    }
+    for (k, b) in file.iter_mut().skip(16).enumerate() {
+        *b ^= p[k % p.len()] ^ ((p.len() + 1 + k) & 0xFF) as u8;
+    }
+}
+
+/// A 5.x document saved with a password?
+pub fn is_protected(bytes: &[u8]) -> bool {
+    bytes.len() >= 16 && bytes.starts_with(&[0xFF, b'W', b'P', b'C']) && bytes[8] == 1 && bytes[9] == 10 && bytes[10] == 0 && u16_at(bytes, 12) != 0
+}
+
+/// Read a password-protected document.
+pub fn read_protected(bytes: &[u8], pw: &str) -> Result<Document, String> {
+    if pw_key(pw) != u16_at(bytes, 12) {
+        return Err("Incorrect password".into());
+    }
+    let mut plain = bytes.to_vec();
+    pw_crypt(&mut plain, pw);
+    plain[12] = 0;
+    plain[13] = 0;
+    let mut d = read(&plain)?;
+    d.password = Some(pw.to_string());
+    Ok(d)
+}
+
 pub fn read(bytes: &[u8]) -> Result<Document, String> {
     if bytes.len() < 16 || &bytes[0..4] != b"\xFFWPC" {
         return Err("Not a WordPerfect 5.x document".into());

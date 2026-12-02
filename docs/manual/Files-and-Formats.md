@@ -22,7 +22,7 @@ Folders work the same way: *Documents*, *Desktop*, mapped network drives such as
 2. Press **Enter** to keep the name, or type a new name (with or without a folder) and press **Enter**.
 3. If a file with that name exists, you are asked `Replace <name>? No (Yes)`. Press **Y** to replace it, **N** to type another name.
 
-If you type a name **without an extension**, `.docx` is added. If you type another extension, the document is saved in that format: `.txt` (plain text), `.rtf`, `.odt`, `.ott`, `.fodt`, `.htm`/`.html`, `.md` (Markdown), `.wp5` (WordPerfect 5.1) or `.bsw` (the program's own code-stream format). Any other extension gives a Word document.
+If you type a name **without an extension**, `.docx` is added (or the extension of another format, if you chose one as the default: see below). If you type another extension, the document is saved in that format: `.txt` (plain text), `.rtf`, `.odt`, `.ott`, `.fodt`, `.htm`/`.html`, `.md` (Markdown), `.wp5` (WordPerfect 5.1) or `.bsw` (the program's own code-stream format). Any other extension gives a Word document.
 
 If you opened an old or foreign file (for example *LETTER.WP5*, *REPORT.DOC* or *notes.rtf*), F10 offers the same name ending in **.docx**. The old file stays untouched next to it.
 
@@ -151,7 +151,13 @@ Press **Ctrl-F5**:
 1. **Add/Change** — type the password, then type it again at `Re-Enter Password:`. The next save writes the document **encrypted**, the same way Word does it. Word can open it with the same password, and so can Blue Screen Writer 51.
 2. **Remove** — the next save writes the document without a password.
 
-Only Word documents (.docx) are saved encrypted. When you open an encrypted document, you are asked `Enter Password:`.
+Word documents (.docx) and WordPerfect 5.1 files (.wp5) are saved with the password. When you open such a document, you are asked `Enter Password:`.
+
+**A password in a 5.1 file is weak.** A .wp5 file is protected the way WordPerfect 5.1 did it, so that WordPerfect can open it with the same password (capital and small letters count as the same; use plain letters and digits). That method is from 1989 and easy to break: it keeps the file from casual readers only. For anything confidential, use a Word document. This protection was built from a description of the format and has not been tried yet with a file from WordPerfect itself.
+
+### The default save format
+
+Normally a new document saved without an extension becomes a Word document. If you exchange files with people who use another program, choose another format: **Shift-F1** (Setup), **3** Environment, **F** Default Save Format: Word (.docx), WordPerfect 5.1 (.wp5), OpenDocument (.odt), RTF, Text or Markdown. That format is then used for names typed without an extension, and it is the name F10 offers for a document opened from a format the program does not write (for example an old .doc file). Keep in mind that only Word documents hold everything and are saved automatically every few minutes; in the other formats the unsaved changes go to the revision history instead (see [Safety](Safety-Undo-Recovery-and-Revisions)).
 
 **Keep your passwords safe.** Without the password, nobody, including the program, can open an encrypted document.
 
@@ -207,7 +213,7 @@ Choice **8** writes a WordPerfect 5.1 document, the format of WordPerfect 5.1 fo
 - **Fonts**: WordPerfect chooses the nearest font of its own printer.
 - A character that WordPerfect does not have is written as its base letter, or as `?`.
 
-**Not kept:** hyperlinks and bookmarks (the text stays), spreadsheet links and table formulas (the results stay), paragraph number and math definitions, border options, the numbering method of box options, the password.
+**Not kept:** hyperlinks and bookmarks (the text stays), spreadsheet links and table formulas (the results stay), paragraph number and math definitions, border options, the numbering method of box options. A password is kept (see Password above).
 
 After saving, the status line names what was not kept, for example `Saved LETTER.wp5 — not kept: hyperlinks (the text is kept) ×2`.
 

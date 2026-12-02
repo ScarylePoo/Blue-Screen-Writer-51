@@ -15,6 +15,8 @@ pub struct Settings {
     pub date_format: String,
     pub german_dates: bool,
     pub colors: String,
+    /// The custom colour set (`colors` = "custom"; Setup: Colors).
+    pub custom: crate::colors::Custom,
     pub printer: String,
     /// Reveal Codes window size (lines) on a 25-line screen.
     pub reveal_rows: usize,
@@ -32,6 +34,10 @@ pub struct Settings {
     /// Draw bold/italic/underline with real typography on the edit screen
     /// (otherwise colours only, like DOS).
     pub typographic: bool,
+    /// The format of a new document saved without an extension, and the
+    /// one offered for a document opened from a format that is not written
+    /// (an extension from `fileio::SAVE_FORMATS`).
+    pub default_format: String,
     pub filename_on_status: bool,
     /// Save named .docx documents automatically every N minutes (0 = off).
     pub autosave_minutes: u32,
@@ -68,6 +74,7 @@ impl Default for Settings {
             date_format: "3 1, 4".into(),
             german_dates: false,
             colors: "her".into(),
+            custom: Default::default(),
             printer: String::new(),
             reveal_rows: 10,
             unit_entry: '"',
@@ -78,6 +85,7 @@ impl Default for Settings {
             repeat_value: 8,
             initial_codes: String::new(),
             typographic: true,
+            default_format: "docx".into(),
             filename_on_status: true,
             autosave_minutes: 5,
             screen_mode: "fit".into(),
@@ -135,8 +143,15 @@ impl Settings {
     }
 
     pub fn load() -> Settings {
+        match std::fs::read_to_string(Self::path()) {
+            Ok(text) => Self::parse(&text),
+            Err(_) => Settings::default(),
+        }
+    }
+
+    /// The settings from the text of a settings.txt.
+    pub fn parse(text: &str) -> Settings {
         let mut s = Settings::default();
-        let Ok(text) = std::fs::read_to_string(Self::path()) else { return s };
         s.macro_dirs.clear();
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
@@ -161,6 +176,7 @@ impl Settings {
                 "repeat_value" => s.repeat_value = v.parse().unwrap_or(8).max(1),
                 "initial_codes" => s.initial_codes = v.to_string(),
                 "typographic" => s.typographic = v == "yes",
+                "default_format" => s.default_format = v.to_ascii_lowercase(),
                 "filename_on_status" => s.filename_on_status = v == "yes",
                 "autosave_minutes" => s.autosave_minutes = v.parse().unwrap_or(5),
                 "screen_mode" => s.screen_mode = v.to_string(),
@@ -172,7 +188,9 @@ impl Settings {
                 "menu_bar_separator" => s.menu_bar_separator = v == "yes",
                 "menu_letters" => s.menu_letters = v.to_string(),
                 k => {
-                    s.ext.load_kv(k, v);
+                    if !s.custom.load_kv(k, v) {
+                        s.ext.load_kv(k, v);
+                    }
                 }
             }
         }
@@ -180,6 +198,12 @@ impl Settings {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
+        std::fs::create_dir_all(config_dir())?;
+        std::fs::write(Self::path(), self.text())
+    }
+
+    /// The text of settings.txt.
+    pub fn text(&self) -> String {
         let mut t = String::from("# Blue Screen Writer 51 settings\n");
         let opt = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         t.push_str(&format!("rows={}\n", self.rows));
@@ -202,6 +226,7 @@ impl Settings {
         t.push_str(&format!("repeat_value={}\n", self.repeat_value));
         t.push_str(&format!("initial_codes={}\n", self.initial_codes));
         t.push_str(&format!("typographic={}\n", yes(self.typographic)));
+        t.push_str(&format!("default_format={}\n", self.default_format));
         t.push_str(&format!("filename_on_status={}\n", yes(self.filename_on_status)));
         t.push_str(&format!("autosave_minutes={}\n", self.autosave_minutes));
         t.push_str(&format!("screen_mode={}\n", self.screen_mode));
@@ -213,8 +238,8 @@ impl Settings {
         t.push_str(&format!("menu_bar_visible={}\n", yes(self.menu_bar_visible)));
         t.push_str(&format!("menu_bar_separator={}\n", yes(self.menu_bar_separator)));
         t.push_str(&format!("menu_letters={}\n", self.menu_letters));
-        std::fs::create_dir_all(config_dir())?;
-        std::fs::write(Self::path(), t)
+        t.push_str(&self.custom.save_kv());
+        t
     }
 
     pub fn backup_dir(&self) -> PathBuf {
@@ -238,6 +263,7 @@ impl Settings {
     }
 
     pub fn apply(&self, wp: &mut Wp) {
+        crate::fileio::set_default_ext(&self.default_format);
         if let Some(d) = &self.default_dir {
             if d.is_dir() {
                 wp.cwd = d.clone();

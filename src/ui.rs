@@ -739,20 +739,23 @@ impl Wp {
         match (self.settings.colors.as_str(), k) {
             ("wp", _) => Theme::wp_blue(),
             ("mono", _) => Theme::mono(),
+            // the custom set is the same in every document
+            ("custom", _) => self.settings.custom.theme(),
             (_, k) if k % 2 == 1 => Theme::hers_doc2(),
             _ => Theme::hers(),
         }
     }
 
+    /// Own RGB values of the 16 colours, when the custom set has any.
+    pub fn palette(&self) -> Option<[u32; 16]> {
+        let c = &self.settings.custom;
+        (self.settings.colors == "custom" && c.palette.iter().any(|p| p.is_some())).then(|| c.rgb())
+    }
+
     /// Doc 1 and Doc 2 have their own screen colours (her setup); the
     /// further documents alternate between the two.
     pub fn apply_doc_theme(&mut self) {
-        self.theme = match (self.settings.colors.as_str(), self.cur) {
-            ("wp", _) => Theme::wp_blue(),
-            ("mono", _) => Theme::mono(),
-            (_, k) if k % 2 == 1 => Theme::hers_doc2(),
-            _ => Theme::hers(),
-        };
+        self.theme = self.theme_for(self.cur);
     }
 
     /// The window size changed: new grid dimensions.
@@ -2805,7 +2808,7 @@ pub fn save_label(path: Option<&std::path::Path>) -> String {
     if WRITTEN.contains(&ext.as_str()) {
         p.display().to_string()
     } else {
-        p.with_extension("docx").display().to_string()
+        p.with_extension(fileio::default_ext()).display().to_string()
     }
 }
 

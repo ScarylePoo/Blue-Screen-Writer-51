@@ -148,14 +148,18 @@ pub fn detect(p: &Path, bytes: &[u8]) -> Kind {
     Kind::Text
 }
 
-/// Is the file a password-protected (encrypted) Office document?
+/// Is the file a password-protected Office or WordPerfect 5.1 document?
 pub fn is_encrypted(p: &Path) -> bool {
-    std::fs::read(p).is_ok_and(|b| crate::agile::is_encrypted_package(&b))
+    std::fs::read(p).is_ok_and(|b| crate::agile::is_encrypted_package(&b) || crate::wp5::is_protected(&b))
 }
 
 /// Open an encrypted .docx; the password is kept so it is saved encrypted again.
 pub fn load_with_password(p: &Path, password: &str) -> std::io::Result<Document> {
     let bytes = std::fs::read(p)?;
+    // a WordPerfect 5.1 document with a password
+    if crate::wp5::is_protected(&bytes) {
+        return crate::wp5::read_protected(&bytes, password).map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e));
+    }
     let plain = crate::agile::decrypt(&bytes, password).map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, if e.contains("wrong") { "Incorrect password".to_string() } else { e }))?;
     let mut d = load_bytes(p, &plain, 0)?;
     d.password = Some(password.to_string());
@@ -388,11 +392,33 @@ pub fn append(p: &Path, els: &[El]) -> std::io::Result<()> {
     save(p, &d)
 }
 
-/// Names typed without extension get ".docx" — the native format.
+/// The formats Setup offers as the default save format: name, extension.
+pub const SAVE_FORMATS: [(&str, &str); 6] = [("Word (.docx)", "docx"), ("WordPerfect 5.1 (.wp5)", "wp5"), ("OpenDocument (.odt)", "odt"), ("RTF (.rtf)", "rtf"), ("Text (.txt)", "txt"), ("Markdown (.md)", "md")];
+
+static DEFAULT_FORMAT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Setup, Environment, Default Save Format (anything unknown = docx).
+pub fn set_default_ext(ext: &str) {
+    let k = SAVE_FORMATS.iter().position(|f| f.1 == ext).unwrap_or(0);
+    DEFAULT_FORMAT.store(k, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The extension of the default save format.
+pub fn default_ext() -> &'static str {
+    // tests always see the native format (the setting is global)
+    if cfg!(test) {
+        return "docx";
+    }
+    SAVE_FORMATS[DEFAULT_FORMAT.load(std::sync::atomic::Ordering::Relaxed).min(SAVE_FORMATS.len() - 1)].1
+}
+
+/// Names typed without extension get the default format's (".docx", the
+/// native format, unless Setup says otherwise).
 pub fn with_default_ext(p: &Path) -> PathBuf {
     if p.extension().is_none() && !p.exists() {
         let mut s = p.as_os_str().to_owned();
-        s.push(".docx");
+        s.push(".");
+        s.push(default_ext());
         PathBuf::from(s)
     } else {
         p.to_path_buf()

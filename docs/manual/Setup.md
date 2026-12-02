@@ -24,7 +24,7 @@ Information only. The program uses the normal Windows mouse settings (set them i
 
 | Item | Choices | Standard |
 |---|---|---|
-| **1 Colors/Fonts/Attributes** | 1 Your own colours (white on blue, each attribute in its own colour, Doc 2 white on cyan); 2 Classic blue (the factory colours of WordPerfect 5.1); 3 Black & White | Your own colours |
+| **1 Colors/Fonts/Attributes** | 1 Standard colours (white on blue, each attribute in its own colour, Doc 2 white on cyan); 2 Classic blue (the factory colours of WordPerfect 5.1); 3 Black & White; 4 Custom… (your own colours, see below) | Standard colours |
 | **2 Screen Font Attributes** | 1 Real bold/italic/underline (letters are drawn bold, slanted, underlined, on top of the colours); 2 Colours only (as on a DOS screen) | Real bold/italic/underline |
 | **3 Text Screen Type** | 1 80x25; 2 80x43; 3 80x50 (number of lines) | 80x25 |
 | **4 Menu Options** | See below | |
@@ -34,6 +34,30 @@ Information only. The program uses the normal Windows mouse settings (set them i
 | **8 Comments Display** | Yes / No: show document comments in boxes on the screen | Yes |
 
 The zoom keys (**Ctrl + =**, **Ctrl + Shift + minus**, **Ctrl + 0**, Ctrl + mouse wheel) also change the screen size, and the result is kept.
+
+### Custom colours (Shift-F1, 2, 1, 4)
+
+**4 Custom…** selects your own colour set and opens the **Setup: Colors** screen. The first time, the set is a copy of the colours you were using.
+
+The top line shows the 16 colours with the letters **A** to **P**. Below it there is one line for each attribute: Normal, Blocked, Underline, Strikeout, Bold and so on, then Bold & Underline, Other Combinations, and the two colours of Reveal Codes. Each line has a **Foreground** colour (the letters), a **Background** colour and a **Sample**.
+
+| Key | What it does |
+|---|---|
+| **Arrow keys** | Move the cursor. Left and Right change between Foreground and Background. |
+| **A** to **P** | Sets that colour at the cursor. You see the change at once. |
+| **1 RGB of a Color** | Changes one of the 16 colours itself, for example to a darker blue. Type the letter of the colour, press Enter, then type the new value as `#RRGGBB` (for example `#000080`) and press Enter. To get the original colour back, delete the value (Home, Ctrl-End) and press Enter. |
+| **2 Reset** | Makes the custom set a copy of Standard colours, Classic blue or Black & White again, with the original 16 colours. |
+| **F7** | Back to the document. **Esc** or **Enter** goes back to the Display menu. |
+
+You can also click a place with the mouse, and click a letter in the top line.
+
+Every change is saved at once. The custom set is used in all documents; Doc 2 has no colour of its own. If you choose another set later, your custom set is kept, and **4 Custom…** brings it back.
+
+The colours are kept in `settings.txt` in the settings folder (**Shift-F1**, **6**, **8** opens it). To use the same colours on another computer, copy that file there, or copy only these lines:
+
+- `colors=custom`
+- `color_normal=15,1`, `color_bold=11,1` and so on: foreground and background as numbers 0 to 15 (A = 0, B = 1 … P = 15). A line that is missing takes the standard colour.
+- `palette_1=#000080`: your own value for one of the 16 colours (here colour 1, the blue). Only colours you changed have a line.
 
 ### Menu Options
 
@@ -54,6 +78,7 @@ Alt-= or the right mouse button shows the menu bar at any time.
 | **T Typing Aids** | Smart quotes, spell check as you type, autocorrect. See below. |
 | **7 Prompt for Hyphenation** | When automatic hyphenation is on: 1 Never ask (hyphenate automatically), 2 When Required (ask only in some cases, when the program cannot decide by itself; the standard), 3 Always ask. |
 | **8 Units of Measure** | See below. |
+| **F Default Save Format** | The format of a document saved without an extension: Word (.docx), WordPerfect 5.1 (.wp5), OpenDocument (.odt), RTF, Text or Markdown. See [Files and Formats](Files-and-Formats). Standard: Word. |
 | **9 Alternate Keyboard** | Yes: F1 = Help, Esc = Cancel, F3 = Repeat (the standard). No: the original keyboard, F1 = Cancel, F3 = Help, Esc = Repeat. Has no effect while a .WPK keyboard file is selected. |
 
 ### Backup Options (Shift-F1, 3, 1)

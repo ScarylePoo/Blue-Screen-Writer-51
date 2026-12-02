@@ -27,6 +27,16 @@ pub mod pal {
     pub const ALL: [Rgb; 16] = [
         BLACK, BLUE, GREEN, CYAN, RED, MAGENTA, BROWN, LGRAY, DGRAY, LBLUE, LGREEN, LCYAN, LRED, LMAGENTA, YELLOW, WHITE,
     ];
+
+    /// The pixel colour of `c` when the 16 colours have their own RGB
+    /// values `p` (Setup: Colors, custom set): colour i of the table above
+    /// becomes `p[i]`, any other colour stays.
+    pub fn remap(c: u32, p: &[u32; 16]) -> u32 {
+        match ALL.iter().position(|a| a.0 == c) {
+            Some(i) => p[i],
+            None => c,
+        }
+    }
 }
 
 /// The box-drawing characters where lines meet.  Per entry: which arms

@@ -1123,9 +1123,6 @@ pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
     if flat.is_some() {
         w.lose("styles and paragraph numbers (written as their codes and text)");
     }
-    if doc.password.is_some() {
-        w.lose("the password");
-    }
 
     // Document initial codes (packet 3).  What else the initial format
     // differs in from 5.1's own goes to the top of the text, the paper
@@ -1205,6 +1202,12 @@ pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
     packets.push((8, img));
     let mut file = prefix(&packets);
     file.extend(body);
+    // a password: the check value in the header, the rest encrypted
+    let mut file = file;
+    if let Some(pw) = doc.password.as_deref().filter(|p| crate::wp5::pw_key(p) != 0) {
+        file[12..14].copy_from_slice(&crate::wp5::pw_key(pw).to_le_bytes());
+        crate::wp5::pw_crypt(&mut file, pw);
+    }
     (file, w.lost.iter().map(|(k, n)| if *n > 1 { format!("{k} \u{d7}{n}") } else { k.to_string() }).collect())
 }
 
@@ -1444,4 +1447,27 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn password_protected_round_trip() {
+        let mut d = Document::default();
+        d.els = "Secret caf\u{e9} text".chars().map(El::Ch).collect();
+        let plain = write(&d);
+        d.password = Some("Sesame1".into());
+        let file = write(&d);
+        // header in clear with the check value, the rest different
+        assert_eq!(file[..12], plain[..12]);
+        assert_eq!(u16::from_le_bytes([file[12], file[13]]), crate::wp5::pw_key("SESAME1"));
+        assert_ne!(file[16..], plain[16..]);
+        assert!(crate::wp5::is_protected(&file) && !crate::wp5::is_protected(&plain));
+        assert_eq!(read(&file).unwrap_err(), "Document is password protected");
+        assert_eq!(crate::wp5::read_protected(&file, "wrong").unwrap_err(), "Incorrect password");
+        // upper and lower case are the same password, as in 5.1
+        let back = crate::wp5::read_protected(&file, "sesame1").unwrap();
+        assert_eq!(back.plain_text(0, 99), "Secret caf\u{e9} text");
+        assert_eq!(back.password.as_deref(), Some("sesame1"));
+        // the check value: rotate right, XOR the character into the high byte
+        assert_eq!(crate::wp5::pw_key("A"), 0x4100);
+        assert_eq!(crate::wp5::pw_key("AB"), 0x2080 ^ 0x4200);
+    }
+
 }

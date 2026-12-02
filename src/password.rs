@@ -76,8 +76,8 @@ pub fn menu() -> Box<dyn Screen> {
                 let e = wp.ed();
                 e.doc.password = Some(pw);
                 e.modified = true;
-                let ext_ok = e.path.as_ref().is_none_or(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("docx")));
-                wp.flash(if ext_ok { "Password set — saved encrypted (.docx)" } else { "Note: a password is kept only in .docx files" });
+                let ext_ok = e.path.as_ref().is_none_or(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("docx") || x.eq_ignore_ascii_case("wp5")));
+                wp.flash(if ext_ok { "Password set — the next save is protected" } else { "Note: a password is kept only in .docx and .wp5" });
             }))
         } else {
             let e = wp.ed();

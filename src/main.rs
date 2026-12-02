@@ -7,6 +7,7 @@ mod aids;
 mod app;
 mod bidi;
 mod cjk;
+mod colors;
 mod comments;
 mod columns;
 mod clipboard;
@@ -382,6 +383,7 @@ fn main() {
             let (w, h) = (1040usize, 650usize);
             let mut r = render::Renderer::new();
             r.fit(w, h, g.cols, g.rows);
+            r.palette = wp.palette();
             let mut buf = vec![0u32; w * h];
             r.render(&g, &mut buf, w, h, true, wp.theme.screen_bg);
             wp.draw_pixels(&mut buf, w, h, r.cell_h);

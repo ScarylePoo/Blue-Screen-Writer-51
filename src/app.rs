@@ -142,6 +142,7 @@ impl App {
             self.grid = Grid::new(self.wp.cols, self.wp.rows, self.wp.theme.normal);
         }
         self.renderer.typographic = self.wp.settings.typographic;
+        self.renderer.palette = self.wp.palette();
         self.renderer.fit(wd, ht, self.grid.cols, self.grid.rows);
         self.wp.draw(&mut self.grid);
         self.draw_preedit();

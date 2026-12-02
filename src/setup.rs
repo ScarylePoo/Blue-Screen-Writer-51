@@ -94,12 +94,17 @@ fn display() -> Box<dyn Screen> {
                 vec![match wp.settings.colors.as_str() {
                     "wp" => "Classic blue".into(),
                     "mono" => "Black & White".into(),
-                    _ => "Your own colours (default)".into(),
+                    "custom" => "Custom".into(),
+                    _ => "Standard colours (default)".into(),
                 }]
             },
             Edit::Choice(
-                vec!["Your own colours (default)", "Classic blue", "Black & White"],
-                Rc::new(|wp, k| set(wp, |s| s.colors = ["her", "wp", "mono"][k].into())),
+                vec!["Standard colours (default)", "Classic blue", "Black & White", "Custom…"],
+                Rc::new(|wp, k| match k {
+                    // the custom set is chosen and opens for editing
+                    3 => crate::colors::open(wp),
+                    _ => set(wp, |s| s.colors = ["her", "wp", "mono"][k].into()),
+                }),
             ),
         ),
         item(
@@ -198,6 +203,16 @@ fn environment() -> Box<dyn Screen> {
             Edit::Choice(crate::hyph::PROMPT_NAMES.to_vec(), Rc::new(|_, k| crate::hyph::set_prompt_setting(k as u8))),
         ),
         item('8', "~Units of Measure", |wp| vec![unit_name(wp.settings.unit_entry)], Edit::Sub(Rc::new(|_| units()))),
+        // not in 5.1: the format of names typed without an extension
+        item(
+            'F',
+            "Default Save ~Format",
+            |wp| {
+                let f = crate::fileio::SAVE_FORMATS.iter().find(|f| f.1 == wp.settings.default_format);
+                vec![f.map_or(crate::fileio::SAVE_FORMATS[0].0, |f| f.0).into()]
+            },
+            Edit::Choice(crate::fileio::SAVE_FORMATS.iter().map(|f| f.0).collect(), Rc::new(|wp, k| set(wp, |s| s.default_format = crate::fileio::SAVE_FORMATS[k].1.into()))),
+        ),
         Item {
             key: '9',
             labels: vec!["~Alternate Keyboard", "  (F1 - Help, Esc - Cancel, F3 - Repeat)"],
