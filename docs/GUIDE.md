@@ -222,6 +222,8 @@ New: if two are not enough, there are nine. Press **Home**, then a number **1** 
 
 To make a **PDF**, use Ctrl-F5, 3 Save As, 2 PDF, or choose "Microsoft Print to PDF" as the printer.
 
+On a **Mac**, Shift-F7 prints to any printer set up in System Settings. The last entry under **S Select Printer** is **macOS: PDF to Desktop**: printing then saves a PDF on your Desktop, named after the document. It never replaces a file (a second copy is called "Letter 2.pdf"), and it writes one file whatever the Number of Copies. Ctrl-F5, 3 Save As, 2 PDF works too.
+
 ### Fonts
 
 **Ctrl-F8** (Font) offers all the fonts installed in Windows, such as Times New Roman, Arial or Garamond. Your old WordPerfect font names are translated to the matching Windows font automatically.

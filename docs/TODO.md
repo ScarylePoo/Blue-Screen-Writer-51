@@ -20,8 +20,9 @@ manual, Troubleshooting and FAQ):
 - Ctrl-F5, 1, 3 (Retrieve with CR/LF to [SRt]) works like choice 2
 
 ## Other platforms
-- Linux/macOS: no printing or PDF (both go through the Windows printer system).
-  A built-in PDF writer would cover PDF and printing on all systems.
+- Linux: no printing or PDF.  Windows uses its printer system, macOS
+  Core Graphics and CUPS (`macprint.rs`).  A built-in PDF writer would cover
+  Linux too.
 - macOS app is not notarised (right-click → Open the first time).
 
 ## Scripts

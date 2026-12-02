@@ -1,12 +1,31 @@
 //! Shift-F7 Print: the WP 5.1 Print screen, View Document, printer
 //! selection, and real printing through Windows (any installed printer,
-//! incl. "Microsoft Print to PDF").
+//! incl. "Microsoft Print to PDF") or macOS (macprint.rs).
 
 use crate::grid::*;
 use crate::keys::{Func, Input};
 use crate::page::{Page, build_pages};
 use crate::screens::*;
 use crate::ui::{Outcome, Screen, Wp};
+
+// the printing code of this system
+#[cfg(target_os = "macos")]
+pub(crate) use crate::macprint as sysprint;
+#[cfg(windows)]
+pub use self::winprint as sysprint;
+
+/// The system's name, as the printer screens show it.
+const OS: &str = if cfg!(target_os = "macos") { "macOS" } else { "Windows" };
+
+/// How many jobs to send: "PDF to Desktop" makes one file, whatever the
+/// Number of Copies.
+fn jobs(wp: &Wp) -> u32 {
+    #[cfg(target_os = "macos")]
+    if wp.printer_name() == crate::macprint::PDF_DESKTOP {
+        return 1;
+    }
+    wp.print_copies.max(1)
+}
 
 pub fn pages_of(wp: &mut Wp) -> Vec<Page> {
     let e = wp.ed();
@@ -90,7 +109,7 @@ impl Screen for PrintScreen {
             '1' | 'f' => {
                 let pages = pages_of(wp);
                 let name = wp.doc_label();
-                for _ in 0..wp.print_copies.max(1) {
+                for _ in 0..jobs(wp) {
                     send_to_printer(wp, &pages, &name);
                 }
                 Outcome::Close
@@ -99,7 +118,7 @@ impl Screen for PrintScreen {
                 let n = current_page(wp);
                 let pages: Vec<Page> = pages_of(wp).into_iter().filter(|p| p.number == n).collect();
                 let name = wp.doc_label();
-                for _ in 0..wp.print_copies.max(1) {
+                for _ in 0..jobs(wp) {
                     send_to_printer(wp, &pages, &name);
                 }
                 Outcome::Close
@@ -111,7 +130,7 @@ impl Screen for PrintScreen {
                 None
             })),
             '5' | 'm' => {
-                let copies = wp.print_copies.max(1);
+                let copies = jobs(wp);
                 Outcome::Push(Prompt::new("Page(s):", "", move |wp, s| {
                     let s = s?;
                     let all = pages_of(wp);
@@ -141,7 +160,7 @@ impl Screen for PrintScreen {
                 }))
             }
             '4' | 'c' => {
-                wp.flash("Print jobs are handled by Windows — see the printer's queue.");
+                wp.flash(&format!("Print jobs are handled by {OS} — see the printer's queue."));
                 Outcome::Close
             }
             _ => Outcome::Keep,
@@ -316,7 +335,7 @@ pub struct SelectPrinter {
 
 impl SelectPrinter {
     pub fn new(wp: &Wp) -> SelectPrinter {
-        let names = winprint::list_printers();
+        let names = sysprint::list_printers();
         let cur = wp.printer_name();
         let sel = names.iter().position(|n| *n == cur).unwrap_or(0);
         SelectPrinter { names, sel }
@@ -338,6 +357,8 @@ impl Screen for SelectPrinter {
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
             Input::Char('1') | Input::Char('s') | Input::Char('S') | Input::Func(Func::Enter) => {
                 if let Some(name) = self.names.get(self.sel) {
+                    #[cfg(target_os = "macos")]
+                    let name = &crate::macprint::saved_name(name);
                     wp.settings.printer = name.clone();
                     let _ = wp.settings.save();
                 }
@@ -352,25 +373,37 @@ impl Screen for SelectPrinter {
         let st = wp.theme.normal;
         g.clear(st);
         g.text(0, 0, "Print: Select Printer", st);
-        let def = winprint::default_printer().unwrap_or_default();
+        let def = sysprint::default_printer().unwrap_or_default();
+        let cur = wp.printer_name();
         for (k, n) in self.names.iter().enumerate() {
-            let mark = if *n == wp.printer_name() { '*' } else { ' ' };
-            let s = format!("{mark} {n}{}", if *n == def { "   (Windows default)" } else { "" });
+            let mark = if *n == cur { '*' } else { ' ' };
+            let s = format!("{mark} {n}{}", if *n == def { format!("   ({OS} default)") } else { String::new() });
             g.text(1, 2 + k, &s, if k == self.sel { wp.theme.block } else { st });
             wp.hit(2 + k, 0, g.cols, crate::ui::HitAction::Select(k));
         }
         if self.names.is_empty() {
-            g.text(2, 2, "No printers are installed in Windows.", st);
+            g.text(2, 2, &format!("No printers are installed in {OS}."), st);
         }
         let c = g.text_mn(0, g.rows - 1, "1 ~Select: ", st, wp.theme.bold);
         g.text(c, g.rows - 1, "1", st);
     }
 }
 
-/// Save the document as PDF through Windows' built-in PDF printer.
+/// Save the document as PDF.
+#[cfg(target_os = "macos")]
 pub fn save_pdf(wp: &mut Wp, path: &std::path::Path) {
     let pages = pages_of(wp);
-    let printers = winprint::list_printers();
+    match crate::macprint::save_pdf_file(path, &wp.doc_label(), &pages) {
+        Ok(()) => wp.flash(&format!("* Saved {} *", path.display())),
+        Err(e) => wp.flash(&format!("ERROR: {e}")),
+    }
+}
+
+/// Save the document as PDF through Windows' built-in PDF printer.
+#[cfg(not(target_os = "macos"))]
+pub fn save_pdf(wp: &mut Wp, path: &std::path::Path) {
+    let pages = pages_of(wp);
+    let printers = sysprint::list_printers();
     let pdf = printers
         .iter()
         .find(|p| p.eq_ignore_ascii_case("Microsoft Print to PDF"))
@@ -380,7 +413,7 @@ pub fn save_pdf(wp: &mut Wp, path: &std::path::Path) {
         return;
     };
     let _ = std::fs::remove_file(path);
-    match winprint::print_pages_to(pdf, &wp.doc_label(), &pages, Some(&path.display().to_string())) {
+    match sysprint::print_pages_to(pdf, &wp.doc_label(), &pages, Some(&path.display().to_string())) {
         Ok(()) => wp.flash(&format!("* Saved {} *", path.display())),
         Err(e) => wp.flash(&format!("ERROR: {e}")),
     }
@@ -391,7 +424,18 @@ pub fn send_to_printer(wp: &mut Wp, pages: &[Page], title: &str) {
         return;
     }
     let printer = wp.printer_name();
-    match winprint::print_pages(&printer, title, pages) {
+    #[cfg(target_os = "macos")]
+    if printer == crate::macprint::PDF_DESKTOP {
+        match crate::macprint::pdf_to_desktop(title, pages) {
+            Ok(p) => {
+                let name = p.file_name().unwrap_or_default().to_string_lossy();
+                wp.flash(&format!("* Saved to Desktop: {name} *"));
+            }
+            Err(e) => wp.flash(&format!("ERROR: Printing failed — {e}")),
+        }
+        return;
+    }
+    match sysprint::print_pages(&printer, title, pages) {
         Ok(()) => wp.flash(&format!("* Sent {} page(s) to {printer} *", pages.len())),
         Err(e) => wp.flash(&format!("ERROR: Printing failed — {e}")),
     }
@@ -738,8 +782,8 @@ pub mod winprint {
     }
 }
 
-#[cfg(not(windows))]
-pub mod winprint {
+#[cfg(not(any(windows, target_os = "macos")))]
+pub mod sysprint {
     use crate::page::Page;
     pub fn default_printer() -> Option<String> {
         None
@@ -748,10 +792,10 @@ pub mod winprint {
         vec![]
     }
     pub fn print_pages(_printer: &str, _title: &str, _pages: &[Page]) -> Result<(), String> {
-        Err("printing is only implemented on Windows so far".into())
+        Err("printing is only implemented on Windows and macOS so far".into())
     }
     pub fn print_pages_to(_printer: &str, _title: &str, _pages: &[Page], _out: Option<&str>) -> Result<(), String> {
-        Err("printing is only implemented on Windows so far".into())
+        Err("printing is only implemented on Windows and macOS so far".into())
     }
 }
 

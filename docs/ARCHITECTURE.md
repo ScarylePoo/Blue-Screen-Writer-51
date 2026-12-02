@@ -42,8 +42,9 @@ and raw bytes for many groups — convert those to your real code).
   `paginate()` assigns pages/y per visual row (headers/footers/footnotes reserve space) and
   builds display rows (`DRow`). `Metrics` = real TTF widths (`fonts::TtfMetrics`).
 * `page.rs`: physical pages (`Run`s of positioned text + `rules`) from the layout → used by
-  `pagerender.rs` (View Document pixels) and `print.rs` (Windows GDI printing, PDF via
-  "Microsoft Print to PDF").
+  `pagerender.rs` (View Document pixels), `print.rs` (Windows GDI printing, PDF via
+  "Microsoft Print to PDF") and `macprint.rs` (macOS: PDF through Core Graphics/Core
+  Text, printed through CUPS).
 * `editor.rs`: one document + cursor/block/undo; `ui.rs`: `Wp` (whole program state), the edit
   screen, status line, Reveal Codes drawing, `edit_func` (all WP function keys), mouse.
 * Screens: `trait Screen { input, draw, full_screen, draw_pixels, mouse_select }`, stack in

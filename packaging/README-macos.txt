@@ -16,9 +16,12 @@ Keyboard.  Some function keys are used by macOS itself (Mission Control,
 Show Desktop ...): switch those shortcuts off in System Settings >
 Keyboard > Keyboard Shortcuts if you need the keys here.
 
-Not available on macOS yet: printing and PDF (they use the Windows printer
-system).  Save as .docx or .odt (Ctrl-F5, 3) and print from Pages, Word or
-LibreOffice.  Registering as the default program (Setup 7) is Windows only.
+Printing: Shift-F7 prints to any printer set up in System Settings; choose
+one with S, Select Printer.  The last entry there, "macOS: PDF to Desktop",
+saves a PDF on your Desktop instead.  Ctrl-F5, 3, 2 also saves a PDF.
+If macOS asks whether the program may use your Desktop folder, allow it.
+
+Registering as the default program (Setup 7) is Windows only.
 
 Your macros (.WPM) and keyboards (.WPK) go into
 ~/.config/blue-screen-writer-51/WPM ; settings, revisions and recovery

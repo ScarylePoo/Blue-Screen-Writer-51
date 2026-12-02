@@ -18,7 +18,7 @@ From the [Releases](../../releases) page — no installation, no administrator r
 - **Linux** x64 (glibc 2.35+, X11 or Wayland): `BlueScreenWriter51-…-linux-x64.tar.gz`. Unpack and run `./bsw51`.
 - **macOS 11+** (Apple Silicon and Intel): `BlueScreenWriter51-…-macos-universal.zip` with *Blue Screen Writer 51.app*. The app is not signed by Apple: the first time, right-click it and choose **Open**.
 
-Windows is the main platform. On Linux and macOS everything works except printing and PDF (they use the Windows printer system — save as .docx or .odt and print from another program) and registering as the default program.
+Windows is the main platform. On macOS everything works except registering as the default program. On Linux everything works except printing and PDF (save as .docx or .odt and print from another program) and registering as the default program.
 
 ## What stays the same
 
@@ -58,7 +58,7 @@ If you know 5.1, you already know this program:
 - **Spell check as you type** with a red underline, with automatic **per-paragraph language detection** (English, German, French, Italian, Spanish, Russian, Arabic); smart quotes per language; autocorrect.
 - Latin, **Cyrillic** and **Arabic** text (right to left, joined letters, mixed with left-to-right text, on the classic text screen as well as in print and Word files), typed with any Windows keyboard layout or the classic Compose key.
 - **Chinese, Japanese and Korean**: double-width characters on the text screen, line breaking with kinsoku rules, Windows CJK fonts on screen and in print, input methods (IME), CJK word counts, GBK/Big5/Shift-JIS/EUC text files.
-- **Windows printing** with TrueType/OpenType fonts, pictures in PNG/JPEG/BMP/GIF as well as WPG.
+- **Printing on Windows and macOS** to any installed printer with TrueType/OpenType fonts, pictures in PNG/JPEG/BMP/GIF as well as WPG. On macOS, the printer list also offers **PDF to Desktop**.
 - Spreadsheet import and links (Ctrl-F5 → 5) from **Excel .xlsx** and CSV, as tables or tabbed text.
 - Document information for translators: words, characters, standard lines and pages, invoice amount.
 - Large, clear letters that grow with the window; Ctrl + = / Ctrl + Shift + minus / Ctrl + 0 to zoom.
