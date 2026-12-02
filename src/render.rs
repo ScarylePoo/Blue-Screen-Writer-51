@@ -375,7 +375,7 @@ fn cjk_font(ch: char, jp: bool) -> Option<&'static Font> {
                     .find(|f| f.family.eq_ignore_ascii_case(fam) && f.style.eq_ignore_ascii_case("Medium"))
                     .or_else(|| crate::fonts::find_face(fam, false, false))?;
                 let data = std::fs::read(&face.path).ok()?;
-                let font = Font::from_bytes(data, FontSettings { collection_index: face.index, ..FontSettings::default() }).ok()?;
+                let font = crate::fonts::load_font(data, face.index)?;
                 Some(&*Box::leak(Box::new(font)))
             })
         });
@@ -394,7 +394,7 @@ fn load_fallback_fonts() -> Vec<Font> {
     for fam in ["Courier New", "Arial", "Segoe UI Symbol", "Arial Unicode MS", "DejaVu Sans", "FreeSerif", "Noto Sans Hebrew", "Noto Sans Arabic", "Noto Sans Symbols"] {
         let Some(face) = crate::fonts::find_face(fam, false, false) else { continue };
         if let Ok(b) = std::fs::read(&face.path) {
-            if let Ok(f) = Font::from_bytes(b, FontSettings { collection_index: face.index, ..FontSettings::default() }) {
+            if let Some(f) = crate::fonts::load_font(b, face.index) {
                 v.push(f);
             }
         }
