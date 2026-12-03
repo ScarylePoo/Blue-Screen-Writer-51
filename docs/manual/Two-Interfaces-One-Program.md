@@ -183,6 +183,25 @@ The **view** is separate from all three: Text Mode, Page Mode or Graphics Mode (
 
 To go back from anything: **Shift-F1** is Setup in every setup, and **L** is Work Like in both interfaces. **1**, **Y** there brings back the program as it first started.
 
+### Two icons: one for 5.1, one for 6.2
+
+You can have both ways at hand without changing Work Like each time. Start the program with a switch:
+
+| Start it as | It works |
+|---|---|
+| `bsw51.exe --like 62` | Like WordPerfect 6.2 throughout, as preset **2** of Work Like |
+| `bsw51.exe --like 51` | Like WordPerfect 5.1 throughout, as preset **1** |
+
+The switch holds **for that session only**. Nothing of it is written to the settings file, so the next ordinary start is as you left it. Both ways share everything else: your macros, dictionaries, colours and all other settings. If you change a row of Work Like in such a session, the change lasts until you leave the program; the title of the Work Like screen says that the session was started with the switch.
+
+How to make the two icons:
+
+- **Windows:** make two shortcuts to `bsw51.exe` (right-click, **Show more options**, **Send to**, **Desktop (create shortcut)**). Right-click one, choose **Properties**, and at the end of **Target** add a space and `--like 62`. Name it as you like.
+- **Linux:** two launchers, one with `--like 62` after the program name.
+- **macOS:** a copy of the app whose name ends in **62**, for example *Blue Screen Writer 62*, starts like 6.2 by itself. On every system a copy of the program file named `bsw62` does the same. A `--like` switch, if given, wins over the name.
+
+Documents you open by double click go to the copy that is registered with your system (see [Installation and Starting](Installation-and-Starting)); a second copy or shortcut does not change that.
+
 ### What "Hidden" does, exactly
 
 With the extras hidden, the 5.1 menus show only what WordPerfect 5.1 showed, and the hidden letters and numbers do nothing. Three things stay on the screen so that you can find your way back: **L** Work Like in Setup, and **I** Interface and **X** itself in Setup, Display.

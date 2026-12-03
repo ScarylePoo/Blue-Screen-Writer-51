@@ -33,7 +33,16 @@ pub const TOGGLES: &[Toggle] = &[
     Toggle { id: "newdoc", key: 'N', label: "~New Documents Start with", ways: ["5.1 Full justification", "6.2 Left"] },
 ];
 
+/// What stands in the settings file for the rows, while a session was
+/// started "like 5.1" or "like 6.2": interface, formula order, the others.
+type OnDisk = (String, String, BTreeSet<String>);
+
 thread_local! {
+    /// A session started with `--like 51|62` (or by a program named …62):
+    /// the preset holds for this session only.  The settings file keeps
+    /// what it had, so that two copies of the program, one for each way,
+    /// can share one settings folder.
+    static SESSION: RefCell<Option<(bool, OnDisk)>> = const { RefCell::new(None) };
     static ON: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
 }
 
@@ -92,6 +101,45 @@ pub fn new_doc_justify(s: &Settings) -> crate::doc::Justify {
     if get(s, "newdoc") { crate::doc::Justify::Left } else { crate::doc::Justify::Full }
 }
 
+/// Start this session like 5.1 (false) or like 6.2 (true), whatever the
+/// settings file says; nothing of it is saved.
+pub fn start_session(s: &mut Settings, like62: bool) {
+    SESSION.with(|x| {
+        let mut x = x.borrow_mut();
+        let disk = x.take().map_or_else(|| (s.interface.clone(), s.formula_order.clone(), s.like62.clone()), |(_, d)| d);
+        *x = Some((like62, disk));
+    });
+    set_all(s, like62);
+}
+
+/// Some(true) = this session was started like 6.2, Some(false) like 5.1.
+pub fn session() -> Option<bool> {
+    SESSION.with(|x| x.borrow().as_ref().map(|(on, _)| *on))
+}
+
+/// The rows as they go into the settings file.
+pub fn for_file(s: &Settings) -> OnDisk {
+    SESSION.with(|x| x.borrow().as_ref().map(|(_, d)| d.clone())).unwrap_or_else(|| (s.interface.clone(), s.formula_order.clone(), s.like62.clone()))
+}
+
+/// `--like 62`, `--like=51` among the start-up switches.
+pub fn like_of_switch(value: &str) -> Option<bool> {
+    match value.trim().trim_start_matches("--like=").trim_start_matches("--like") {
+        "62" | "6.2" | "6" => Some(true),
+        "51" | "5.1" | "5" => Some(false),
+        _ => None,
+    }
+}
+
+/// A copy of the program whose name ends in 62 ("bsw62.exe", "Blue Screen
+/// Writer 62.app") starts like 6.2.  Any other name says nothing: the
+/// program's own name ends in 51.
+pub fn like_of_name(exe: &std::path::Path) -> Option<bool> {
+    let ends62 = |p: &std::path::Path| p.file_stem().is_some_and(|n| n.to_string_lossy().trim_end().ends_with("62"));
+    let app = exe.ancestors().skip(1).any(|d| d.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")) && ends62(d));
+    (ends62(exe) || app).then_some(true)
+}
+
 pub fn screen() -> Box<dyn Screen> {
     let preset = |key, label, on: bool| Item {
         key,
@@ -112,7 +160,12 @@ pub fn screen() -> Box<dyn Screen> {
             edit: Edit::Choice(t.ways.to_vec(), Rc::new(move |wp, k| crate::setup::change(wp, |s| set(s, t.id, k == 1)))),
         });
     }
-    Form::new("Setup: Work Like", items)
+    // started with --like: the rows hold for this session and are not saved
+    match session() {
+        Some(true) => Form::new("Setup: Work Like (this session was started like 6.2)", items),
+        Some(false) => Form::new("Setup: Work Like (this session was started like 5.1)", items),
+        None => Form::new("Setup: Work Like", items),
+    }
 }
 
 #[cfg(test)]
@@ -134,6 +187,38 @@ mod tests {
         assert_eq!(summary(&s), "WordPerfect 5.1");
         load(&s);
         assert!(!is62("merge"));
+    }
+
+    #[test]
+    fn a_session_started_like_6_2_leaves_the_settings_file_alone() {
+        let mut s = Settings::default();
+        set(&mut s, "macros", true);
+        let before = s.text();
+        start_session(&mut s, true);
+        assert_eq!((summary(&s), session()), ("WordPerfect 6.2", Some(true)));
+        // saved from this session: the file keeps its own rows, other settings are saved
+        s.rows = 43;
+        let t = Settings::parse(&s.text());
+        assert!(t.interface == "51" && t.formula_order == "51" && get(&t, "macros") && !get(&t, "merge") && t.rows == 43);
+        // a row changed by hand in such a session is not saved either
+        set(&mut s, "merge", false);
+        assert_eq!(Settings::parse(&s.text()).like62, Settings::parse(&before).like62);
+        // a second switch (the name said 6.2, the switch says 5.1) keeps the file's rows
+        start_session(&mut s, false);
+        assert_eq!((summary(&s), session()), ("WordPerfect 5.1", Some(false)));
+        assert!(get(&Settings::parse(&s.text()), "macros"));
+        SESSION.with(|x| *x.borrow_mut() = None);
+    }
+
+    #[test]
+    fn the_switch_and_the_name_of_the_program() {
+        use std::path::Path;
+        assert_eq!((like_of_switch("62"), like_of_switch("--like=6.2"), like_of_switch("51"), like_of_switch("--like=5.1"), like_of_switch("7")), (Some(true), Some(true), Some(false), Some(false), None));
+        assert_eq!(like_of_name(Path::new("C:/Programs/bsw62.exe")), Some(true));
+        assert_eq!(like_of_name(Path::new("/Applications/Blue Screen Writer 62.app/Contents/MacOS/bsw51")), Some(true));
+        assert_eq!(like_of_name(Path::new("/opt/Blue Screen Writer 62/bsw51")), None);
+        assert_eq!(like_of_name(Path::new("C:/Programs/bsw51.exe")), None);
+        assert_eq!(like_of_name(Path::new("/Applications/Blue Screen Writer 51.app/Contents/MacOS/bsw51")), None);
     }
 
     #[test]

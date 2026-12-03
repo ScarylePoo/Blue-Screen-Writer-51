@@ -408,7 +408,11 @@ fn main() {
             let _ = settings::CONFIG_OVERRIDE.set(PathBuf::from(d));
         }
     }
-    let settings = settings::Settings::load();
+    let mut settings = settings::Settings::load();
+    // a copy of the program named …62 starts like 6.2 (a --like switch, below, wins)
+    if let Some(on) = std::env::current_exe().ok().and_then(|p| compat::like_of_name(&p)) {
+        compat::start_session(&mut settings, on);
+    }
     let mut wp = Wp::new(80, settings.rows.max(25));
     settings.apply(&mut wp);
 
@@ -422,7 +426,7 @@ fn main() {
     // where a program can't easily be started with switches (macOS).
     let mut args = args;
     if let Ok(t) = std::fs::read_to_string(settings::config_dir().join("startup.txt")) {
-        let extra: Vec<String> = t.lines().filter(|l| !l.trim_start().starts_with('#')).flat_map(|l| l.split_whitespace()).filter(|s| s.to_ascii_lowercase().starts_with("/ss=") || s.starts_with("--ss=")).map(String::from).collect();
+        let extra: Vec<String> = t.lines().filter(|l| !l.trim_start().starts_with('#')).flat_map(|l| l.split_whitespace()).filter(|s| s.to_ascii_lowercase().starts_with("/ss=") || s.starts_with("--ss=") || s.starts_with("--like=")).map(String::from).collect();
         args.splice(0..0, extra);
     }
     let mut it = args.into_iter();
@@ -436,6 +440,16 @@ fn main() {
                 it.next();
             }
             "--recover" => recover = it.next().map(PathBuf::from),
+            // --like 51 | --like 62 (or --like=62): this session works like
+            // WordPerfect 5.1 or 6.2 throughout; the settings file is not changed
+            s if s == "--like" || s.starts_with("--like=") => {
+                let v = if s == "--like" { it.next().unwrap_or_default() } else { s.to_string() };
+                if let Some(on) = compat::like_of_switch(&v) {
+                    let mut st = wp.settings.clone();
+                    compat::start_session(&mut st, on);
+                    st.apply(&mut wp);
+                }
+            }
             // /ss=rows,columns (as in 5.1): a fixed text screen of that size
             s if s.to_ascii_lowercase().starts_with("/ss=") || s.to_ascii_lowercase().starts_with("--ss=") => {
                 let v = &s[s.find('=').unwrap() + 1..];

@@ -410,7 +410,9 @@ impl Settings {
         }
         t.push_str(&format!("typing_replaces_block={}\n", yes(self.typing_replaces_block)));
         t.push_str(&format!("formula_recognition={}\n", yes(self.formula_recognition)));
-        t.push_str(&format!("formula_order={}\n", self.formula_order));
+        // (a session started with --like does not save its rows)
+        let (interface, formula_order, like62) = crate::compat::for_file(self);
+        t.push_str(&format!("formula_order={formula_order}\n"));
         t.push_str(&format!("show_extras={}\n", yes(self.show_extras)));
         if !self.file_manager.is_empty() {
             t.push_str(&format!("file_manager={}\n", self.file_manager));
@@ -418,13 +420,13 @@ impl Settings {
         if self.merge_display != 0 {
             t.push_str(&format!("merge_display={}\n", self.merge_display));
         }
-        for id in &self.like62 {
+        for id in &like62 {
             t.push_str(&format!("like_{id}=62\n"));
         }
         t.push_str(&format!("filename_on_status={}\n", yes(self.filename_on_status)));
         t.push_str(&format!("autosave_minutes={}\n", self.autosave_minutes));
         t.push_str(&format!("screen_mode={}\n", self.screen_mode));
-        t.push_str(&format!("interface={}\n", self.interface));
+        t.push_str(&format!("interface={interface}\n"));
         t.push_str(&format!("zoom_px={}\n", self.zoom_px));
         t.push_str(&format!("window_margin={}\n", self.window_margin));
         t.push_str(&format!("screen_view={}\n", self.screen_view));

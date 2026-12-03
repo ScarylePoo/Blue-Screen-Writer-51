@@ -57,6 +57,8 @@ You will notice these even if you use nothing new:
 
 ## Work Like: 5.1 or 6.2, difference by difference
 
+*New in 2.0.1:* the program can be started like 5.1 or like 6.2 for one session with the switch `--like 51` or `--like 62`, so that you can keep two icons. See [Two icons: one for 5.1, one for 6.2](Two-Interfaces-One-Program#two-icons-one-for-51-one-for-62).
+
 WordPerfect 5.1 and 6.2 do nine things in two different ways. **Shift-F1**, **L** Work Like has one row for each, and two presets:
 
 | Key | What it sets |

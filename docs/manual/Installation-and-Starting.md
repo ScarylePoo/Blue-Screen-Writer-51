@@ -80,6 +80,8 @@ Tip: to start it more easily, right-click `bsw51.exe` and choose **Show more opt
 
 You can also start the program with a document: drag a document file onto `bsw51.exe`, or set it up as the Windows program for documents (see below).
 
+To have one icon that starts the program like WordPerfect 5.1 and another that starts it like WordPerfect 6.2, see [Two icons: one for 5.1, one for 6.2](Two-Interfaces-One-Program#two-icons-one-for-51-one-for-62).
+
 ### The first start
 
 On the first start, the program uses its standard settings:

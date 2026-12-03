@@ -297,6 +297,8 @@ See [Installation and Starting](Installation-and-Starting).
 
 *Blue Screen Writer 51's own.*
 
+To start the program like 5.1 or like 6.2 for one session, without changing these rows for good, use the switch `--like 51` or `--like 62`: see [Two icons: one for 5.1, one for 6.2](Two-Interfaces-One-Program#two-icons-one-for-51-one-for-62). The title of this screen then says how the session was started, and what you change here is not saved.
+
 | Interface | Keys |
 |---|---|
 | 5.1 | **Shift-F1**, **L** Work Like |

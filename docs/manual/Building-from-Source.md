@@ -84,10 +84,11 @@ Remember that the standard keyboard is the **Alternate** keyboard: in scripts, `
 | `--register` | Register the program for document file types (like Shift-F1, 7, 1, but without opening the Default apps window). |
 | `--unregister` | Remove the registration. |
 | `--icon-png FILE [SIZE]` | Write the program icon as a PNG image (standard size 1024). |
+| `--like 51` or `--like 62` (also `--like=62`) | This session works like WordPerfect 5.1 or 6.2 throughout (the two presets of Work Like). Nothing of it is saved. A copy of the program named `bsw62`, or an app whose name ends in 62, starts like 6.2 without the switch. |
 | `--recover FILE` | Open one recovery copy. The program uses this itself when it opens a recovered document in a window of its own. |
 | `/ss=ROWS,COLUMNS` (or `--ss=ROWS,COLUMNS`) | A fixed text screen of that size, as the `/ss` switch of WordPerfect 5.1, for example `/ss=43,80`. At least 25 rows and 80 columns. |
 
-`--register` and `--unregister` work on Windows only. The `/ss` switch can also stand in a file `startup.txt` in the settings folder (useful on a Mac, where a program is not easily started with switches).
+`--register` and `--unregister` work on Windows only. The `/ss` switch (and `--like=62`, in that form) can also stand in a file `startup.txt` in the settings folder (useful on a Mac, where a program is not easily started with switches).
 
 ## Making a release
 
