@@ -296,7 +296,7 @@ const FORMATS: [(&str, &str); 9] = [
 ];
 
 /// The formats behind 9 More.
-const MORE: [(&str, &str); 2] = [("~Flat ODF (.fodt)", "fodt"), ("ODF ~Template (.ott)", "ott")];
+const MORE: [(&str, &str); 3] = [("~Flat ODF (.fodt)", "fodt"), ("ODF ~Template (.ott)", "ott"), ("~WordPerfect 6 (.wpd)", "wpd")];
 
 /// Ctrl-F5, 3 Save As.
 pub fn save_as_menu() -> Box<dyn Screen> {
@@ -313,6 +313,7 @@ pub fn save_as_menu() -> Box<dyn Screen> {
         }
         Some(save_prompt(wp, ext, None))
     })
+    .title62("Save As: Format")
 }
 
 fn save_prompt(wp: &mut Wp, ext: &'static str, enc: Option<crate::export::TextEnc>) -> Box<dyn Screen> {
@@ -349,8 +350,8 @@ pub fn save_as(wp: &mut Wp, p: &std::path::Path, ext: &str, enc: Option<crate::e
             }
         }),
         // a WordPerfect 5.1 file cannot hold everything: say what was left out
-        ("wp5", _) => {
-            let (bytes, lost) = crate::wp5w::report(&doc);
+        ("wp5" | "wpd", _) => {
+            let (bytes, lost) = if ext == "wp5" { crate::wp5w::report(&doc) } else { crate::fmt_wp6w::report(&doc) };
             crate::fileio::save_bytes(p, &bytes).map(|()| {
                 if lost.is_empty() {
                     wp.flash(&format!("Saved {name}"));
@@ -370,7 +371,15 @@ pub fn save_as(wp: &mut Wp, p: &std::path::Path, ext: &str, enc: Option<crate::e
 
 /// Ctrl-F5, 8 Link/Bookmark.
 pub fn link_menu() -> Box<dyn Screen> {
-    MenuLine::new(&["~Hyperlink", "~Bookmark", "~Go to Bookmark", "~Open Link at Cursor"], |wp, k| match k {
+    // (5: the Bookmark box of 6.2)
+    // (6 Hypertext: the choices of 6.2, an extra)
+    let items: &[&str] = if crate::dlg::extras() { &["~Hyperlink", "~Bookmark", "~Go to Bookmark", "~Open Link at Cursor", "Bookmark ~List", "Hyper~text"] } else { &["~Hyperlink", "~Bookmark", "~Go to Bookmark", "~Open Link at Cursor", "Bookmark ~List"] };
+    MenuLine::new(items, link_pick).title62("Link/Bookmark")
+}
+
+/// Choice `k` of Link/Bookmark.
+pub fn link_pick(wp: &mut Wp, k: usize) -> Option<Box<dyn Screen>> {
+    match k {
         0 => {
             let init = wp.ed_ref().block_els().map(|els| Document { els, ..Default::default() }.plain_text(0, usize::MAX)).filter(|t| t.contains('.') && !t.contains(' ')).unwrap_or_default();
             Some(Prompt::new("Address (URL, e-mail or #bookmark):", &init, |wp, s| {
@@ -397,15 +406,17 @@ pub fn link_menu() -> Box<dyn Screen> {
                 None
             }) as Box<dyn Screen>)
         }
+        4 => Some(crate::bookmarks::screen()),
+        5 => Some(crate::hyper62::menu()),
         _ => {
             let e = wp.ed_ref();
             match crate::links::link_at(&e.doc.els, e.cursor) {
-                Some(u) => crate::links::follow(wp, &u),
+                Some(u) => crate::hyper62::follow(wp, &u),
                 None => wp.flash("No link at the cursor"),
             }
             None
         }
-    })
+    }
 }
 
 #[cfg(test)]

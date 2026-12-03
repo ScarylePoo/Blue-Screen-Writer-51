@@ -7,8 +7,13 @@ use crate::grid::*;
 use crate::keys::{Func, Input};
 use crate::screens::*;
 use crate::styles::*;
+use crate::styles_sys::{self as sys, Listed, Src};
 use crate::ui::{HitAction, Outcome, Screen, Wp};
+use std::cell::RefCell;
 use std::path::PathBuf;
+
+#[path = "styles62.rs"]
+mod styles62;
 
 // ============================================================ editing
 
@@ -16,6 +21,9 @@ use std::path::PathBuf;
 /// with the cursor between); an open style is one code.
 pub fn style_on(wp: &mut Wp, name: &str) {
     let kind = find_style(&wp.ed_ref().doc, name).map(|s| s.kind).unwrap_or_default();
+    if kind == StyleKind::Paragraph {
+        return paragraph_style_on(wp, name);
+    }
     let e = wp.ed();
     if kind == StyleKind::Open {
         e.block_anchor = None;
@@ -32,6 +40,59 @@ pub fn style_on(wp: &mut Wp, name: &str) {
         e.insert_code(Code::StyleOff(name.into()));
         e.cursor -= 1;
     }
+    wp.after_edit();
+}
+
+/// The end of the paragraph at `i`: the index of its `[HRt]` / `[HPg]`
+/// (or the end of the document).
+fn para_end(els: &[El], i: usize) -> usize {
+    els[i.min(els.len())..].iter().position(|e| matches!(e, El::Code(Code::HRt | Code::HPg))).map(|p| p + i).unwrap_or(els.len())
+}
+
+/// A paragraph style covers whole paragraphs: the one the cursor is in,
+/// or every paragraph the block touches.  `[Style On]` goes to the start
+/// of the paragraph, `[Style Off]` in front of its hard return.  A
+/// paragraph style the paragraph has already is taken away first.
+pub fn paragraph_style_on(wp: &mut Wp, name: &str) {
+    let e = wp.ed();
+    let (from, to) = e.block_range().unwrap_or((e.cursor, e.cursor));
+    e.block_anchor = None;
+    let cursor = e.cursor;
+    let first = para_start(&e.doc.els, from);
+    // (a block that ends right behind a hard return does not take the next paragraph)
+    let to = if to > from && to > 0 && matches!(e.doc.els.get(to - 1), Some(El::Code(Code::HRt | Code::HPg))) { to - 1 } else { to };
+    let last = para_end(&e.doc.els, to.max(first));
+    let is_para = |doc: &Document, n: &str| find_style(doc, n).is_some_and(|s| s.kind == StyleKind::Paragraph);
+    let mut out: Vec<El> = Vec::with_capacity(last - first + 8);
+    let mut new_cursor = None;
+    let mut at_start = true;
+    for k in first..=last {
+        if k == cursor {
+            new_cursor = Some(out.len() + usize::from(at_start));
+        }
+        if at_start {
+            out.push(El::Code(Code::StyleOn(name.into())));
+            at_start = false;
+        }
+        match e.doc.els.get(k) {
+            Some(El::Code(Code::StyleOn(n) | Code::StyleOff(n))) if is_para(&e.doc, n) => {}
+            Some(x @ El::Code(Code::HRt | Code::HPg)) => {
+                out.push(El::Code(Code::StyleOff(name.into())));
+                if k < last {
+                    out.push(x.clone());
+                    at_start = true;
+                }
+            }
+            Some(x) => out.push(x.clone()),
+            None => out.push(El::Code(Code::StyleOff(name.into()))),
+        }
+    }
+    let new_cursor = first + new_cursor.unwrap_or(out.len().saturating_sub(1));
+    e.snapshot();
+    let end = last.min(e.doc.els.len());
+    e.doc.els.splice(first..end, out);
+    e.cursor = new_cursor.min(e.doc.els.len());
+    e.dirty();
     wp.after_edit();
 }
 
@@ -55,7 +116,51 @@ pub fn enter(wp: &mut Wp) -> bool {
         return false;
     }
     if let Some((name, Some(off))) = open_style_at(&e.doc, e.cursor) {
-        let action = find_style(&e.doc, &name).map(|s| s.enter).unwrap_or_default();
+        let st = find_style(&e.doc, &name).cloned().unwrap_or_default();
+        let action = st.enter;
+        if st.kind == StyleKind::Paragraph {
+            // the paragraph ends behind its [Style Off]; the next one is
+            // in the style linked to, in the same style, or (Off) in none
+            let next = if !st.link.is_empty() && find_style(&e.doc, &st.link).is_some() {
+                Some(st.link.clone())
+            } else if action == EnterAction::Off {
+                None
+            } else {
+                Some(name.clone())
+            };
+            // the text behind the cursor goes down with it: the old
+            // [Style Off] becomes that of the new paragraph
+            let paired = next.as_ref().is_some_and(|n| find_style(&e.doc, n).is_some_and(|s| s.kind != StyleKind::Open));
+            let mut ins = vec![El::Code(Code::StyleOff(name.clone())), El::Code(Code::HRt)];
+            if let Some(n) = &next {
+                ins.push(El::Code(if paired { Code::StyleOn(n.clone()) } else { Code::OpenStyle(n.clone()) }));
+            }
+            e.snapshot();
+            match (next, paired) {
+                (Some(n), true) => e.doc.els[off] = El::Code(Code::StyleOff(n)),
+                _ => {
+                    e.doc.els.remove(off);
+                }
+            }
+            let c = e.cursor;
+            let n = ins.len();
+            e.doc.els.splice(c..c, ins);
+            e.cursor = c + n;
+            e.dirty();
+            return true;
+        }
+        if action == EnterAction::Off && !st.link.is_empty() && find_style(&e.doc, &st.link).is_some() {
+            // off, and the style linked to on
+            e.cursor = off + 1;
+            if find_style(&e.doc, &st.link).is_some_and(|s| s.kind == StyleKind::Open) {
+                e.insert_code(Code::OpenStyle(st.link.clone()));
+            } else {
+                e.insert_code(Code::StyleOn(st.link.clone()));
+                e.insert_code(Code::StyleOff(st.link.clone()));
+                e.cursor -= 1;
+            }
+            return true;
+        }
         match action {
             EnterAction::Off => {
                 e.cursor = off + 1;
@@ -148,7 +253,155 @@ pub fn open_styles(wp: &mut Wp) {
             }
         }
     }
+    view(|v| *v = View::default());
+    reload(wp);
     wp.push(Box::new(StylesList { sel: 0, search: None }));
+}
+
+// ------------------------------------------------- the list's source
+
+/// What the Style List shows while it is open: the document's styles or
+/// those of a library (a copy of its file, written back after every
+/// change), and the choices of Options.  The list and the Edit screen
+/// both work on it.
+struct View {
+    src: Src,
+    lib: Vec<StyleDef>,
+    personal: Vec<StyleDef>,
+    shared: Vec<StyleDef>,
+    user: bool,
+    system: bool,
+    /// 9 Mark: the names marked for Copy and Delete.
+    marked: Vec<String>,
+}
+
+impl Default for View {
+    fn default() -> View {
+        View { src: Src::Document, lib: vec![], personal: vec![], shared: vec![], user: true, system: false, marked: vec![] }
+    }
+}
+
+thread_local! {
+    static VIEW: RefCell<View> = RefCell::new(View::default());
+}
+
+fn view<R>(f: impl FnOnce(&mut View) -> R) -> R {
+    VIEW.with(|v| f(&mut v.borrow_mut()))
+}
+
+fn src() -> Src {
+    view(|v| v.src)
+}
+
+/// Read the library files again (a missing name is an empty library).
+fn reload(wp: &Wp) {
+    let p = sys::read_library(&wp.settings, Src::Personal).unwrap_or_default();
+    let s = sys::read_library(&wp.settings, Src::Shared).unwrap_or_default();
+    view(|v| {
+        v.lib = match v.src {
+            Src::Personal => p.clone(),
+            Src::Shared => s.clone(),
+            Src::Document => vec![],
+        };
+        (v.personal, v.shared) = (p, s);
+    });
+}
+
+/// List the styles of another source; a library without a file name
+/// set leaves the list as it is.
+fn switch(wp: &mut Wp, to: Src) {
+    if let (true, Err(e)) = (to != Src::Document, sys::read_library(&wp.settings, to)) {
+        wp.flash(&format!("ERROR: {e}"));
+        return;
+    }
+    view(|v| {
+        v.src = to;
+        v.marked.clear();
+    });
+    reload(wp);
+}
+
+/// The styles of the list's source.
+fn source(wp: &Wp) -> Vec<StyleDef> {
+    match src() {
+        Src::Document => wp.ed_ref().doc.styles.clone(),
+        _ => view(|v| v.lib.clone()),
+    }
+}
+
+/// Change the styles of the list's source: the document's, or the
+/// library's, which is then written to its file.
+fn change<R>(wp: &mut Wp, f: impl FnOnce(&mut Vec<StyleDef>) -> R) -> R {
+    match src() {
+        Src::Document => {
+            let e = wp.ed();
+            let before = e.doc.styles.clone();
+            let r = f(&mut e.doc.styles);
+            if e.doc.styles != before {
+                e.modified = true;
+                e.relayout();
+            }
+            r
+        }
+        s => {
+            let (r, list, changed) = view(|v| {
+                let before = v.lib.clone();
+                let r = f(&mut v.lib);
+                (r, v.lib.clone(), v.lib != before)
+            });
+            if changed {
+                if let Err(e) = sys::write_library(&wp.settings, s, &list) {
+                    wp.flash(&format!("ERROR: {e}"));
+                }
+                view(|v| if s == Src::Personal { v.personal = list } else { v.shared = list });
+            }
+            r
+        }
+    }
+}
+
+/// The rows of the list: the source's styles (those made by the user if
+/// Options says so) and the system styles it has not (if Options says so).
+fn rows(wp: &Wp) -> Vec<Listed> {
+    view(|v| match v.src {
+        Src::Document => sys::merged(&wp.ed_ref().doc.styles, &v.personal, &v.shared, v.user, false, v.system),
+        _ => sys::merged(&v.lib, &[], &[], v.user, false, v.system),
+    })
+}
+
+/// The list with the bar on the style `name`.
+fn list_at(wp: &Wp, name: &str) -> Box<dyn Screen> {
+    styles_list(rows(wp).iter().position(|l| l.style.name == name).unwrap_or(0))
+}
+
+/// The style of a row in the document: a library's or a system style is
+/// copied in first (with the styles it is based on).
+fn into_doc(wp: &mut Wp, l: &Listed) {
+    if wp.ed_ref().doc.styles.iter().any(|s| s.name == l.style.name) {
+        return;
+    }
+    let from = source(wp);
+    let e = wp.ed();
+    sys::put(&mut e.doc.styles, l.style.clone(), &from);
+    e.modified = true;
+}
+
+/// The row of a style the list's source has not (a system style): into it.
+fn into_source(wp: &mut Wp, l: &Listed) -> usize {
+    let name = l.style.name.clone();
+    change(wp, |v| {
+        if !v.iter().any(|s| s.name == name) {
+            sys::put(v, l.style.clone(), &[]);
+        }
+        v.iter().position(|s| s.name == name).unwrap_or(0)
+    })
+}
+
+/// The style InitialCodes of the list: the document's initial codes.
+fn initial_codes(wp: &mut Wp) -> Outcome {
+    wp.screens.clear();
+    crate::subedit::edit_initial_codes(wp);
+    Outcome::Close
 }
 
 struct StylesList {
@@ -157,6 +410,14 @@ struct StylesList {
 }
 
 const MENU: [&str; 8] = ["~On", "O~ff", "~Create", "~Edit", "~Delete", "~Save", "~Retrieve", "~Update"];
+
+/// Choices beyond those of `MENU` (see `StylesList::act`).
+const OPTIONS: usize = 10;
+const MARK: usize = 11;
+/// 12, 13, 14: list the styles of `Src::ALL[k - FROM]`.
+const FROM: usize = 12;
+/// 5.1, an extra: the next source.
+const NEXT_SRC: usize = 15;
 
 fn styles_list(sel: usize) -> Box<dyn Screen> {
     Box::new(StylesList { sel, search: None })
@@ -168,42 +429,77 @@ fn library_prompt(wp: &Wp) -> String {
 
 impl StylesList {
     fn count(wp: &Wp) -> usize {
-        wp.ed_ref().doc.styles.len()
+        rows(wp).len()
+    }
+    fn row(&self, wp: &Wp) -> Option<Listed> {
+        rows(wp).into_iter().nth(self.sel)
     }
     fn name(&self, wp: &Wp) -> Option<String> {
-        wp.ed_ref().doc.styles.get(self.sel).map(|s| s.name.clone())
+        self.row(wp).map(|l| l.style.name)
     }
 
     fn act(&mut self, wp: &mut Wp, k: usize) -> Outcome {
         let sel = self.sel;
+        let row = self.row(wp);
         match k {
             0 => {
-                if let Some(n) = self.name(wp) {
-                    style_on(wp, &n);
+                let Some(l) = row else { return Outcome::CloseAll };
+                if l.style.name == sys::INITIAL {
+                    return initial_codes(wp);
                 }
+                into_doc(wp, &l);
+                style_on(wp, &l.style.name);
                 Outcome::CloseAll
             }
             1 => {
                 style_off(wp);
                 Outcome::CloseAll
             }
+            2 if crate::dlg::on() => Outcome::Replace(styles62::create_box()),
             2 => {
-                let e = wp.ed();
-                e.doc.styles.push(StyleDef::default());
-                e.modified = true;
-                let idx = e.doc.styles.len() - 1;
-                self.sel = idx;
-                Outcome::Push(Box::new(StyleEdit { idx, editing: None }))
+                let idx = change(wp, |v| {
+                    v.push(StyleDef::default());
+                    v.len() - 1
+                });
+                // (the edit screen returns to a list of its own)
+                Outcome::Replace(StyleEdit::new(idx))
             }
             3 => {
-                if self.sel < Self::count(wp) {
-                    Outcome::Push(Box::new(StyleEdit { idx: self.sel, editing: None }))
-                } else {
-                    Outcome::Keep
+                let Some(l) = row else { return Outcome::Keep };
+                if l.style.name == sys::INITIAL {
+                    return initial_codes(wp);
                 }
+                Outcome::Replace(StyleEdit::new(into_source(wp, &l)))
             }
             4 => {
-                let Some(name) = self.name(wp) else { return Outcome::Keep };
+                let marked = view(|v| v.marked.clone());
+                if !marked.is_empty() {
+                    return styles62::delete_marked(marked);
+                }
+                let Some(l) = row else { return Outcome::Keep };
+                let name = l.style.name.clone();
+                let in_doc = wp.ed_ref().doc.styles.iter().any(|s| s.name == name);
+                if src() != Src::Document {
+                    return Outcome::Replace(YesNo::new(&format!("Delete {name} from the library?"), false, move |wp, yes| {
+                        if yes {
+                            change(wp, |v| v.retain(|s| s.name != name));
+                        }
+                        Some(styles_list(sel.saturating_sub(usize::from(yes))))
+                    }));
+                }
+                if sys::system_style(&name).is_some() || !in_doc {
+                    // a system style: the document's copy goes, the system's is what counts again
+                    if !in_doc {
+                        wp.flash("ERROR: A system style cannot be deleted");
+                        return Outcome::Keep;
+                    }
+                    return Outcome::Replace(YesNo::new(&format!("Reset {name} to the system style?"), false, move |wp, yes| {
+                        if yes {
+                            change(wp, |v| v.retain(|s| s.name != name));
+                        }
+                        Some(styles_list(sel))
+                    }));
+                }
                 let m = MenuLine::new(&["~Leaving Codes", "~Including Codes", "~Definition Only"], move |wp, k| {
                     delete_style(wp, &name, k);
                     Some(styles_list(sel.saturating_sub(1)))
@@ -230,6 +526,36 @@ impl StylesList {
                 }
                 Some(styles_list(sel))
             })),
+            styles62::COPY => {
+                let marked = view(|v| v.marked.clone());
+                match row {
+                    _ if !marked.is_empty() => styles62::copy(marked, sel),
+                    Some(l) => styles62::copy(vec![l.style.name], sel),
+                    None => Outcome::Keep,
+                }
+            }
+            OPTIONS => Outcome::Replace(styles62::options()),
+            MARK => {
+                if let Some(n) = self.name(wp) {
+                    view(|v| match v.marked.iter().position(|m| *m == n) {
+                        Some(p) => {
+                            v.marked.remove(p);
+                        }
+                        None => v.marked.push(n),
+                    });
+                    self.sel = (self.sel + 1).min(Self::count(wp).saturating_sub(1));
+                }
+                Outcome::Keep
+            }
+            k @ FROM..=NEXT_SRC => {
+                let to = match k {
+                    NEXT_SRC => Src::ALL[(Src::ALL.iter().position(|s| *s == src()).unwrap_or(0) + 1) % 3],
+                    k => Src::ALL[k - FROM],
+                };
+                switch(wp, to);
+                self.sel = 0;
+                Outcome::Keep
+            }
             _ => {
                 match default_library(wp) {
                     Some(p) => match load_library(&p) {
@@ -274,22 +600,32 @@ fn retrieve(wp: &mut Wp, p: &std::path::Path, sel: usize) -> Next {
 
 /// 5 Delete: 1 Leaving Codes (the style's codes replace its style codes),
 /// 2 Including Codes (style codes removed), 3 Definition Only.
-fn delete_style(wp: &mut Wp, name: &str, how: usize) {
+pub(crate) fn delete_style(wp: &mut Wp, name: &str, how: usize) {
     let e = wp.ed();
     let Some(pos) = e.doc.styles.iter().position(|s| s.name == name) else { return };
-    let st = e.doc.styles.remove(pos);
+    // (the codes it stands for: with those of the styles it is based on)
+    let (on, off) = (on_els(&e.doc, &e.doc.styles[pos]), off_els(&e.doc, &e.doc.styles[pos]));
+    e.doc.styles.remove(pos);
+    for s in e.doc.styles.iter_mut() {
+        if s.based == name {
+            s.based.clear();
+        }
+        if s.link == name {
+            s.link.clear();
+        }
+    }
     if how < 2 {
         let mut out = Vec::with_capacity(e.doc.els.len());
         for el in e.doc.els.drain(..) {
             match &el {
                 El::Code(Code::StyleOn(n) | Code::OpenStyle(n)) if n == name => {
                     if how == 0 {
-                        out.extend(st.on.iter().cloned());
+                        out.extend(on.iter().cloned());
                     }
                 }
                 El::Code(Code::StyleOff(n)) if n == name => {
                     if how == 0 {
-                        out.extend(st.off.iter().cloned());
+                        out.extend(off.iter().cloned());
                     }
                 }
                 _ => out.push(el),
@@ -304,7 +640,7 @@ fn delete_style(wp: &mut Wp, name: &str, how: usize) {
 
 impl Screen for StylesList {
     fn full_screen(&self) -> bool {
-        true
+        !crate::dlg::on()
     }
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
@@ -314,7 +650,7 @@ impl Screen for StylesList {
                 Input::Char(c) => {
                     s.push(*c);
                     let low = s.to_lowercase();
-                    if let Some(k) = wp.ed_ref().doc.styles.iter().position(|x| x.name.to_lowercase().starts_with(&low)) {
+                    if let Some(k) = rows(wp).iter().position(|x| x.style.name.to_lowercase().starts_with(&low)) {
                         self.sel = k;
                     }
                 }
@@ -333,7 +669,17 @@ impl Screen for StylesList {
             Input::Func(Func::Enter) => return self.act(wp, 0),
             Input::Func(Func::Exit | Func::Cancel | Func::Esc) => return Outcome::Close,
             Input::Char('0') | Input::Char(' ') => return Outcome::Close,
+            // the 6.x interface numbers the choices its own way
+            Input::Char(c) if crate::dlg::on() => match styles62::list_key(*c) {
+                Some(styles62::SEARCH) => self.search = Some(String::new()),
+                Some(k) => return self.act(wp, k),
+                None => {}
+            },
             Input::Char('n' | 'N') => self.search = Some(String::new()),
+            // extras: L the list's source, P Copy (also to a library)
+            Input::Char(c @ ('l' | 'L' | 'p' | 'P')) if !crate::dlg::hidden("Styles", c.to_ascii_uppercase()) => {
+                return self.act(wp, if c.eq_ignore_ascii_case(&'l') { NEXT_SRC } else { styles62::COPY });
+            }
             Input::Char(c) => {
                 let k = c.to_digit(10).map(|d| d as usize).filter(|d| (1..=8).contains(d)).map(|d| d - 1).or_else(|| {
                     let lc = c.to_ascii_lowercase();
@@ -354,17 +700,31 @@ impl Screen for StylesList {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && g.rows >= 14 {
+            return self.draw62(wp, g);
+        }
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         g.clear(st);
         g.text(0, 0, "Styles", st);
+        if !crate::dlg::hidden("Styles", 'L') {
+            let c = g.text(30, 0, "L ", st);
+            let c = g.text_mn(c, 0, "~List from: ", st, hi);
+            let c = g.text(c, 0, src().name(), st);
+            wp.hit(0, 30, c, HitAction::Input(Input::Char('l')));
+            let c = g.text(c + 3, 0, "P ", st);
+            let e = g.text_mn(c, 0, "Co~py", st, hi);
+            wp.hit(0, c - 2, e, HitAction::Input(Input::Char('p')));
+        }
         g.text(0, 2, "  Name         Type     Description", st);
-        let styles = &wp.ed_ref().doc.styles;
+        let list = rows(wp);
+        let marked = view(|v| v.marked.clone());
         let rows = g.rows.saturating_sub(5).max(1);
         let top = if self.sel >= rows { self.sel + 1 - rows } else { 0 };
-        for (r, (k, s)) in styles.iter().enumerate().skip(top).take(rows).enumerate() {
-            let row = 3 + r;
-            let line = format!("  {:<13}{:<9}{}", s.name.chars().take(12).collect::<String>(), s.kind.name(), s.description);
+        for (r, (k, l)) in list.iter().enumerate().skip(top).take(rows).enumerate() {
+            let (row, s) = (3 + r, &l.style);
+            let star = if marked.contains(&s.name) { "* " } else { "  " };
+            let line = format!("{star}{:<13}{:<9}{}", s.name.chars().take(12).collect::<String>(), s.kind.name(), s.description);
             let line: String = line.chars().take(g.cols).collect();
             let style = if k == self.sel { wp.theme.block } else { st };
             if k == self.sel {
@@ -398,14 +758,22 @@ impl Screen for StylesList {
 // ----------------------------------------------------- Styles: Edit
 
 struct StyleEdit {
+    /// The style: its place in the list's source (`source`).
     idx: usize,
     /// (field 1 = name, 3 = description, text)
     editing: Option<(u8, String)>,
+    /// 6.x, 5 Show Style Off Codes: the contents box shows the off codes too.
+    show_off: bool,
 }
 
 const VAL_COL: usize = 27;
 
-fn rename_style(doc: &mut Document, old: &str, new: &str) {
+/// What Enter does, as the edit screens show it.
+fn enter_text(s: &StyleDef) -> String {
+    if s.link.is_empty() { s.enter.name().to_string() } else { format!("Link: {}", s.link) }
+}
+
+pub(crate) fn rename_style(doc: &mut Document, old: &str, new: &str) {
     if old.is_empty() || old == new {
         return;
     }
@@ -416,47 +784,114 @@ fn rename_style(doc: &mut Document, old: &str, new: &str) {
             }
         }
     }
+    rename_refs(&mut doc.styles, old, new);
+}
+
+/// The styles based on or linked to `old` are so to `new`.
+fn rename_refs(styles: &mut [StyleDef], old: &str, new: &str) {
+    for s in styles.iter_mut() {
+        if s.based == old {
+            s.based = new.to_string();
+        }
+        if s.link == old {
+            s.link = new.to_string();
+        }
+    }
 }
 
 impl StyleEdit {
-    fn style<'a>(&self, wp: &'a Wp) -> Option<&'a StyleDef> {
-        wp.ed_ref().doc.styles.get(self.idx)
+    fn new(idx: usize) -> Box<StyleEdit> {
+        Box::new(StyleEdit { idx, editing: None, show_off: false })
+    }
+
+    fn style(&self, wp: &Wp) -> Option<StyleDef> {
+        source(wp).get(self.idx).cloned()
+    }
+
+    /// Change the style being edited.
+    fn set(wp: &mut Wp, idx: usize, f: impl FnOnce(&mut StyleDef)) {
+        change(wp, |v| {
+            if let Some(s) = v.get_mut(idx) {
+                f(s);
+            }
+        });
     }
 
     fn close(&self, wp: &mut Wp) -> Outcome {
-        let e = wp.ed();
-        if e.doc.styles.get(self.idx).is_some_and(|s| s.name.trim().is_empty()) {
-            e.doc.styles.remove(self.idx);
-        } else {
-            let name = e.doc.styles.get(self.idx).map(|s| s.name.clone()).unwrap_or_default();
-            e.doc.styles.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-            let sel = e.doc.styles.iter().position(|s| s.name == name).unwrap_or(0);
-            e.relayout();
-            return Outcome::Replace(styles_list(sel));
+        let idx = self.idx;
+        let name = self.style(wp).map(|s| s.name).unwrap_or_default();
+        change(wp, |v| {
+            if name.trim().is_empty() {
+                if idx < v.len() {
+                    v.remove(idx);
+                }
+            } else {
+                sys::sort(v);
+            }
+        });
+        if name.trim().is_empty() {
+            return Outcome::Replace(styles_list(idx.saturating_sub(1)));
         }
-        Outcome::Replace(styles_list(self.idx.saturating_sub(1)))
+        if src() == Src::Document {
+            wp.ed().relayout();
+        }
+        Outcome::Replace(list_at(wp, &name))
     }
 
     fn edit_codes(&self, wp: &mut Wp) {
         let idx = self.idx;
-        let Some(st) = self.style(wp).cloned() else { return };
+        let Some(st) = self.style(wp) else { return };
         wp.screens.clear();
         crate::subedit::open(wp, "Style", style_edit_els(&st), true, move |wp, els| {
-            let e = wp.ed();
-            if let Some(s) = e.doc.styles.get_mut(idx) {
-                set_style_els(s, els);
-            }
-            e.modified = true;
-            e.relayout();
-            wp.push(styles_list(idx));
-            wp.push(Box::new(StyleEdit { idx, editing: None }));
+            Self::set(wp, idx, |s| set_style_els(s, els));
+            wp.push(list_at(wp, &st.name));
+            wp.push(StyleEdit::new(idx));
         });
+    }
+
+    /// B Based On: the name of another style (empty: none).
+    fn based_on(&self, wp: &Wp) -> Outcome {
+        let Some(st) = self.style(wp) else { return Outcome::Keep };
+        let show_off = self.show_off;
+        Outcome::Replace(Prompt::new("Based On (style name, empty for none):", &st.based, move |wp, s| {
+            if let Some(base) = s {
+                if let Err(e) = change(wp, |v| sys::set_based(v, &st.name, &base)) {
+                    wp.flash(&format!("ERROR: {e}"));
+                }
+            }
+            let idx = source(wp).iter().position(|s| s.name == st.name).unwrap_or(0);
+            Some(Box::new(StyleEdit { idx, editing: None, show_off }) as Box<dyn Screen>)
+        }))
+    }
+
+    /// Enter Key Action, the fourth choice: off, and the style named on.
+    fn link_to(wp: &Wp, idx: usize) -> Next {
+        let cur = source(wp).get(idx).map(|s| s.link.clone()).unwrap_or_default();
+        Some(Prompt::new("Link to style:", &cur, move |wp, s| {
+            if let Some(n) = s.map(|s| s.trim().to_string()) {
+                if !n.is_empty() && !source(wp).iter().any(|s| s.name == n) && sys::system_style(&n).is_none() {
+                    wp.flash(&format!("ERROR: Style not found: {n}"));
+                } else {
+                    let from = sys::system_style(&n);
+                    change(wp, |v| {
+                        if let (Some(b), false) = (from, v.iter().any(|s| s.name == n)) {
+                            v.push(b);
+                        }
+                        if let Some(s) = v.get_mut(idx) {
+                            s.enter = EnterAction::Off;
+                            s.link = n.clone();
+                        }
+                    });
+                }
+            }
+            None
+        }))
     }
 }
 
 impl Screen for StyleEdit {
     fn full_screen(&self) -> bool {
-        true
+        !crate::dlg::on()
     }
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
@@ -470,21 +905,29 @@ impl Screen for StyleEdit {
                 Input::Func(Func::Enter | Func::Exit) => {
                     let (field, text) = (*field, text.trim().to_string());
                     self.editing = None;
-                    let e = wp.ed();
                     if field == 1 {
-                        if !text.is_empty() && e.doc.styles.iter().enumerate().any(|(k, s)| k != idx && s.name == text) {
+                        let list = source(wp);
+                        if !text.is_empty() && list.iter().enumerate().any(|(k, s)| k != idx && s.name == text) {
                             wp.flash("ERROR: Duplicate style name");
                             return Outcome::Keep;
                         }
-                        let old = e.doc.styles.get(idx).map(|s| s.name.clone()).unwrap_or_default();
-                        rename_style(&mut e.doc, &old, &text);
-                        if let Some(s) = e.doc.styles.get_mut(idx) {
-                            s.name = text;
+                        let old = list.get(idx).map(|s| s.name.clone()).unwrap_or_default();
+                        if src() == Src::Document && !old.is_empty() && old != text {
+                            let e = wp.ed();
+                            rename_style(&mut e.doc, &old, &text);
+                            e.modified = true;
                         }
-                    } else if let Some(s) = e.doc.styles.get_mut(idx) {
-                        s.description = text;
+                        change(wp, |v| {
+                            if !old.is_empty() {
+                                rename_refs(v, &old, &text);
+                            }
+                            if let Some(s) = v.get_mut(idx) {
+                                s.name = text;
+                            }
+                        });
+                    } else {
+                        Self::set(wp, idx, |s| s.description = text);
                     }
-                    e.modified = true;
                 }
                 Input::Func(Func::Cancel | Func::Esc) => self.editing = None,
                 _ => {}
@@ -492,6 +935,10 @@ impl Screen for StyleEdit {
             return Outcome::Keep;
         }
         let key = match i {
+            Input::Char(c) if crate::dlg::on() => match styles62::edit_key(*c) {
+                Some(k) => k,
+                None => return Outcome::Keep,
+            },
             Input::Char(c) => c.to_ascii_lowercase(),
             Input::Func(Func::Exit | Func::Cancel | Func::Enter | Func::Esc) => '0',
             _ => return Outcome::Keep,
@@ -503,22 +950,32 @@ impl Screen for StyleEdit {
                 self.editing = Some((1, v));
             }
             '2' | 't' => {
-                return Outcome::Push(
-                    MenuLine::new(&["~Paired", "~Open", "Ou~tline"], move |wp, k| {
-                        let e = wp.ed();
-                        if let Some(s) = e.doc.styles.get_mut(idx) {
-                            let kind = [StyleKind::Paired, StyleKind::Open, StyleKind::Outline][k];
+                return Outcome::Push({
+                    // 6.x: paragraph, character and open styles; 5.1: paired,
+                    // open and outline, the paragraph style as an extra
+                    let (labels, kinds): (&[&str], &'static [StyleKind]) = if crate::dlg::on() {
+                        (&["~Paragraph", "~Character", "~Open", "Ou~tline"], &[StyleKind::Paragraph, StyleKind::Character, StyleKind::Open, StyleKind::Outline])
+                    } else if crate::dlg::extras() {
+                        (&["~Paired", "~Open", "Ou~tline", "Pa~ragraph"], &[StyleKind::Paired, StyleKind::Open, StyleKind::Outline, StyleKind::Paragraph])
+                    } else {
+                        (&["~Paired", "~Open", "Ou~tline"], &[StyleKind::Paired, StyleKind::Open, StyleKind::Outline])
+                    };
+                    MenuLine::new(labels, move |wp, k| {
+                        Self::set(wp, idx, |s| {
+                            let kind = kinds[k.min(kinds.len() - 1)];
+                            // (a paragraph style goes on with itself after Enter, as in 6.x)
+                            if kind == StyleKind::Paragraph && s.kind != StyleKind::Paragraph && s.enter == EnterAction::HRt {
+                                s.enter = EnterAction::OffOn;
+                            }
                             if kind == StyleKind::Open && s.kind != StyleKind::Open {
                                 s.off.clear();
                             }
                             s.kind = kind;
-                        }
-                        e.modified = true;
-                        e.relayout();
+                        });
                         None
                     })
-                    .prefix("Type: "),
-                );
+                    .prefix("Type: ")
+                });
             }
             '3' | 'd' => {
                 let v = self.style(wp).map(|s| s.description.clone()).unwrap_or_default();
@@ -529,18 +986,31 @@ impl Screen for StyleEdit {
                 return Outcome::Close;
             }
             '5' | 'e' if paired => {
+                // 6.x and the 5.1 extras: the fourth choice, off and on with another style
+                let labels: &[&str] = if crate::dlg::on() {
+                    &["Insert a ~Hard Return", "Style O~ff", "Off, Then ~On Again", "Off, Then ~Link to..."]
+                } else if crate::dlg::extras() {
+                    &["~Hrt", "O~ff", "~Off/On", "~Link"]
+                } else {
+                    &["~Hrt", "O~ff", "~Off/On"]
+                };
                 return Outcome::Push(
-                    MenuLine::new(&["~Hrt", "O~ff", "~Off/On"], move |wp, k| {
-                        let e = wp.ed();
-                        if let Some(s) = e.doc.styles.get_mut(idx) {
-                            s.enter = [EnterAction::HRt, EnterAction::Off, EnterAction::OffOn][k];
+                    MenuLine::new(labels, move |wp, k| {
+                        if k == 3 {
+                            return Self::link_to(wp, idx);
                         }
-                        e.modified = true;
+                        Self::set(wp, idx, |s| {
+                            s.enter = [EnterAction::HRt, EnterAction::Off, EnterAction::OffOn][k];
+                            s.link.clear();
+                        });
                         None
                     })
-                    .prefix("Enter: "),
+                    .prefix("Enter: ")
+                    .title62("Enter Key Action"),
                 );
             }
+            'b' if !crate::dlg::hidden("Styles: Edit", 'B') => return self.based_on(wp),
+            'o' if crate::dlg::on() => self.show_off = !self.show_off,
             '0' | ' ' => return self.close(wp),
             _ => {}
         }
@@ -548,11 +1018,14 @@ impl Screen for StyleEdit {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && g.rows >= 19 {
+            return self.draw62(wp, g);
+        }
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         g.clear(st);
         g.text(0, 0, "Styles: Edit", st);
-        let s = self.style(wp).cloned().unwrap_or_default();
+        let s = self.style(wp).unwrap_or_default();
         let paired = s.kind != StyleKind::Open;
         let mut rows: Vec<(char, &str, String)> = vec![
             ('1', "~Name", s.name.clone()),
@@ -561,7 +1034,10 @@ impl Screen for StyleEdit {
             ('4', "~Codes", String::new()),
         ];
         if paired {
-            rows.push(('5', "~Enter", s.enter.name().to_string()));
+            rows.push(('5', "~Enter", enter_text(&s)));
+        }
+        if !crate::dlg::hidden("Styles: Edit", 'B') {
+            rows.push(('B', "~Based On", s.based.clone()));
         }
         let mut cursor = None;
         for (k, (key, label, val)) in rows.iter().enumerate() {
@@ -598,7 +1074,14 @@ impl Screen for StyleEdit {
 // =================================================== Shift-F5 Outline
 
 pub fn outline_menu() -> Box<dyn Screen> {
-    MenuLine::new(&["~On", "O~ff", "~Move Family", "~Copy Family", "~Delete Family"], |wp, k| match k {
+    // 6.x and the 5.1 extras: 6 the list of outline styles
+    let items: &[&str] = if crate::dlg::extras() {
+        &["~On", "O~ff", "~Move Family", "~Copy Family", "~Delete Family", "Outline ~Style..."]
+    } else {
+        &["~On", "O~ff", "~Move Family", "~Copy Family", "~Delete Family"]
+    };
+    MenuLine::new(items, |wp, k| match k {
+        5 => Some(outline_list(wp)),
         0 | 1 => {
             wp.ed().insert_code(Code::Outline(k == 0));
             wp.after_edit();
@@ -614,7 +1097,7 @@ pub fn outline_menu() -> Box<dyn Screen> {
             if k == 2 {
                 e.delete_range(s, t, false);
             }
-            e.clipboard = Some(els);
+            wp.block_buffer = Some(els);
             wp.after_edit();
             wp.flash("Move cursor; press Enter to retrieve.");
             Some(Box::new(crate::ui::RetrievePending) as Box<dyn Screen>)
@@ -656,12 +1139,15 @@ pub fn para_num_prompt() -> Box<dyn Screen> {
 pub fn define_screen(wp: &Wp) -> Box<dyn Screen> {
     let e = wp.ed_ref();
     let d = def_at(&e.doc, e.cursor);
-    Box::new(Define { orig: d.clone(), def: d, editing: None, ask: None })
+    Box::new(Define { orig: d.clone(), def: d, editing: None, ask: None, style: None })
 }
 
 struct Define {
     orig: ParNumDef,
     def: ParNumDef,
+    /// Editing the outline style of this name (kept in the style list)
+    /// instead of putting a code into the text.
+    style: Option<String>,
     /// (field 1 start / 6 levels / 60 attach / 9 style name, text)
     editing: Option<(u8, String)>,
     /// waiting for Y/N for item 7 or 8
@@ -762,6 +1248,17 @@ impl Screen for Define {
             Input::Char('7') => self.ask = Some(7),
             Input::Char('8') => self.ask = Some(8),
             Input::Char('9') => self.editing = Some((9, self.def.outline_style.clone())),
+            Input::Char('0') | Input::Char(' ') | Input::Func(Func::Exit | Func::Enter) if self.style.is_some() => {
+                let name = self.style.clone().unwrap_or_default();
+                let def = ParNumDef { outline_style: name.clone(), ..self.def.clone() };
+                let e = wp.ed();
+                if let Some(s) = e.doc.styles.iter_mut().find(|s| s.name == name) {
+                    s.on = vec![El::Code(Code::ParNumDef(def))];
+                    e.modified = true;
+                    e.relayout();
+                }
+                return Outcome::Replace(outline_list(wp));
+            }
             Input::Char('0') | Input::Char(' ') | Input::Func(Func::Exit | Func::Enter) => {
                 if self.def != self.orig {
                     wp.ed().insert_format(Code::ParNumDef(self.def.clone()));
@@ -769,6 +1266,7 @@ impl Screen for Define {
                 }
                 return Outcome::CloseAll;
             }
+            Input::Func(Func::Cancel | Func::Esc) if self.style.is_some() => return Outcome::Replace(outline_list(wp)),
             Input::Func(Func::Cancel | Func::Esc) => return Outcome::Close,
             _ => {}
         }
@@ -779,7 +1277,10 @@ impl Screen for Define {
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         g.clear(st);
-        g.text(0, 0, "Paragraph Number Definition", st);
+        match &self.style {
+            Some(n) => g.text(0, 0, &format!("Outline Style: {n}"), st),
+            None => g.text(0, 0, "Paragraph Number Definition", st),
+        };
         let item = |g: &mut Grid, row: usize, key: char, label: &str| {
             g.text(5, row, &format!("{key} - "), st);
             let end = g.text_mn(9, row, label, st, hi);
@@ -843,6 +1344,174 @@ impl Screen for Define {
     }
 }
 
+// =================================================== Outline Styles
+
+/// The outline styles: those of the document's style list, then the
+/// predefined ones it has none of; (name, description, predefined).
+fn outline_rows(doc: &Document) -> Vec<(String, String, bool)> {
+    let mut v: Vec<(String, String, bool)> = sys::user_outlines(&doc.styles).iter().map(|s| (s.name.clone(), s.description.clone(), false)).collect();
+    for (n, d) in sys::OUTLINES {
+        if !v.iter().any(|x| x.0 == n) {
+            v.push((n.into(), d.into(), true));
+        }
+    }
+    v.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    v
+}
+
+/// The name of the outline style in effect at the cursor.
+fn outline_in_use(wp: &Wp) -> String {
+    let e = wp.ed_ref();
+    sys::outline_name(&def_at(&e.doc, e.cursor))
+}
+
+/// Shift-F5, Outline, 6 Outline Style: the list, the bar on the style in use.
+pub fn outline_list(wp: &Wp) -> Box<dyn Screen> {
+    let cur = outline_in_use(wp);
+    Box::new(OutlineList { sel: outline_rows(&wp.ed_ref().doc).iter().position(|r| r.0 == cur).unwrap_or(0) })
+}
+
+/// The outline style `name` of the document's style list (a predefined
+/// one is copied in), its numbers edited on the Paragraph Number
+/// Definition screen.
+fn define_style(wp: &mut Wp, name: &str, def: ParNumDef) -> Box<dyn Screen> {
+    let e = wp.ed();
+    if !e.doc.styles.iter().any(|s| s.name == name) {
+        let description = sys::OUTLINES.iter().find(|o| o.0 == name).map(|o| o.1.to_string()).unwrap_or_default();
+        e.doc.styles.push(StyleDef { name: name.into(), kind: StyleKind::Outline, description, on: vec![El::Code(Code::ParNumDef(def.clone()))], ..Default::default() });
+        sys::sort(&mut e.doc.styles);
+        e.modified = true;
+    }
+    Box::new(Define { orig: def.clone(), def, editing: None, ask: None, style: Some(name.into()) })
+}
+
+struct OutlineList {
+    sel: usize,
+}
+
+const OUTLINE_KEYS: [(char, &str); 4] = [('1', "~Select"), ('2', "~Create..."), ('3', "~Edit..."), ('4', "~Delete...")];
+
+impl OutlineList {
+    fn act(&mut self, wp: &mut Wp, k: usize) -> Outcome {
+        let row = outline_rows(&wp.ed_ref().doc).get(self.sel).cloned();
+        match (k, row) {
+            (0, Some((name, ..))) => {
+                let Some(def) = sys::user_outline(&wp.ed_ref().doc.styles, &name).or_else(|| sys::outline_def(&name)) else { return Outcome::Keep };
+                wp.ed().insert_format(Code::ParNumDef(def));
+                wp.after_edit();
+                Outcome::CloseAll
+            }
+            (1, _) => Outcome::Replace(Prompt::new("Outline Style Name:", "", |wp, s| {
+                let name = s.map(|s| s.trim().to_string()).unwrap_or_default();
+                let doc = &wp.ed_ref().doc;
+                if name.is_empty() || outline_rows(doc).iter().any(|r| r.0 == name) || find_style(doc, &name).is_some() {
+                    if !name.is_empty() {
+                        wp.flash("ERROR: Duplicate style name");
+                    }
+                    return Some(outline_list(wp));
+                }
+                let def = ParNumDef { outline_style: name.clone(), ..def_at(doc, wp.ed_ref().cursor) };
+                Some(define_style(wp, &name, def))
+            })),
+            (2, Some((name, ..))) => {
+                let def = sys::user_outline(&wp.ed_ref().doc.styles, &name).or_else(|| sys::outline_def(&name)).unwrap_or_else(default_def);
+                Outcome::Replace(define_style(wp, &name, def))
+            }
+            (3, Some((_, _, true))) => {
+                wp.flash("ERROR: A predefined outline style cannot be deleted");
+                Outcome::Keep
+            }
+            (3, Some((name, ..))) => Outcome::Replace(YesNo::new(&format!("Delete the outline style {name}?"), false, move |wp, yes| {
+                if yes {
+                    let e = wp.ed();
+                    e.doc.styles.retain(|s| s.name != name);
+                    e.modified = true;
+                    e.relayout();
+                }
+                Some(outline_list(wp))
+            })),
+            _ => Outcome::Keep,
+        }
+    }
+}
+
+impl Screen for OutlineList {
+    fn full_screen(&self) -> bool {
+        !crate::dlg::on()
+    }
+
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        let n = outline_rows(&wp.ed_ref().doc).len();
+        match i {
+            Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
+            Input::Func(Func::Down) => self.sel = (self.sel + 1).min(n.saturating_sub(1)),
+            Input::Func(Func::Enter) => return self.act(wp, 0),
+            Input::Func(Func::Exit | Func::Cancel | Func::Esc) | Input::Char('0' | ' ') => return Outcome::Close,
+            Input::Char(c) => {
+                let lc = c.to_ascii_lowercase();
+                if let Some(k) = OUTLINE_KEYS.iter().position(|(key, l)| *key == lc || crate::dlg::mnemonic(l) == Some(lc)) {
+                    return self.act(wp, k);
+                }
+            }
+            _ => {}
+        }
+        Outcome::Keep
+    }
+
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        self.sel = n;
+        if double { self.act(wp, 0) } else { Outcome::Keep }
+    }
+
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        let rows = outline_rows(&wp.ed_ref().doc);
+        let cur = outline_in_use(wp);
+        if crate::dlg::on() && g.rows >= 14 {
+            use crate::dlg;
+            let (w, h) = (78.min(g.cols), 22.min(g.rows.saturating_sub(2)));
+            let (x, y) = dlg::place(g, w, h);
+            dlg::frame(g, x, y, w, h, "Outline Style List");
+            g.text(x + 3, y + 1, &format!("In use at the cursor: {cur}"), dlg::BOX);
+            let (lx, lw, vis) = (x + 2, w - 4, h.saturating_sub(9).max(1));
+            dlg::inner(g, lx, y + 3, lw, vis + 2, "");
+            g.text(lx + 2, y + 3, "Name", dlg::BOX);
+            g.text(lx + 16, y + 3, "Type", dlg::BOX);
+            g.text(lx + 28, y + 3, "Description", dlg::BOX);
+            let top = if self.sel >= vis { self.sel + 1 - vis } else { 0 };
+            for (r, (k, (name, d, pre))) in rows.iter().enumerate().skip(top).take(vis).enumerate() {
+                let row = y + 4 + r;
+                let st = if k == self.sel { dlg::SEL } else { dlg::BOX };
+                g.fill_row(row, lx + 1, lx + lw - 1, ' ', st);
+                let line = format!(" {:<13}{}{:<12}{d}", name.chars().take(12).collect::<String>(), if *pre { '•' } else { ' ' }, "Outline");
+                g.text(lx + 1, row, &line.chars().take(lw - 2).collect::<String>(), st);
+                wp.hit(row, lx + 1, lx + lw - 1, HitAction::Select(k));
+            }
+            for (k, (key, label)) in OUTLINE_KEYS.iter().enumerate() {
+                dlg::choice(wp, g, x + [3, 16][k / 2], y + vis + 5 + k % 2, *key, label, k == 0);
+            }
+            g.text(x + 23, y + h - 2, "• predefined", dlg::BOX);
+            dlg::button(wp, g, x + w - 12, y + h - 2, "Close", false, Input::Func(Func::Exit));
+            g.cursor = Some((lx + 2, y + 4 + self.sel.saturating_sub(top)));
+            return;
+        }
+        let st = wp.theme.normal;
+        g.clear(st);
+        g.text(0, 0, "Outline Styles", st);
+        g.text(40, 0, &format!("In use: {cur}"), st);
+        g.text(0, 2, "  Name         Description", st);
+        let vis = g.rows.saturating_sub(5).max(1);
+        let top = if self.sel >= vis { self.sel + 1 - vis } else { 0 };
+        for (r, (k, (name, d, pre))) in rows.iter().enumerate().skip(top).take(vis).enumerate() {
+            let line: String = format!("  {:<12}{}{d}", name.chars().take(12).collect::<String>(), if *pre { '*' } else { ' ' }).chars().take(g.cols).collect();
+            g.text(0, 3 + r, &line, if k == self.sel { wp.theme.block } else { st });
+            wp.hit(3 + r, 0, g.cols, HitAction::Select(k));
+        }
+        let fr = g.rows - 1;
+        let c = g.text(0, fr, "* Predefined;  1 Select; 2 Create; 3 Edit; 4 Delete: 1", st);
+        g.cursor = Some((c - 1, fr));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -894,6 +1563,112 @@ mod tests {
         assert_eq!(l.lines.len(), 2);
         assert!(l.lines[0].cells[0].attrs.has(Attr::Italic));
         assert!(!l.lines[1].cells[0].attrs.has(Attr::Italic));
+    }
+
+    /// An attribute turned on before the comment of a paired style is
+    /// kept: its off code goes behind the comment.
+    #[test]
+    fn attributes_typed_into_a_paired_style_are_kept() {
+        for second in [false, true] {
+            let mut wp = wp();
+            wp.edit_func(Func::Style, 0);
+            let mut k = vec![Input::Char('3'), Input::Char('1')];
+            k.extend(typed("Fett"));
+            k.extend([Input::Func(Func::Enter), Input::Char('4'), Input::Func(Func::Home), Input::Func(Func::Home), Input::Func(Func::Up), Input::Func(Func::Bold)]);
+            if second {
+                // … also when the user goes behind the comment and presses Bold again
+                k.extend([Input::Func(Func::Right), Input::Func(Func::Right), Input::Func(Func::Bold)]);
+            }
+            k.push(Input::Func(Func::Exit));
+            keys(&mut wp, &k);
+            let st = &wp.ed_ref().doc.styles[0];
+            assert_eq!((st.name.as_str(), &st.on, &st.off), ("Fett", &vec![El::Code(Code::AttrOn(Attr::Bold))], &vec![El::Code(Code::AttrOff(Attr::Bold))]), "{second}");
+        }
+    }
+
+    fn shown(wp: &Wp) -> String {
+        wp.ed_ref().doc.els.iter().map(|e| match e {
+            El::Ch(c) => c.to_string(),
+            El::Code(Code::StyleOn(n)) => format!("<{n}>"),
+            El::Code(Code::StyleOff(n)) => format!("</{n}>"),
+            El::Code(Code::OpenStyle(n)) => format!("<{n}/>"),
+            El::Code(Code::HRt) => "|".into(),
+            El::Code(_) => "?".into(),
+        }).collect()
+    }
+
+    #[test]
+    fn a_paragraph_style_takes_the_whole_paragraph() {
+        let mut wp = wp();
+        let par = |n: &str, enter, link: &str| StyleDef { name: n.into(), kind: StyleKind::Paragraph, on: vec![El::Code(Code::AttrOn(Attr::Bold))], off: vec![El::Code(Code::AttrOff(Attr::Bold))], enter, link: link.into(), ..Default::default() };
+        wp.ed().doc.styles = vec![par("Body", EnterAction::OffOn, ""), par("Head", EnterAction::Off, "Body"), par("Last", EnterAction::Off, "")];
+        keys(&mut wp, &typed("one"));
+        keys(&mut wp, &[Input::Func(Func::Enter)]);
+        keys(&mut wp, &typed("two"));
+        keys(&mut wp, &[Input::Func(Func::Enter)]);
+        keys(&mut wp, &typed("three"));
+        // the cursor in the middle of the second paragraph, no Block
+        wp.ed().cursor = 5;
+        style_on(&mut wp, "Head");
+        assert_eq!(shown(&wp), "one|<Head>two</Head>|three");
+        assert_eq!(wp.ed_ref().cursor, 6, "the cursor stays on its letter");
+        assert!(wp.ed_ref().layout.lines[1].cells[0].attrs.has(Attr::Bold));
+        assert!(!wp.ed_ref().layout.lines[2].cells[0].attrs.has(Attr::Bold));
+        // another paragraph style replaces the one that is there
+        style_on(&mut wp, "Body");
+        assert_eq!(shown(&wp), "one|<Body>two</Body>|three");
+        // with a Block: every paragraph it touches
+        wp.ed().cursor = 1;
+        wp.ed().block_anchor = Some(1);
+        wp.ed().cursor = 6;
+        style_on(&mut wp, "Head");
+        assert_eq!(shown(&wp), "<Head>one</Head>|<Head>two</Head>|three");
+        // Enter at the end of a heading: the paragraph after is in the style linked to
+        wp.ed().cursor = 4;
+        keys(&mut wp, &[Input::Func(Func::Enter)]);
+        keys(&mut wp, &typed("x"));
+        assert_eq!(shown(&wp), "<Head>one</Head>|<Body>x</Body>|<Head>two</Head>|three");
+        // Enter in the middle of a Body paragraph (Off/On): the rest goes down, same style
+        keys(&mut wp, &typed("yz"));
+        wp.ed().cursor -= 1;
+        keys(&mut wp, &[Input::Func(Func::Enter)]);
+        assert_eq!(shown(&wp), "<Head>one</Head>|<Body>xy</Body>|<Body>z</Body>|<Head>two</Head>|three");
+        // Enter in a style that turns off and links to nothing: a plain paragraph
+        let end = wp.ed_ref().doc.els.len();
+        wp.ed().cursor = end;
+        style_on(&mut wp, "Last");
+        keys(&mut wp, &[Input::Func(Func::Enter)]);
+        keys(&mut wp, &typed("q"));
+        assert!(shown(&wp).ends_with("<Last>three</Last>|q"), "{}", shown(&wp));
+        // undo takes the Enter back in steps without breaking the pairs
+        let l = &wp.ed_ref().layout;
+        assert_eq!(l.lines.len(), 6);
+    }
+
+    #[test]
+    fn enter_links_a_character_style_and_delete_keeps_the_base_codes() {
+        let mut wp = wp();
+        let st = |n: &str, a: Attr, based: &str| StyleDef { name: n.into(), on: vec![El::Code(Code::AttrOn(a))], off: vec![El::Code(Code::AttrOff(a))], based: based.into(), ..Default::default() };
+        wp.ed().doc.styles = vec![StyleDef { enter: EnterAction::Off, link: "b".into(), ..st("a", Attr::Bold, "b") }, st("b", Attr::Italic, "")];
+        style_on(&mut wp, "a");
+        keys(&mut wp, &typed("k"));
+        keys(&mut wp, &[Input::Func(Func::Enter)]);
+        keys(&mut wp, &typed("m"));
+        assert_eq!(shown(&wp), "<a>k</a><b>m</b>");
+        // delete "b" leaving its codes: "a" is no longer based on it and links to nothing
+        delete_style(&mut wp, "b", 0);
+        assert_eq!(wp.ed_ref().doc.styles.len(), 1);
+        assert_eq!((wp.ed_ref().doc.styles[0].based.as_str(), wp.ed_ref().doc.styles[0].link.as_str()), ("", ""));
+        assert_eq!(shown(&wp), "<a>k</a>?m?");
+        // delete "a" leaving codes while it is based on a style: the base's codes stay in the text too
+        wp.ed().doc.styles.push(st("c", Attr::Underline, ""));
+        wp.ed().doc.styles[0].based = "c".into();
+        delete_style(&mut wp, "a", 0);
+        assert_eq!(shown(&wp), "??k???m?");
+        // a renamed style is still what others are based on
+        wp.ed().doc.styles = vec![st("x", Attr::Bold, "y"), st("y", Attr::Italic, "")];
+        rename_style(&mut wp.ed().doc, "y", "z");
+        assert_eq!(wp.ed_ref().doc.styles[0].based, "z");
     }
 
     #[test]

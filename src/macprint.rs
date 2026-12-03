@@ -135,6 +135,7 @@ pub fn list_printers() -> Vec<String> {
 }
 
 pub fn print_pages(printer: &str, title: &str, pages: &[Page]) -> Result<(), String> {
+    crate::print::spooler_gate()?;
     let queue = printers().into_iter().find(|p| p.label == printer).map(|p| p.queue);
     let Some(queue) = queue else {
         // short: the status line shows only 42 characters
@@ -154,6 +155,12 @@ pub fn print_pages(printer: &str, title: &str, pages: &[Page]) -> Result<(), Str
             let mut n = cupsAddOption(c"media".as_ptr(), media.as_ptr(), 0, &mut options);
             // the PDF is the paper size already: print it at 100%
             n = cupsAddOption(c"print-scaling".as_ptr(), c"none".as_ptr(), n, &mut options);
+            // [Dbl-Sided Print]
+            match crate::pagex::job_duplex() {
+                1 => n = cupsAddOption(c"sides".as_ptr(), c"two-sided-long-edge".as_ptr(), n, &mut options),
+                2 => n = cupsAddOption(c"sides".as_ptr(), c"two-sided-short-edge".as_ptr(), n, &mut options),
+                _ => {}
+            }
             // CUPS copies the file into its queue before returning
             let job = cupsPrintFile(queue.as_ptr(), file.as_ptr(), title.as_ptr(), n, options);
             cupsFreeOptions(n, options);
@@ -215,6 +222,7 @@ pub fn save_pdf_file(path: &Path, title: &str, pages: &[Page]) -> Result<(), Str
 
 /// "PDF to Desktop": returns the file written.
 pub fn pdf_to_desktop(title: &str, pages: &[Page]) -> Result<PathBuf, String> {
+    crate::print::spooler_gate()?;
     let home = std::env::var_os("HOME").ok_or("no home folder")?;
     pdf_into(&PathBuf::from(home).join("Desktop"), title, pages)
 }
@@ -511,10 +519,20 @@ fn draw_run(c: Ctx, page_h: i32, run: &Run, fonts: &mut Fonts) {
     let size = run.size_cpt as f64 / 100.0;
     let baseline = (page_h - run.y) as f64 * PT;
     let red = run.attrs.has(Attr::Redline);
+    let gray = run.gray as f64 / 255.0;
     let ink = || unsafe {
-        if red {
+        if gray > 0.0 {
+            // watermark text: light gray, drawn before the body text
+            CGContextSetGrayFillColor(c, gray, 1.0);
+            CGContextSetGrayStrokeColor(c, gray, 1.0);
+        } else if red {
             CGContextSetRGBFillColor(c, 0.75, 0.0, 0.0, 1.0);
             CGContextSetRGBStrokeColor(c, 0.75, 0.0, 0.0, 1.0);
+        } else if run.color != 0 {
+            // [Color]: the print colour
+            let ch = |s: u32| (run.color >> s & 255) as f64 / 255.0;
+            CGContextSetRGBFillColor(c, ch(16), ch(8), ch(0), 1.0);
+            CGContextSetRGBStrokeColor(c, ch(16), ch(8), ch(0), 1.0);
         } else {
             // gray, so that black text stays pure black on paper
             CGContextSetGrayFillColor(c, 0.0, 1.0);
@@ -593,6 +611,8 @@ fn write_pdf(path: &Path, title: &str, pages: &[Page]) -> Result<(), String> {
     }
     let mut fonts = Fonts::new();
     for page in pages {
+        // (Print Job Graphically: the page is one picture)
+        let page = &*crate::printx::job_page(page);
         unsafe { CGContextBeginPage(c, &paper(page)) };
         draw_images(c, page);
         for &(x, y, w, h) in &page.rules {
@@ -630,6 +650,9 @@ mod tests {
             font: "Courier New".into(),
             size_cpt: 1200,
             attrs: Default::default(),
+            gray: 0,
+            color: 0,
+            els: vec![],
         };
         Page { number: 1, width: w, height: h, runs: vec![run], ..Default::default() }
     }

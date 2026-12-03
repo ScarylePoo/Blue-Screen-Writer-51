@@ -405,19 +405,22 @@ pub struct FontList {
     current: FontSpec,
     search: Option<String>,
     pub set_initial: bool,
+    /// The initial font of all new documents (Font Setup).
+    pub all_new: bool,
 }
 
 impl FontList {
     pub fn new(current: FontSpec) -> FontList {
-        let names = families();
+        let names = crate::fontsetup::visible(families(), &current.name);
         let sel = names.iter().position(|n| n.eq_ignore_ascii_case(&current.name)).unwrap_or(0);
-        FontList { names, sel, top: sel.saturating_sub(5), current, search: None, set_initial: false }
+        FontList { names, sel, top: sel.saturating_sub(5), current, search: None, set_initial: false, all_new: false }
     }
 
     fn choose(&self, wp: &mut Wp) -> Outcome {
         let Some(name) = self.names.get(self.sel).cloned() else { return Outcome::Close };
         let cur = self.current.size_cpt as f64 / 100.0;
         let initial = self.set_initial;
+        let all_new = self.all_new;
         Outcome::Replace(Prompt::new("Point size:", &format!("{cur}"), move |wp, s| {
             let s = s?;
             let pts: f64 = s.trim().trim_end_matches("pt").replace(',', ".").parse().ok()?;
@@ -425,7 +428,9 @@ impl FontList {
                 return None;
             }
             let f = FontSpec { name: name.clone(), size_cpt: (pts * 100.0).round() as u32 };
-            if initial {
+            if all_new {
+                crate::setup::change(wp, |s| s.font.initial = Some(f));
+            } else if initial {
                 let e = wp.ed();
                 e.doc.init.font = f;
                 e.modified = true;
@@ -509,7 +514,7 @@ impl Screen for FontList {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let st = wp.theme.normal;
         g.clear(st);
-        g.text(0, 0, if self.set_initial { "Document Initial Font" } else { "Base Font" }, st);
+        g.text(0, 0, if self.all_new { "Initial Font (all new documents)" } else if self.set_initial { "Document Initial Font" } else { "Base Font" }, st);
         let vis = g.rows.saturating_sub(4);
         for (r, name) in self.names.iter().enumerate().skip(self.top).take(vis) {
             let y = 2 + r - self.top;

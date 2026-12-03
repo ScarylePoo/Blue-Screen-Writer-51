@@ -56,6 +56,7 @@ fn just_code(j: Justify) -> &'static str {
         Justify::Center => "C",
         Justify::Right => "R",
         Justify::Full => "F",
+        Justify::FullAll => "A",
     }
 }
 
@@ -64,6 +65,7 @@ fn parse_just(s: &str) -> Justify {
         "L" => Justify::Left,
         "C" => Justify::Center,
         "R" => Justify::Right,
+        "A" => Justify::FullAll,
         _ => Justify::Full,
     }
 }
@@ -161,6 +163,14 @@ pub fn code_to_str(c: &Code) -> String {
             let side = |k: usize| f.lines[k].map(|s| (s as u8).to_string()).unwrap_or_else(|| "-".into());
             format!("CellFmt|{}|{}|{}|{}|{}", side(0), side(1), side(2), side(3), f.shade as u8)
         }
+        // NumT|scope|type|digits|commas|round|negative|symbol on|symbol at
+        // the left|which symbol|which date format
+        Code::NumType { scope, fmt: f } => {
+            format!("NumT|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", *scope as u8, f.kind as u8, f.digits, f.commas as u8, f.round as u8, f.neg as u8, f.cur_on as u8, f.cur_align as u8, f.currency, f.date)
+        }
+        Code::CellOpt(o) => format!("CellOpt|{}|{}|{}", o.lock as u8, o.ignore as u8, o.valign as u8),
+        Code::TblX(x) => crate::tables::tblx::to_stream(x),
+        Code::NumVal { val, shown } => format!("NumV|{}|{}", esc(val), esc(shown)),
         Code::RevOn { del, author, date } => format!("Rev|{}|{}|{}", *del as u8, esc(author), esc(date)),
         Code::RevOff { del } => format!("RevOff|{}", *del as u8),
         Code::Cell => "Cell".into(),
@@ -168,6 +178,7 @@ pub fn code_to_str(c: &Code) -> String {
         Code::ColDef { kind, cols } => {
             let k = match kind {
                 ColKind::Newspaper => "N",
+                ColKind::Balanced => "E",
                 ColKind::Parallel => "P",
                 ColKind::ParallelProtect => "B",
             };
@@ -183,6 +194,9 @@ pub fn code_to_str(c: &Code) -> String {
         Code::Math(on) => format!("Math|{}", *on as u8),
         Code::MathOp(c) => format!("MOp|{}", esc(&c.to_string())),
         Code::Formula(f) => format!("Fml|{}", esc(f)),
+        Code::TblName { name, cols, rows } => format!("TblNm|{}|{cols}|{rows}", esc(name)),
+        Code::FltCell(f) => format!("Flt|{}", esc(f)),
+        Code::FltCellEnd => "FltE".into(),
         Code::SsLink { file, range, table } => format!("Link|{}|{}|{}", esc(file), esc(range), *table as u8),
         Code::SsLinkEnd => "LinkEnd".into(),
         Code::Link(u) => format!("Lnk|{}", esc(u)),
@@ -299,6 +313,26 @@ pub fn str_to_code(s: &str) -> Option<Code> {
             let side = |k: usize| p(k + 1).parse::<usize>().ok().and_then(LineStyle::from_index);
             Code::CellFmt(CellFmt { lines: [side(0), side(1), side(2), side(3)], shade: p(5) == "1" })
         }
+        "NumT" => {
+            let n = |k: usize| p(k).parse::<u8>().unwrap_or(0);
+            Code::NumType {
+                scope: [NumScope::Cell, NumScope::Column, NumScope::Table][(n(1) as usize).min(2)],
+                fmt: CellNum {
+                    kind: NumKind::ALL[(n(2) as usize).min(9)],
+                    digits: n(3).min(15),
+                    commas: n(4) == 1,
+                    round: n(5) == 1,
+                    neg: [NegStyle::Minus, NegStyle::Paren, NegStyle::CrDr][(n(6) as usize).min(2)],
+                    cur_on: n(7) == 1,
+                    cur_align: n(8) == 1,
+                    currency: n(9),
+                    date: n(10),
+                },
+            }
+        }
+        "CellOpt" => Code::CellOpt(CellOpt { lock: p(1) == "1", ignore: p(2) == "1", valign: [VAlign::Top, VAlign::Center, VAlign::Bottom][p(3).parse::<usize>().unwrap_or(0).min(2)] }),
+        "TblX" => Code::TblX(crate::tables::tblx::from_stream(&parts[1..])?),
+        "NumV" => Code::NumVal { val: unesc(p(1)), shown: unesc(p(2)) },
         "Rev" => Code::RevOn { del: p(1) == "1", author: unesc(p(2)), date: unesc(p(3)) },
         "RevOff" => Code::RevOff { del: p(1) == "1" },
         "Cell" => Code::Cell,
@@ -330,6 +364,7 @@ pub fn str_to_code(s: &str) -> Option<Code> {
             kind: match p(1) {
                 "P" => ColKind::Parallel,
                 "B" => ColKind::ParallelProtect,
+                "E" => ColKind::Balanced,
                 _ => ColKind::Newspaper,
             },
             cols: p(2)
@@ -361,6 +396,9 @@ pub fn str_to_code(s: &str) -> Option<Code> {
         "Math" => Code::Math(p(1) == "1"),
         "MOp" => Code::MathOp(unesc(p(1)).chars().next().unwrap_or('+')),
         "Fml" => Code::Formula(unesc(p(1))),
+        "TblNm" => Code::TblName { name: unesc(p(1)), cols: p(2).parse().unwrap_or(1), rows: p(3).parse().unwrap_or(1) },
+        "Flt" => Code::FltCell(unesc(p(1))),
+        "FltE" => Code::FltCellEnd,
         "Link" => Code::SsLink { file: unesc(p(1)), range: unesc(p(2)), table: p(3) == "1" },
         "LinkEnd" => Code::SsLinkEnd,
         "Lnk" => Code::Link(unesc(p(1))),
@@ -393,13 +431,16 @@ pub fn style_to_str(s: &StyleDef) -> String {
         StyleKind::Paired => "P",
         StyleKind::Open => "O",
         StyleKind::Outline => "L",
+        StyleKind::Paragraph => "G",
+        StyleKind::Character => "C",
     };
     let enter = match s.enter {
         EnterAction::HRt => "H",
         EnterAction::Off => "F",
         EnterAction::OffOn => "B",
     };
-    format!("{}|{kind}|{enter}|{}|{}|{}", esc(&s.name), esc(&s.description), esc(&els_to_string(&s.on)), esc(&els_to_string(&s.off)))
+    let more = if s.based.is_empty() && s.link.is_empty() { String::new() } else { format!("|{}|{}", esc(&s.based), esc(&s.link)) };
+    format!("{}|{kind}|{enter}|{}|{}|{}{more}", esc(&s.name), esc(&s.description), esc(&els_to_string(&s.on)), esc(&els_to_string(&s.off)))
 }
 
 pub fn str_to_style(line: &str) -> Option<StyleDef> {
@@ -412,6 +453,8 @@ pub fn str_to_style(line: &str) -> Option<StyleDef> {
         kind: match p[1] {
             "O" => StyleKind::Open,
             "L" => StyleKind::Outline,
+            "G" => StyleKind::Paragraph,
+            "C" => StyleKind::Character,
             _ => StyleKind::Paired,
         },
         enter: match p[2] {
@@ -422,6 +465,8 @@ pub fn str_to_style(line: &str) -> Option<StyleDef> {
         description: unesc(p[3]),
         on: string_to_els(&unesc(p[4])),
         off: string_to_els(&unesc(p[5])),
+        based: p.get(6).map(|x| unesc(x)).unwrap_or_default(),
+        link: p.get(7).map(|x| unesc(x)).unwrap_or_default(),
     })
 }
 
@@ -472,18 +517,35 @@ pub fn write(doc: &Document) -> String {
     for st in &doc.styles {
         out.push_str(&format!("#style|{}\n", style_to_str(st)));
     }
+    // the document's own line styles (linefill.rs)
+    for l in &doc.line_defs {
+        out.push_str(&format!("#ldef|{}\n", crate::linefill::linedef_to_str(l)));
+    }
+    // the document's own graphics box styles (gbox.rs)
+    for b in &doc.box_styles {
+        out.push_str(&format!("#bstyle|{}\n", crate::gbox::style_to_str(b)));
+    }
+    for (n, d) in &doc.deco_defs {
+        out.push_str(&format!("#bdef|{}|{}\n", esc(n), crate::linefill::deco_to_str(d)));
+    }
+    for (n, f) in &doc.fill_defs {
+        out.push_str(&format!("#fdef|{}|{}\n", esc(n), crate::linefill::fill_to_str(*f)));
+    }
     if !doc.opts.is_default() {
         out.push_str(&doc.opts.to_line());
         out.push('\n');
     }
+    out.push_str(&crate::suppdict::stream_lines(&doc.sup_words));
     let s = &doc.summary;
     out.push_str(&format!(
-        "#sum|{}|{}|{}|{}|{}\n",
+        "#sum|{}|{}|{}|{}|{}{}\n",
         esc(&s.descriptive_name),
         esc(&s.subject),
         esc(&s.author),
         esc(&s.typist),
-        esc(&s.comments)
+        esc(&s.comments),
+        // (type, account and keywords only when there are any)
+        if [&s.doc_type, &s.account, &s.keywords].iter().all(|t| t.is_empty()) { String::new() } else { format!("|{}|{}|{}", esc(&s.doc_type), esc(&s.account), esc(&s.keywords)) }
     ));
     let mut run = String::new();
     for e in &doc.els {
@@ -538,8 +600,22 @@ pub fn read(s: &str) -> Option<Document> {
             if let Some(st) = str_to_style(rest) {
                 d.styles.push(st);
             }
+        } else if let Some(rest) = line.strip_prefix("#bdef|") {
+            if let Some((n, v)) = rest.split_once('|') {
+                d.deco_defs.extend(crate::linefill::deco_from_str(v).map(|x| (unesc(n), x)));
+            }
+        } else if let Some(rest) = line.strip_prefix("#fdef|") {
+            if let Some((n, v)) = rest.split_once('|') {
+                d.fill_defs.extend(crate::linefill::fill_from_str(v).map(|x| (unesc(n), x)));
+            }
+        } else if let Some(rest) = line.strip_prefix("#ldef|") {
+            d.line_defs.extend(crate::linefill::linedef_from_str(rest));
+        } else if let Some(rest) = line.strip_prefix("#bstyle|") {
+            d.box_styles.extend(crate::gbox::style_from_str(rest));
         } else if let Some(rest) = line.strip_prefix("#opts|") {
             d.opts = crate::fmt::DocOpts::from_line(rest);
+        } else if let Some(rest) = line.strip_prefix("#sdw|") {
+            d.sup_words.extend(crate::suppdict::stream_line(rest));
         } else if line == "#track" {
             d.track = true;
         } else if let Some(rest) = line.strip_prefix("#id|") {
@@ -551,7 +627,7 @@ pub fn read(s: &str) -> Option<Document> {
         } else if let Some(rest) = line.strip_prefix("#sum|") {
             let p: Vec<String> = rest.split('|').map(unesc).collect();
             let g = |i: usize| p.get(i).cloned().unwrap_or_default();
-            d.summary = Summary { descriptive_name: g(0), subject: g(1), author: g(2), typist: g(3), comments: g(4) };
+            d.summary = Summary { descriptive_name: g(0), subject: g(1), author: g(2), typist: g(3), comments: g(4), doc_type: g(5), account: g(6), keywords: g(7) };
         } else if let Some(t) = line.strip_prefix('t') {
             d.els.extend(unesc(t).chars().map(El::Ch));
         } else if let Some(k) = line.strip_prefix('k') {

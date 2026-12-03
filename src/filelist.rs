@@ -8,6 +8,14 @@ use crate::ui::{Outcome, Screen, Wp};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
+#[path = "filelist62.rs"]
+mod filelist62;
+#[path = "filelist_more.rs"]
+pub(crate) mod more;
+pub use more::{apply_saved, print_text};
+#[cfg(test)]
+pub use more::last_printed;
+
 /// Clean up `a\b\..\c` without touching the file system (canonicalize
 /// would turn UNC paths into \\?\UNC\… which users should never see).
 pub fn normalize(p: &Path) -> PathBuf {
@@ -70,6 +78,18 @@ struct Entry {
     size: u64,
     modified: Option<SystemTime>,
     special: bool, // "." / ".."
+    /// A file a QuickFinder search found: where it is, and its hits.
+    path: Option<PathBuf>,
+    hits: u32,
+}
+
+/// The files a QuickFinder search found, shown in place of a directory.
+#[derive(Clone)]
+struct FoundList {
+    title: String,
+    /// Best match first.
+    files: Vec<(PathBuf, u32)>,
+    by_name: bool,
 }
 
 pub fn fmt_thousands(n: u64) -> String {
@@ -110,7 +130,9 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+#[derive(Clone)]
 pub struct FileList {
+    found: Option<FoundList>,
     dir: PathBuf,
     pattern: String,
     entries: Vec<Entry>,
@@ -120,6 +142,10 @@ pub struct FileList {
     long: bool,
     name_search: Option<String>,
     error: Option<String>,
+    /// Home was pressed: `*` then marks or unmarks all (the 6.x interface).
+    home: bool,
+    /// (the summaries read for descriptive names)
+    more: more::State,
 }
 
 pub fn open_dir_prompt(wp: &mut Wp) {
@@ -127,6 +153,11 @@ pub fn open_dir_prompt(wp: &mut Wp) {
     // current directory (as in 5.1).
     let dir = wp.home_dir().unwrap_or_else(|| wp.cwd.clone());
     wp.push(Box::new(DirPrompt { text: format!("{}", dir.join("*.*").display()).chars().collect(), first: true, change_default: false }));
+}
+
+/// The Dir prompt with another suggestion (QuickList: Use as Pattern).
+pub fn dir_prompt(text: &str) -> Box<dyn Screen> {
+    Box::new(DirPrompt { text: text.chars().collect(), first: true, change_default: false })
 }
 
 /// "Dir C:\WP51\*.*" — typing '=' first switches to "New directory =".
@@ -157,6 +188,15 @@ impl Screen for DirPrompt {
             }
             Input::Func(Func::DelEol) => self.text.clear(),
             Input::Func(Func::Cancel) | Input::Func(Func::Esc) | Input::Func(Func::Exit) => return Outcome::Close,
+            // F8: the directory tree (from 6.x)
+            Input::Func(Func::Underline) if crate::dlg::on() || crate::dlg::extras() => return self.tree(wp, first),
+            // F6 QuickList, F4 QuickFinder (as at the 6.x file manager prompt)
+            Input::Func(f @ (Func::Bold | Func::Indent)) if !self.change_default && crate::dlg::extras() => {
+                let s: String = self.text.iter().collect();
+                let (dir, _) = split_pattern(&normalize(&wp.resolve_path(&s)));
+                let back: Option<Box<dyn Screen>> = Some(dir_prompt(&s));
+                return Outcome::Replace(if *f == Func::Bold { crate::quickfinder::quicklist(back, dir) } else { crate::quickfinder::finder(back, dir) });
+            }
             // F5, F5: back to the list shown last time (as in 5.1)
             Input::Func(Func::List) if first && !self.change_default && wp.last_list.is_some() => {
                 if let Some(f) = FileList::reopen(wp) {
@@ -197,6 +237,9 @@ impl Screen for DirPrompt {
         Outcome::Keep
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() {
+            return self.draw62(wp, g);
+        }
         let row = g.rows - 1;
         let st = wp.theme.normal;
         g.fill_row(row, 0, g.cols, ' ', st);
@@ -212,9 +255,14 @@ impl Screen for DirPrompt {
         let shown: String = if s.chars().count() > avail { s.chars().skip(s.chars().count() - avail).collect() } else { s.clone() };
         let end = g.text(c, row, &shown, st);
         if self.first && !self.change_default {
-            let hint = if home { "(Type = to change home Dir)" } else { "(Type = to change default Dir)" };
-            if end + 3 + hint.len() < g.cols {
-                g.text(g.cols - hint.len() - 1, row, hint, st);
+            let hint = if home { "(Type = to change home Dir" } else { "(Type = to change default Dir" };
+            // the longest hint that fits
+            for more in ["; F4 QuickFinder; F6 QuickList; F8 Tree)", "; F4 QuickFinder; F6 QuickList)", ")"].into_iter().skip(2 * usize::from(!crate::dlg::extras())) {
+                let hint = format!("{hint}{more}");
+                if end + 3 + hint.len() < g.cols {
+                    g.text(g.cols - hint.len() - 1, row, &hint, st);
+                    break;
+                }
             }
         }
         g.cursor = Some((end.min(g.cols - 1), row));
@@ -224,24 +272,78 @@ impl Screen for DirPrompt {
 impl FileList {
     pub fn open(dir: PathBuf, pattern: String) -> FileList {
         let mut f = FileList {
+            found: None,
             dir,
             pattern,
             entries: vec![],
             sel: 0,
             top: 0,
             marked: vec![],
-            long: true,
+            // (Short/Long Display is remembered)
+            long: !more::opts().short,
             name_search: None,
             error: None,
+            home: false,
+            more: Default::default(),
         };
         f.reload();
         f
     }
 
+    /// The list of what a QuickFinder search found (None: nothing).
+    /// Everything List Files does works on it.
+    pub fn found(title: &str, files: Vec<(PathBuf, u32)>) -> Option<FileList> {
+        let dir = files.first()?.0.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+        let mut f = FileList::open(dir, "*.*".into());
+        f.found = Some(FoundList { title: title.to_string(), files, by_name: false });
+        f.sel = 0;
+        f.reload();
+        Some(f)
+    }
+
+    /// The list again after a file operation, as it is on disk now.
+    fn again(&self) -> FileList {
+        let mut f = self.clone();
+        f.name_search = None;
+        f.reload();
+        f.sel = f.sel.min(f.entries.len().saturating_sub(1));
+        f
+    }
+
+    fn path_of(&self, e: &Entry) -> PathBuf {
+        match &e.path {
+            Some(p) => p.clone(),
+            None => self.dir.join(&e.name),
+        }
+    }
+
     fn reload(&mut self) {
+        if let Some(fl) = &self.found {
+            // the found files that are still there
+            let mut entries: Vec<Entry> = fl
+                .files
+                .iter()
+                .filter_map(|(p, hits)| {
+                    let md = std::fs::metadata(p).ok()?;
+                    Some(Entry { name: p.file_name()?.to_string_lossy().into_owned(), is_dir: false, size: md.len(), modified: md.modified().ok(), special: false, path: Some(p.clone()), hits: *hits })
+                })
+                .collect();
+            if fl.by_name {
+                entries.sort_by_key(|e| (e.name.to_lowercase(), e.path.clone()));
+            }
+            if !entries.is_empty() {
+                self.marked = vec![false; entries.len()];
+                self.entries = entries;
+                self.sel = self.sel.min(self.entries.len() - 1);
+                self.long = true;
+                return;
+            }
+            // none left: the directory of the first one instead
+            self.found = None;
+        }
         let mut entries = vec![
-            Entry { name: ".".into(), is_dir: true, size: 0, modified: None, special: true },
-            Entry { name: "..".into(), is_dir: true, size: 0, modified: None, special: true },
+            Entry { name: ".".into(), is_dir: true, size: 0, modified: None, special: true, path: None, hits: 0 },
+            Entry { name: "..".into(), is_dir: true, size: 0, modified: None, special: true, path: None, hits: 0 },
         ];
         let mut dirs = vec![];
         let mut files = vec![];
@@ -260,6 +362,8 @@ impl FileList {
                         is_dir,
                         name,
                         special: false,
+                        path: None,
+                        hits: 0,
                     };
                     if is_dir {
                         dirs.push(e);
@@ -271,9 +375,9 @@ impl FileList {
             }
             Err(e) => self.error = Some(format!("ERROR: {e}")),
         }
-        let key = |e: &Entry| e.name.to_lowercase();
-        dirs.sort_by_key(key);
-        files.sort_by_key(key);
+        dirs.sort_by_key(|e| e.name.to_lowercase());
+        // (the files: in the order Sort/Setup names)
+        self.sort_files(&mut files);
         entries.extend(dirs);
         entries.extend(files);
         self.marked = vec![false; entries.len()];
@@ -290,18 +394,19 @@ impl FileList {
     fn cur_path(&self) -> PathBuf {
         let e = self.cur();
         match e.name.as_str() {
-            "." => self.dir.clone(),
-            ".." => normalize(&self.dir.join("..")),
-            n => self.dir.join(n),
+            "." if e.special => self.dir.clone(),
+            ".." if e.special => normalize(&self.dir.join("..")),
+            _ => self.path_of(e),
         }
     }
 
     fn list_rows(&self, g_rows: usize) -> usize {
-        g_rows.saturating_sub(5)
+        // (the box of the 6.x interface has one line less, and one column)
+        g_rows.saturating_sub(if crate::dlg::on() { 6 } else { 5 + self.extra_rows() })
     }
 
     fn cols(&self) -> usize {
-        if self.long { 1 } else { 2 }
+        if self.long || crate::dlg::on() { 1 } else { 2 }
     }
 
     fn marked_paths(&self) -> Vec<PathBuf> {
@@ -309,7 +414,7 @@ impl FileList {
             .iter()
             .zip(&self.marked)
             .filter(|(e, m)| **m && !e.special)
-            .map(|(e, _)| self.dir.join(&e.name))
+            .map(|(e, _)| self.path_of(e))
             .collect()
     }
 }
@@ -337,6 +442,10 @@ impl Screen for FileList {
             let pat = self.pattern.clone();
             return Outcome::Replace(Box::new(FileList::open(p, pat)));
         }
+        if crate::dlg::on() {
+            filelist62::open_new(wp, &p);
+            return Outcome::Close;
+        }
         wp.retrieve(&p);
         Outcome::Close
     }
@@ -349,12 +458,18 @@ impl Screen for FileList {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() {
+            return self.draw62(wp, g);
+        }
         self.draw_list(wp, g)
     }
 }
 
 impl FileList {
     fn remember(&self, wp: &mut Wp) {
+        if self.found.is_some() {
+            return;
+        }
         let name = self.entries.get(self.sel).map(|e| e.name.clone()).unwrap_or_default();
         wp.last_list = Some((self.dir.clone(), self.pattern.clone(), name));
     }
@@ -398,6 +513,20 @@ impl FileList {
                 }
             }
         }
+        // the 6.x interface has its own numbers and letters: they become
+        // the keys of 5.1 here, or are done there
+        let key62;
+        let i = if crate::dlg::on() {
+            match self.key62(wp, i) {
+                Ok(k) => {
+                    key62 = k;
+                    &key62
+                }
+                Err(out) => return out,
+            }
+        } else {
+            i
+        };
         match i {
             Input::Func(Func::Down) => self.sel = (self.sel + self.cols()).min(n - 1),
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(self.cols()),
@@ -427,8 +556,26 @@ impl FileList {
                     self.marked[k] = !any && !e.special && !e.is_dir;
                 }
             }
+            // found files: by relevance or by name
+            Input::Char('5') | Input::Char('s') | Input::Char('S') if self.found.is_some() => {
+                if let Some(fl) = &mut self.found {
+                    fl.by_name = !fl.by_name;
+                }
+                self.sel = 0;
+                self.reload();
+            }
             Input::Char('5') | Input::Char('s') | Input::Char('S') => {
                 self.long = !self.long;
+                more::remember_short(wp, !self.long);
+            }
+            // the extras of the 5.1 screen: T Tree, U Sort/Setup, I Print List
+            Input::Char('t' | 'T' | 'u' | 'U' | 'i' | 'I') | Input::Func(Func::Underline | Func::Setup | Func::Print) if !crate::dlg::on() && crate::dlg::extras() => return self.extra_key(wp, i),
+            // (QuickList and QuickFinder come from 6.x: not when Setup hides the extras)
+            Input::Char('q') | Input::Char('Q') | Input::Func(Func::Bold) if crate::dlg::extras() => {
+                return Outcome::Replace(crate::quickfinder::quicklist(Some(Box::new(self.clone())), self.dir.clone()));
+            }
+            Input::Char('k') | Input::Char('K') | Input::Func(Func::Indent) if crate::dlg::extras() => {
+                return Outcome::Replace(crate::quickfinder::finder(Some(Box::new(self.clone())), self.dir.clone()));
             }
             Input::Char('1') | Input::Char('r') | Input::Char('R') => {
                 let e = self.cur().clone();
@@ -450,7 +597,10 @@ impl FileList {
                         change_default: false,
                     }));
                 }
-                return Outcome::Push(Box::new(Look::open(&p)));
+                // 1 Next Doc / 2 Prev Doc walk through the files of the list
+                let files: Vec<(usize, PathBuf)> = self.entries.iter().enumerate().filter(|(_, e)| !e.is_dir).map(|(k, e)| (k, self.path_of(e))).collect();
+                let at = files.iter().position(|f| f.0 == self.sel).unwrap_or(0);
+                return Outcome::Push(Box::new(Look::open(&p).in_list(files, at)));
             }
             Input::Char('7') | Input::Char('o') | Input::Char('O') => {
                 let start = self.cur_path();
@@ -477,9 +627,7 @@ impl FileList {
                 } else {
                     "Delete marked files?".to_string()
                 };
-                let dir = self.dir.clone();
-                let pat = self.pattern.clone();
-                let sel = self.sel;
+                let back = self.clone();
                 return Outcome::Replace(YesNo::new(&q, false, move |wp, yes| {
                     if yes {
                         for t in &targets {
@@ -489,9 +637,7 @@ impl FileList {
                             }
                         }
                     }
-                    let mut f = FileList::open(dir, pat);
-                    f.sel = sel.min(f.entries.len().saturating_sub(1));
-                    Some(Box::new(f))
+                    Some(Box::new(back.again()))
                 }));
             }
             Input::Char('3') | Input::Char('m') | Input::Char('M') => {
@@ -499,8 +645,7 @@ impl FileList {
                     return Outcome::Keep;
                 }
                 let src = self.cur_path();
-                let dir = self.dir.clone();
-                let pat = self.pattern.clone();
+                let back = self.clone();
                 return Outcome::Replace(
                     Prompt::new("New name:", &format!("{}", src.display()), move |wp, s| {
                         if let Some(s) = s {
@@ -512,7 +657,7 @@ impl FileList {
                                 wp.flash(&format!("ERROR: {e}"));
                             }
                         }
-                        Some(Box::new(FileList::open(dir, pat)))
+                        Some(Box::new(back.again()))
                     })
                     .keep_text(),
                 );
@@ -528,8 +673,7 @@ impl FileList {
                     marked
                 };
                 let label = if srcs.len() == 1 { "Copy this file to:" } else { "Copy marked files to:" };
-                let dir = self.dir.clone();
-                let pat = self.pattern.clone();
+                let back = self.clone();
                 return Outcome::Replace(Prompt::new(label, "", move |wp, s| {
                     if let Some(s) = s {
                         let dst = wp.resolve_path(&s);
@@ -540,14 +684,13 @@ impl FileList {
                             }
                         }
                     }
-                    Some(Box::new(FileList::open(dir, pat)))
+                    Some(Box::new(back.again()))
                 }));
             }
             Input::Char('9') | Input::Char('f') | Input::Char('F') => {
-                let dir = self.dir.clone();
-                let pat = self.pattern.clone();
+                let back = self.clone();
                 return Outcome::Replace(Prompt::new("Word pattern:", "", move |_wp, s| {
-                    let mut f = FileList::open(dir, pat);
+                    let mut f = back.again();
                     if let Some(word) = s.filter(|s| !s.trim().is_empty()) {
                         let w = word.to_lowercase();
                         let keep: Vec<Entry> = f
@@ -555,7 +698,7 @@ impl FileList {
                             .iter()
                             .filter(|e| {
                                 e.special || e.is_dir || {
-                                    let p = f.dir.join(&e.name);
+                                    let p = f.path_of(e);
                                     crate::fileio::load(&p)
                                         .map(|d| d.plain_text(0, d.len()).to_lowercase().contains(&w))
                                         .unwrap_or(false)
@@ -563,9 +706,12 @@ impl FileList {
                             })
                             .cloned()
                             .collect();
-                        f.marked = vec![false; keep.len()];
-                        f.entries = keep;
-                        f.sel = 0;
+                        // (a list of found files has no "." to stay on)
+                        if !keep.is_empty() {
+                            f.marked = vec![false; keep.len()];
+                            f.entries = keep;
+                            f.sel = 0;
+                        }
                     }
                     Some(Box::new(f))
                 }));
@@ -596,7 +742,10 @@ impl FileList {
         let now = fmt_time(SystemTime::now());
         let head = format!("{}", self.dir.join(&self.pattern).display());
         g.text(1, 0, &format!("{} {}", now.0, now.1), st);
-        let dtitle = format!("Directory {head}");
+        let dtitle = match &self.found {
+            Some(fl) => fl.title.clone(),
+            None => format!("Directory {head}"),
+        };
         let x = if dtitle.chars().count() + 20 < g.cols { 20 } else { 0 };
         let dshow: String = dtitle.chars().take(g.cols - x).collect();
         g.text(x, 0, &dshow, st);
@@ -633,17 +782,36 @@ impl FileList {
                     let size = if e.is_dir { "<Dir>".to_string() } else { fmt_thousands(e.size) };
                     let (d, t) = e.modified.map(fmt_time).unwrap_or_default();
                     let label = match e.name.as_str() {
-                        "." => ".  Current".to_string(),
-                        ".." => ".. Parent".to_string(),
+                        "." if e.special => ".  Current".to_string(),
+                        ".." if e.special => ".. Parent".to_string(),
                         n => n.to_string(),
                     };
                     let namew = g.cols.saturating_sub(36);
-                    let mut name: String = label.chars().take(namew).collect();
-                    if label.chars().count() > namew {
-                        name.pop();
-                        name.push('…');
+                    if let Some(p) = &e.path {
+                        // a found file: its hits, the name, then where it is
+                        let dir = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                        let namew = namew.saturating_sub(6);
+                        // of a long folder name the end is shown
+                        let room = namew.saturating_sub(label.chars().count() + 4).max(8);
+                        let n = dir.chars().count();
+                        let dir = if n > room { format!("…{}", dir.chars().skip(n + 1 - room).collect::<String>()) } else { dir };
+                        let label = format!("{label}  ({dir})");
+                        let mut name: String = label.chars().take(namew).collect();
+                        if label.chars().count() > namew {
+                            name.pop();
+                            name.push('…');
+                        }
+                        format!("{mark}{:>5} {name:<namew$} {size:>13}  {d} {t}", e.hits)
+                    } else {
+                        // (with descriptive names shown: the name of the summary first)
+                        let label = if e.special { label } else { self.shown_name(e, namew) };
+                        let mut name: String = label.chars().take(namew).collect();
+                        if label.chars().count() > namew {
+                            name.pop();
+                            name.push('…');
+                        }
+                        format!("{mark}{name:<namew$} {size:>13}  {d} {t}")
                     }
-                    format!("{mark}{name:<namew$} {size:>13}  {d} {t}")
                 } else {
                     let size = if e.is_dir { "<Dir>".to_string() } else { fmt_thousands(e.size) };
                     let (d, t) = e.modified.map(fmt_time).unwrap_or_default();
@@ -668,22 +836,29 @@ impl FileList {
                 }
             }
         }
+        self.draw_extras(wp, g);
         // bottom menu
         let row = g.rows - 1;
         g.fill_row(row, 0, g.cols, ' ', st);
         if let Some(ns) = &self.name_search {
             g.text(0, row, &format!("(Name Search; Enter or arrows to Exit) {ns}"), st);
         } else {
-            let items = "1 ~Retrieve; 2 ~Delete; 3 ~Move/Rename; 4 ~Print; 5 ~Short/Long Display;";
+            let items = match &self.found {
+                Some(fl) if fl.by_name => "1 ~Retrieve; 2 ~Delete; 3 ~Move/Rename; 4 ~Print; 5 ~Sort by Relevance; 6 ~Look;",
+                Some(_) => "1 ~Retrieve; 2 ~Delete; 3 ~Move/Rename; 4 ~Print; 5 ~Sort by Name; 6 ~Look;",
+                None => "1 ~Retrieve; 2 ~Delete; 3 ~Move/Rename; 4 ~Print; 5 ~Short/Long Display; 6 ~Look;",
+            };
+            // (QuickList and QuickFinder come from 6.x: not listed when Setup hides the extras)
+            let items2 = if crate::dlg::extras() { "7 ~Other Directory; 8 ~Copy; 9 ~Find; ~N Name Search; ~QuickList; Quic~kFinder: " } else { "7 ~Other Directory; 8 ~Copy; 9 ~Find; ~N Name Search: " };
             g.text_mn(0, row - 1, items, st, th.bold);
-            let c = g.text_mn(0, row, "6 ~Look; 7 ~Other Directory; 8 ~Copy; 9 ~Find; ~N Name Search: ", st, th.bold);
-            // clickable menu items
-            for (r, line) in [(row - 1, items), (row, "6 ~Look; 7 ~Other Directory; 8 ~Copy; 9 ~Find; ~N Name Search")] {
-                let plain: String = line.chars().filter(|&c| c != '~').collect();
+            let c = g.text_mn(0, row, items2, st, th.bold);
+            // clickable menu items: the number, or the marked letter
+            for (r, line) in [(row - 1, items), (row, items2)] {
                 let mut x = 0;
-                for part in plain.split("; ") {
-                    let key = part.chars().next().unwrap_or(' ');
-                    let w = part.chars().count();
+                for part in line.trim_end_matches([';', ':', ' ']).split("; ") {
+                    let first = part.chars().next().unwrap_or(' ');
+                    let key = if first.is_ascii_digit() { first } else { part.split('~').nth(1).and_then(|s| s.chars().next()).unwrap_or(' ') };
+                    let w = part.chars().filter(|&c| c != '~').count();
                     wp.hit(r, x, x + w, crate::ui::HitAction::Input(Input::Char(key)));
                     x += w + 2;
                 }
@@ -699,14 +874,17 @@ pub struct Look {
     title: String,
     lines: Vec<String>,
     top: usize,
+    /// The files of the list this one was opened from (entry number and
+    /// path), and which of them is shown: 1 Next Doc, 2 Prev Doc.
+    files: Vec<(usize, PathBuf)>,
+    at: usize,
+    /// (the summary shown first, or the picture)
+    more: more::LookMore,
 }
 
 impl Look {
     pub fn open(p: &Path) -> Look {
-        let text = match crate::fileio::load(p) {
-            Ok(d) => d.plain_text(0, d.len()),
-            Err(e) => format!("ERROR: {e}"),
-        };
+        let (text, more) = more::look_load(p);
         let mut lines = Vec::new();
         for para in text.split('\n') {
             let chars: Vec<char> = para.chars().collect();
@@ -717,7 +895,32 @@ impl Look {
                 lines.push(ch.iter().collect());
             }
         }
-        Look { title: format!("File: {}", p.display()), lines, top: 0 }
+        Look { title: format!("File: {}", crate::ui::short_path(&p.display().to_string(), 72)), lines, top: 0, files: vec![], at: 0, more }
+    }
+
+    fn in_list(mut self, files: Vec<(usize, PathBuf)>, at: usize) -> Look {
+        self.files = files;
+        self.at = at;
+        self
+    }
+
+    /// 1 Next Doc / 2 Prev Doc: show the next (previous) file of the list
+    /// and move the cursor of the list to it.
+    fn step(&mut self, wp: &mut Wp, fwd: bool) {
+        let to = if fwd { self.at + 1 } else { self.at.wrapping_sub(1) };
+        let Some((entry, p)) = self.files.get(to).cloned() else {
+            return;
+        };
+        let files = std::mem::take(&mut self.files);
+        *self = Look::open(&p).in_list(files, to);
+        if let Some(mut list) = wp.screens.pop() {
+            if list.kind() == crate::ui::ScreenKind::List {
+                list.mouse_select(wp, entry, false);
+                // (a key that does nothing: the list scrolls to its cursor)
+                list.input(wp, &Input::Func(Func::Home));
+            }
+            wp.screens.push(list);
+        }
     }
 }
 
@@ -726,6 +929,9 @@ impl Screen for Look {
         true
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if let Some(out) = self.more_input(wp, i) {
+            return out;
+        }
         let h = wp.rows.saturating_sub(3);
         match i {
             Input::Func(Func::Down) => self.top = (self.top + 1).min(self.lines.len().saturating_sub(1)),
@@ -735,11 +941,19 @@ impl Screen for Look {
             }
             Input::Func(Func::PgUp) | Input::Func(Func::ScreenUp) => self.top = self.top.saturating_sub(h),
             Input::Func(Func::Home) => {}
+            Input::Char('1' | 'n' | 'N') if !self.files.is_empty() => self.step(wp, true),
+            Input::Char('2' | 'p' | 'P') if !self.files.is_empty() => self.step(wp, false),
             _ => return Outcome::Close,
         }
         Outcome::Keep
     }
+    fn draw_pixels(&self, wp: &Wp, buf: &mut [u32], w: usize, h: usize, cell_h: usize) -> bool {
+        self.more_pixels(wp, buf, w, h, cell_h)
+    }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if self.more_draw(wp, g) {
+            return;
+        }
         let st = wp.theme.normal;
         g.clear(st);
         g.text(0, 0, &self.title, st);
@@ -747,7 +961,8 @@ impl Screen for Look {
         for (r, l) in self.lines.iter().skip(self.top).take(g.rows - 3).enumerate() {
             g.text(1, 2 + r, l, st);
         }
-        g.text(0, g.rows - 1, "Look: 1 Next; 2 Previous: 0", st);
+        g.text(0, g.rows - 1, "Look: 1 Next Doc; 2 Prev Doc: 0", st);
+        self.more_foot(wp, g);
     }
 }
 
@@ -843,5 +1058,58 @@ mod home_dir_tests {
         wp.settings.default_dir = None;
         wp.input(Input::Func(Func::List));
         assert!(bottom(&wp).contains(&format!("Dir {}", other.join("*.*").display())));
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use crate::grid::Grid;
+    use crate::keys::{Func, Input};
+    use crate::ui::Wp;
+
+    fn screen(wp: &Wp) -> String {
+        let mut g = Grid::new(80, 25, wp.theme.normal);
+        wp.draw(&mut g);
+        (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>()).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn look_moves_to_the_next_and_previous_file() {
+        let dir = std::env::temp_dir().join(format!("bsw51-look-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zdir")).unwrap();
+        for (n, t) in [("a.txt", "first file"), ("b.txt", "second file"), ("c.txt", "third file")] {
+            std::fs::write(dir.join(n), t).unwrap();
+        }
+        let mut wp = Wp::new(80, 25);
+        wp.cwd = dir.clone();
+        wp.input(Input::Func(Func::List));
+        for c in dir.display().to_string().chars() {
+            wp.input(Input::Char(c));
+        }
+        wp.input(Input::Func(Func::Enter));
+        // onto a.txt, then 6 Look
+        while wp.last_list.as_ref().map(|l| l.2.as_str()) != Some("a.txt") {
+            wp.input(Input::Func(Func::Right));
+        }
+        wp.input(Input::Char('6'));
+        let s = screen(&wp);
+        assert!(s.contains("first file") && s.contains("Look: 1 Next Doc; 2 Prev Doc: 0"), "{s}");
+        // 1 Next Doc twice, then there is no further file: stays
+        wp.input(Input::Char('1'));
+        assert!(screen(&wp).contains("second file"));
+        assert_eq!(wp.last_list.as_ref().map(|l| l.2.as_str()), Some("b.txt"));
+        wp.input(Input::Char('1'));
+        wp.input(Input::Char('1'));
+        let s = screen(&wp);
+        assert!(s.contains("third file") && s.contains("c.txt"), "{s}");
+        // 2 Prev Doc
+        wp.input(Input::Char('2'));
+        assert!(screen(&wp).contains("second file"));
+        // leaving Look: the cursor of the list is on the file shown last
+        wp.input(Input::Func(Func::Exit));
+        assert_eq!(wp.last_list.as_ref().map(|l| l.2.as_str()), Some("b.txt"));
+        wp.input(Input::Char('6'));
+        assert!(screen(&wp).contains("second file"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

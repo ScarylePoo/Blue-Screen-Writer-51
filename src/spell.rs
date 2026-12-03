@@ -35,7 +35,15 @@ pub struct Lang {
     pub thes: &'static str,
 }
 
-pub const LANGS: &[Lang] = &[
+impl Lang {
+    /// The name as the screens show it: "English US", "Deutsch (DE)"
+    /// (a name that ends with its code says it already).
+    pub fn shown(&self) -> String {
+        if self.name.ends_with(self.code) { self.name.to_string() } else { format!("{} ({})", self.name, self.code) }
+    }
+}
+
+const BUILTIN: &[Lang] = &[
     Lang { code: "DE", name: "Deutsch", dict: "de_DE", thes: "th_de_DE_v2.dat" },
     Lang { code: "US", name: "English US", dict: "en_US", thes: "th_en_US_v2.dat" },
     Lang { code: "UK", name: "English UK", dict: "en_GB", thes: "th_en_US_v2.dat" },
@@ -48,8 +56,70 @@ pub const LANGS: &[Lang] = &[
     Lang { code: "HE", name: "Hebrew", dict: "he_IL", thes: "th_he_IL.dat" },
 ];
 
+
+/// Languages for dictionaries the user added: every `xx_YY` (or `xx`) that
+/// is not built in gets a two-letter code, the language's (CA for ca_ES)
+/// or, if that is taken, the country's (BR for pt_BR after PT).
+fn extra_langs(names: &[String]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for n in names {
+        let (lang, region) = n.split_once('_').unwrap_or((n, ""));
+        let shape = (2..=3).contains(&lang.len()) && lang.chars().all(|c| c.is_ascii_lowercase()) && (region.is_empty() || (region.len() == 2 && region.chars().all(|c| c.is_ascii_uppercase())));
+        if !shape || BUILTIN.iter().any(|l| l.dict == n) || out.iter().any(|x| x.1 == *n) {
+            continue;
+        }
+        let free = |c: &str, out: &[(String, String)]| c.len() == 2 && !BUILTIN.iter().any(|l| l.code == c) && !out.iter().any(|x| x.0 == c);
+        let a = lang[..2].to_ascii_uppercase();
+        let code = if free(&a, &out) {
+            a
+        } else if free(region, &out) {
+            region.to_string()
+        } else {
+            continue;
+        };
+        out.push((code, n.clone()));
+    }
+    out
+}
+
+/// All languages: the built-in ones, then one for every other Hunspell
+/// dictionary found in a `dict` folder (looked up once).
+pub fn langs() -> &'static [Lang] {
+    static ALL: std::sync::OnceLock<Vec<Lang>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut names: Vec<String> = Vec::new();
+        for d in search_dirs("dict") {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                let has = if p.is_dir() { p.join(format!("{stem}.dic")).is_file() } else { p.extension().is_some_and(|x| x == "dic") };
+                if has && !names.contains(&stem) {
+                    names.push(stem);
+                }
+            }
+        }
+        names.sort();
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let mut v: Vec<Lang> = BUILTIN.iter().map(|l| Lang { code: l.code, name: l.name, dict: l.dict, thes: l.thes }).collect();
+        // the language menu has keys for 9 + 26
+        for (code, n) in extra_langs(&names).into_iter().take(26) {
+            v.push(Lang { code: leak(code), name: leak(n.clone()), thes: leak(format!("th_{n}_v2.dat")), dict: leak(n) });
+        }
+        v
+    })
+}
+
+/// The key of language `k` in the language menu: 1-9, then A-Z.
+fn lang_key(k: usize) -> char {
+    if k < 9 { (b'1' + k as u8) as char } else { (b'A' + (k - 9) as u8) as char }
+}
+
 pub fn lang_info(code: &str) -> &'static Lang {
     let c = code.to_ascii_uppercase();
+    if let Some(l) = langs().iter().find(|l| l.code == c) {
+        return l;
+    }
     let c = match c.as_str() {
         "GE" | "DA" => "DE".to_string(),
         "EN" | "AM" => "US".to_string(),
@@ -57,10 +127,32 @@ pub fn lang_info(code: &str) -> &'static Lang {
         "SP" => "ES".to_string(),
         _ => c,
     };
-    LANGS.iter().find(|l| l.code == c).unwrap_or(&LANGS[0])
+    langs().iter().find(|l| l.code == c).unwrap_or(&langs()[0])
 }
 
 static CUR_LANG: Mutex<Option<String>> = Mutex::new(None);
+
+/// The language for a system locale (`de-DE`, `de_AT.UTF-8`): the one of
+/// that locale, else the first of that language, if its dictionary is
+/// there (`has`); else US English.
+fn lang_for_locale(locale: &str, has: impl Fn(&Lang) -> bool) -> String {
+    let loc = locale.split(['.', '@']).next().unwrap_or("").replace('-', "_");
+    let lang = loc.split('_').next().unwrap_or("").to_ascii_lowercase();
+    let all = langs();
+    let exact = all.iter().find(|l| l.dict.eq_ignore_ascii_case(&loc));
+    let same = || all.iter().find(|l| !lang.is_empty() && l.dict.split('_').next().is_some_and(|d| d.eq_ignore_ascii_case(&lang)) && has(l));
+    exact.filter(|l| has(l)).or_else(same).map_or("US", |l| l.code).to_string()
+}
+
+/// The language of a new installation (no language chosen yet): that of
+/// the system when its dictionary is installed, else US English.  Tests
+/// and headless runs do not ask the system.
+fn first_lang() -> String {
+    if cfg!(test) || crate::links::HEADLESS.load(std::sync::atomic::Ordering::Relaxed) {
+        return "US".into();
+    }
+    crate::sys::system_locale().map_or("US".into(), |loc| lang_for_locale(&loc, |l| dict_paths(l).is_some()))
+}
 
 fn lang_file() -> PathBuf {
     crate::settings::config_dir().join("spell_lang.txt")
@@ -70,7 +162,7 @@ fn lang_file() -> PathBuf {
 pub fn current_lang(_wp: &Wp) -> String {
     // a [Lang:XX] code in the document (Format: Other, Language) wins
     if let Some(l) = crate::fmtmenu::doc_lang_at_cursor(_wp) {
-        if LANGS.iter().any(|x| x.code == l) {
+        if langs().iter().any(|x| x.code == l) {
             return l;
         }
     }
@@ -78,9 +170,26 @@ pub fn current_lang(_wp: &Wp) -> String {
     if g.is_none() {
         let saved = std::fs::read_to_string(lang_file()).ok().map(|s| s.trim().to_ascii_uppercase());
         *g = Some(match saved {
-            Some(s) if LANGS.iter().any(|l| l.code == s) => s,
-            _ => "US".into(),
+            Some(s) if langs().iter().any(|l| l.code == s) => s,
+            _ => first_lang(),
         });
+    }
+    g.clone().unwrap()
+}
+
+/// The language of documents without a Language code (Setup, Environment).
+pub fn default_lang(wp: &Wp) -> String {
+    let _ = wp;
+    base_lang()
+}
+
+/// The same, for code that has no `Wp` at hand (the format state of a
+/// document starts with it: Format: Other shows it, hyphenation uses it).
+pub fn base_lang() -> String {
+    let mut g = CUR_LANG.lock().unwrap();
+    if g.is_none() {
+        let saved = std::fs::read_to_string(lang_file()).ok().map(|s| s.trim().to_ascii_uppercase());
+        *g = Some(saved.filter(|s| langs().iter().any(|l| l.code == *s)).unwrap_or_else(first_lang));
     }
     g.clone().unwrap()
 }
@@ -93,6 +202,11 @@ pub fn set_lang(code: &str) {
 }
 
 // =========================================================== file locations
+
+/// The dictionary folders that exist (Help, System Information).
+pub fn dict_dirs() -> Vec<PathBuf> {
+    search_dirs("dict").into_iter().filter(|d| d.is_dir()).collect()
+}
 
 fn search_dirs(sub: &str) -> Vec<PathBuf> {
     let mut v = Vec::new();
@@ -204,12 +318,6 @@ fn lower_eq(a: char, b: char) -> bool {
 
 pub fn sup_path(code: &str) -> PathBuf {
     crate::settings::config_dir().join(format!("sup_{}.txt", lang_info(code).code.to_ascii_lowercase()))
-}
-
-fn load_sup(p: &Path) -> HashSet<String> {
-    read_text(p)
-        .map(|t| t.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
-        .unwrap_or_default()
 }
 
 fn append_sup(p: &Path, w: &str) {
@@ -432,27 +540,46 @@ fn case_fix(w: &str) -> Option<String> {
 pub struct Checker {
     pub lang: String,
     dict: Result<Arc<spellbook::Dictionary>, String>,
+    /// the dictionaries chained to the main one (Speller Setup)
+    extra: Vec<Arc<spellbook::Dictionary>>,
+    /// the general supplemental file (Add puts words there)
     pub sup_path: PathBuf,
-    sup: HashSet<String>,
+    /// the chain of supplemental dictionaries, the general one first
+    sups: Vec<(PathBuf, Vec<crate::suppdict::Entry>)>,
+    /// the dictionary of the document
+    pub doc: Vec<crate::suppdict::Entry>,
     skip: HashSet<String>,
     pub ignore_numbers: bool,
     pub double_check: bool,
     pub case_check: bool,
+    pub prompt_replace: bool,
 }
 
 impl Checker {
     pub fn new(lang: &str) -> Checker {
-        let sp = sup_path(lang);
+        let code = lang_info(lang).code;
+        let set = crate::suppdict::setup();
+        let sups: Vec<_> = set.sups(code).into_iter().map(|p| (p.clone(), crate::suppdict::load(&p))).collect();
         Checker {
-            lang: lang_info(lang).code.into(),
+            lang: code.into(),
             dict: dictionary(lang),
-            sup: load_sup(&sp),
-            sup_path: sp,
+            extra: set.mains(code).iter().filter(|l| *l != code).filter_map(|l| dictionary(l).ok()).collect(),
+            sup_path: sups[0].0.clone(),
+            sups,
+            doc: Vec::new(),
             skip: HashSet::new(),
-            ignore_numbers: false,
-            double_check: true,
-            case_check: true,
+            ignore_numbers: !set.numbers,
+            double_check: set.double,
+            case_check: set.case,
+            prompt_replace: set.prompt_replace,
         }
+    }
+
+    /// The entry of a supplemental dictionary for `w`: that of the
+    /// document first, then the chain in its order.
+    pub fn entry(&self, w: &str) -> Option<&crate::suppdict::Entry> {
+        let w = w.replace('’', "'");
+        crate::suppdict::find(&self.doc, &w).or_else(|| self.sups.iter().find_map(|(_, v)| crate::suppdict::find(v, &w)))
     }
 
     pub fn error(&self) -> Option<String> {
@@ -461,7 +588,7 @@ impl Checker {
 
     fn dict_ok(&self, w: &str) -> bool {
         match &self.dict {
-            Ok(d) => d.check(w),
+            Ok(d) => d.check(w) || self.extra.iter().any(|x| x.check(w)),
             Err(_) => true,
         }
     }
@@ -472,8 +599,14 @@ impl Checker {
             return true;
         }
         let w = w.replace('’', "'");
-        if self.skip.contains(&w) || self.sup.contains(&w) || self.sup.contains(&w.to_lowercase()) {
+        if self.skip.contains(&w) {
             return true;
+        }
+        // a replacement or alternatives stop at the word
+        match self.entry(&w) {
+            Some(crate::suppdict::Entry::Skip(_)) => return true,
+            Some(_) => return false,
+            None => {}
         }
         if self.dict_ok(&w) {
             return true;
@@ -520,7 +653,8 @@ impl Checker {
                 .take(500)
                 .cloned()
                 .collect();
-            v.extend(self.sup.iter().filter(|s| wild_match(&p, &s.chars().collect::<Vec<_>>())).cloned());
+            let own = self.doc.iter().chain(self.sups.iter().flat_map(|(_, v)| v.iter())).map(|e| e.word().to_string());
+            v.extend(own.filter(|s| wild_match(&p, &s.chars().collect::<Vec<_>>())));
             // Inflected forms are not stems: fill in up to two `?` with
             // every letter of the language and ask the dictionary.
             let q = p.iter().filter(|&&c| c == '?').count();
@@ -555,11 +689,14 @@ impl Checker {
     fn add(&mut self, w: &str) {
         let w = w.replace('’', "'");
         append_sup(&self.sup_path, &w);
-        self.sup.insert(w);
+        if let Some((_, v)) = self.sups.first_mut() {
+            v.push(crate::suppdict::Entry::Skip(w));
+        }
     }
 
+    /// 5.1, 4 New Sup. Dictionary: another general file for this session.
     fn set_sup(&mut self, p: PathBuf) {
-        self.sup = load_sup(&p);
+        self.sups[0] = (p.clone(), crate::suppdict::load(&p));
         self.sup_path = p;
     }
 }
@@ -568,7 +705,7 @@ impl Checker {
 
 /// Draw the document into rows `0..n` with the word `hl` highlighted and
 /// element `focus` in view.  Returns the screen position of `focus`.
-fn draw_doc(wp: &Wp, g: &mut Grid, n: usize, focus: usize, hl: &[usize]) -> Option<(usize, usize)> {
+pub(crate) fn draw_doc(wp: &Wp, g: &mut Grid, n: usize, focus: usize, hl: &[usize]) -> Option<(usize, usize)> {
     let e = wp.ed_ref();
     let th = &wp.theme;
     for r in 0..n.min(g.rows) {
@@ -617,13 +754,13 @@ fn draw_doc(wp: &Wp, g: &mut Grid, n: usize, focus: usize, hl: &[usize]) -> Opti
     at
 }
 
-fn bottom(wp: &Wp, g: &mut Grid, text: &str) -> usize {
+pub(crate) fn bottom(wp: &Wp, g: &mut Grid, text: &str) -> usize {
     let row = g.rows - 1;
     g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
     g.text_mn(0, row, text, wp.theme.normal, wp.theme.bold)
 }
 
-fn truncate(s: &str, n: usize) -> String {
+pub(crate) fn truncate(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
@@ -634,12 +771,17 @@ fn letter_index(c: char) -> Option<usize> {
 
 // ================================================================== Speller
 
+#[path = "spell62.rs"]
+mod spell62;
+
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     Word,
     Page,
     Doc,
     Block,
+    /// From the cursor to the end (the 6.x interface: 4 From Cursor).
+    FromCursor,
 }
 
 struct Run {
@@ -683,15 +825,22 @@ pub struct Spell {
     others: Vec<Checker>,
     /// the user picked the language (Check menu 7): no detection
     fixed: bool,
+    /// the suggestion the arrows chose (the 6.x interface: 7 Replace Word)
+    sel: usize,
+    /// Speller Setup or a supplemental dictionary was open: read them anew
+    reload: bool,
 }
 
 const PER_PAGE: usize = 24;
 
 impl Spell {
-    fn new(wp: &Wp) -> Spell {
-        let chk = Checker::new(&current_lang(wp));
+    pub(crate) fn new(wp: &Wp) -> Spell {
+        let mut chk = Checker::new(&current_lang(wp));
+        if !crate::suppdict::setup().no_doc_dict {
+            chk.doc = wp.ed_ref().doc.sup_words.clone();
+        }
         let msg = chk.error().map(|e| format!("ERROR: {e}"));
-        Spell { st: St::Menu, back: Box::new(St::Menu), chk, run: None, word: None, list: Vec::new(), page: 0, msg, others: Vec::new(), fixed: false }
+        Spell { st: St::Menu, back: Box::new(St::Menu), chk, run: None, word: None, list: Vec::new(), page: 0, msg, others: Vec::new(), fixed: false, sel: 0, reload: false }
     }
 
     /// Make `self.chk` the checker for `lang` (options carry over).
@@ -711,6 +860,7 @@ impl Spell {
         next.ignore_numbers = self.chk.ignore_numbers;
         next.double_check = self.chk.double_check;
         next.case_check = self.chk.case_check;
+        next.doc = self.chk.doc.clone();
         let prev = std::mem::replace(&mut self.chk, next);
         self.others.push(prev);
     }
@@ -730,7 +880,7 @@ impl Spell {
         crate::aids::lang_for_word(&para, &default, word)
     }
 
-    fn begin(&mut self, wp: &mut Wp, kind: Kind) {
+    pub(crate) fn begin(&mut self, wp: &mut Wp, kind: Kind) {
         if let Some(e) = self.chk.error() {
             self.msg = Some(format!("ERROR: {e}"));
             return;
@@ -757,6 +907,7 @@ impl Spell {
                 let t = next_word(&e.doc.els, s, len).map(|w| w.end()).unwrap_or(len);
                 (s, t)
             }
+            Kind::FromCursor => (word_start(&e.doc.els, e.cursor), len),
         };
         self.run = Some(Run { kind, pos, end, count: 0, prev: None });
         self.advance(wp);
@@ -766,6 +917,7 @@ impl Spell {
     fn advance(&mut self, wp: &mut Wp) {
         self.list.clear();
         self.page = 0;
+        self.sel = 0;
         self.word = None;
         let Some(mut run) = self.run.take() else {
             self.st = St::Menu;
@@ -791,6 +943,42 @@ impl Spell {
             // each paragraph in its own language
             let lang = self.lang_for(wp, w.start(), &w.text);
             self.use_lang(&lang);
+            // a replacement of a supplemental dictionary is made (or offered),
+            // alternatives are offered
+            match self.chk.entry(&w.text).cloned() {
+                Some(crate::suppdict::Entry::Replace(_, r)) if !self.chk.prompt_replace => {
+                    let e = wp.ed();
+                    let len0 = e.doc.els.len();
+                    let after = replace_word(&mut e.doc.els, &w, &r);
+                    run.end = (run.end as isize + e.doc.els.len() as isize - len0 as isize).max(0) as usize;
+                    run.pos = after;
+                    run.prev = None;
+                    e.modified = true;
+                    e.relayout();
+                    continue;
+                }
+                Some(crate::suppdict::Entry::Replace(_, r)) => {
+                    self.focus(wp, &w);
+                    self.list = vec![r];
+                    self.msg = Some("Replacement from the supplemental dictionary: A".into());
+                    self.word = Some(w);
+                    self.st = St::NotFound;
+                    self.run = Some(run);
+                    return;
+                }
+                Some(crate::suppdict::Entry::Alts { alts, comment, .. }) => {
+                    self.focus(wp, &w);
+                    let more = self.chk.suggest(&w.text);
+                    self.list = alts.clone();
+                    self.list.extend(more.into_iter().filter(|x| !alts.contains(x)));
+                    self.msg = Some(if comment.is_empty() { "Alternates from the supplemental dictionary".into() } else { comment });
+                    self.word = Some(w);
+                    self.st = St::NotFound;
+                    self.run = Some(run);
+                    return;
+                }
+                _ => {}
+            }
             if self.chk.case_check && !self.chk.check(&w.text) {
                 if let Some(f) = case_fix(&w.text) {
                     if self.chk.check(&f) {
@@ -911,7 +1099,15 @@ impl Spell {
     fn skip(&mut self, wp: &mut Wp, always: bool) {
         if always {
             if let Some(w) = &self.word {
-                self.chk.skip.insert(w.text.replace('’', "'"));
+                let t = w.text.replace('’', "'");
+                // (6.x: Skip in this Document puts the word into the document's dictionary)
+                if crate::dlg::on() && !crate::suppdict::setup().no_doc_dict {
+                    crate::suppdict::put(&mut self.chk.doc, crate::suppdict::Entry::Skip(t.clone()));
+                    let d = &mut wp.ed().doc;
+                    crate::suppdict::put(&mut d.sup_words, crate::suppdict::Entry::Skip(t.clone()));
+                    wp.ed().modified = true;
+                }
+                self.chk.skip.insert(t);
             }
         }
         self.advance(wp);
@@ -956,13 +1152,54 @@ impl Spell {
     }
 }
 
-fn is_quit(i: &Input) -> bool {
+pub(crate) fn is_quit(i: &Input) -> bool {
     matches!(i, Input::Func(Func::Cancel | Func::Esc | Func::Exit))
 }
 
 impl Screen for Spell {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if std::mem::take(&mut self.reload) {
+            let l = self.chk.lang.clone();
+            self.chk = Checker::new(&l);
+            if !crate::suppdict::setup().no_doc_dict {
+                self.chk.doc = wp.ed_ref().doc.sup_words.clone();
+            }
+            self.others.clear();
+        }
+        // Speller Setup and Edit Supplemental Dictionary (6.x: Shift-F1 and 6;
+        // 5.1: S and E, extras)
+        if self.st == St::Menu {
+            let lang = self.chk.lang.clone();
+            let open = match i {
+                Input::Func(Func::Setup) if crate::dlg::on() => Some(crate::spellsetup::setup_screen(&lang)),
+                Input::Char('6' | 'e' | 'E') if crate::dlg::on() => Some(crate::spellsetup::pick_screen(&lang)),
+                Input::Char('s' | 'S') if !crate::dlg::on() && crate::dlg::extras() => Some(crate::spellsetup::setup_screen(&lang)),
+                Input::Char('e' | 'E') if !crate::dlg::on() && crate::dlg::extras() => Some(crate::spellsetup::pick_screen(&lang)),
+                _ => None,
+            };
+            if let Some(s) = open {
+                self.reload = true;
+                return Outcome::Push(s);
+            }
+        }
         let had_msg = self.msg.take();
+        // the 6.x interface has its own numbers: they become the keys of
+        // 5.1 here, or are done there
+        let key62;
+        let i = if crate::dlg::on() {
+            match self.key62(wp, i) {
+                Some(k) => {
+                    key62 = k;
+                    &key62
+                }
+                None => {
+                    wp.ed().ensure_layout();
+                    return Outcome::Keep;
+                }
+            }
+        } else {
+            i
+        };
         match self.st.clone() {
             St::Menu => match i {
                 Input::Char(c) => match c.to_ascii_lowercase() {
@@ -978,7 +1215,12 @@ impl Screen for Spell {
                         self.st = St::Ask(Ask::LookUp, String::new());
                     }
                     '6' | 'c' => self.st = St::Done(Self::word_count(wp)),
-                    '7' => self.st = St::Lang,
+                    '7' => {
+                        self.back = Box::new(St::Menu);
+                        self.st = St::Lang;
+                    }
+                    // not in 5.1: grammar checking with LanguageTool
+                    'g' if crate::dlg::extras() => return Outcome::Replace(crate::grammar::menu(wp)),
                     '0' => return Outcome::Close,
                     _ => self.msg = had_msg,
                 },
@@ -990,16 +1232,30 @@ impl Screen for Spell {
             },
             St::Lang => {
                 if let Input::Char(c) = i {
-                    if let Some(d) = c.to_digit(10) {
-                        if d >= 1 && (d as usize) <= LANGS.len() {
-                            set_lang(LANGS[d as usize - 1].code);
-                            self.chk = Checker::new(LANGS[d as usize - 1].code);
+                    let up = c.to_ascii_uppercase();
+                    if let Some(k) = (0..langs().len()).find(|&k| lang_key(k) == up) {
+                        {
+                            set_lang(langs()[k].code);
+                            self.chk = Checker::new(langs()[k].code);
                             self.fixed = true;
                             self.msg = self.chk.error().map(|e| format!("ERROR: {e}"));
                         }
                     }
                 }
                 self.st = St::Menu;
+                // (6.x, Word Not Found, 8 Select Dictionary: the word is checked again)
+                if *self.back == St::NotFound && self.run.is_some() && self.word.is_some() {
+                    self.back = Box::new(St::Menu);
+                    self.st = St::NotFound;
+                    if self.chk.error().is_none() {
+                        if let (Some(r), Some(w)) = (self.run.as_mut(), self.word.as_ref()) {
+                            r.pos = w.start();
+                            r.count = r.count.saturating_sub(1);
+                            r.prev = None;
+                        }
+                        self.advance(wp);
+                    }
+                }
             }
             St::Ask(kind, mut text) => match i {
                 Input::Char(c) => {
@@ -1126,6 +1382,9 @@ impl Screen for Spell {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && g.rows >= 20 && !matches!(self.st, St::Edit { .. }) {
+            return self.draw62(wp, g);
+        }
         let th = &wp.theme;
         let st = th.normal;
         let rows = g.rows;
@@ -1168,7 +1427,8 @@ impl Screen for Spell {
                 let l = lang_info(&self.chk.lang);
                 if !show_list {
                     g.fill_row(rows - 2, 0, g.cols, ' ', st);
-                    let t = format!("Language: {} {}  (7 Change Language)", l.code, l.name);
+                    let name = l.shown();
+                    let t = format!("Language: {name}  (7 Change Language{})", if crate::dlg::extras() { "; G Grammar; S Setup; E Edit Sup." } else { "" });
                     let t = self.msg.clone().unwrap_or(t);
                     g.text(0, rows - 2, &t, st);
                 }
@@ -1176,9 +1436,9 @@ impl Screen for Spell {
             }
             St::Lang => {
                 g.fill_row(rows - 2, 0, g.cols, ' ', st);
-                let names: Vec<String> = LANGS.iter().map(|l| l.name.to_string()).collect();
+                let names: Vec<String> = langs().iter().map(|l| l.name.to_string()).collect();
                 g.text(0, rows - 2, &truncate(&names.join(" · "), g.cols), st);
-                let items: Vec<String> = LANGS.iter().enumerate().map(|(k, l)| format!("{} {}", k + 1, l.code)).collect();
+                let items: Vec<String> = langs().iter().enumerate().map(|(k, l)| format!("{} {}", lang_key(k), l.code)).collect();
                 format!("Language: {}: 0", items.join("; "))
             }
             St::NotFound => {
@@ -1329,11 +1589,16 @@ fn thes_lookup(t: &Thesaurus, w: &str) -> Option<(String, Vec<Meaning>)> {
     })
 }
 
+#[path = "thes62.rs"]
+mod thes62;
+
 struct Col {
     head: String,
     /// (group number on first entry, pos label, entry text)
     lines: Vec<Line>,
     scroll: usize,
+    /// the line of the word the 6.x interface has chosen
+    sel: usize,
 }
 
 #[derive(Clone)]
@@ -1359,7 +1624,8 @@ impl Col {
                 lines.push(Line::Entry(num, w.clone(), th.contains(w)));
             }
         }
-        Col { head, lines, scroll: 0 }
+        let sel = lines.iter().position(|l| matches!(l, Line::Entry(..))).unwrap_or(0);
+        Col { head, lines, scroll: 0, sel }
     }
 }
 
@@ -1369,6 +1635,8 @@ enum TSt {
     Replace,
     Ask(String),
     View,
+    /// the words looked up in this session; the one chosen
+    History(usize),
 }
 
 pub struct Thes {
@@ -1420,6 +1688,7 @@ impl Thes {
                     .map(|w| clean(w))
                     .find(|w| w.to_lowercase() == hw.to_lowercase())
                     .unwrap_or(hw);
+                thes62::remember(&hw);
                 let col = Col::new(hw, ms, &th);
                 if self.cols.is_empty() {
                     self.cols.push(col);
@@ -1473,10 +1742,19 @@ impl Thes {
 }
 
 impl Screen for Thes {
+    fn mouse_select(&mut self, _wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        self.click(n, double);
+        Outcome::Keep
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         self.msg = None;
         let rows = wp.rows;
+        let i = &match self.input_more(wp, i) {
+            Ok(k) => k,
+            Err(o) => return o,
+        };
         match self.st.clone() {
+            TSt::History(_) => {}
             TSt::Main => match i {
                 Input::Char('1') => {
                     if !self.cols.is_empty() {
@@ -1581,6 +1859,9 @@ impl Screen for Thes {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && g.rows >= 20 && g.cols >= 60 {
+            return self.draw62(wp, g);
+        }
         let th = &wp.theme;
         let st = th.normal;
         let rows = g.rows;
@@ -1641,6 +1922,9 @@ impl Screen for Thes {
         let text = match &self.st {
             TSt::Replace => "Press letter for word".to_string(),
             TSt::Ask(t) => format!("Word: {t}"),
+            TSt::History(_) => self.draw_history51(wp, g),
+            // (5 History is an extra)
+            _ if crate::dlg::extras() => self.msg.clone().unwrap_or_else(|| "1 Replace Word; 2 View Doc; 3 Look Up Word; 4 Clear Column; 5 History: 0".into()),
             _ => self.msg.clone().unwrap_or_else(|| "1 Replace Word; 2 View Doc; 3 Look Up Word; 4 Clear Column: 0".into()),
         };
         let mut c = bottom(wp, g, &text);
@@ -1683,6 +1967,19 @@ pub fn thesaurus(wp: &mut Wp) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new installation takes the language of the system when its
+    /// dictionary is there, else US English; tests never ask the system.
+    #[test]
+    fn the_first_language_follows_the_system() {
+        let all = |_: &Lang| true;
+        for (loc, want) in [("de-DE", "DE"), ("de_AT.UTF-8", "DE"), ("en-GB", "UK"), ("en-AU", "US"), ("fr_FR@euro", "FR"), ("ja-JP", "US"), ("", "US"), ("C", "US")] {
+            assert_eq!(lang_for_locale(loc, all), want, "{loc}");
+        }
+        assert_eq!(lang_for_locale("de-DE", |_| false), "US");
+        assert_eq!(lang_for_locale("en-GB", |l| l.code != "UK"), "US");
+        assert_eq!(first_lang(), "US");
+    }
 
     fn els(s: &str) -> Vec<El> {
         crate::ui::prompt_to_els(s)
@@ -1787,11 +2084,24 @@ mod tests {
         let it = thesaurus_for("IT").expect("Italian thesaurus");
         assert!(it.lookup("casa").is_some());
     }
+
+    #[test]
+    fn added_dictionaries_become_languages() {
+        let n = |v: &[&str]| extra_langs(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let got = n(&["ca_ES", "de_DE", "en_US", "nl_NL", "pt_BR", "pt_PT", "readme", "da_DK", "de_AT", "es_MX", "xx_yy"]);
+        let pairs: Vec<(&str, &str)> = got.iter().map(|(c, d)| (c.as_str(), d.as_str())).collect();
+        // built-in dictionaries and odd names are left out; a taken language code falls back to the country
+        assert_eq!(pairs, [("CA", "ca_ES"), ("NL", "nl_NL"), ("PT", "pt_BR"), ("DA", "da_DK"), ("AT", "de_AT"), ("MX", "es_MX")]);
+        assert_eq!((lang_key(0), lang_key(8), lang_key(9), lang_key(10)), ('1', '9', 'A', 'B'));
+        // the built-in languages keep their numbers
+        assert_eq!(langs()[0].code, "DE");
+        assert_eq!(lang_info("ge").code, "DE");
+    }
 }
 
 /// Is there a dictionary for the right-to-left script of `word`?
 /// (Arabic "AR" / Hebrew "HE" — not shipped yet; a user can add one.)
 pub fn dict_exists_for_rtl(word: &str) -> bool {
     let code = if word.chars().any(|c| ('\u{590}'..='\u{5ff}').contains(&c)) { "HE" } else { "AR" };
-    LANGS.iter().any(|l| l.code == code) && crate::aids::dict_ready(code)
+    langs().iter().any(|l| l.code == code) && crate::aids::dict_ready(code)
 }

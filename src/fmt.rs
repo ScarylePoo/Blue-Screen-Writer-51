@@ -125,6 +125,264 @@ impl Paper {
     }
 }
 
+/// A paragraph or page border (Graphics, Borders): one line style for
+/// all four sides and a gray fill behind the text (% of black, 0 = none)
+/// — or, in `deco`, everything a border can be (each side its own line
+/// and colour, spacing, round corners, a shadow, any fill); `line` and
+/// `fill` are then the nearest plain border.  Make one with
+/// `Border::from_deco`, read it with `Border::deco`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Border {
+    pub line: LineStyle,
+    pub fill: u8,
+    /// Set only when `line` and `fill` do not say it all (the value is
+    /// kept in a list that lives as long as the program).
+    pub deco: Option<&'static crate::linefill::Deco>,
+}
+
+impl Default for Border {
+    fn default() -> Self {
+        Border { line: LineStyle::Single, fill: 0, deco: None }
+    }
+}
+
+impl Border {
+    /// `Single`, `Double;Fill 10%` — as Reveal Codes shows it.
+    pub fn text(&self) -> String {
+        if let Some(d) = self.deco {
+            return crate::linefill::deco_text(d);
+        }
+        if self.fill > 0 { format!("{};Fill {}%", self.line.name(), self.fill) } else { self.line.name().to_string() }
+    }
+    /// All of the border.
+    pub fn deco(&self) -> crate::linefill::Deco {
+        self.deco.copied().unwrap_or(crate::linefill::Deco::plain(self.line as u8, self.fill))
+    }
+    /// The border that is `d` (a plain one when one line style and a
+    /// gray fill say it all).
+    pub fn from_deco(d: crate::linefill::Deco) -> Border {
+        match d.as_plain() {
+            Some((style, fill)) if style < 7 => Border { line: LineStyle::ALL[style as usize], fill, deco: None },
+            _ => {
+                let line = d.sides.iter().find(|p| !p.is_none()).map_or(LineStyle::None, |p| p.to_line(&[]));
+                let fill = if d.fill.is_none() { 0 } else { crate::fmt_build::gray_of_rgb((crate::linefill::fill_flat(&d.fill) >> 16) as u8, (crate::linefill::fill_flat(&d.fill) >> 8) as u8, crate::linefill::fill_flat(&d.fill) as u8).unwrap_or(0).max(1) };
+                Border { line, fill, deco: Some(crate::linefill::intern(d)) }
+            }
+        }
+    }
+    fn to_stream(b: &Option<Border>) -> String {
+        b.map(|b| format!(";{};{}{}", b.line as usize, b.fill, b.deco.map(|d| format!(";{}", crate::linefill::deco_to_str(d))).unwrap_or_default())).unwrap_or_default()
+    }
+    fn from_stream(line: &str, fill: &str, deco: &str) -> Option<Border> {
+        let plain = Border { line: LineStyle::from_index(line.parse().ok()?)?, fill: fill.parse::<u8>().unwrap_or(0).min(100), deco: None };
+        Some(crate::linefill::deco_from_str(deco).map_or(plain, Border::from_deco))
+    }
+}
+
+/// Where the lines of a column border go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColSides {
+    /// A vertical line in every gutter.
+    Between,
+    /// A box around all the columns.
+    Outside,
+    /// Both.
+    All,
+}
+
+impl ColSides {
+    pub const ALL: [ColSides; 3] = [ColSides::Between, ColSides::Outside, ColSides::All];
+    pub fn name(self) -> &'static str {
+        ["Between", "Outside", "All"][self as usize]
+    }
+    pub fn between(self) -> bool {
+        self != ColSides::Outside
+    }
+    pub fn outside(self) -> bool {
+        self != ColSides::Between
+    }
+}
+
+/// A border of text columns (Graphics, Borders, Columns): line style,
+/// gray fill behind the columns (with an outside border) and the sides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColBorder {
+    pub b: Border,
+    pub sides: ColSides,
+}
+
+impl Default for ColBorder {
+    fn default() -> Self {
+        ColBorder { b: Border::default(), sides: ColSides::Between }
+    }
+}
+
+/// How a number is written (6.x: Numbering Method of the page number,
+/// the secondary page number, chapter, volume and of counters).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum NumMethod {
+    #[default]
+    Numbers,
+    LowerLetters,
+    UpperLetters,
+    LowerRoman,
+    UpperRoman,
+}
+
+impl NumMethod {
+    pub const ALL: [NumMethod; 5] = [NumMethod::Numbers, NumMethod::LowerLetters, NumMethod::UpperLetters, NumMethod::LowerRoman, NumMethod::UpperRoman];
+    pub fn name(self) -> &'static str {
+        ["Numbers", "Lower Letters", "Upper Letters", "Lower Roman", "Upper Roman"][self as usize]
+    }
+    /// The name in a code of Reveal Codes, as the real 6.2 writes it there.
+    pub fn code_name(self) -> &'static str {
+        ["Numbers", "Lowercase Letters", "Uppercase Letters", "Lowercase Roman", "Uppercase Roman"][self as usize]
+    }
+    pub fn from_index(k: usize) -> NumMethod {
+        Self::ALL.get(k).copied().unwrap_or_default()
+    }
+    /// The number written this way (letters: a … z, aa … zz, aaa …).
+    pub fn text(self, n: u32) -> String {
+        match self {
+            NumMethod::Numbers => n.to_string(),
+            NumMethod::LowerLetters => num_letters(n),
+            NumMethod::UpperLetters => num_letters(n).to_uppercase(),
+            NumMethod::LowerRoman if n > 0 => roman(n),
+            NumMethod::UpperRoman if n > 0 => roman(n).to_uppercase(),
+            _ => n.to_string(),
+        }
+    }
+    /// A number as typed: `12`, `xii`, `XII`, `c`, `AA` — its value and
+    /// the method it is written in (`hint`: the method in use, which
+    /// decides between a letter and a roman numeral).
+    pub fn parse(s: &str, hint: NumMethod) -> Option<(u32, NumMethod)> {
+        let s = s.trim();
+        if let Ok(n) = s.parse::<u32>() {
+            return Some((n, NumMethod::Numbers));
+        }
+        let upper = s.chars().next()?.is_ascii_uppercase();
+        let letters = || {
+            let c = s.chars().next()?.to_ascii_lowercase();
+            (c.is_ascii_lowercase() && s.chars().all(|d| d.to_ascii_lowercase() == c)).then(|| (c as u32 - 'a' as u32 + 1) + 26 * (s.chars().count() as u32 - 1))
+        };
+        let as_letters = |n| (n, if upper { NumMethod::UpperLetters } else { NumMethod::LowerLetters });
+        let as_roman = |n| (n, if upper { NumMethod::UpperRoman } else { NumMethod::LowerRoman });
+        if matches!(hint, NumMethod::LowerLetters | NumMethod::UpperLetters) {
+            letters().map(as_letters).or_else(|| parse_roman(s).map(as_roman))
+        } else {
+            parse_roman(s).map(as_roman).or_else(|| letters().map(as_letters))
+        }
+    }
+}
+
+/// a … z, aa … zz, aaa … (0 is `0`).
+pub fn num_letters(n: u32) -> String {
+    if n == 0 {
+        return "0".into();
+    }
+    let c = (b'a' + ((n - 1) % 26) as u8) as char;
+    std::iter::repeat_n(c, ((n - 1) / 26 + 1).min(40) as usize).collect()
+}
+
+/// What a `Fmt::PgNum` code does to its number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumOp {
+    Set(u32),
+    Method(NumMethod),
+    Inc,
+    Dec,
+    /// The number, shown in the text.
+    Disp,
+}
+
+/// The four numbers of page numbering as Reveal Codes names them, as the
+/// boxes name them, and as a Page Number Format names them.
+pub const NUM_CODE: [&str; 4] = ["Pg Num", "Sec Pg Num", "Chap Num", "Vol Num"];
+pub const NUM_NAME: [&str; 4] = ["Page Number", "Secondary Page Number", "Chapter Number", "Volume Number"];
+pub const NUM_FIELD: [&str; 4] = ["[page #]", "[scndy pg #]", "[chpt #]", "[vol #]"];
+/// The characters that stand for the four numbers in a Page Number
+/// Format (`^B` is the page number, as in 5.1).
+pub const NUM_CHAR: [char; 4] = ['\u{2}', '\u{3}', '\u{4}', '\u{5}'];
+
+/// How drop caps are made (6.x: Drop Cap, Edit): the options beyond the
+/// height and "in margin" of the `[Drop Cap]` code itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropOpt {
+    /// Characters that are dropped; 0 = the first word of the paragraph.
+    pub chars: u8,
+    /// Font of the cap (empty: that of the text).
+    pub font: String,
+    /// Attributes the cap has besides those of the text (bold, italic …).
+    pub attrs: AttrSet,
+    /// Percent of the cap's width that stands out in the left margin
+    /// (a `[Drop Cap:n,Margin]` is 100 whatever this says).
+    pub pct: u8,
+    /// The text keeps clear of the cap; off: it runs through it.
+    pub wrap: bool,
+}
+
+impl Default for DropOpt {
+    fn default() -> Self {
+        DropOpt { chars: 1, font: String::new(), attrs: AttrSet(0), pct: 0, wrap: true }
+    }
+}
+
+impl DropOpt {
+    pub const MAX_CHARS: u8 = 40;
+    /// `2 Chars;Arial;Bold;50% in Margin;No Wrap` — what differs from the
+    /// plain drop cap (`Default` when nothing does).
+    pub fn text(&self) -> String {
+        let mut p: Vec<String> = vec![];
+        match self.chars {
+            0 => p.push("First Word".into()),
+            1 => {}
+            n => p.push(format!("{n} Chars")),
+        }
+        if !self.font.is_empty() {
+            p.push(self.font.clone());
+        }
+        p.extend(self.attrs.iter().map(|a| a.mnemonic().to_string()));
+        if self.pct > 0 {
+            p.push(format!("{}% in Margin", self.pct));
+        }
+        if !self.wrap {
+            p.push("No Wrap".into());
+        }
+        if p.is_empty() { "Default".into() } else { p.join(";") }
+    }
+    /// The options for a drop cap at `k` of `els`: the last
+    /// `[Drop Cap Def]` before it.
+    pub fn before(els: &[El], k: usize) -> DropOpt {
+        els[..k.min(els.len())]
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                El::Code(Code::Fmt(Fmt::DropCapOpt(o))) => Some((**o).clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+    /// The dropped characters of a paragraph whose cap is `els[k]`: how
+    /// many elements, all of them characters, from `k` on.
+    pub fn span(&self, els: &[El], k: usize) -> usize {
+        let avail = els[k.min(els.len())..].iter().take_while(|e| matches!(e, El::Ch(_))).count();
+        self.count(els[k.min(els.len())..].iter().map_while(|e| match e {
+            El::Ch(c) => Some(*c),
+            _ => None,
+        }))
+        .min(avail)
+        .max(1)
+    }
+    /// How many of the characters `it` (the paragraph from the cap on)
+    /// are dropped.
+    pub fn count(&self, it: impl Iterator<Item = char>) -> usize {
+        match self.chars {
+            0 => it.take(Self::MAX_CHARS as usize).take_while(|c| !c.is_whitespace()).count().max(1),
+            n => n as usize,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fmt {
     /// `[HZone:10%,4%]`
@@ -157,7 +415,8 @@ pub enum Fmt {
     DecAlign { dec: char, thou: char },
     /// `[Lang:DE]`
     Lang(String),
-    /// `[Ovrstk:e´]`
+    /// `[Ovrstk:e´]`: the characters, and private characters for the
+    /// attribute codes between them (`crate::ovrstk`)
     Ovrstk(String),
     /// `[Kern:On]` / `[Kern:Off]`
     Kern(bool),
@@ -173,18 +432,98 @@ pub enum Fmt {
     Undrln { spaces: bool, tabs: bool },
     /// `[Brdr Opt]` — 6 line styles × (width, shading %, spacing, length).
     BrdrOpt(Vec<i32>),
+    /// `[Para Border:Single;Fill 10%]` / `[Para Border:Off]` — a box
+    /// around every paragraph from the one this code is in (borders.rs).
+    ParaBorder(Option<Border>),
+    /// `[Page Border:Double]` / `[Page Border:Off]` — a box around the
+    /// text area of every page from the one this code is on.
+    PageBorder(Option<Border>),
+    /// `[Col Border:Between;Single]` / `[Col Border:Off]` — lines between
+    /// and around the text columns that are turned on after this code
+    /// (borders.rs).
+    ColBorder(Option<ColBorder>),
     /// Hard tabs `[TAB]` `[CNTR TAB]` `[RGT TAB]` `[DEC TAB]` (Home,Tab …).
     HardTab(TabKind),
     /// `[Dec Tab]` from Tab Align (Ctrl-F6).
     DecTab,
     /// `[ISRt]` invisible soft return (Home,Enter).
     ISRt,
+    /// `[Drop Cap:3]` / `[Drop Cap:3,Margin]` — the next character is
+    /// printed `lines` lines high, the text beside it (or, `margin`, the
+    /// letter out in the left margin).
+    DropCap { lines: u8, margin: bool },
+    /// `[Drop Cap Def:2 Chars;Bold;50% in Margin]` — how the drop caps
+    /// that follow are made: how many characters, their font and
+    /// attributes, how far out in the margin, text beside them or not.
+    DropCapOpt(Box<DropOpt>),
+    /// `[Subdivide Page:2,1]` / `[Subdivide Page:Off]` — columns × rows of
+    /// logical pages on the sheet, from the page this code is on (pagex.rs).
+    Subdivide(Option<(u32, u32)>),
+    /// `[Delay:3]` — the codes it holds take effect that many pages after
+    /// the page this code is on.
+    Delay(u32, Vec<El>),
+    /// `[Dbl-Sided Print:Long Edge]` — 0 none, 1 long edge, 2 short edge.
+    Duplex(u8),
+    /// `[Binding Width:0.5"]` — room added at the bound edge of every page.
+    Binding(i32),
+    /// `[Color:Red]` / `[Color:50%,20%,10%]` — print colour of the text
+    /// that follows (Ctrl-F8, 5): red, green and blue in percent.
+    Color(u8, u8, u8),
+    /// `[New Ftn Num:3]` / `[New End Num:3]` — the next footnote (endnote)
+    /// has this number.
+    NoteNum { end: bool, n: u32 },
+    /// `[Ftn Opt]` / `[End Opt]` — footnote (endnote) options for the
+    /// notes that follow (notes.rs).
+    NoteOpt(Box<crate::notes::NoteOpts>),
+    /// `[Endnote Placement]` — the endnotes up to here are printed here.
+    EndPlace,
+    /// `[Lft Mar Adj:0.5"]` — paragraph margins: added to the left margin
+    /// from the paragraph this code is in (may be negative).
+    ParaLeft(i32),
+    /// `[Rgt Mar Adj:0.5"]` — added to the right margin.
+    ParaRight(i32),
+    /// `[First Ln Ind:0.3"]` — the first line of every paragraph starts
+    /// this much further in (negative: further out).
+    FirstIndent(i32),
+    /// `[Para Spacing:1.5]` — lines from the last line of a paragraph to
+    /// the first of the next, in hundredths (100 = no extra space).
+    ParaSpacing(u32),
+    /// `[End Cntr/Align]` — ends a [Center], [Flsh Rgt] or aligning tab:
+    /// what follows continues from where that text ended.
+    EndCenter,
+    /// `[Dot Lead Char:-,2]` — the character of dot leaders and the number
+    /// of spaces between two of them.
+    DotLeader { ch: char, spaces: u8 },
+    /// The numbers of 6.x page numbering: `[Pg Num Meth:Uppercase Roman]`,
+    /// `[Sec Pg Num Set:3]`, `[Chap Num Inc]`, `[Vol Num Dec]`,
+    /// `[Chap Num Disp]` … — `which`: 0 page, 1 secondary page, 2 chapter,
+    /// 3 volume.  (A new page number in numbers is `Code::PageNumber`.)
+    PgNum { which: u8, op: NumOp },
+    /// `[Cntr Pgs:On]` / `[Cntr Pgs:Off]` — every page from this one is
+    /// centred top to bottom.
+    CenterPages(bool),
+    /// `[Header Sep:0.2"]` / `[Footer Sep:0.2"]` — the room between a
+    /// header and the text below it (a footer and the text above it).
+    HfSep { footer: bool, dist: i32 },
+    /// `[Bar Code:123456789]` — a POSTNET bar code of the ZIP code: the 5,
+    /// 9 or 11 digits (barcode.rs).
+    BarCode(String),
+    /// `[Count Disp:Figure Box]`, `[Count Inc:Step 2]` … — sets, raises,
+    /// lowers, numbers or shows one level of a counter (counters.rs).
+    Counter { name: String, level: u8, op: crate::counters::CountOp },
+    /// `[Filename]` / `[Path and Filename]` — shows the name of the
+    /// document's file as it is at the time (counters.rs).
+    FileName { path: bool },
+    /// Stands where a `[Delay]` or `[Binding Width]` was in the copy of
+    /// the document that layout works on (pagex.rs); never in a document.
+    Nop,
 }
 
 impl Fmt {
     /// Codes that take room on the screen (the cursor stops on them).
     pub fn occupies_space(&self) -> bool {
-        matches!(self, Fmt::HardTab(_) | Fmt::DecTab | Fmt::Ovrstk(_) | Fmt::InsertPgNum(_))
+        matches!(self, Fmt::HardTab(_) | Fmt::DecTab | Fmt::Ovrstk(_) | Fmt::InsertPgNum(_) | Fmt::PgNum { op: NumOp::Disp, .. } | Fmt::BarCode(_))
+            || matches!(self, Fmt::Counter { op: crate::counters::CountOp::Disp, .. } | Fmt::FileName { .. })
     }
     /// Tab-like codes: the tab kind they force.
     pub fn tab_kind(&self) -> Option<TabKind> {
@@ -195,8 +534,25 @@ impl Fmt {
         }
     }
     pub fn same_kind(&self, o: &Fmt) -> bool {
+        // (footnote and endnote codes are different codes)
+        let ends = |f: &Fmt| match f {
+            Fmt::NoteNum { end, .. } => Some(*end),
+            Fmt::NoteOpt(n) => Some(n.end),
+            Fmt::HfSep { footer, .. } => Some(*footer),
+            _ => None,
+        };
+        // (a number's method replaces a method, its new value a new value)
+        let nums = |f: &Fmt| match f {
+            Fmt::PgNum { which, op } => Some((*which, std::mem::discriminant(op))),
+            _ => None,
+        };
         std::mem::discriminant(self) == std::mem::discriminant(o)
-            && !matches!(self, Fmt::HardTab(_) | Fmt::DecTab | Fmt::ISRt | Fmt::CancelHyph | Fmt::Ovrstk(_) | Fmt::InsertPgNum(_) | Fmt::Adv(..) | Fmt::BlockPro(_) | Fmt::PtrCmnd(_))
+            && ends(self) == ends(o)
+            && nums(self) == nums(o)
+            && !matches!(self, Fmt::PgNum { op: NumOp::Inc | NumOp::Dec | NumOp::Disp, .. })
+            && !matches!(self, Fmt::EndPlace | Fmt::EndCenter)
+            && !matches!(self, Fmt::HardTab(_) | Fmt::DecTab | Fmt::ISRt | Fmt::CancelHyph | Fmt::Ovrstk(_) | Fmt::InsertPgNum(_) | Fmt::Adv(..) | Fmt::BlockPro(_) | Fmt::PtrCmnd(_) | Fmt::DropCap { .. } | Fmt::Delay(..) | Fmt::BarCode(_))
+            && !matches!(self, Fmt::Counter { .. } | Fmt::FileName { .. })
     }
 
     /// The Reveal Codes token.
@@ -221,7 +577,7 @@ impl Fmt {
             Fmt::Adv(a, v) => format!("[{}:{}]", a.name(), fmt_inches(*v)),
             Fmt::DecAlign { dec, thou } => format!("[Decml/Algn Char:{dec},{thou}]"),
             Fmt::Lang(l) => format!("[Lang:{l}]"),
-            Fmt::Ovrstk(s) => format!("[Ovrstk:{s}]"),
+            Fmt::Ovrstk(s) => format!("[Ovrstk:{}]", crate::ovrstk::reveal(s)),
             Fmt::Kern(on) => format!("[Kern:{}]", if *on { "On" } else { "Off" }),
             Fmt::PtrCmnd(s) => format!("[Ptr Cmnd:{s}]"),
             Fmt::WrdLtr { word, letter } => format!("[Wrd/Ltr Spacing:{},{}]", word.name(), letter.name()),
@@ -232,6 +588,9 @@ impl Fmt {
                 format!("[Undrln:{}]", p.join(","))
             }
             Fmt::BrdrOpt(_) => "[Brdr Opt]".into(),
+            Fmt::ParaBorder(b) => format!("[Para Border:{}]", b.map_or("Off".into(), |b| b.text())),
+            Fmt::PageBorder(b) => format!("[Page Border:{}]", b.map_or("Off".into(), |b| b.text())),
+            Fmt::ColBorder(b) => format!("[Col Border:{}]", b.map_or("Off".into(), |b| format!("{};{}", b.sides.name(), b.b.text()))),
             Fmt::HardTab(k) => match k {
                 TabKind::Left => "[TAB]",
                 TabKind::Center => "[CNTR TAB]",
@@ -241,6 +600,40 @@ impl Fmt {
             .into(),
             Fmt::DecTab => "[Dec Tab]".into(),
             Fmt::ISRt => "[ISRt]".into(),
+            Fmt::DropCap { lines, margin } => format!("[Drop Cap:{lines}{}]", if *margin { ",Margin" } else { "" }),
+            Fmt::DropCapOpt(o) => format!("[Drop Cap Def:{}]", o.text()),
+            Fmt::Subdivide(None) => "[Subdivide Page:Off]".into(),
+            Fmt::Subdivide(Some((c, r))) => format!("[Subdivide Page:{c},{r}]"),
+            Fmt::Delay(n, _) => format!("[Delay:{n}]"),
+            Fmt::Duplex(k) => format!("[Dbl-Sided Print:{}]", crate::pagex::DUPLEX[(*k as usize).min(2)]),
+            Fmt::Binding(w) => format!("[Binding Width:{}]", fmt_inches(*w)),
+            Fmt::Color(r, g, b) => format!("[Color:{}]", crate::pcolor::name(*r, *g, *b)),
+            Fmt::NoteNum { end, n } => format!("[New {} Num:{n}]", if *end { "End" } else { "Ftn" }),
+            Fmt::NoteOpt(o) => if o.end { "[End Opt]" } else { "[Ftn Opt]" }.into(),
+            Fmt::EndPlace => "[Endnote Placement]".into(),
+            Fmt::ParaLeft(v) => format!("[Lft Mar Adj:{}]", fmt_inches(*v)),
+            Fmt::ParaRight(v) => format!("[Rgt Mar Adj:{}]", fmt_inches(*v)),
+            Fmt::FirstIndent(v) => format!("[First Ln Ind:{}]", fmt_inches(*v)),
+            Fmt::ParaSpacing(s) => format!("[Para Spacing:{}]", hundredths(*s)),
+            Fmt::EndCenter => "[End Cntr/Align]".into(),
+            Fmt::DotLeader { ch, spaces } => format!("[Dot Lead Char:{ch},{spaces}]"),
+            Fmt::PgNum { which, op } => {
+                let w = NUM_CODE[(*which as usize).min(3)];
+                match op {
+                    NumOp::Set(n) => format!("[{w} Set:{n}]"),
+                    NumOp::Method(m) => format!("[{w} Meth:{}]", m.code_name()),
+                    NumOp::Inc => format!("[{w} Inc]"),
+                    NumOp::Dec => format!("[{w} Dec]"),
+                    NumOp::Disp => format!("[{w} Disp]"),
+                }
+            }
+            Fmt::CenterPages(on) => format!("[Cntr Pgs:{}]", if *on { "On" } else { "Off" }),
+            Fmt::HfSep { footer, dist } => format!("[{} Sep:{}]", if *footer { "Footer" } else { "Header" }, fmt_inches(*dist)),
+            // (the digits as they are, as the real 6.2 shows the code)
+            Fmt::BarCode(d) => format!("[Bar Code:{d}]"),
+            Fmt::Counter { name, level, op } => crate::counters::reveal(name, *level, *op),
+            Fmt::FileName { path } => if *path { "[Filename;Path]" } else { "[Filename]" }.into(),
+            Fmt::Nop => String::new(),
         }
     }
 
@@ -283,6 +676,9 @@ impl Fmt {
             Fmt::LeadingAdj { primary, secondary } => format!("LA;{primary};{secondary}"),
             Fmt::Undrln { spaces, tabs } => format!("UL;{};{}", b(*spaces), b(*tabs)),
             Fmt::BrdrOpt(v) => format!("BO;{}", v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")),
+            Fmt::ParaBorder(b) => format!("PB{}", Border::to_stream(b)),
+            Fmt::PageBorder(b) => format!("GB{}", Border::to_stream(b)),
+            Fmt::ColBorder(b) => b.map_or("CB".into(), |b| format!("CB;{};{};{}{}", b.b.line as usize, b.b.fill, b.sides as usize, b.b.deco.map(|d| format!(";{}", crate::linefill::deco_to_str(d))).unwrap_or_default())),
             Fmt::HardTab(k) => format!(
                 "HT;{}",
                 match k {
@@ -294,6 +690,50 @@ impl Fmt {
             ),
             Fmt::DecTab => "DT".into(),
             Fmt::ISRt => "IS".into(),
+            Fmt::DropCap { lines, margin } => format!("DC;{lines};{}", b(*margin)),
+            Fmt::DropCapOpt(o) => format!("DO;{};{};{};{};{}", o.chars, esc(&o.font), o.attrs.0, o.pct, b(o.wrap)),
+            Fmt::Subdivide(None) => "SD".into(),
+            Fmt::Subdivide(Some((c, r))) => format!("SD;{c};{r}"),
+            Fmt::Delay(n, els) => format!("DY;{n};{}", esc(&crate::stream::els_to_string(els))),
+            Fmt::Duplex(k) => format!("DU;{k}"),
+            Fmt::Binding(w) => format!("BW;{w}"),
+            Fmt::Color(r, g, bl) => format!("CO;{r};{g};{bl}"),
+            Fmt::NoteNum { end, n } => format!("NN;{};{n}", b(*end)),
+            Fmt::NoteOpt(o) => format!(
+                "NO;{};{};{};{};{};{};{};{};{};{};{};{}",
+                b(o.end),
+                o.within,
+                o.between,
+                o.keep,
+                esc(&o.text_style),
+                esc(&o.note_style),
+                o.method,
+                esc(&o.chars),
+                b(o.per_page),
+                o.line,
+                b(o.continued),
+                b(o.bottom)
+            ),
+            Fmt::EndPlace => "EP".into(),
+            Fmt::ParaLeft(v) => format!("ML;{v}"),
+            Fmt::ParaRight(v) => format!("MR;{v}"),
+            Fmt::FirstIndent(v) => format!("FI;{v}"),
+            Fmt::ParaSpacing(v) => format!("SP;{v}"),
+            Fmt::EndCenter => "EC".into(),
+            Fmt::DotLeader { ch, spaces } => format!("DL;{};{spaces}", esc(&ch.to_string())),
+            Fmt::PgNum { which, op } => match op {
+                NumOp::Set(n) => format!("PN;{which};S;{n}"),
+                NumOp::Method(m) => format!("PN;{which};M;{}", *m as u8),
+                NumOp::Inc => format!("PN;{which};I"),
+                NumOp::Dec => format!("PN;{which};D"),
+                NumOp::Disp => format!("PN;{which};P"),
+            },
+            Fmt::CenterPages(on) => format!("CG;{}", *on as u8),
+            Fmt::HfSep { footer, dist } => format!("HS;{};{dist}", *footer as u8),
+            Fmt::BarCode(d) => format!("BR;{}", esc(d)),
+            Fmt::Counter { name, level, op } => format!("CT;{};{level};{}", esc(name), crate::counters::op_to_stream(*op)),
+            Fmt::FileName { path } => format!("FN;{}", *path as u8),
+            Fmt::Nop => "NP".into(),
         }
     }
 
@@ -347,6 +787,9 @@ impl Fmt {
             "LA" => Fmt::LeadingAdj { primary: n(1), secondary: n(2) },
             "UL" => Fmt::Undrln { spaces: b(1), tabs: b(2) },
             "BO" => Fmt::BrdrOpt(g(1).split(',').filter_map(|x| x.parse().ok()).collect()),
+            "PB" => Fmt::ParaBorder(Border::from_stream(g(1), g(2), g(3))),
+            "GB" => Fmt::PageBorder(Border::from_stream(g(1), g(2), g(3))),
+            "CB" => Fmt::ColBorder(Border::from_stream(g(1), g(2), g(4)).map(|b| ColBorder { b, sides: ColSides::ALL[(n(3).max(0) as usize).min(2)] })),
             "HT" => Fmt::HardTab(match g(1) {
                 "C" => TabKind::Center,
                 "R" => TabKind::Right,
@@ -355,6 +798,52 @@ impl Fmt {
             }),
             "DT" => Fmt::DecTab,
             "IS" => Fmt::ISRt,
+            "DC" => Fmt::DropCap { lines: (u(1) as u8).clamp(2, 9), margin: b(2) },
+            "DO" => Fmt::DropCapOpt(Box::new(DropOpt { chars: u(1).min(DropOpt::MAX_CHARS as u32) as u8, font: g(2).into(), attrs: AttrSet(u(3)), pct: u(4).min(100) as u8, wrap: b(5) })),
+            "SD" if p.len() < 3 => Fmt::Subdivide(None),
+            "SD" => Fmt::Subdivide(Some((u(1).clamp(1, 32), u(2).clamp(1, 32)))),
+            "DY" => Fmt::Delay(u(1), crate::stream::string_to_els(g(2))),
+            "DU" => Fmt::Duplex((u(1) as u8).min(2)),
+            "BW" => Fmt::Binding(n(1)),
+            "CO" => Fmt::Color(u(1).min(100) as u8, u(2).min(100) as u8, u(3).min(100) as u8),
+            "NN" => Fmt::NoteNum { end: b(1), n: u(2).max(1) },
+            "NO" => Fmt::NoteOpt(Box::new(crate::notes::NoteOpts {
+                end: b(1),
+                within: u(2).max(1),
+                between: n(3).max(0),
+                keep: n(4).max(0),
+                text_style: g(5).into(),
+                note_style: g(6).into(),
+                method: (u(7) as u8).min(2),
+                chars: g(8).into(),
+                per_page: b(9),
+                line: (u(10) as u8).min(2),
+                continued: b(11),
+                bottom: b(12),
+            })),
+            "EP" => Fmt::EndPlace,
+            "ML" => Fmt::ParaLeft(n(1)),
+            "MR" => Fmt::ParaRight(n(1)),
+            "FI" => Fmt::FirstIndent(n(1)),
+            "SP" => Fmt::ParaSpacing(u(1).clamp(1, 2000)),
+            "EC" => Fmt::EndCenter,
+            "DL" => Fmt::DotLeader { ch: ch(1, '.'), spaces: u(2).min(20) as u8 },
+            "PN" => Fmt::PgNum {
+                which: u(1).min(3) as u8,
+                op: match g(2) {
+                    "S" => NumOp::Set(u(3)),
+                    "M" => NumOp::Method(NumMethod::from_index(u(3) as usize)),
+                    "I" => NumOp::Inc,
+                    "D" => NumOp::Dec,
+                    _ => NumOp::Disp,
+                },
+            },
+            "CG" => Fmt::CenterPages(g(1) == "1"),
+            "HS" => Fmt::HfSep { footer: g(1) == "1", dist: n(2).clamp(0, 12000) },
+            "BR" => Fmt::BarCode(g(1).into()),
+            "CT" => Fmt::Counter { name: g(1).into(), level: (u(2) as u8).clamp(1, crate::counters::MAX_LEVELS as u8), op: crate::counters::op_from_stream(g(3), u(4))? },
+            "FN" => Fmt::FileName { path: g(1) == "1" },
+            "NP" => Fmt::Nop,
             _ => return None,
         })
     }
@@ -393,14 +882,51 @@ fn split(s: &str) -> Vec<String> {
     v
 }
 
-/// `^B` as WP shows it (the style text keeps a real Ctrl-B).
-pub fn caret_text(s: &str) -> String {
-    s.replace('\u{2}', "^B")
+/// `150` → `1.5`, `100` → `1.0`: a number of lines kept in hundredths.
+pub fn hundredths(v: u32) -> String {
+    let s = format!("{}.{:02}", v / 100, v % 100);
+    s.strip_suffix('0').unwrap_or(&s).to_string()
 }
 
-/// The style text with the page number filled in.
-pub fn fill_style(style: &str, num: &str) -> String {
-    style.replace('\u{2}', num).replace("^B", num)
+/// `^B` as WP shows it (the style text keeps a real Ctrl-B); the other
+/// numbers of 6.x by their names: `[chpt #]` …
+pub fn caret_text(s: &str) -> String {
+    let mut s = s.replace('\u{2}', "^B");
+    for k in 1..4 {
+        s = s.replace(NUM_CHAR[k], NUM_FIELD[k]);
+    }
+    s
+}
+
+/// A Page Number Format as 6.x shows it: `Chapter [chpt #], page [page #]`.
+pub fn format_text(s: &str) -> String {
+    caret_text(s).replace("^B", NUM_FIELD[0])
+}
+
+/// A Page Number Format (or Style) as typed: `^B` and the names in
+/// brackets become the characters that stand for the numbers.
+pub fn parse_format(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    'next: while !rest.is_empty() {
+        let low = rest.to_ascii_lowercase();
+        for (k, name) in NUM_FIELD.iter().enumerate() {
+            if low.starts_with(name) {
+                out.push(NUM_CHAR[k]);
+                rest = &rest[name.len()..];
+                continue 'next;
+            }
+        }
+        if low.starts_with("^b") {
+            out.push(NUM_CHAR[0]);
+            rest = &rest[2..];
+            continue;
+        }
+        let c = rest.chars().next().unwrap();
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
 }
 
 pub fn roman(mut n: u32) -> String {
@@ -445,15 +971,25 @@ pub fn parse_roman(s: &str) -> Option<u32> {
 /// Document-level settings of Format: Document (kept in the stream header).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocOpts {
-    /// Redline method: 0 printer dependent, 1 left margin bar, 2 alternating.
+    /// Redline method: 0 printer dependent, 1 left margin, 2 alternating
+    /// (left on even pages, right on odd), 3 right margin (6.x).
     pub redline: u8,
+    /// The character printed in the margin beside redlined lines.
+    pub redline_char: char,
     pub pitch_auto: bool,
     pub pitch: i32,
+    /// Hidden text (the `[HIDDEN]` attribute) is not shown and not printed.
+    pub hide_hidden: bool,
+    /// What the document is for a merge (6.x): 0 not said, 1 form file,
+    /// 2 data file (text), 3 data file (table).
+    pub merge_kind: u8,
+    /// The document's counters (6.x Format, Character, Counters).
+    pub counters: Vec<crate::counters::CounterDef>,
 }
 
 impl Default for DocOpts {
     fn default() -> Self {
-        DocOpts { redline: 0, pitch_auto: true, pitch: 120 }
+        DocOpts { redline: 0, pitch_auto: true, pitch: 120, hide_hidden: false, merge_kind: 0, counters: vec![], redline_char: '|' }
     }
 }
 
@@ -462,18 +998,23 @@ impl DocOpts {
         *self == DocOpts::default()
     }
     pub fn to_line(&self) -> String {
-        format!("#opts|{}|{}|{}", self.redline, self.pitch_auto as u8, self.pitch)
+        // the redline character as its number ('|' is the separator)
+        format!("#opts|{}|{}|{}|{}|{}|{}|{}", self.redline, self.pitch_auto as u8, self.pitch, self.hide_hidden as u8, self.merge_kind, crate::counters::defs_to_field(&self.counters), self.redline_char as u32)
     }
     pub fn from_line(rest: &str) -> DocOpts {
         let p: Vec<&str> = rest.split('|').collect();
         DocOpts {
-            redline: p.first().and_then(|x| x.parse().ok()).unwrap_or(0),
+            redline: p.first().and_then(|x| x.parse().ok()).filter(|k| *k <= 3).unwrap_or(0),
             pitch_auto: p.get(1) != Some(&"0"),
             pitch: p.get(2).and_then(|x| x.parse().ok()).unwrap_or(120),
+            hide_hidden: p.get(3) == Some(&"1"),
+            merge_kind: p.get(4).and_then(|x| x.parse().ok()).filter(|k| *k <= 3).unwrap_or(0),
+            counters: p.get(5).map(|x| crate::counters::defs_from_field(x)).unwrap_or_default(),
+            redline_char: p.get(6).and_then(|x| x.parse().ok()).and_then(char::from_u32).filter(|c| !c.is_control()).unwrap_or('|'),
         }
     }
     pub fn redline_name(&self) -> &'static str {
-        ["Printer Dependent", "Left", "Alternating"][self.redline.min(2) as usize]
+        ["Printer Dependent", "Left", "Alternating", "Right"][self.redline.min(3) as usize]
     }
 }
 
@@ -497,6 +1038,30 @@ pub struct FmtState {
     pub paper: Option<Paper>,
     pub pgnum_style: String,
     pub brdr: Vec<i32>,
+    pub para_border: Option<Border>,
+    pub page_border: Option<Border>,
+    /// `[Subdivide Page]`: columns × rows, and the sheet it divides.
+    pub subdiv: Option<(u32, u32)>,
+    pub sheet: Option<(i32, i32)>,
+    pub duplex: u8,
+    pub binding: i32,
+    /// Print colour `0xRRGGBB` (0 = black).
+    pub color: u32,
+    /// Paragraph margins: `[Lft Mar Adj]`, `[Rgt Mar Adj]`, `[First Ln Ind]`.
+    pub par_left: i32,
+    pub par_right: i32,
+    pub first_indent: i32,
+    /// `[Para Spacing]` in hundredths of a line.
+    pub par_spacing: u32,
+    /// `[Dot Lead Char]`: the character and the spaces between two of
+    /// them (None: dots set close, as without the code).
+    pub dot_leader: Option<(char, u8)>,
+    /// `[Cntr Pgs]`: every page is centred top to bottom.
+    pub center_pages: bool,
+    /// `[Header Sep]`, `[Footer Sep]`.
+    pub hf_sep: [i32; 2],
+    /// `[Drop Cap Def]`: how the drop caps from here on are made.
+    pub drop_opt: Option<std::rc::Rc<DropOpt>>,
 }
 
 impl Default for FmtState {
@@ -508,7 +1073,7 @@ impl Default for FmtState {
             just_lim: (60, 400),
             dec: '.',
             thou: ',',
-            lang: "DE".into(),
+            lang: crate::spell::base_lang(),
             kern: false,
             wrd_ltr: (Spacing::Optimal, Spacing::Optimal),
             bline: false,
@@ -517,6 +1082,21 @@ impl Default for FmtState {
             paper: None,
             pgnum_style: "\u{2}".into(),
             brdr: default_borders(),
+            para_border: None,
+            page_border: None,
+            subdiv: None,
+            sheet: None,
+            duplex: 0,
+            binding: 0,
+            color: 0,
+            par_left: 0,
+            par_right: 0,
+            first_indent: 0,
+            par_spacing: 100,
+            dot_leader: None,
+            center_pages: false,
+            hf_sep: [crate::layout::HF_GAP; 2],
+            drop_opt: None,
         }
     }
 }
@@ -541,6 +1121,20 @@ impl FmtState {
             Fmt::Paper(p) => self.paper = Some(p.clone()),
             Fmt::PgNumStyle(s) => self.pgnum_style = s.clone(),
             Fmt::BrdrOpt(v) => self.brdr = v.clone(),
+            Fmt::ParaBorder(b) => self.para_border = *b,
+            Fmt::PageBorder(b) => self.page_border = *b,
+            Fmt::Subdivide(s) => self.subdiv = *s,
+            Fmt::Duplex(k) => self.duplex = *k,
+            Fmt::Binding(w) => self.binding = *w,
+            Fmt::Color(r, g, b) => self.color = crate::pcolor::rgb(*r, *g, *b),
+            Fmt::ParaLeft(v) => self.par_left = *v,
+            Fmt::ParaRight(v) => self.par_right = *v,
+            Fmt::FirstIndent(v) => self.first_indent = *v,
+            Fmt::ParaSpacing(v) => self.par_spacing = (*v).max(1),
+            Fmt::DotLeader { ch, spaces } => self.dot_leader = Some((*ch, *spaces)),
+            Fmt::CenterPages(on) => self.center_pages = *on,
+            Fmt::HfSep { footer, dist } => self.hf_sep[*footer as usize] = *dist,
+            Fmt::DropCapOpt(o) => self.drop_opt = (**o != DropOpt::default()).then(|| std::rc::Rc::new((**o).clone())),
             _ => {}
         }
     }
@@ -570,26 +1164,148 @@ pub fn default_borders() -> Vec<i32> {
 #[derive(Clone, Debug, Default)]
 pub struct PageInfo {
     pub num: u32,
-    pub roman: bool,
     pub style: String,
     pub suppress: u8,
     pub center: bool,
+    /// The four numbers of 6.x page numbering (page, secondary page,
+    /// chapter, volume) and how each is written.
+    pub nums: [u32; 4],
+    pub meth: [NumMethod; 4],
 }
 
 impl PageInfo {
     pub fn num_text(&self) -> String {
-        if self.roman { roman(self.num) } else { self.num.to_string() }
+        self.meth[0].text(self.num)
+    }
+    /// One of the four numbers as it prints.
+    pub fn text(&self, which: u8) -> String {
+        let w = (which as usize).min(3);
+        self.meth[w].text(self.nums[w])
+    }
+    /// A Page Number Format with this page's numbers filled in.
+    pub fn fill(&self, style: &str) -> String {
+        let mut s = style.replace("^B", "\u{2}");
+        for k in 0..4 {
+            if s.contains(NUM_CHAR[k]) {
+                s = s.replace(NUM_CHAR[k], &self.text(k as u8));
+            }
+        }
+        s
     }
     /// Page number as printed by `[Pg Numbering]` (with the style).
     pub fn styled(&self) -> String {
-        fill_style(&self.style, &self.num_text())
+        self.fill(&self.style)
+    }
+}
+
+/// The four numbers of page numbering while walking a document: the page
+/// number and the secondary page number go up with every page, chapter
+/// and volume only where a code says so.
+#[derive(Clone, Debug)]
+pub struct NumState {
+    /// Page and secondary page: what to add to the physical page number;
+    /// chapter and volume: the number.
+    val: [i64; 4],
+    pub meth: [NumMethod; 4],
+    pub style: String,
+}
+
+impl Default for NumState {
+    fn default() -> Self {
+        NumState { val: [0, 0, 1, 1], meth: [NumMethod::Numbers; 4], style: "\u{2}".into() }
+    }
+}
+
+impl NumState {
+    /// The state behind the document's initial codes.
+    pub fn start(doc: &Document) -> NumState {
+        let mut s = NumState::default();
+        for e in &doc.initial_codes {
+            if let El::Code(c) = e {
+                s.apply(c, 1);
+            }
+        }
+        s
+    }
+    /// The state at an element of the text that lies on `page`: codes on
+    /// earlier pages counted where they stand (`page_of`: the physical
+    /// page of an element).
+    pub fn at(doc: &Document, idx: usize, page_of: impl Fn(usize) -> u32) -> NumState {
+        let mut s = NumState::start(doc);
+        for (k, e) in doc.els.iter().enumerate().take(idx) {
+            if let El::Code(c) = e {
+                if NumState::cares(c) {
+                    s.apply(c, page_of(k));
+                }
+            }
+        }
+        s
+    }
+    /// Does this code change one of the numbers?
+    pub fn cares(c: &Code) -> bool {
+        matches!(c, Code::PageNumber(_) | Code::Fmt(Fmt::PgNumRoman(_) | Fmt::PgNum { .. } | Fmt::Force { .. } | Fmt::PgNumStyle(_)))
+    }
+    pub fn num(&self, which: u8, page: u32) -> u32 {
+        let w = (which as usize).min(3);
+        (if w < 2 { self.val[w] + page as i64 } else { self.val[w] }).clamp(0, u32::MAX as i64) as u32
+    }
+    fn set(&mut self, w: usize, n: i64, page: u32) {
+        self.val[w] = if w < 2 { n - page as i64 } else { n };
+    }
+    /// A code met on physical page `page`.
+    pub fn apply(&mut self, c: &Code, page: u32) {
+        match c {
+            Code::PageNumber(n) => {
+                self.set(0, *n as i64, page);
+                self.meth[0] = NumMethod::Numbers;
+            }
+            Code::Fmt(Fmt::PgNumRoman(n)) => {
+                self.set(0, *n as i64, page);
+                self.meth[0] = NumMethod::LowerRoman;
+            }
+            Code::Fmt(Fmt::Force { odd }) => {
+                if (self.num(0, page) % 2 == 1) != *odd {
+                    self.val[0] += 1;
+                }
+            }
+            Code::Fmt(Fmt::PgNumStyle(s)) => self.style = s.clone(),
+            Code::Fmt(Fmt::PgNum { which, op }) => {
+                let w = (*which as usize).min(3);
+                match op {
+                    NumOp::Set(n) => self.set(w, *n as i64, page),
+                    NumOp::Method(m) => self.meth[w] = *m,
+                    NumOp::Inc => self.val[w] += 1,
+                    NumOp::Dec => {
+                        if self.num(*which, page) > 0 {
+                            self.val[w] -= 1
+                        }
+                    }
+                    NumOp::Disp => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    pub fn text(&self, which: u8, page: u32) -> String {
+        self.meth[(which as usize).min(3)].text(self.num(which, page))
+    }
+    /// A Page Number Format with the numbers of `page` filled in.
+    pub fn fill(&self, style: &str, page: u32) -> String {
+        self.info(page).fill(style)
+    }
+    fn info(&self, page: u32) -> PageInfo {
+        let nums = [self.num(0, page), self.num(1, page), self.num(2, page), self.num(3, page)];
+        PageInfo { num: nums[0], style: self.style.clone(), suppress: 0, center: false, nums, meth: self.meth }
     }
 }
 
 /// Suppress bits (WP 5.x): 1 page numbering, 2 page number at bottom
-/// centre, 4 header A, 8 header B, 0x10 footer A, 0x20 footer B.
+/// centre, 4 header A, 8 header B, 0x10 footer A, 0x20 footer B; from
+/// 6.x: 0x40 watermark A, 0x80 watermark B.
 pub const SUP_PGNUM: u8 = 1;
 pub const SUP_PG_BC: u8 = 2;
+pub const SUP_WM_A: u8 = 0x40;
+pub const SUP_WM_B: u8 = 0x80;
 
 pub fn suppress_text(bits: u8) -> String {
     let mut p = vec![];
@@ -599,7 +1315,7 @@ pub fn suppress_text(bits: u8) -> String {
     if bits & SUP_PG_BC != 0 {
         p.push("Pg BC");
     }
-    for (b, n) in [(4, "HA"), (8, "HB"), (0x10, "FA"), (0x20, "FB")] {
+    for (b, n) in [(4, "HA"), (8, "HB"), (0x10, "FA"), (0x20, "FB"), (SUP_WM_A, "WA"), (SUP_WM_B, "WB")] {
         if bits & b != 0 {
             p.push(n);
         }
@@ -609,17 +1325,12 @@ pub fn suppress_text(bits: u8) -> String {
 
 /// Number, style, suppression and centring of every page, from the codes
 /// on each page (`[Pg Num]`, `[Force]`, `[Pg Num Style]`, `[Suppress]`,
-/// `[Center Pg]`).  Codes on a page take effect on that page.
+/// `[Center Pg]`, `[Cntr Pgs]`, the numbers of 6.x).  Codes on a page take
+/// effect on that page; a page shows the numbers as they are at its end.
 pub fn page_infos(doc: &Document, layout: &crate::layout::Layout) -> Vec<PageInfo> {
     let pages = layout.pages.max(1) as usize;
     // codes per page
     let mut per_page: Vec<Vec<&Code>> = vec![vec![]; pages];
-    let mut init: Vec<&Code> = vec![];
-    for e in &doc.initial_codes {
-        if let El::Code(c) = e {
-            init.push(c);
-        }
-    }
     for l in &layout.lines {
         let p = (l.page.max(1) as usize - 1).min(pages - 1);
         for k in l.start..l.end.min(doc.els.len()) {
@@ -629,50 +1340,22 @@ pub fn page_infos(doc: &Document, layout: &crate::layout::Layout) -> Vec<PageInf
         }
     }
     let mut out = Vec::with_capacity(pages);
-    let mut num: u32 = 0;
-    let mut roman_on = false;
-    let mut style = String::from("\u{2}");
-    for c in &init {
-        match c {
-            Code::PageNumber(n) => {
-                num = n.saturating_sub(1);
-                roman_on = false
-            }
-            Code::Fmt(Fmt::PgNumRoman(n)) => {
-                num = n.saturating_sub(1);
-                roman_on = true
-            }
-            Code::Fmt(Fmt::PgNumStyle(s)) => style = s.clone(),
-            _ => {}
-        }
-    }
-    for codes in per_page.iter() {
-        num += 1;
-        let mut info = PageInfo::default();
+    let mut st = NumState::start(doc);
+    let mut center_all = doc.initial_codes.iter().any(|e| matches!(e, El::Code(Code::Fmt(Fmt::CenterPages(true)))));
+    for (pi, codes) in per_page.iter().enumerate() {
+        let page = pi as u32 + 1;
+        let (mut suppress, mut center) = (0, false);
         for c in codes {
             match c {
-                Code::PageNumber(n) => {
-                    num = *n;
-                    roman_on = false
-                }
-                Code::Fmt(Fmt::PgNumRoman(n)) => {
-                    num = *n;
-                    roman_on = true
-                }
-                Code::Fmt(Fmt::Force { odd }) => {
-                    if (num % 2 == 1) != *odd {
-                        num += 1;
-                    }
-                }
-                Code::Fmt(Fmt::PgNumStyle(s)) => style = s.clone(),
-                Code::Suppress(b) => info.suppress |= *b,
-                Code::CenterPage => info.center = true,
-                _ => {}
+                Code::Suppress(b) => suppress |= *b,
+                Code::CenterPage => center = true,
+                Code::Fmt(Fmt::CenterPages(on)) => center_all = *on,
+                c => st.apply(c, page),
             }
         }
-        info.num = num;
-        info.roman = roman_on;
-        info.style = style.clone();
+        let mut info = st.info(page);
+        info.suppress = suppress;
+        info.center = center || center_all;
         out.push(info);
     }
     out
@@ -814,7 +1497,8 @@ pub fn from_wp5(name: &str, data: &[u8]) -> Option<Code> {
             if arg == "On" && data.len() > 13 {
                 let fl = data[9];
                 Fmt::LnNum(Some(LineNum {
-                    count_blank: fl & 0x40 != 0,
+                    // bit 6 is set when blank lines are NOT counted
+                    count_blank: fl & 0x40 == 0,
                     every: ((fl & 0x1F) as u32).max(1),
                     restart: fl & 0x20 != 0,
                     pos: u16le(data, 10) as i32,
@@ -894,9 +1578,21 @@ mod tests {
             Fmt::LeadingAdj { primary: 24, secondary: -12 },
             Fmt::Undrln { spaces: true, tabs: true },
             Fmt::BrdrOpt(default_borders()),
+            Fmt::ParaBorder(None),
+            Fmt::ParaBorder(Some(Border { line: LineStyle::Double, fill: 10, deco: None })),
+            Fmt::PageBorder(None),
+            Fmt::PageBorder(Some(Border { line: LineStyle::None, fill: 20, deco: None })),
+            Fmt::ColBorder(None),
+            Fmt::ColBorder(Some(ColBorder { b: Border { line: LineStyle::Double, fill: 10, deco: None }, sides: ColSides::All })),
             Fmt::HardTab(TabKind::Center),
             Fmt::DecTab,
             Fmt::ISRt,
+            Fmt::BarCode("123456789".into()),
+            Fmt::Counter { name: "Figure Box".into(), level: 1, op: crate::counters::CountOp::Disp },
+            Fmt::Counter { name: "Step".into(), level: 3, op: crate::counters::CountOp::Set(12) },
+            Fmt::Counter { name: "Step".into(), level: 2, op: crate::counters::CountOp::Method(4) },
+            Fmt::FileName { path: false },
+            Fmt::FileName { path: true },
         ];
         for f in all {
             let s = f.to_stream();
@@ -914,6 +1610,9 @@ mod tests {
         assert_eq!(Fmt::PgNumStyle("Page \u{2}".into()).reveal(), "[Pg Num Style:Page ^B]");
         assert_eq!(suppress_text(1 | 4 | 8 | 0x10 | 0x20), "[Suppress:PgNum,HA,HB,FA,FB]");
         assert_eq!(Fmt::HardTab(TabKind::Left).reveal(), "[TAB]");
+        assert_eq!(Fmt::ParaBorder(Some(Border { line: LineStyle::Single, fill: 10, deco: None })).reveal(), "[Para Border:Single;Fill 10%]");
+        assert_eq!(Fmt::ParaBorder(None).reveal(), "[Para Border:Off]");
+        assert_eq!(Fmt::PageBorder(Some(Border { line: LineStyle::ExtraThick, fill: 0, deco: None })).reveal(), "[Page Border:Extra Thick]");
         assert_eq!(Fmt::Adv(Adv::Down, 120).reveal(), "[AdvDn:0.1\"]");
     }
 

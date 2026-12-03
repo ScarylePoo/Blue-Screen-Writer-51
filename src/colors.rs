@@ -9,6 +9,9 @@ use crate::keys::{Func, Input};
 use crate::screens::{MenuLine, Prompt};
 use crate::ui::{HitAction, Outcome, Screen, ScreenKind, Theme, Wp};
 
+#[path = "colors62.rs"]
+mod colors62;
+
 /// What a row of the Setup: Colors screen gives its colours to.
 #[derive(Clone, Copy)]
 enum What {
@@ -21,7 +24,11 @@ enum What {
     CodeCursor,
 }
 
-const N: usize = 22;
+pub(crate) const N: usize = 22;
+/// The parts of the dialog boxes (6.2: Colors To Edit, Menus & Dialogs):
+/// name on the screen and key in settings.txt (after `box_`).
+pub(crate) const NB: usize = 5;
+pub(crate) const BOX_ITEMS: [(&str, &str); NB] = [("Dialog Text", "text"), ("Titles & Letters", "letters"), ("Selected Button", "selected"), ("Other Buttons", "buttons"), ("Shadow", "shadow")];
 
 /// The rows: name on the screen, key in settings.txt (after `color_`), what.
 const ITEMS: [(&str, &str, What); N] = [
@@ -62,7 +69,7 @@ fn slot(t: &mut Theme, w: What) -> &mut Style {
 }
 
 /// The rows' (foreground, background) in a colour set, as numbers 0–15.
-fn pairs_of(t: &Theme) -> [(u8, u8); N] {
+pub(crate) fn pairs_of(t: &Theme) -> [(u8, u8); N] {
     let mut t = *t;
     let idx = |c: Rgb| pal::ALL.iter().position(|&a| a == c).unwrap_or(0) as u8;
     std::array::from_fn(|k| {
@@ -89,6 +96,8 @@ pub struct Custom {
     pub items: [Option<(u8, u8)>; N],
     /// Own RGB values of the 16 colours; None = the DOS colour.
     pub palette: [Option<u32>; 16],
+    /// The colours of the dialog boxes; None = the standard ones.
+    pub boxes: [Option<(u8, u8)>; NB],
 }
 
 impl Custom {
@@ -100,6 +109,9 @@ impl Custom {
             true
         } else if let Some(i) = k.strip_prefix("palette_").and_then(|n| n.parse::<usize>().ok()).filter(|&i| i < 16) {
             self.palette[i] = parse_rgb(v);
+            true
+        } else if let Some(i) = k.strip_prefix("box_").and_then(|name| BOX_ITEMS.iter().position(|it| it.1 == name)) {
+            self.boxes[i] = v.split_once(',').and_then(|(f, b)| Some((num(f)?, num(b)?)));
             true
         } else {
             false
@@ -122,11 +134,26 @@ impl Custom {
                 t.push_str(&format!("palette_{i}=#{p:06X}\n"));
             }
         }
+        for (k, it) in BOX_ITEMS.iter().enumerate() {
+            if let Some((f, b)) = self.boxes[k] {
+                t.push_str(&format!("box_{}={f},{b}\n", it.1));
+            }
+        }
         t
     }
 
+    /// The colours of the dialog boxes, the missing ones standard.
+    pub fn box_pairs(&self) -> [(u8, u8); NB] {
+        std::array::from_fn(|k| self.boxes[k].unwrap_or(crate::dlg::STANDARD[k]))
+    }
+
+    /// Every colour written out (a scheme file).
+    pub fn full(&self) -> Custom {
+        Custom { items: self.pairs().map(Some), palette: self.palette, boxes: self.box_pairs().map(Some) }
+    }
+
     /// All rows, the missing ones as in the standard set.
-    fn pairs(&self) -> [(u8, u8); N] {
+    pub(crate) fn pairs(&self) -> [(u8, u8); N] {
         let std = pairs_of(&Theme::hers());
         std::array::from_fn(|k| self.items[k].unwrap_or(std[k]))
     }
@@ -159,7 +186,32 @@ pub fn open(wp: &mut Wp) {
         }
         s.colors = "custom".into();
     });
-    wp.push(Box::new(ColorSetup { row: 0, col: 0 }));
+    wp.push(editor());
+}
+
+/// The editor of the colours in use (the custom set or a scheme of one's own).
+pub(crate) fn editor() -> Box<dyn Screen> {
+    Box::new(ColorSetup { row: 0, col: 0, pick: None, search: None, boxes: false })
+}
+
+/// The colour set the editor changes: a scheme of one's own when one is
+/// in use, else the custom set.
+fn target(s: &mut crate::settings::Settings) -> &mut Custom {
+    if s.colors.starts_with("scheme:") { &mut s.scheme } else { &mut s.custom }
+}
+
+pub(crate) fn current(s: &crate::settings::Settings) -> &Custom {
+    if s.colors.starts_with("scheme:") { &s.scheme } else { &s.custom }
+}
+
+/// Change the colour set in use; a scheme file is written at once.
+pub(crate) fn edit(wp: &mut Wp, f: impl FnOnce(&mut Custom)) {
+    crate::setup::change(wp, |s| f(target(s)));
+    if let Some(n) = wp.settings.colors.strip_prefix("scheme:") {
+        if let Err(e) = crate::schemes::save(n, &wp.settings.scheme) {
+            wp.flash(&format!("ERROR: cannot save the colour scheme — {e}"));
+        }
+    }
 }
 
 const STRIP: usize = 24;
@@ -172,24 +224,35 @@ pub struct ColorSetup {
     row: usize,
     /// 0 = foreground, 1 = background
     col: usize,
+    /// 6.x interface: the cursor in the box Colors (foreground, background)
+    pick: Option<(usize, usize)>,
+    /// 6.x interface: the letters of a Name Search
+    search: Option<String>,
+    /// 6.x interface: the colours of the boxes are edited (Menus & Dialogs)
+    boxes: bool,
 }
 
 impl ColorSetup {
+    /// Rows of the list.
+    fn count(&self) -> usize {
+        if self.boxes { NB } else { N }
+    }
+
     /// The colour (0–15) under the cursor.
     fn current(&self, wp: &Wp) -> usize {
-        let (f, b) = wp.settings.custom.pairs()[self.row];
+        let (f, b) = current(&wp.settings).pairs()[self.row];
         (if self.col == 0 { f } else { b }) as usize
     }
 }
 
 /// `Color X (#RRGGBB):` — an empty answer gives the DOS colour back.
 fn rgb_prompt(wp: &Wp, i: usize) -> Box<dyn Screen> {
-    let cur = format!("#{:06X}", wp.settings.custom.rgb()[i]);
+    let cur = format!("#{:06X}", current(&wp.settings).rgb()[i]);
     Prompt::new(&format!("Color {} (#RRGGBB):", letter(i)), &cur, move |wp, s| {
         let s = s?;
         match (s.trim().is_empty(), parse_rgb(&s)) {
             (false, None) => wp.flash("ERROR: type a colour as #RRGGBB, for example #000080"),
-            (_, v) => crate::setup::change(wp, |st| st.custom.palette[i] = v),
+            (_, v) => edit(wp, |c| c.palette[i] = v),
         }
         None
     })
@@ -197,35 +260,45 @@ fn rgb_prompt(wp: &Wp, i: usize) -> Box<dyn Screen> {
 
 impl Screen for ColorSetup {
     fn full_screen(&self) -> bool {
-        true
+        !crate::dlg::on()
     }
     fn kind(&self) -> ScreenKind {
         ScreenKind::Menu(0)
     }
-    fn mouse_select(&mut self, _wp: &mut Wp, n: usize, _double: bool) -> Outcome {
-        self.row = (n / 2).min(N - 1);
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, _double: bool) -> Outcome {
+        if n >= 1000 {
+            self.pick62(wp, n - 1000);
+            return Outcome::Keep;
+        }
+        self.row = (n / 2).min(self.count() - 1);
         self.col = n % 2;
         Outcome::Keep
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the 6.x interface has letters of its own
+        if crate::dlg::on() {
+            if let Some(out) = self.key62(wp, i) {
+                return out;
+            }
+        }
         match i {
             Input::Func(Func::Up) => self.row = self.row.saturating_sub(1),
-            Input::Func(Func::Down) => self.row = (self.row + 1).min(N - 1),
+            Input::Func(Func::Down) => self.row = (self.row + 1).min(self.count() - 1),
             Input::Func(Func::Left) => self.col = 0,
             Input::Func(Func::Right) => self.col = 1,
             Input::Func(Func::Tab) => self.col = 1 - self.col,
             Input::Func(Func::Home) => self.row = 0,
-            Input::Func(Func::End) => self.row = N - 1,
+            Input::Func(Func::End) => self.row = self.count() - 1,
             Input::Func(Func::Exit) => return Outcome::CloseAll,
             Input::Func(Func::Cancel | Func::Esc | Func::Enter) | Input::Char('0') => return Outcome::Close,
             // a letter A–P: that colour for the place under the cursor
             Input::Char(c) if matches!(c.to_ascii_uppercase(), 'A'..='P') => {
                 let v = c.to_ascii_uppercase() as u8 - b'A';
                 let (row, col) = (self.row, self.col);
-                crate::setup::change(wp, |s| {
-                    let mut p = s.custom.pairs();
+                edit(wp, |c| {
+                    let mut p = c.pairs();
                     if col == 0 { p[row].0 = v } else { p[row].1 = v }
-                    s.custom.items = p.map(Some);
+                    c.items = p.map(Some);
                 });
             }
             // 1: the RGB value of one of the 16 colours
@@ -241,7 +314,7 @@ impl Screen for ColorSetup {
                 return Outcome::Push(
                     MenuLine::new(&["~Standard colours", "~Classic blue", "~Black & White"], |wp, k| {
                         let t = [Theme::hers(), Theme::wp_blue(), Theme::mono()][k];
-                        crate::setup::change(wp, |s| s.custom = Custom { items: pairs_of(&t).map(Some), palette: [None; 16] });
+                        edit(wp, |c| *c = Custom { items: pairs_of(&t).map(Some), ..Default::default() });
                         None
                     })
                     .prefix("Reset all colors to: "),
@@ -253,6 +326,9 @@ impl Screen for ColorSetup {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && g.rows >= 23 {
+            return self.draw62(wp, g);
+        }
         let th = &wp.theme;
         let st = th.normal;
         g.clear(st);
@@ -268,7 +344,7 @@ impl Screen for ColorSetup {
         for (c, s) in [(C_NAME, "Attribute"), (C_FG, "Foreground"), (C_BG, "Background"), (C_SAMPLE, "Sample")] {
             g.text(c, top - 1, s, st);
         }
-        let pairs = wp.settings.custom.pairs();
+        let pairs = current(&wp.settings).pairs();
         let one = |a: Attr| AttrSet(a.bit());
         for (k, (name, _, what)) in ITEMS.iter().enumerate() {
             let row = top + k;

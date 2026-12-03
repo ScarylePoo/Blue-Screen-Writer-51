@@ -1,6 +1,8 @@
 # Footnotes, Endnotes, Headers and Footers
 
-Footnotes, endnotes, headers and footers all contain text of their own. You write that text on a separate editing screen, exactly as in WordPerfect 5.1: the normal editor, with a title such as *Footnote: Press Exit when done* on the status line. You can use all the usual keys there (bold, fonts, Reveal Codes…). Press **F7** (Exit) to finish and return to the document.
+Footnotes, endnotes, headers, footers and watermarks all contain text of their own. You write that text on a separate editing screen, exactly as in WordPerfect 5.1: the normal editor, with a title such as *Footnote: Press Exit when done* on the status line. You can use all the usual keys there (bold, fonts, Reveal Codes…). Press **F7** (Exit) to finish and return to the document.
+
+The keys on this page are those of the 5.1 interface. Where the 6.2 interface differs, its keys are given as *6.2 interface: …*; the complete list is in [The 6.2 Interface](The-6.2-Interface).
 
 ## Footnotes and endnotes (Ctrl-F7)
 
@@ -16,6 +18,17 @@ Choose **1** (Footnote) or **2** (Endnote). The next menu is:
 1 Create; 2 Edit; 3 New Number; 4 Options: 0
 ```
 
+In the 6.2 interface **Ctrl-F7** opens the Notes box, which also holds the comments:
+
+| Choice | 5.1 keys | 6.2 keys |
+|---|---|---|
+| Footnote | **Ctrl-F7**, **1** | **Ctrl-F7**, **1** |
+| Comment (see [Track Changes and Comments](Track-Changes-and-Comments)) | **Ctrl-F5**, **4** | **Ctrl-F7**, **2** |
+| Endnote | **Ctrl-F7**, **2** | **Ctrl-F7**, **3** |
+| Endnote Placement | **Ctrl-F7**, **3** | **Ctrl-F7**, **4** |
+
+Below Footnote and Endnote the choices are the same in both interfaces: **1** Create, **2** Edit, **3** New Number, **4** Options. Footnote, Endnote and Comment are also on the **Layout** menu of the menu bar. On this page, where the keys say **Ctrl-F7**, **2** for an endnote, press **Ctrl-F7**, **3** in the 6.2 interface.
+
 ### Creating a note
 
 1. Put the cursor right after the word the note belongs to.
@@ -23,9 +36,20 @@ Choose **1** (Footnote) or **2** (Endnote). The next menu is:
 3. Type the text of the note.
 4. Press **F7** (Exit).
 
-The note number appears in the text, and a code such as **[Footnote:#;[Note Num]text…]** is placed there. Notes are numbered automatically: when you add or delete a note, all the others are renumbered.
+The note number appears in the text, and a code such as **[Footnote:#;[Note Num]text…]** or **[Endnote:#;[Note Num]text…]** is placed there. Notes are numbered automatically: when you add or delete a note, all the others are renumbered.
 
 **Footnotes** are printed at the bottom of the same page, below a short separator line. **Endnotes** are collected at the end of the document.
+
+### Long footnotes
+
+When a footnote has not enough room below the line it belongs to, it is split, as in 5.1. As much of it as fits is printed on that page. The rest continues at the bottom of the next page, above that page's own footnotes; the text of that page ends earlier to make room. A very long note goes on over as many pages as it needs. Each of them has the separator line and at least one line of text. If the document ends first, the rest of the note gets pages of its own.
+
+- At least the *Amount of Note to Keep Together* (Options, choice 2; 0.5") must fit below the line with the note number. If it does not, that line moves to the next page together with its note. A note shorter than this amount is never split.
+- With *Print Continued Message* set to Yes (Options, choice 8), the part on the first page ends with a line `(continued...)` at the right margin, and the continuation starts with a line `(...continued)`.
+- After a split note nothing more is printed on that page: the text goes on at the top of the next one. The page breaks on the editing screen and the `Pg` and `Ln` of the status line show this.
+- With several footnotes on one line, the notes are placed in order. The first one that does not fit is split and the ones after it go to the next page.
+
+**Limits:** Inside text columns a footnote is not split: the line with the note moves on to the next page instead.
 
 ### Editing a note
 
@@ -37,13 +61,99 @@ The note number appears in the text, and a code such as **[Footnote:#;[Note Num]
 
 Delete its code like any other code: in Reveal Codes, put the cursor on **[Footnote:…]** and press **Del**. The remaining notes are renumbered.
 
-### Not available in this version
+### 3 New Number
 
-**3 New Number**, **4 Options** (for footnotes and endnotes) and **3 Endnote Placement** show the message "not available yet in this version". Notes always start at 1, use the standard look, and endnotes are printed at the end of the document. Notes in documents from Word or WordPerfect keep their own numbering settings in the file.
+New Number gives the next note a number you choose. Use it for a chapter that is a file of its own, or to start again at 1.
+
+1. Put the cursor before the note that should get the number.
+2. Press **Ctrl-F7**, **1** (or **2** for endnotes), **3**.
+3. At `Footnote number?` (or `Endnote number?`) type the number and press **Enter**.
+
+The next footnote (endnote) after the cursor gets that number, and the following ones count on from it. Code: **[New Ftn Num:5]** or **[New End Num:5]**. With letters or characters as numbering method, still type a number: 3 stands for `c` or `***`.
+
+### 4 Options
+
+**Ctrl-F7**, **1**, **4** shows the *Footnote Options*:
+
+```
+Footnote Options
+
+     1 - Spacing Within Footnotes           1
+                 Between Footnotes          0.05"
+     2 - Amount of Note to Keep Together    0.5"
+     3 - Style for Number in Text           [SUPRSCPT][Note Num][suprscpt]
+     4 - Style for Number in Note           [Tab][SUPRSCPT][Note Num][suprscpt]
+     5 - Footnote Numbering Method          Numbers
+     6 - Start Footnote Numbers each Page   No
+     7 - Line Separating Text and Footnotes 2-inch Line
+     8 - Print Continued Message            No
+     9 - Footnotes at Bottom of Page        Yes
+```
+
+| Choice | What it does |
+|---|---|
+| **1 Spacing** | *Within*: the line spacing inside a note (1 = single, 1.5, 2 …). *Between*: the room below each note. |
+| **2 Amount of Note to Keep Together** | How much of a footnote must stay on the page of its number when the note is split between two pages (see *Long footnotes*). If less than this fits, the line with the number moves to the next page. |
+| **3 Style for Number in Text** | How the number stands in the text. `[Note Num]` stands for the number; type attribute codes by their names in brackets. For example `([Note Num])` gives (1), `[BOLD][Note Num][bold]` a bold number on the line. |
+| **4 Style for Number in Note** | The same for the number in front of the note text, with everything that should stand before the text (a tab, spaces, a period). |
+| **5 Footnote Numbering Method** | **1 Numbers** (1, 2, 3), **2 Letters** (a, b, c … z, aa, bb) or **3 Characters**: type up to five characters. With `*` the notes are marked \*, \*\*, \*\*\*; with `*+` they are \*, +, \*\*, ++. |
+| **6 Start Footnote Numbers each Page** | Yes: the first footnote of every page is number 1 (or \*). |
+| **7 Line Separating Text and Footnotes** | **1 No Line**, **2 2-inch Line**, **3 Margin to Margin**. |
+| **8 Print Continued Message** | Yes: a footnote split between two pages gets `(continued...)` below its first part and `(...continued)` above the rest. |
+| **9 Footnotes at Bottom of Page** | Yes: at the bottom margin. No: right below the last line of text of the page. |
+
+Press **F7** when done. If you changed something, one code **[Ftn Opt]** is placed at the cursor; it holds all nine settings and applies to the footnotes from there on. Put it at the top of the document (or in Initial Codes) for the whole document. The separator line and choice 9 are taken from the options in effect at the first footnote of a page. To change the options later, put the cursor behind the code and open the screen again, or delete the code to return to the standard settings.
+
+**Ctrl-F7**, **2**, **4** shows the *Endnote Options* with the first five choices (code **[End Opt]**). Endnotes start with `1.` in front of the text and no extra room between them.
+
+The settings this program starts with (footnote number behind a tab, 0.05" between footnotes) are not 5.1's five spaces and 0.167". Type 5.1's values in if you want its look.
+
+*6.2 interface: **Ctrl-F7**, **1**, **4** (footnotes) or **Ctrl-F7**, **3**, **4** (endnotes) shows the same options as a box with 5.1's numbers.*
+
+### Endnote Placement (Ctrl-F7, 3)
+
+*6.2 interface: **Ctrl-F7**, **4** Endnote Placement, or **Layout**, **Endnote**, **Placement**.*
+
+Normally all endnotes print at the end of the document, after a blank line. Endnote Placement makes the endnotes up to the cursor print at that place instead, for example at the end of each chapter.
+
+1. Put the cursor where the endnotes should print (usually on a line of its own, perhaps below a heading "Notes").
+2. Press **Ctrl-F7**, **3**.
+3. Answer `Restart endnote numbering? Yes (No)`: **Y** starts the endnotes after this place at 1 again, **N** lets them count on.
+
+The codes **[Endnote Placement]**, with Yes **[New End Num:1]**, and a hard page break **[HPg]** are placed there, as in 5.1. Delete the [HPg] if the text should continue on the same page.
+
+On the edit screen nothing is shown at that place. View Document (**Shift-F7**, **6**), the printer and a PDF show the endnotes there. Endnotes that come after the last placement code still print at the end of the document.
+
+**Limits:** In Page Mode all endnotes are shown at the end of the document, also those with a placement code.
+
+### Notes in other programs and files
+
+- **This program's own .docx files** keep every one of these codes exactly.
+- **Word** has document-wide footnote and endnote properties. For Word, a .docx carries: the numbering method (numbers, letters; Characters become Word's symbols \*, †, ‡), the first number, *restart on each page*, and footnotes *below text*. They are taken from the first [Ftn Opt] / [End Opt] code and from the [New Ftn Num] before the first note. The number styles, spacing, the separator line, options that change in the middle of a document and Endnote Placement have no counterpart there: Word shows its own look.
+- Opening a .docx from Word gives a **[Ftn Opt]** / **[End Opt]** and new-number codes at the top when its properties differ from the standard.
+- **WordPerfect 5.1 files (.wp5)** keep the footnote and endnote options, new note numbers and endnote placement.
+- **WordPerfect 6 files (.wpd)** keep the notes themselves, but not the options, new note numbers and endnote placement. The list of what was not kept names them.
+- **OpenDocument (.odt) and RTF** carry the numbering method, the first number and *restart on each page*. **HTML** carries none of these codes.
 
 ## Headers and footers (Shift-F8, 2, 3 and 4)
 
 A **header** is printed at the top of every page (or of odd or even pages), a **footer** at the bottom. You can have two of each: **Header A** and **Header B**, **Footer A** and **Footer B** — for example Header A on odd pages and Header B on even pages.
+
+In the 6.2 interface headers, footers and watermarks have a box of their own, **Shift-F8**, **5** Header/Footer/Watermark (also on the **Layout** menu):
+
+| Choice | 5.1 keys | 6.2 keys |
+|---|---|---|
+| Headers | **Shift-F8**, **2**, **3** | **Shift-F8**, **5**, **1** |
+| Footers | **Shift-F8**, **2**, **4** | **Shift-F8**, **5**, **2** |
+| Watermarks | **Shift-F8**, **2**, **W** | **Shift-F8**, **5**, **3** |
+| A or B | **1** or **2** (or **A**, **B**) | **1** or **2** (or **A**, **B**) |
+| Every Page | **2** | **1** All Pages |
+| Odd Pages | **3** | **3** |
+| Even Pages | **4** | **2** |
+| Discontinue | **1** | **F** Off |
+| Edit | **5** | **E** |
+
+The 6.2 Page box (**Shift-F8**, **3**) has them too, as **H** Headers, **O** Footers and **W** Watermarks.
 
 ### Creating a header or footer
 
@@ -59,15 +169,19 @@ A **header** is printed at the top of every page (or of odd or even pages), a **
 5. Type the text of the header or footer. Use the normal keys: **Shift-F6** to centre, **Alt-F6** for flush right, **F6** for bold, and so on.
 6. Press **F7** (Exit) twice: once to finish the header, once more to leave the Format menu.
 
-A code such as **[Header A:Every page;text…]** is inserted. The header or footer is printed from this page on, until it is discontinued or replaced. It is not shown on the editing screen; use **View Document** (Shift-F7, 6) to see it.
+A code such as **[Header A:Every page;text…]** is inserted (at the cursor, or at the start of the paragraph when the Work Like row **A** Auto Code Placement is set the 6.2 way; see [Setup](Setup#l-work-like)). The header or footer is printed from this page on, until it is discontinued or replaced. It is not shown on the editing screen; use **View Document** (Shift-F7, 6) to see it.
 
 ### Page numbers in a header or footer
 
-While typing the header or footer, press **Shift-F8**, **2** (Page), **6** (Page Numbering), **3** (Insert Page Number). The current page number is printed at that place on every page.
+While typing the header or footer, press **Shift-F8**, **2** (Page), **6** (Page Numbering), **3** (Insert Page Number). You are back in the header or footer, and the code **[Insert Pg Num:^B]** stands at the cursor. The current page number is printed at that place on every page.
 
-For example, a footer "Page 3" at the right margin: in the footer, press **Alt-F6**, type `Page `, then Shift-F8, 2, 6, 3, then F7.
+As in WordPerfect 5.1, **Ctrl-B** does the same with one key: it types `^B`, which prints as the page number. (Not when the Ctrl-letter keys are those of 6.2: there Ctrl-B is Bold and **Ctrl-P** inserts the page number.)
 
-Simple page numbers without a header or footer are set with **Shift-F8**, **2**, **6**, **4** Page Number Position. See [Formatting](Formatting).
+For example, a footer "Page 3" at the right margin: in the footer, press **Alt-F6**, type `Page `, then **Shift-F8**, **2**, **6**, **3**, then **F7**.
+
+*6.2 interface: **Shift-F8**, **3** Page, **1** Page Numbering, **7** Insert Formatted Page Number.*
+
+Simple page numbers without a header or footer are set with **Shift-F8**, **2**, **6**, **4** Page Number Position. See [Formatting](Formatting#page-numbering).
 
 ### Editing a header or footer
 
@@ -75,7 +189,7 @@ Simple page numbers without a header or footer are set with **Shift-F8**, **2**,
 2. Press **Shift-F8**, **2**, **3** (or **4**), choose **A** or **B**, then **5** (Edit).
 3. Change the text and press **F7**.
 
-The last such header or footer **before the cursor** is edited. If there is none, the message `ERROR: Header A not found` (or similar) appears.
+The last such header or footer **before the cursor** is edited. If there is none, the message `ERROR: Header A not found` (or similar) appears at once. In the 5.1 interface the Format menu closes and the message stands on the status line.
 
 ### Stopping a header or footer
 
@@ -87,13 +201,69 @@ To leave out the header, footer or page number on a single page, for example the
 
 1. Go to the top of that page.
 2. Press **Shift-F8**, **2** (Page), **8** (Suppress (this page only)).
-3. Answer **Y** for what to suppress: 1 all page numbering, headers and footers; 2 headers and footers; 3 print the page number at bottom centre instead; 4 page numbering; 5 Header A; 6 Header B; 7 Footer A; 8 Footer B.
-4. Press **F7**.
+3. Press the number or letter of what to suppress and answer **Y**: **1** all page numbering, headers and footers; **2** headers and footers; **3** print the page number at bottom centre instead; **4** page numbering; **5** Header A; **6** Header B; **7** Footer A; **8** Footer B; **W** Watermark A; **M** Watermark B.
+4. Press **F7**. A code such as **[Suppress:PgNum,HA,HB,FA,FB]** is inserted.
+
+*6.2 interface: **Shift-F8**, **3** Page, **9** Suppress. There the choices are 1 Header A, 2 Header B, 3 Footer A, 4 Footer B, 5 Watermark A, 6 Watermark B, 7 Page Numbering, 8 Print Page Number at Bottom Center, A Suppress All, H Suppress Headers and Footers.*
+
+Leaving out a watermark (**W**, **M**) comes from WordPerfect 6; the code is then for example **[Suppress:HA,WA]**. While the extras are shown, **1** leaves out the two watermarks too (**[Suppress:PgNum,HA,HB,FA,FB,WA,WB]**). A WordPerfect 5.1 file keeps the rest of the code but not the watermarks.
+
+### The room below headers and above footers
+
+*From WordPerfect 6.*
+
+| Interface | Keys |
+|---|---|
+| 5.1 | **Shift-F8**, **2** Page, **T** Header/Footer Distance, then **1** Space Below Header or **2** Space Above Footer |
+| 6.2 | **Shift-F8**, **5** Header/Footer/Watermark, **B** Space Below Header or **A** Space Above Footer |
+
+A header ends a little above the text of the page, and a footer starts a little below it. That room is 0.16" unless you change it.
+
+1. Put the cursor on the first page that should have the new distance.
+2. Press **Shift-F8**, **2**, **T**, then **1** or **2**.
+3. Type the distance, for example `0.5"`, and press **Enter**. Press **F7**.
+
+The codes are **[Header Sep:0.5"]** and **[Footer Sep:0.3"]**. They hold from the page they are on. The text of the page gets shorter by what the room grows.
+
+**In other programs and files:** Kept in this program's own .docx files and in WordPerfect 6 files (.wpd), read and written. LibreOffice gets the distance from an .odt file when the code stands at the start of the document. Word has no such setting. A WordPerfect 5.1 file cannot hold it; saving as 5.1 lists it as not kept.
+
+**Limits:** One distance for Header A and B, one for Footer A and B, as in 6.2.
 
 ### Headers, footers, notes and Word
 
 Headers, footers, footnotes and endnotes are saved as their Word equivalents, and those in Word documents you open appear here as these codes. Odd and even page headers become Word's "different odd and even pages" headers.
 
-### Searching in headers, footers and notes
+## Watermarks
 
-Search (F2) looks only in the main text. *Extended search* (Home, F2) is accepted but, in this version, also searches only the main text. To find text in a note or header, open it for editing and search there.
+*From WordPerfect 6.*
+
+| Interface | Keys |
+|---|---|
+| 5.1 | **Shift-F8**, **2** Page, **W** Watermarks |
+| 6.2 | **Shift-F8**, **5** Header/Footer/Watermark, **3** Watermarks; or **Shift-F8**, **3** Page, **W** |
+
+A **watermark** is text printed **behind** the text of the page, in light grey: for example the word DRAFT across every page. It works like a header. You can have two, **Watermark A** and **Watermark B**, each on every page, on odd pages or on even pages.
+
+1. Go to the top of the first page where it should appear.
+2. Press **Shift-F8** (Format), **2** (Page), then **W** (Watermarks).
+3. Choose **1** Watermark A or **2** Watermark B.
+4. Choose **2** Every Page, **3** Odd Pages or **4** Even Pages. (In the 6.2 interface: **1** All Pages, **3** Odd Pages or **2** Even Pages.)
+5. Type the text. It starts at the top margin, between the left and right margins. Press **Enter** a few times to move it down the page, **Shift-F6** to centre it, and **Ctrl-F8**, **1** (Size) for large letters.
+6. Press **F7** (Exit) twice.
+
+A code such as **[Watermark A:Every page;text…]** is inserted. The watermark is printed from this page on. It takes no room: the text of the page stays where it is and is printed over it. It is not shown on the editing screen; use **View Document** (**Shift-F7**, **6**) to see it.
+
+- To change the text, choose **5** Edit in step 4 (6.2 interface: **E**).
+- To stop the watermark, choose **1** Discontinue at the page where it should stop (6.2 interface: **F** Off). The code is **[Watermark A:Discontinue]**.
+- To remove it, delete its code in Reveal Codes.
+- To leave it out on one page only, use Suppress (see [Leaving out headers and footers on one page](#leaving-out-headers-and-footers-on-one-page)).
+
+**In other programs and files:**
+
+- **Word documents (.docx)**: the watermark is saved as a text box behind the text, placed in the page header, with grey letters. LibreOffice shows it behind the text on the same pages, and Word should show the same (this was checked with LibreOffice, not with Word). When you open the file here again, the watermark code is back exactly as it was. The program also tries to read the text watermark that Word itself makes (Design, Watermark) as Watermark A; this has not been tried with a real Word file.
+- **WordPerfect 6 files (.wpd)** keep watermarks.
+- **WordPerfect 5.1 files, ODT, RTF, HTML, Markdown and text**: the watermark is left out. When you save a 5.1 file, the list of what was not kept names it.
+
+## Searching in headers, footers and notes
+
+Search (**F2**) looks only in the main text. *Extended search* (**Home**, **F2**; backward **Home**, **Shift-F2**; replace **Home**, **Alt-F2**) also looks in headers, footers, watermarks, footnotes, endnotes, box captions and text boxes. A match there opens that header or note with the cursor at the match; press **F7** to return, or **Home**, **F2**, **F2** to go on to the next match. See [Editing Basics](Editing-Basics#extended-search-home-f2).

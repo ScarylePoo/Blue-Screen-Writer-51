@@ -18,9 +18,17 @@ struct Rtf<'a> {
     right: i32,
     spacing: u32,
     tabs: TabSet,
+    /// paragraph margins: left and right adjustment, first line indent
+    /// (WPU), paragraph spacing (hundredths of a line)
+    par: (i32, i32, i32, u32),
     rev: Option<(bool, usize)>,
-    /// grays of shaded table cells (% of black): colour table entries 2…
-    grays: Vec<u8>,
+    /// colour table entries 2…: the grays of shaded table cells and
+    /// filled paragraphs, the print colours (`0xRRGGBB`)
+    colors: Vec<u32>,
+    /// `[Para Border]` in effect in the main text
+    border: Option<crate::fmt::Border>,
+    /// print colour in effect (`[Color]`, 0 = black)
+    color: u32,
 }
 
 fn rtf_text(out: &mut String, s: &str) {
@@ -73,10 +81,44 @@ impl<'a> Rtf<'a> {
         }
     }
 
+    /// The colour table entry of a colour (0 = automatic, 1 = the red of
+    /// redlined text, then what the document uses).
+    fn color_idx(&mut self, rgb: u32) -> usize {
+        if rgb == 0 {
+            return 0;
+        }
+        match self.colors.iter().position(|c| *c == rgb) {
+            Some(k) => k + 2,
+            None => {
+                self.colors.push(rgb);
+                self.colors.len() + 1
+            }
+        }
+    }
+
+    fn gray_idx(&mut self, gray: u8) -> usize {
+        let v = u32::from_str_radix(&crate::fmt_build::gray_hex(gray), 16).unwrap_or(0xE6E6E6);
+        // (black is entry 0 only as a text colour)
+        if v == 0 {
+            self.colors.iter().position(|c| *c == 0).map_or_else(
+                || {
+                    self.colors.push(0);
+                    self.colors.len() + 1
+                },
+                |k| k + 2,
+            )
+        } else {
+            self.color_idx(v)
+        }
+    }
+
     /// Full character state after `\plain` (used after groups close).
     fn char_state(&mut self) -> String {
         let f = self.font_idx(&self.font.name.clone());
         let mut s = format!("\\plain\\f{f}\\fs{}", self.font.size_cpt * size_pct(self.attrs) / 5000);
+        if self.color != 0 {
+            s.push_str(&format!("\\cf{}", self.color_idx(self.color)));
+        }
         for a in self.attrs.iter() {
             s.push_str(attr_on(a));
         }
@@ -102,6 +144,10 @@ impl<'a> Rtf<'a> {
                 }
                 El::Code(Code::LineSpacing(s)) => self.spacing = *s,
                 El::Code(Code::TabSet(t)) => self.tabs = t.clone(),
+                El::Code(Code::Fmt(crate::fmt::Fmt::ParaLeft(v))) => self.par.0 = *v,
+                El::Code(Code::Fmt(crate::fmt::Fmt::ParaRight(v))) => self.par.1 = *v,
+                El::Code(Code::Fmt(crate::fmt::Fmt::FirstIndent(v))) => self.par.2 = *v,
+                El::Code(Code::Fmt(crate::fmt::Fmt::ParaSpacing(v))) => self.par.3 = *v,
                 El::Code(Code::Center) => {
                     just = Some(Justify::Center);
                     break;
@@ -125,11 +171,48 @@ impl<'a> Rtf<'a> {
             Justify::Center => "\\qc",
             Justify::Right => "\\qr",
             Justify::Full => "\\qj",
+            Justify::FullAll => "\\qd",
         };
-        let li = self.left - self.doc.init.left + indent * 600;
-        let ri = self.right - self.doc.init.right + if dbl { indent * 600 } else { 0 };
+        let li = self.left - self.doc.init.left + indent * 600 + self.par.0;
+        let ri = self.right - self.doc.init.right + if dbl { indent * 600 } else { 0 } + self.par.1;
         let tw = |w: i32| w as i64 * 1440 / 1200;
         let mut s = format!("\\pard{}{q}\\li{}\\ri{}\\sl{}\\slmult1", if intbl { "\\intbl" } else { "" }, tw(li), tw(ri), 240 * self.spacing / 100);
+        // [First Ln Ind], and [Para Spacing] as room after the paragraph
+        if self.par.2 != 0 && indent == 0 && !intbl {
+            s.push_str(&format!("\\fi{}", tw(self.par.2)));
+        }
+        if self.par.3 > 100 && !intbl {
+            s.push_str(&format!("\\sa{}", self.font.size_cpt as i64 / 5 * self.spacing as i64 / 100 * (self.par.3 as i64 - 100) / 100));
+        }
+        // paragraph border and fill (main text only): the border in effect
+        // at the end of the paragraph, as in borders.rs
+        if std::ptr::eq(els.as_ptr(), self.doc.els.as_ptr()) {
+            let end = els[i..].iter().position(|e| matches!(e, El::Code(Code::HRt | Code::HPg | Code::TblDef { .. }))).map_or(els.len(), |p| i + p);
+            crate::borders::scan_para(&mut self.border, &els[i..end]);
+            if let Some(d) = self.border.filter(|_| !intbl).and_then(|b| b.deco) {
+                // (linefill.rs: each side its own line and colour, a
+                // shadow, fills in colour and Word's patterns)
+                let shadow = if d.shadow.dir != 0 && d.shadow.width > 0 { "\\brdrsh" } else { "" };
+                for (side, k, space) in [("t", 2, 40), ("l", 0, 80), ("b", 3, 40), ("r", 1, 80)] {
+                    let pen = d.sides[k];
+                    if !pen.is_none() {
+                        let cf = pen.color.map_or(String::new(), |c| format!("\\brdrcf{}", self.color_idx((c.0 as u32) << 16 | (c.1 as u32) << 8 | c.2 as u32)));
+                        s.push_str(&format!("\\brdr{side}{}{shadow}{cf}\\brsp{}", crate::linefill::rtf_pen(&self.doc.line_defs, pen), space + d.inside[k] * 6 / 5));
+                    }
+                }
+                let fill = crate::linefill::rtf_fill(d.fill, false, &mut |c| if c == (0, 0, 0) { self.gray_idx(100) } else { self.color_idx((c.0 as u32) << 16 | (c.1 as u32) << 8 | c.2 as u32) });
+                s.push_str(&fill);
+            } else if let Some(b) = self.border.filter(|_| !intbl) {
+                if b.line != LineStyle::None {
+                    for (side, space) in [("t", 40), ("l", 80), ("b", 40), ("r", 80)] {
+                        s.push_str(&format!("\\brdr{side}{}\\brsp{space}", rtf_border(b.line)));
+                    }
+                }
+                if b.fill > 0 {
+                    s.push_str(&format!("\\cbpat{}", self.gray_idx(b.fill)));
+                }
+            }
+        }
         let base = if self.tabs.relative { 0 } else { -self.left };
         for t in &self.tabs.stops {
             let pos = t.pos + base;
@@ -156,13 +239,36 @@ impl<'a> Rtf<'a> {
         let mut para_start = true;
         let mut leading = true;
         let mut link_depth = 0;
+        // the letter that went into the drop cap paragraph
+        let mut dropped: Option<std::ops::Range<usize>> = None;
         while i < els.len() {
             if para_start {
+                // [Drop Cap] before the first letter: as Word has it, a
+                // framed paragraph of its own that holds the enlarged
+                // letter, with the text flowing around it
+                if !intbl && std::ptr::eq(els.as_ptr(), self.doc.els.as_ptr()) {
+                    let end = els[i..].iter().position(|e| matches!(e, El::Code(Code::HRt | Code::HPg | Code::TblDef { .. }))).map_or(els.len(), |p| i + p);
+                    if let Some((dc, dk)) = crate::docx::drop_cap_at(&els[i..end]) {
+                        if let El::Code(Code::Fmt(crate::fmt::Fmt::DropCap { lines, margin })) = &els[i + dc] {
+                            // ([Drop Cap Def]: several characters, their font and attributes)
+                            let opt = crate::fmt::DropOpt::before(els, i + dc);
+                            let n = opt.span(&els[..end], i + dk);
+                            let text: String = els[i + dk..i + dk + n].iter().filter_map(|e| if let El::Ch(c) = e { Some(*c) } else { None }).collect();
+                            self.drop_cap(&text, *lines, *margin, &opt);
+                            dropped = Some(i + dk..i + dk + n);
+                        }
+                    }
+                }
                 self.para_start(els, i, intbl);
+                if dropped.as_ref().is_some_and(|k| k.start >= i) {
+                    let st = self.char_state();
+                    self.out.push_str(&st);
+                }
                 para_start = false;
                 leading = true;
             }
             match &els[i] {
+                El::Ch(_) if dropped.as_ref().is_some_and(|d| d.contains(&i)) => leading = false,
                 El::Ch(c) => {
                     leading = false;
                     rtf_text(&mut self.out, &c.to_string())
@@ -191,6 +297,10 @@ impl<'a> Rtf<'a> {
                         self.attrs.set(*a, on);
                         if size_pct(self.attrs) != before {
                             self.out.push_str(&format!("\\fs{} ", self.font.size_cpt * size_pct(self.attrs) / 5000));
+                        } else if *a == Attr::Redline && !on {
+                            // back to the print colour
+                            let k = self.color_idx(self.color);
+                            self.out.push_str(&format!("\\cf{k} "));
                         } else {
                             self.out.push_str(if on { attr_on(*a) } else { attr_off(*a) });
                             self.out.push(' ');
@@ -202,14 +312,25 @@ impl<'a> Rtf<'a> {
                         self.out.push_str(&format!("\\f{k}\\fs{} ", f.size_cpt * size_pct(self.attrs) / 5000));
                     }
                     Code::Just(_) | Code::LRMargin { .. } | Code::LineSpacing(_) | Code::TabSet(_) | Code::Center | Code::FlushRight => {}
+                    // print colour: all text from here on (redlined text keeps its red)
+                    Code::Fmt(crate::fmt::Fmt::Color(r, g, b)) => {
+                        self.color = crate::pcolor::rgb(*r, *g, *b);
+                        if !self.attrs.has(Attr::Redline) {
+                            let k = self.color_idx(self.color);
+                            self.out.push_str(&format!("\\cf{k} "));
+                        }
+                    }
                     Code::Note { kind, els: n } => {
                         let alt = if *kind == NoteKind::End { "\\ftnalt" } else { "" };
                         self.out.push_str(&format!("{{\\super\\chftn}}{{\\footnote{alt}\\pard\\plain {{\\super\\chftn}} "));
                         let saved = (self.attrs, self.font.clone(), self.rev);
+                        // (the text of a note starts black)
+                        let color = std::mem::take(&mut self.color);
                         self.attrs = AttrSet::default();
                         self.rev = None;
                         self.els(n, false);
                         self.out.push('}');
+                        self.color = color;
                         (self.attrs, self.font, self.rev) = saved;
                         let st = self.char_state();
                         self.out.push_str(&st);
@@ -256,6 +377,11 @@ impl<'a> Rtf<'a> {
                         let st = self.char_state();
                         self.out.push_str(&st);
                     }
+                    Code::Fmt(crate::fmt::Fmt::FileName { path }) => {
+                        let mut t = String::new();
+                        rtf_text(&mut t, &crate::counters::file_text(self.doc, *path));
+                        self.out.push_str(&format!("{{\\field{{\\*\\fldinst{{FILENAME{}}}}}{{\\fldrslt{{{t}}}}}}}", if *path { " \\\\p" } else { "" }));
+                    }
                     Code::Bookmark(n) => {
                         let mut t = String::new();
                         rtf_text(&mut t, n);
@@ -274,6 +400,31 @@ impl<'a> Rtf<'a> {
         for _ in 0..link_depth {
             self.out.push_str("}}}");
         }
+    }
+
+    /// The drop cap paragraph: `\dropcapli` (lines), `\dropcapt` (1 in the
+    /// text, 2 in the margin), a frame anchored to the paragraph with the
+    /// text wrapping around, lines of exactly the height of the cap.
+    fn drop_cap(&mut self, text: &str, lines: u8, margin: bool, opt: &crate::fmt::DropOpt) {
+        let margin = margin || opt.pct >= 50;
+        let size = self.font.size_cpt;
+        let line_h = (size as i64 * 12 / 72 * self.spacing as i64 / 100) as i32;
+        let big = crate::layout::drop_cap_size(size, lines, line_h);
+        let lower = ((big as i64 - size as i64) * 4 / 1000).max(0);
+        let line = 240 * self.spacing as i64 / 100 * lines as i64;
+        let f = self.font_idx(&if opt.font.is_empty() { self.font.name.clone() } else { opt.font.clone() });
+        let (t, anchor) = if margin { (2, "\\phpg") } else { (1, "\\phmrg") };
+        let mut s = format!("\\pard\\plain\\keepn\\dropcapli{lines}\\dropcapt{t}\\pvpara{anchor}\\posxl\\wraparound\\nowidctlpar\\sl-{line}\\slmult0\\f{f}\\fs{}\\dn{lower}", big / 50);
+        if self.color != 0 {
+            s.push_str(&format!("\\cf{}", self.color_idx(self.color)));
+        }
+        for a in AttrSet(self.attrs.0 | opt.attrs.0).iter() {
+            s.push_str(attr_on(a));
+        }
+        s.push(' ');
+        rtf_text(&mut s, text);
+        s.push_str("\\par\n");
+        self.out.push_str(&s);
     }
 
     /// A table.  Without `[Tbl Opt]` / `[Cell Lines]` codes every cell
@@ -315,20 +466,17 @@ impl<'a> Rtf<'a> {
         // the gray of the shaded cells: an entry of the colour table
         // (0 = auto, 1 = the red of redlined text, then the grays)
         let shaded = look.cells.iter().flatten().any(|c| c.shade);
-        let fill = if shaded {
-            let k = self.grays.iter().position(|g| *g == opt.gray).unwrap_or_else(|| {
-                self.grays.push(opt.gray);
-                self.grays.len() - 1
-            });
-            k + 2
-        } else {
-            0
-        };
+        let fill = if shaded { self.gray_idx(opt.gray) } else { 0 };
+        let fx = crate::tables::tblx::Info::of(els, t);
         for r in 0..t.rows.len() {
             let mut x = left;
             let mut row = pre.clone();
             if r < opt.header_rows as usize {
                 row.push_str("\\trhdr");
+            }
+            // a row of fixed height: exactly so high
+            if let Some(h) = fx.row(r).height {
+                row.push_str(&format!("\\trrh-{}", tw(h)));
             }
             for (c, _) in t.rows[r].iter().enumerate() {
                 x += cols.get(c).copied().unwrap_or(1200);
@@ -381,6 +529,42 @@ impl<'a> Rtf<'a> {
     }
 }
 
+/// The page border: the document's first `[Page Border]` with a line,
+/// 12 pt outside the text, on all pages or — when the code stands behind
+/// a hard page break — on all but the first (`\pgbrdropt2`).  RTF has no
+/// fill for a page.
+fn page_border_rtf(doc: &Document) -> String {
+    let mut hpg = false;
+    for e in doc.initial_codes.iter().chain(doc.els.iter()) {
+        match e {
+            El::Code(Code::HPg) => hpg = true,
+            El::Code(Code::Fmt(crate::fmt::Fmt::PageBorder(Some(b)))) if b.line != LineStyle::None => {
+                let mut s = String::new();
+                match b.deco {
+                    // (each side its own line, a shadow: linefill.rs; the colours need the colour table and stay black)
+                    Some(d) => {
+                        let shadow = if d.shadow.dir != 0 && d.shadow.width > 0 { "\\brdrsh" } else { "" };
+                        for (side, k) in [("t", 2), ("l", 0), ("b", 3), ("r", 1)] {
+                            if !d.sides[k].is_none() {
+                                s.push_str(&format!("\\pgbrdr{side}{}{shadow}\\brsp240", crate::linefill::rtf_pen(&doc.line_defs, d.sides[k])));
+                            }
+                        }
+                    }
+                    None => {
+                        for side in ["t", "l", "b", "r"] {
+                            s.push_str(&format!("\\pgbrdr{side}{}\\brsp240", rtf_border(b.line)));
+                        }
+                    }
+                }
+                s.push_str(if hpg { "\\pgbrdropt2\n" } else { "\\pgbrdropt0\n" });
+                return s;
+            }
+            _ => {}
+        }
+    }
+    String::new()
+}
+
 /// Style and width of one cell border.
 fn rtf_border(l: LineStyle) -> &'static str {
     match l {
@@ -407,6 +591,7 @@ fn attr_on(a: Attr) -> &'static str {
         Attr::Strikeout => "\\strike",
         Attr::Superscript => "\\super",
         Attr::Subscript => "\\sub",
+        Attr::Hidden => "\\v",
         _ => "",
     }
 }
@@ -422,12 +607,18 @@ fn attr_off(a: Attr) -> &'static str {
         Attr::Redline => "\\cf0",
         Attr::Strikeout => "\\strike0",
         Attr::Superscript | Attr::Subscript => "\\nosupersub",
+        Attr::Hidden => "\\v0",
         _ => "",
     }
 }
 
 /// The document as RTF (Unicode-escaped, readable by Word, WordPad, LibreOffice).
 pub fn to_rtf(doc: &Document) -> String {
+    // counters as the text they show; a file name is a FILENAME field
+    let counted = crate::counters::as_text(doc, false);
+    let doc = counted.as_ref().unwrap_or(doc);
+    let baked = crate::tables::tblx::for_export(doc);
+    let doc = &*baked;
     let mut base = doc.init.font.clone();
     for e in &doc.initial_codes {
         if let El::Code(Code::Font(f)) = e {
@@ -446,9 +637,13 @@ pub fn to_rtf(doc: &Document) -> String {
         right: doc.init.right,
         spacing: doc.init.line_spacing,
         tabs: doc.init.tabs.clone(),
+        par: (0, 0, 0, 100),
         rev: None,
-        grays: vec![],
+        colors: vec![],
+        border: None,
+        color: 0,
     };
+    crate::borders::scan_para(&mut w.border, &doc.initial_codes);
     for e in &doc.initial_codes {
         if let El::Code(c) = e {
             match c {
@@ -467,7 +662,8 @@ pub fn to_rtf(doc: &Document) -> String {
     let mut hf = String::new();
     for e in &doc.els {
         if let El::Code(Code::HeadFoot { which, occ, els }) = e {
-            if *occ == Occurrence::Discontinue {
+            // RTF has no place for a watermark
+            if *occ == Occurrence::Discontinue || *which >= HF_WATERMARK {
                 continue;
             }
             let kind = if *which < 2 { "header" } else { "footer" };
@@ -480,6 +676,11 @@ pub fn to_rtf(doc: &Document) -> String {
             w.els(els, false);
             let body = std::mem::replace(&mut w.out, saved);
             hf.push_str(&format!("{{\\{kind}{side}\\pard\\plain {body}\\par}}\n"));
+        }
+    }
+    for e in &doc.initial_codes {
+        if let El::Code(Code::Fmt(crate::fmt::Fmt::Color(r, g, b))) = e {
+            w.color = crate::pcolor::rgb(*r, *g, *b);
         }
     }
     let st = w.char_state();
@@ -495,11 +696,10 @@ pub fn to_rtf(doc: &Document) -> String {
         s.push_str(&format!("{{\\f{k}\\fnil\\fcharset0 {n};}}"));
     }
     s.push_str("}\n{\\colortbl;\\red192\\green0\\blue0;");
-    for g in &w.grays {
-        let v = u8::from_str_radix(&crate::fmt_build::gray_hex(*g)[..2], 16).unwrap_or(230);
-        s.push_str(&format!("\\red{v}\\green{v}\\blue{v};"));
+    for c in &w.colors {
+        s.push_str(&format!("\\red{}\\green{}\\blue{};", (c >> 16) & 255, (c >> 8) & 255, c & 255));
     }
-    s.push_str("}\n");
+    s.push_str("}\n{\\*\\generator Blue Screen Writer 51;}\n");
     if !w.authors.is_empty() {
         s.push_str("{\\*\\revtbl {Unknown;}");
         for a in &w.authors {
@@ -517,8 +717,35 @@ pub fn to_rtf(doc: &Document) -> String {
         rtf_text(&mut a, &sm.author);
         s.push_str(&format!("{{\\info{{\\title {t}}}{{\\author {a}}}}}\n"));
     }
+    // footnote and endnote numbering of the whole document: method
+    // (numbers, letters, characters), numbers restarting on each page,
+    // the first number; footnotes at the bottom or below the text
+    let (fo, fstart) = crate::notes::document_wide(doc, false);
+    let (eo, estart) = crate::notes::document_wide(doc, true);
+    let mut notes = format!("{}\\aenddoc\\ftnn{}\\aftnn{}", if fo.bottom { "\\ftnbj" } else { "\\ftntj" }, ["ar", "alc", "chi"][fo.method.min(2) as usize], ["ar", "alc", "chi"][eo.method.min(2) as usize]);
+    if fo.per_page {
+        notes.push_str("\\ftnrstpg");
+    }
+    if fstart > 1 {
+        notes.push_str(&format!("\\ftnstart{fstart}"));
+    }
+    if estart > 1 {
+        notes.push_str(&format!("\\aftnstart{estart}"));
+    }
+    // the page number the document starts with, how it is written, and
+    // Center Pages
+    {
+        let (n, m, centre) = crate::fmtdocx::start_numbering(doc);
+        if let Some(n) = n {
+            notes.push_str(&format!("\\pgnstart{n}\\pgnstarts{n}\\pgnrestart"));
+        }
+        notes.push_str(["", "\\pgnlcltr", "\\pgnucltr", "\\pgnlcrm", "\\pgnucrm"][m as usize]);
+        if centre {
+            notes.push_str("\\vertalc");
+        }
+    }
     s.push_str(&format!(
-        "\\paperw{}\\paperh{}\\margl{}\\margr{}\\margt{}\\margb{}\\facingp\\ftnbj\\aenddoc\\ftnnar\\aftnnar\n",
+        "\\paperw{}\\paperh{}\\margl{}\\margr{}\\margt{}\\margb{}\\facingp{notes}\n",
         tw(i.page_width),
         tw(i.page_height),
         tw(i.left),
@@ -526,6 +753,7 @@ pub fn to_rtf(doc: &Document) -> String {
         tw(i.top),
         tw(i.bottom)
     ));
+    s.push_str(&page_border_rtf(doc));
     s.push_str(&hf);
     s.push_str(&body);
     s.push_str("\\par\n}");
@@ -559,6 +787,22 @@ const HTML_TAGS: [(Attr, &str, &str); 8] = [
     (Attr::Subscript, "<sub>", "</sub>"),
     (Attr::SmallCaps, "<span style=\"font-variant:small-caps\">", "</span>"),
 ];
+
+/// A run of paragraphs in one border stands in a `<div>` with that
+/// border and fill: closes the open one and opens the wanted one.
+fn border_div(open: &mut Option<crate::fmt::Border>, want: Option<crate::fmt::Border>) -> String {
+    let want = want.filter(|b| !b.is_empty());
+    if *open == want {
+        return String::new();
+    }
+    let mut s = String::from(if open.is_some() { "</div>\n" } else { "" });
+    if let Some(b) = want {
+        let fill = if b.fill > 0 { format!("background:#{};", crate::fmt_build::gray_hex(b.fill).to_lowercase()) } else { String::new() };
+        s.push_str(&format!("<div style=\"border:{};padding:2px 5px;{fill}\">\n", css_line(b.line)));
+    }
+    *open = want;
+    s
+}
 
 /// One table line as a CSS border.
 fn css_line(l: LineStyle) -> &'static str {
@@ -646,6 +890,11 @@ impl<'a> Html<'a> {
     /// Paragraphs of `els`; `state` carries attributes across paragraphs.
     fn els(&mut self, els: &[El], st: &mut Inline, just: &mut Justify, in_cell: bool) -> String {
         let mut out = String::new();
+        // paragraph border in effect, and the one whose <div> is open
+        let (mut border, mut border_open) = (None, None);
+        if !in_cell {
+            crate::borders::scan_para(&mut border, &self.doc.initial_codes);
+        }
         let mut i = 0;
         let n = els.len();
         while i < n || (i == 0 && n == 0) {
@@ -708,7 +957,8 @@ impl<'a> Html<'a> {
                                 }
                                 let mut j2 = *just;
                                 let inner = self.els(&els[a..b], st, &mut j2, true);
-                                out.push_str(&format!("<td{span} style=\"{border};padding:{padding};vertical-align:top;width:{}px\">{inner}</td>", w.round()));
+                                let va = ["top", "middle", "bottom"][crate::math::cell_opt(els, &t, r, c).valign as usize];
+                                out.push_str(&format!("<td{span} style=\"{border};padding:{padding};vertical-align:{va};width:{}px\">{inner}</td>", w.round()));
                             }
                             out.push_str("</tr>\n");
                             if header > 0 && r + 1 == header {
@@ -730,6 +980,10 @@ impl<'a> Html<'a> {
             let mut j = i;
             while j < n && !matches!(els[j], El::Code(Code::HRt | Code::HPg | Code::TblDef { .. })) {
                 j += 1;
+            }
+            if !in_cell {
+                crate::borders::scan_para(&mut border, &els[i..j]);
+                out.push_str(&border_div(&mut border_open, border));
             }
             // paragraph alignment / indent
             let mut pj = None;
@@ -757,6 +1011,7 @@ impl<'a> Html<'a> {
                 Justify::Center => "text-align:center;",
                 Justify::Right => "text-align:right;",
                 Justify::Full => "text-align:justify;",
+                Justify::FullAll => "text-align:justify;text-align-last:justify;",
             };
             let ind = if indent > 0 { format!("margin-left:{}em;", indent * 2) } else { String::new() };
             let style = format!("{align}{ind}");
@@ -834,6 +1089,7 @@ impl<'a> Html<'a> {
                 break;
             }
         }
+        out.push_str(&border_div(&mut border_open, None));
         let _ = self.doc;
         out
     }
@@ -853,6 +1109,8 @@ fn roman(mut n: usize) -> String {
 
 /// The document as a clean, self-contained UTF-8 HTML page (for e-mail).
 pub fn to_html(doc: &Document) -> String {
+    let baked = crate::tables::tblx::for_export(doc);
+    let doc = &*baked;
     let mut base = doc.init.font.clone();
     let mut just = doc.init.justify;
     for e in &doc.initial_codes {
@@ -965,6 +1223,8 @@ pub fn encode(s: &str, enc: TextEnc) -> (Vec<u8>, usize) {
 
 /// The document as plain text with CR/LF line ends in the given encoding.
 pub fn to_text(doc: &Document, enc: TextEnc) -> (Vec<u8>, usize) {
+    let counted = crate::counters::as_text(doc, true);
+    let doc = counted.as_ref().unwrap_or(doc);
     let s = doc.plain_text(0, doc.len()).replace('\n', "\r\n");
     encode(&s, enc)
 }

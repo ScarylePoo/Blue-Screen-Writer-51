@@ -4,19 +4,56 @@
 //! All texts are our own and describe Blue Screen Writer 51.
 
 use crate::grid::*;
+use crate::help_topics::Topic;
 use crate::keys::{Func, Input};
 use crate::ui::{Outcome, Screen, ScreenKind, Wp};
 
+#[path = "help62.rs"]
+mod help62;
+#[path = "help_more.rs"]
+mod help_more;
+
 pub fn open(wp: &mut Wp) {
-    wp.push(Box::new(Help { page: Page::Start }));
+    wp.push(Help::at(Page::Start));
 }
 
 pub fn open_index(wp: &mut Wp, letter: char) {
-    wp.push(Box::new(Help { page: Page::Index(letter.to_ascii_uppercase(), 0) }));
+    wp.push(Help::at(Page::Index(letter.to_ascii_uppercase(), 0)));
 }
 
 pub fn open_template(wp: &mut Wp) {
-    wp.push(Box::new(Help { page: Page::Template }));
+    wp.push(Help::at(Page::Template));
+}
+
+pub fn open_topic(wp: &mut Wp, t: Topic) {
+    wp.push(Help::at(Page::Topic(t)));
+}
+
+pub fn open_sysinfo(wp: &mut Wp) {
+    open_topic(wp, Topic::SysInfo);
+}
+
+pub fn open_macros(wp: &mut Wp) {
+    open_topic(wp, Topic::Macros);
+}
+
+/// The feature index: feature, key, keystrokes of the 5.1 interface.
+pub fn index() -> &'static [(&'static str, &'static str, &'static str)] {
+    INDEX
+}
+
+/// The function key of the feature `name` of the index.
+pub fn feature_func(name: &str) -> Option<Func> {
+    let n = name.trim().to_lowercase();
+    INDEX.iter().find(|e| e.0.to_lowercase() == n).and_then(|e| help62::func_named(e.1))
+}
+
+/// Help over a menu or box: the page of `f`; `title` names the box, and
+/// Cancel goes back to it.
+pub fn open_ctx(wp: &mut Wp, f: Func, title: String) {
+    let mut h = Help::at(Page::Key(f));
+    h.ctx = Some(title);
+    wp.push(h);
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -26,10 +63,18 @@ enum Page {
     /// Letter and continuation page.
     Index(char, usize),
     Key(Func),
+    Topic(Topic),
 }
 
 struct Help {
     page: Page,
+    /// 6.x interface: the bar (or the first line shown), the pages
+    /// Previous goes back to, the letters of a Name Search
+    sel: usize,
+    prev: Vec<(Page, usize)>,
+    search: Option<String>,
+    /// Opened over a box: its title (Cancel returns to it).
+    ctx: Option<String>,
 }
 
 /// Alphabetical feature index: feature, key, keystrokes.
@@ -37,126 +82,303 @@ const INDEX: &[(&str, &str, &str)] = &[
     ("Advance (to Line or Position)", "Format", "Shft-F8,4,1"),
     ("Alt-=", "Menu Bar", "Alt-="),
     ("Alternate Keyboard", "Setup", "Shft-F1,3,9"),
-    ("Append Block to a File", "Move", "Ctrl-F4,1,4"),
     ("Appearance of Text", "Font", "Ctrl-F8,2"),
+    ("Append Block to a File", "Move", "Ctrl-F4,1,4"),
+    ("Append Tabular Column or Rectangle", "Move", "Ctrl-F4,2,4"),
+    ("Auto Code Placement", "Setup", "Shft-F1,L,A"),
+    ("Autocorrect Typing Errors", "Setup", "Shft-F1,3,T,4"),
     ("Autosave of Word Documents", "Setup", "Shft-F1,3,1,4"),
-    ("Backup, Timed", "Setup", "Shft-F1,3,1"),
     ("Backup, Original Document", "Setup", "Shft-F1,3,1,2"),
+    ("Backup, Timed", "Setup", "Shft-F1,3,1"),
+    ("Bar Code (POSTNET)", "Format", "Shft-F8,4,R"),
     ("Base Font", "Font", "Ctrl-F8,4"),
+    ("Binding Offset", "Print", "Shft-F7,B"),
     ("Block", "Block", "Alt-F4 or F12"),
+    ("Block with Shift and the Cursor Keys", "Block", "Shft-cursor keys"),
     ("Block with the Mouse", "Mouse", "drag"),
     ("Bold", "Bold", "F6"),
+    ("Booklet Printing", "Print", "Shft-F7,O"),
+    ("Bookmark", "Mark Text", "Alt-F5,8,2"),
+    ("Bookmark List", "Mark Text", "Alt-F5,8,5"),
+    ("Bookmark, Go to", "Mark Text", "Alt-F5,8,3"),
+    ("Border Options", "Format", "Shft-F8,4,8"),
+    ("Borders, Page", "Graphics", "Alt-F9,7,2"),
+    ("Borders, Paragraph", "Graphics", "Alt-F9,7,1"),
+    ("Box Styles (Graphics)", "Graphics", "Alt-F9,8"),
+    ("Button Bar", "Setup", "Shft-F1,2,B"),
+    ("Button Bar Setup", "Setup", "Shft-F1,2,T"),
     ("Cancel", "Cancel", "Esc (F1 orig.)"),
+    ("Cascade Windows", "Menu Bar", "Alt-=,E,I"),
     ("Case Conversion (Block On)", "Switch", "Shft-F3"),
-    ("Center Text", "Center", "Shft-F6"),
+    ("Cell Lock (in a Table)", "Columns/Table", "Alt-F7,2,1,6"),
+    ("Cell, Ignore When Calculating", "Columns/Table", "Alt-F7,2,1,7"),
+    ("Cell, Vertical Alignment", "Columns/Table", "Alt-F7,2,1,8"),
     ("Center Page Top to Bottom", "Format", "Shft-F8,2,1"),
+    ("Center Pages", "Format", "Shft-F8,2,G"),
+    ("Center Text", "Center", "Shft-F6"),
     ("Change Directory", "List", "F5,="),
+    ("Chapter and Volume Numbers", "Format", "Shft-F8,2,6,C"),
     ("Characters, Special", "Compose", "Ctrl-V"),
+    ("Characters, Table of (Unicode too)", "Compose", "Ctrl-V,Ctrl-V"),
+    ("Clipboard, Copy to (Block On)", "Clipboard", "Ctrl-Ins"),
+    ("Clipboard, Cut to (Block On)", "Clipboard", "Shft-Del"),
+    ("Clipboard, Paste from", "Clipboard", "Shft-Ins"),
+    ("Coaches (Lessons Step by Step)", "Menu Bar", "Alt-=,H,C"),
     ("Codes, Reveal", "Reveal Codes", "Alt-F3 or F11"),
+    ("Color of the Print", "Font", "Ctrl-F8,5"),
+    ("Color Printing Palette", "Font", "Ctrl-F8,6,4,4"),
     ("Colors of the Screen", "Setup", "Shft-F1,2,1"),
+    ("Column Borders", "Graphics", "Alt-F9,7,3"),
     ("Columns", "Columns/Table", "Alt-F7,1"),
+    ("Columns, Balanced Newspaper", "Columns/Table", "Alt-F7,1,3,1"),
     ("Comment", "Text In/Out", "Ctrl-F5,4"),
     ("Compare Documents", "Mark Text", "Alt-F5,7,7"),
-    ("Copy Text (Block On)", "Move", "Ctrl-F4,1,2"),
+    ("Conditional End of Page", "Format", "Shft-F8,4,2"),
+    ("Control Printer", "Print", "Shft-F7,4"),
     ("Copy a File", "List", "F5,Enter,8"),
+    ("Copy Text (Block On)", "Move", "Ctrl-F4,1,2"),
+    ("Counters", "Format", "Shft-F8,4,N"),
     ("Crash Recovery", "(automatic)", "at start-up"),
+    ("Cross-Reference", "Mark Text", "Alt-F5,1"),
+    ("Ctrl-Letter Keys of 6.2", "Setup", "Shft-F1,L,C"),
+    ("Data Fill (Table Edit, Block On)", "Columns/Table", "Alt-F7,5,9"),
     ("Date Code", "Date/Outline", "Shft-F5,2"),
     ("Date Format", "Date/Outline", "Shft-F5,3"),
     ("Date Text", "Date/Outline", "Shft-F5,1"),
+    ("Decimal/Align Character", "Format", "Shft-F8,4,3"),
+    ("Default Save Format", "Setup", "Shft-F1,3,F"),
+    ("Delay Codes", "Format", "Shft-F8,2,D"),
     ("Delete Block", "Block", "Alt-F4,Del"),
     ("Delete File", "List", "F5,Enter,2"),
     ("Delete to End of Line", "Del to EOL", "Ctrl-End"),
     ("Delete to End of Page", "Del to EOP", "Ctrl-PgDn"),
     ("Delete Word", "Del Word", "Ctrl-Backspace"),
+    ("Directory Tree", "List", "F5,Enter,F8"),
     ("Directory, Default", "List", "F5,="),
+    ("Document Information", "Text In/Out", "Ctrl-F5,7"),
     ("Document Summary", "Format", "Shft-F8,3,5"),
-    ("Double Indent", "->Indent<-", "Shft-F4"),
     ("DOS Text Files", "Text In/Out", "Ctrl-F5,1"),
+    ("Dot Leader Character", "Format", "Shft-F8,4,T"),
+    ("Double Indent", "->Indent<-", "Shft-F4"),
+    ("Double-sided Printing", "Format", "Shft-F8,2,L"),
+    ("Drop Cap", "Font", "Ctrl-F8,6,3"),
+    ("End Centering/Alignment", "Format", "Shft-F8,4,E"),
     ("Endnote", "Footnote", "Ctrl-F7,2"),
+    ("Endnote Number, New", "Footnote", "Ctrl-F7,2,3"),
+    ("Endnote Options", "Footnote", "Ctrl-F7,2,4"),
+    ("Endnote Placement", "Footnote", "Ctrl-F7,3"),
+    ("Envelope", "Format", "Shft-F8,2,E"),
+    ("Equation", "Graphics", "Alt-F9,6"),
     ("Exit", "Exit", "F7"),
+    ("Exit All Documents", "Menu Bar", "Alt-=,F,A"),
     ("Exit Without Saving", "Exit", "F7,N,Y"),
+    ("Extended Replace", "Replace", "Home,Alt-F2"),
+    ("Extended Search", "->Search", "Home,F2"),
+    ("Extras from WordPerfect 6, Show/Hide", "Setup", "Shft-F1,2,X"),
+    ("Figure (Picture)", "Graphics", "Alt-F9,1"),
+    ("Filename, Insert", "Format", "Shft-F8,4,F"),
+    ("Floating Cell", "Columns/Table", "Alt-F7,3,5"),
     ("Flush Right", "Flush Right", "Alt-F6"),
     ("Font", "Font", "Ctrl-F8"),
+    ("Font Setup", "Font", "Ctrl-F8,6,4"),
     ("Footers", "Format", "Shft-F8,2,4"),
     ("Footnote", "Footnote", "Ctrl-F7,1"),
+    ("Footnote Number, New", "Footnote", "Ctrl-F7,1,3"),
+    ("Footnote Options", "Footnote", "Ctrl-F7,1,4"),
+    ("Force Odd/Even Page", "Format", "Shft-F8,2,2"),
     ("Format", "Format", "Shft-F8"),
+    ("Formula in a Cell (Table Edit)", "Columns/Table", "Alt-F7,5,2"),
+    ("Formula Order in Tables", "Setup", "Shft-F1,3,O"),
+    ("Formula Recognition while Typing", "Columns/Table", "Alt-F7,6,6"),
+    ("Formula Results, Decimals of", "Setup", "Shft-F1,L,D"),
+    ("Framed Window", "Setup", "Shft-F1,2,W"),
     ("Function Key Template", "Help", "F1,F1"),
+    ("Functions for Formulas (Table Edit)", "Columns/Table", "Alt-F7,5,7"),
+    ("Generate Tables and Indexes", "Mark Text", "Alt-F5,6,5"),
     ("Go to Page", "Goto", "Ctrl-Home"),
     ("Go to Shell (Command Prompt)", "Shell", "Ctrl-F1,1"),
+    ("Grammar Check (LanguageTool)", "Spell", "Ctrl-F2,G"),
+    ("Grammar Checker, Location", "Setup", "Shft-F1,6,G"),
+    ("Graphics Lines", "Graphics", "Alt-F9,5"),
+    ("Graphics Mode", "Screen", "Ctrl-F3,5"),
+    ("Graphics Quality", "Print", "Shft-F7,G"),
     ("Hard Page Break", "Hard Page", "Ctrl-Enter"),
     ("Hard Space", "Home,Space", "Home,Space"),
+    ("Header/Footer Distance", "Format", "Shft-F8,2,T"),
     ("Headers", "Format", "Shft-F8,2,3"),
     ("Help", "Help", "F1"),
+    ("Hidden Text", "Font", "Ctrl-F8,6,1"),
+    ("Hidden Text, Show", "Font", "Ctrl-F8,6,2"),
     ("History of a Document", "Text In/Out", "Ctrl-F5,6"),
+    ("How Do I (Everyday Tasks)", "Menu Bar", "Alt-=,H,D"),
+    ("HTML for E-mail, Save As", "Text In/Out", "Ctrl-F5,3,5"),
+    ("Hyperlink", "Mark Text", "Alt-F5,8,1"),
+    ("Hypertext", "Mark Text", "Alt-F5,8,6"),
     ("Hyphenation", "Format", "Shft-F8,1,1"),
     ("Indent", "->Indent", "F4"),
+    ("Index, Mark Text for (Block On)", "Mark Text", "Alt-F5,3"),
     ("Initial Codes", "Setup", "Shft-F1,4,5"),
+    ("Initialize Printer", "Print", "Shft-F7,7"),
     ("Insert / Typeover", "Typeover", "Ins"),
+    ("Interface (5.1 Menus or 6.2 Boxes)", "Setup", "Shft-F1,2,I"),
     ("Italics", "Font", "Ctrl-F8,2,4"),
     ("Justification", "Format", "Shft-F8,1,3"),
     ("Keyboard Layout", "Setup", "Shft-F1,5"),
     ("Keyboard Layout, Edit", "Setup", "Shft-F1,5,7"),
     ("Keyboard Map", "Setup", "Shft-F1,5,8"),
+    ("Labels", "Format", "Shft-F8,2,7"),
+    ("Language", "Format", "Shft-F8,4,4"),
+    ("Leave Block On After Formatting", "Setup", "Shft-F1,3,L"),
     ("Line Draw", "Screen", "Ctrl-F3,2"),
+    ("Line Height", "Format", "Shft-F8,1,4"),
+    ("Line Numbering", "Format", "Shft-F8,1,5"),
     ("Line Spacing", "Format", "Shft-F8,1,6"),
+    ("Link (Hyperlink)", "Mark Text", "Alt-F5,8,1"),
     ("List Files", "List", "F5"),
+    ("Location of Files", "Setup", "Shft-F1,6"),
     ("Look at a File", "List", "F5,Enter,6"),
+    ("Look: Next and Previous Document", "List", "F5,Enter,6,1"),
+    ("Macro Commands", "Macro Commands", "Ctrl-PgUp"),
     ("Macro, Define (Record)", "Macro Define", "Ctrl-F10"),
     ("Macro, Edit", "Macro Define", "Home,Ctrl-F10"),
     ("Macro, Run", "Macro", "Alt-F10"),
-    ("Macro Commands", "Macro Commands", "Ctrl-PgUp"),
+    ("Macros Recorded as (5.1 or 6.2)", "Setup", "Shft-F1,L,M"),
+    ("Make It Fit", "Format", "Shft-F8,M"),
+    ("Margin Release", "Margin Release", "Shft-Tab"),
     ("Margins, Left and Right", "Format", "Shft-F8,1,7"),
     ("Margins, Top and Bottom", "Format", "Shft-F8,2,5"),
+    ("Master Document (Subdocument)", "Mark Text", "Alt-F5,2"),
+    ("Math", "Columns/Table", "Alt-F7,3"),
     ("Menu Bar", "Menu Bar", "Alt-="),
     ("Menu Options", "Setup", "Shft-F1,2,4"),
+    ("Merge", "Merge/Sort", "Ctrl-F9,1"),
+    ("Merge Codes", "Merge Codes", "Shft-F9"),
+    ("Merge Codes Written as (5.1 or 6.2)", "Setup", "Shft-F1,L,G"),
+    ("Merge, Convert Old Codes", "Merge/Sort", "Ctrl-F9,3"),
+    ("Merge, Data Table", "Merge Codes", "Shft-F9,8"),
+    ("Merge, Run", "Merge/Sort", "Ctrl-F9,R"),
     ("Mouse", "Mouse", "click, drag, wheel"),
     ("Move Text (Block On)", "Move", "Ctrl-F4,1,1"),
     ("Name Search", "List", "F5,Enter,N"),
+    ("Names of Cells (Table Edit)", "Columns/Table", "Alt-F7,5,8"),
+    ("New Document", "Menu Bar", "Alt-=,F,N"),
+    ("New Documents, Justification of", "Setup", "Shft-F1,L,N"),
     ("New Page", "Hard Page", "Ctrl-Enter"),
     ("Normal Text (Attributes Off)", "Font", "Ctrl-F8,3"),
+    ("Number Type of a Cell (Table Edit)", "Columns/Table", "Alt-F7,2,1,5"),
+    ("Number Type of a Column (Table Edit)", "Columns/Table", "Alt-F7,2,2,5"),
+    ("Number Type of the Table", "Columns/Table", "Alt-F7,6,5"),
     ("Open a Document", "Retrieve", "Shft-F10"),
+    ("Open as Copy", "Menu Bar", "Alt-=,F,Y"),
+    ("OpenDocument (.odt), Save As", "Text In/Out", "Ctrl-F5,3,3"),
     ("Original Keyboard", "Setup", "Shft-F1,5,6"),
+    ("Outline", "Date/Outline", "Shft-F5,4"),
+    ("Outline Bar", "Setup", "Shft-F1,2,O"),
+    ("Outline Edit", "Outline Edit", "Ctrl-O"),
+    ("Overstrike", "Format", "Shft-F8,4,5"),
+    ("Page Borders", "Format", "Shft-F8,2,B"),
+    ("Page Mode", "Screen", "Ctrl-F3,4"),
     ("Page Numbering", "Format", "Shft-F8,2,6"),
     ("Paper Size", "Format", "Shft-F8,2,7"),
+    ("Paragraph Borders", "Format", "Shft-F8,1,B"),
+    ("Paragraph Margins", "Format", "Shft-F8,1,P"),
+    ("Paragraph Numbering", "Date/Outline", "Shft-F5,5"),
+    ("Password", "Text In/Out", "Ctrl-F5,2"),
     ("PDF, Save As", "Text In/Out", "Ctrl-F5,3,2"),
     ("Print", "Print", "Shft-F7"),
-    ("Printer, Select", "Print", "Shft-F7,s"),
+    ("Print Color", "Font", "Ctrl-F8,5"),
+    ("Print Multiple Pages", "Print", "Shft-F7,5"),
+    ("Print Quality (Text, Graphics)", "Print", "Shft-F7,T or G"),
+    ("Printer Functions", "Format", "Shft-F8,4,6"),
+    ("Printer, Select", "Print", "Shft-F7,S"),
+    ("QuickFinder", "List", "F5,F4"),
+    ("QuickFormat", "Format", "Shft-F8,Q"),
+    ("QuickList", "List", "F5,F6"),
+    ("QuickMark, Find", "QuickMark", "Ctrl-F"),
+    ("QuickMark, Set", "QuickMark", "Ctrl-Q"),
     ("Recovery after a Crash", "(automatic)", "at start-up"),
+    ("Rectangle, Move or Copy (Block On)", "Move", "Ctrl-F4,3"),
+    ("Redline", "Font", "Ctrl-F8,2,8"),
+    ("Redline Method", "Format", "Shft-F8,3,4"),
+    ("Redo", "Redo", "Ctrl-Y"),
     ("Repeat Value", "Esc", "F3 (Esc orig.)"),
     ("Replace", "Replace", "Alt-F2"),
     ("Retrieve a Document", "Retrieve", "Shft-F10"),
     ("Reveal Codes", "Reveal Codes", "Alt-F3 or F11"),
     ("Revisions (Earlier Versions)", "Text In/Out", "Ctrl-F5,6"),
     ("Rewrite the Screen", "Screen", "Ctrl-F3,3"),
+    ("Ribbon", "Setup", "Shft-F1,2,N"),
+    ("Right Mouse Button (QuickMenu)", "Setup", "Shft-F1,L,R"),
+    ("RTF, Save As", "Text In/Out", "Ctrl-F5,3,4"),
+    ("Ruler on Top", "Setup", "Shft-F1,2,U"),
     ("Save", "Save", "F10"),
-    ("Save As Word, PDF, Text", "Text In/Out", "Ctrl-F5,3"),
-    ("Search Forward", "->Search", "F2"),
+    ("Save As (Word, PDF and Other Formats)", "Text In/Out", "Ctrl-F5,3"),
+    ("Screen Size (Zoom)", "Setup", "Shft-F1,2,5"),
+    ("Scroll Bar, Horizontal", "Setup", "Shft-F1,2,H"),
+    ("Scroll Bar, Vertical", "Setup", "Shft-F1,2,V"),
     ("Search Backward", "<-Search", "Shft-F2"),
+    ("Search Forward", "->Search", "F2"),
     ("Setup", "Setup", "Shft-F1"),
     ("Shell Command", "Shell", "Ctrl-F1,2"),
     ("Size of Text", "Font", "Ctrl-F8,1"),
+    ("Smart Quotes", "Setup", "Shft-F1,3,T,1"),
+    ("Sort", "Merge/Sort", "Ctrl-F9,2"),
+    ("Sort and Setup of the File List", "List", "F5,Enter,Shft-F1"),
     ("Spell Check", "Spell", "Ctrl-F2"),
+    ("Spell Check As You Type", "Setup", "Shft-F1,3,T,3"),
+    ("Speller Setup", "Spell", "Ctrl-F2,S"),
+    ("Spreadsheet, Import or Link", "Text In/Out", "Ctrl-F5,5"),
     ("Status Line, File Name", "Setup", "Shft-F1,2,7"),
     ("Strikeout", "Font", "Ctrl-F8,2,9"),
+    ("Styles", "Style", "Alt-F8"),
+    ("Subdivide Page", "Format", "Shft-F8,2,V"),
     ("Superscript / Subscript", "Font", "Ctrl-F8,1"),
+    ("Supplemental Dictionary, Edit", "Spell", "Ctrl-F2,E"),
+    ("Suppress (This Page Only)", "Format", "Shft-F8,2,8"),
     ("Switch Documents", "Switch", "Shft-F3"),
+    ("Switch to a Document in the List", "Switch", "Home,Shft-F3"),
+    ("Tab Align", "Tab Align", "Ctrl-F6"),
     ("Tab Set", "Format", "Shft-F8,1,8"),
+    ("Table Edit (Cursor in a Table)", "Columns/Table", "Alt-F7"),
+    ("Table of Authorities (Block On)", "Mark Text", "Alt-F5,4"),
+    ("Table of Contents (Block On)", "Mark Text", "Alt-F5,1"),
     ("Tables", "Columns/Table", "Alt-F7,2"),
+    ("Tables, Move or Copy (Table Edit)", "Columns/Table", "Alt-F7,Ctrl-F4"),
+    ("Tabular Column, Move (Block On)", "Move", "Ctrl-F4,2"),
+    ("Template Files, Location", "Setup", "Shft-F1,6,T"),
     ("Template, Keyboard", "Help", "F1,F1"),
+    ("Templates", "Menu Bar", "Alt-=,F,L"),
+    ("Text Box", "Graphics", "Alt-F9,3"),
+    ("Text Mode (from Page Mode)", "Screen", "Ctrl-F3,4"),
+    ("Text Quality", "Print", "Shft-F7,T"),
     ("Thesaurus", "Thesaurus", "Alt-F1"),
+    ("Tile Windows", "Menu Bar", "Alt-=,E,T"),
     ("Track Changes", "Mark Text", "Alt-F5,7"),
     ("Typeover", "Typeover", "Ins"),
-    ("Underline", "Underline", "F8"),
+    ("Typing Aids", "Setup", "Shft-F1,3,T"),
+    ("Typing Replaces Blocked Text", "Setup", "Shft-F1,3,R"),
     ("Undelete", "Cancel", "Esc (F1 orig.)"),
+    ("Underline", "Underline", "F8"),
+    ("Underline Spaces and Tabs", "Format", "Shft-F8,4,7"),
     ("Undo", "Undo", "Ctrl-Z"),
+    ("Unicode Character by Number (U+1E62)", "Compose", "Ctrl-V,U,+"),
     ("Units of Measure", "Setup", "Shft-F1,3,8"),
     ("Uppercase / Lowercase (Block On)", "Switch", "Shft-F3"),
+    ("Vertical Scroll Bar", "Setup", "Shft-F1,2,V"),
     ("View Document", "Print", "Shft-F7,6"),
+    ("Watermarks", "Format", "Shft-F8,2,W"),
     ("Widow/Orphan Protection", "Format", "Shft-F8,1,9"),
     ("Window", "Screen", "Ctrl-F3,1"),
+    ("Window Margin", "Setup", "Shft-F1,2,M"),
     ("Word Count", "Spell", "Ctrl-F2,6"),
     ("Word Documents (.docx, .doc, RTF)", "Retrieve", "Shft-F10"),
-    ("WP 5.x Documents", "Retrieve", "Shft-F10"),
+    ("WordPerfect 5.1 and 6 Documents", "Retrieve", "Shft-F10"),
+    ("WordPerfect 5.1 Format, Save in", "Text In/Out", "Ctrl-F5,3,8"),
+    ("WordPerfect 6 Extras, Show or Hide", "Setup", "Shft-F1,2,X"),
+    ("WordPerfect 6 Format, Save in", "Text In/Out", "Ctrl-F5,3,9,3"),
+    ("Work Like (5.1 or 6.2)", "Setup", "Shft-F1,L"),
+    ("Zoom (in Page or Graphics Mode)", "Screen", "Ctrl-F3,5"),
+    ("Zoom (Screen Size)", "Setup", "Shft-F1,2,5"),
     ("Zoom (View Document)", "Print", "Shft-F7,6"),
 ];
 
@@ -196,7 +418,8 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "Lowercase letters find both lower- and uppercase; uppercase",
                 "letters find only uppercase.",
                 "",
-                "Home before F2 extends the search into headers, footers and notes.",
+                "Home before F2 extends the search into headers, footers, notes,",
+                "box captions and text boxes: a match there opens that text.",
                 "If nothing is found, \"* Not found *\" is shown.",
             ],
         ),
@@ -219,7 +442,17 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "Shows help.  On the first help screen, press a letter for the list",
                 "of features beginning with that letter, or press any function key",
                 "to read what that key does.  Press Help once more to see the",
-                "keyboard template.  Enter or the Space bar leaves Help.",
+                "keyboard template.  1 to 6 open the topics What's New, Glossary,",
+                "Keystrokes, Error Messages, Macros and System Information.  Enter",
+                "or the Space bar leaves Help.",
+                "",
+                "In a menu or a box, Help tells about that menu; Enter or Cancel",
+                "goes back to it as it was.",
+                "",
+                "On the menu bar (Alt-=), Help also has How Do I, a list of",
+                "everyday tasks that presses the keys for you, Coaches, lessons",
+                "that take you through a task step by step in your own document,",
+                "and the Tutorial, nine of the coaches as a course.",
             ],
         ),
         Indent => (
@@ -251,8 +484,15 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "Display; 6 Look; 7 Other Directory; 8 Copy; 9 Find; N Name",
                 "Search.  A double click opens a document.",
                 "",
-                "Word documents (.docx, .doc), RTF, plain text and old WP 5.x",
-                "files can all be opened directly from here.",
+                "Q QuickList keeps names for the folders and files you use often.",
+                "K QuickFinder searches the words of whole folders of documents",
+                "through an index that you create once.  At the folder prompt,",
+                "F6 opens the QuickList and F4 the QuickFinder.  7 Find Files in",
+                "the QuickFinder searches a folder without an index, by file date",
+                "or in a part of the documents, and several indexes at once.",
+                "",
+                "Word documents (.docx, .doc), RTF, plain text and WordPerfect",
+                "5.1 and 6 files can all be opened directly from here.",
             ],
         ),
         Bold => (
@@ -294,7 +534,8 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "network path (\\\\server\\share\\...).",
                 "",
                 "Documents are stored as Word files (.docx) unless you give",
-                "another extension, so anybody can open them.  Every save is also",
+                "another extension (Setup, Environment, F Default Save Format",
+                "chooses another format for new documents).  Every save is also",
                 "kept as a revision (Ctrl-F5, 6) and Word documents are saved",
                 "automatically every few minutes (Setup, Environment, Backup).",
                 "A document without a name is autosaved as BSW-Unsaved-....docx in",
@@ -326,6 +567,9 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "",
                 "With the mouse, drag across the text to block it; a double",
                 "click blocks a word.",
+                "",
+                "Shift with a cursor key also blocks while it moves; the next",
+                "cursor key without Shift switches Block off again.",
             ],
         ),
         Setup => (
@@ -338,7 +582,18 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "Keyboard); 4 Initial Settings (date format, initial codes, repeat",
                 "value); 5 Keyboard Layout (choose, edit or map .WPK keyboards);",
                 "6 Location of Files (7 Documents = your home directory, which",
-                "F5 List Files always suggests).",
+                "F5 List Files always suggests; T Template Files; G Grammar",
+                "Checker).",
+                "",
+                "Display also has U Ruler on Top, B Button Bar, N Ribbon,",
+                "V Vertical Scroll Bar and O Outline Bar; I Interface (1 the 5.1",
+                "menus, 2 the dialog boxes and menu bar of WordPerfect 6.2); and",
+                "X, which shows or hides the choices that came from WordPerfect 6",
+                "in the 5.1 menus.",
+                "",
+                "Environment also has T Typing Aids, L Leave Block On After",
+                "Formatting, R Typing Replaces Blocked Text, O Formula Order in",
+                "Tables and F Default Save Format.",
             ],
         ),
         Switch => (
@@ -350,6 +605,9 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "Home, Shift-F3 lists them all.",
                 "",
                 "With Block on: 1 Uppercase; 2 Lowercase converts the blocked text.",
+                "",
+                "With the 6.2 interface, the Window menu can show all open",
+                "documents at once: Tile or Cascade; Maximize ends it.",
             ],
         ),
         DateOutline => (
@@ -359,6 +617,11 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "always shows the current date; 3 Date Format chooses how dates",
                 "look (German month names are available in Setup).",
                 "4 Outline, 5 Para Num and 6 Define number paragraphs.",
+                "",
+                "Ctrl-O is Outline Edit: Tab and Shift-Tab change the level of",
+                "a numbered paragraph, Ctrl-Up and Ctrl-Down move it.  The",
+                "Outline Bar (Setup, Display, O) shows or hides levels and body",
+                "text with the mouse.",
             ],
         ),
         Center => (
@@ -368,24 +631,48 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
         Print => (
             "Print",
             &[
-                "Prints the full document, a page, or a block (Block on).  Choose",
-                "the printer with \"s\".  6 View Document shows the pages as they",
-                "will be printed.",
+                "Prints the full document, a page, or a block (Block on).",
+                "3 Document on Disk prints a file.  4 Control Printer shows the",
+                "print queue of your system: 1 Cancel Job(s), 4 Go, 5 Stop; * marks",
+                "a job, A all of them.  5 Multiple Pages: 2,4-5 or 3-; o or e first",
+                "for the odd or even pages, s for the summary, d for the last page",
+                "first.  6 View Document shows the pages as they will print, also",
+                "5 Thumbnails and 6 Zoom (+ and - zoom too).",
                 "",
+                "Options: S Select Printer; B Binding Offset; O Booklet; N Number",
+                "of Copies; U Copies Generated by; G Graphics and T Text Quality;",
+                "J Print Job Graphically (every page as one picture); L Collate",
+                "Copies (copy after copy, or page after page); R Printer",
+                "Properties (the dialog of your system for the printer).",
+                "",
+                "6.2 interface: 4 Multiple Pages (also odd/even, summary, booklet,",
+                "last page first), 6 Control Printer, 7 Print Preview (with",
+                "thumbnails and zoom), 8 Initialize Printer, O Output Options.",
                 #[cfg(not(target_os = "macos"))]
-                "To make a PDF, choose \"Microsoft Print to PDF\" as the printer,",
+                "PDF: the printer \"Microsoft Print to PDF\", or Ctrl-F5, 3, 2.",
                 #[cfg(target_os = "macos")]
-                "To make a PDF, choose \"macOS: PDF to Desktop\" as the printer,",
-                "or use Text In/Out (Ctrl-F5), 3 Save As, 2 PDF.",
+                "PDF: the printer \"macOS: PDF to Desktop\", or Ctrl-F5, 3, 2.",
             ],
         ),
         Format => (
             "Format",
             &[
-                "1 Line: hyphenation, justification, line spacing, margins, tabs.",
-                "2 Page: centering, headers, footers, margins, page numbers, paper.",
+                "1 Line: hyphenation, justification, line spacing, margins, tabs;",
+                "B Paragraph Borders.",
+                "2 Page: centering, headers, footers, margins, page numbers, paper;",
+                "W Watermarks, E Envelope, B Page Borders, V Subdivide Page,",
+                "L Double-sided Printing, D Delay Codes (codes that take effect",
+                "a number of pages later).",
                 "3 Document: display pitch, initial codes, summary.",
                 "4 Other: advance, conditional end of page, language, and more.",
+                "5 Overstrike there prints characters on top of each other.  In",
+                "its prompt F6, F8 and Ctrl-F8 give a character attributes of its",
+                "own: Ctrl-F8 1 2, a period, Ctrl-F8 1 2, H is an H with a dot",
+                "below.  Reveal Codes: [Ovrstk:[SUBSCPT].[subscpt]H].",
+                "M Make It Fit: changes margins, font size or line spacing until",
+                "the document fills the number of pages you want.",
+                "Q QuickFormat: copies the fonts and attributes (or also the",
+                "paragraph format) at the cursor to other text.",
                 "",
                 "While typing a value, Enter accepts it; Exit accepts it too and",
                 "returns to the menu.",
@@ -399,8 +686,8 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "already on the screen, you are asked whether to insert the file",
                 "at the cursor.",
                 "",
-                "Word (.docx, .doc), RTF, plain text and WP 5.x documents are",
-                "recognised automatically.",
+                "Word (.docx, .doc), RTF, OpenDocument, plain text and",
+                "WordPerfect 5.1 and 6 documents are recognised automatically.",
             ],
         ),
         Thesaurus => (
@@ -409,6 +696,9 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "Looks up synonyms and antonyms for the word at the cursor.",
                 "Press the letter in front of a word after choosing 1 Replace Word",
                 "to put it into the document.",
+                "",
+                "In the 6.2 interface Alt-F1 opens the Writing Tools box: 1 Speller,",
+                "2 Thesaurus, 3 Grammar, 4 Document Information.",
             ],
         ),
         MarkText => (
@@ -422,6 +712,10 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "next change, accept or reject changes, or compare the document",
                 "with the version on disk.  Insertions are shown in green,",
                 "deletions in red, and Word sees them as tracked changes.",
+                "",
+                "8 Bookmark/Link: 1 Hyperlink; 2 Bookmark; 3 Go to Bookmark;",
+                "4 Open Link at Cursor.  Ctrl-Q sets the QuickMark, a bookmark",
+                "of its own, and Ctrl-F goes back to it.",
             ],
         ),
         FlushRight => ("Flush Right", &["Aligns the line at the right margin.  With Block on, the", "blocked lines are aligned right."]),
@@ -431,10 +725,20 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "1 Columns; 2 Tables; 3 Math.  Tables: 1 Create asks for the",
                 "number of columns and rows.  Inside a table the key opens Table",
                 "Edit, where columns can be widened, rows inserted and deleted.",
+                "",
+                "Table Edit: 1 Size; 2 Format (cell or column: justification,",
+                "5 Number Type; for a cell also 6 Lock, 7 Ignore When Calculating,",
+                "8 Vertical Alignment); 3 Lines; 4 Header; 5 Math (1 Calculate,",
+                "2 Formula, 3 Copy Formula, 7 Functions, 8 Names, 9 Fill for the",
+                "blocked cells); 6 Options (5 Number Type of the Table, 6 Formula",
+                "Recognition while Typing); 7 Join; 8 Split.  Move (Ctrl-F4)",
+                "moves or copies a block of cells, a row or a column.",
+                "",
+                "3 Math, 5 Floating Cell puts a formula into ordinary text.",
             ],
         ),
         Style => ("Style", &["Creates, edits and applies styles (paired, open and outline", "styles), and saves or retrieves style libraries."]),
-        Graphics => ("Graphics", &["Figures, tables, text boxes, user boxes and equations, and", "horizontal or vertical lines.  Pictures: WPG, PNG, JPEG, BMP, GIF."]),
+        Graphics => ("Graphics", &["Figures, tables, text boxes, user boxes and equations, and", "horizontal or vertical lines.  Pictures: WPG, PNG, JPEG, BMP, GIF,", "PCX, TIFF, TGA, MacPaint, GEM IMG, CGM, WMF, HPGL, DXF and EPS.", "", "7 Borders: 1 Paragraph; 2 Page puts a border, with a fill if", "you like, around the paragraphs or pages from the cursor on;", "3 Columns a line between text columns or a box around them."]),
         Macro => (
             "Macro",
             &[
@@ -478,14 +782,30 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "the language of the text (German, English, French, Spanish ...).",
                 "Unknown words can be skipped, added, edited or replaced by a",
                 "suggestion (press its letter).  6 Count counts the words.",
+                "7 Change Language chooses the dictionary.",
+                "",
+                "G Grammar checks the page or the document through a LanguageTool",
+                "server on your own computer (Setup, Location of Files, G).",
             ],
         ),
         Screen => (
             "Screen",
             &[
-                "1 Window; 2 Line Draw (draw boxes with the arrow keys);",
-                "3 Rewrite redraws the screen.  Pressing Screen twice also",
-                "rewrites the screen.",
+                "1 Window: the split screen (the number of lines of the window).",
+                "2 Line Draw (draw boxes with the arrow keys); 3 Rewrite redraws",
+                "the screen (Screen twice does it too).",
+                "",
+                "Framed windows: from the menu bar (Alt-=, Edit, Window Frame) a",
+                "document gets a frame of its own: Frame, Minimize, Maximize,",
+                "Move, Size; Tile and Cascade frame all open documents.  Drag the",
+                "title line with the mouse to move a frame.  In the 6.2 interface",
+                "Ctrl-F3, 1 is the box Window with these choices (L: split screen).",
+                "",
+                "4 Page Mode shows the document as its pages while you type:",
+                "the real fonts, the paper with its margins, headers, footers and",
+                "footnotes.  5 Graphics Mode shows the real fonts too, but the",
+                "text only.  In these two modes the menu has 4 Text Mode, the",
+                "way back, and 5 Zoom (in percent; 0 is the page width).",
             ],
         ),
         Move => (
@@ -496,18 +816,30 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "cursor to the new place and press Enter.",
                 "",
                 "4 Retrieve puts the last moved or copied text in again.",
+                "",
+                "With Block on: 2 Tabular Column takes the column between two",
+                "tabs that the block's start and end stand in, on every line of",
+                "the block; 3 Rectangle the characters between the screen columns",
+                "of its two corners.  Both are shown highlighted, and 4 Retrieve",
+                "puts them back in as a column or rectangle at the cursor.",
+                "4 Append adds the text to the end of a file on disk.",
             ],
         ),
         TextInOut => (
             "Text In/Out",
             &[
-                "1 DOS Text: save or open plain text files.",
-                "2 Password.",
-                "3 Save As: Word (.docx), PDF, plain text.",
+                "1 DOS Text: save or open plain text files (3 Retrieve joins",
+                "the lines of a paragraph: line ends become soft returns).",
+                "2 Password: 1 Add/Change; 2 Remove.",
+                "3 Save As: Word (.docx), PDF, OpenDocument, RTF, HTML, text,",
+                "WordPerfect 5.1 (.wp5); 9 More has WordPerfect 6 (.wpd).",
                 "4 Comment: notes in the document that are not printed.",
+                "5 Spreadsheet: import or link a spreadsheet.",
                 "6 Revisions: every saved version of this document, with date and",
                 "time - open or restore an earlier version.  On an empty screen it",
                 "lists documents that were never saved (left without saving).",
+                "7 Document Info counts words, characters, lines and pages.",
+                "8 Link/Bookmark: hyperlinks and bookmarks (also Alt-F5, 8).",
             ],
         ),
         TabAlign => ("Tab Align", &["Aligns text on the alignment character (normally the decimal", "point) at the next tab stop."]),
@@ -516,6 +848,13 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
             &[
                 "1 Footnote; 2 Endnote.  Create opens an empty note: type the",
                 "text and press Exit.  Edit asks for the note number.",
+                "3 New Number: the next note gets that number.  4 Options:",
+                "spacing, the style of the number in the text and in the note,",
+                "numbers, letters or characters, numbers starting again on each",
+                "page, the line above the footnotes, footnotes at the bottom of",
+                "the page or right below the text.",
+                "3 Endnote Placement: the endnotes up to there print at that",
+                "place instead of at the end of the document.",
             ],
         ),
         Font => (
@@ -525,7 +864,12 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "2 Appearance (bold, underline, double underline, italics,",
                 "outline, shadow, small caps, redline, strikeout);",
                 "3 Normal ends all attributes; 4 Base Font chooses the typeface",
-                "(all Windows fonts); 5 Print Color.",
+                "(all Windows fonts); 5 Print Color: the text that follows in",
+                "black, white, red, green, blue, yellow, magenta, cyan, orange,",
+                "gray, brown or a mixture of your own.",
+                "6 Other: 1 Hidden Text (text that can be hidden on the screen",
+                "and in print); 2 Show All Hidden Text; 3 Drop Cap (a large first",
+                "letter for the paragraph).",
             ],
         ),
         MergeSort => ("Merge/Sort", &["1 Merge combines a primary file (form letter) with a secondary", "file (addresses); 2 Sort sorts lines, paragraphs or records,", "or selects records."]),
@@ -550,6 +894,10 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "The right mouse button also opens the menu bar, and you can click",
                 "the entries.  In Setup, Display, Menu Options the bar can stay",
                 "visible all the time.",
+                "",
+                "With the 6.2 interface (Setup, Display, I) the bar is always",
+                "shown and has the menus of WordPerfect 6.2: File, Edit, View,",
+                "Layout, Tools, Font, Table, Graphics, Window, Help.",
             ],
         ),
         Compose => (
@@ -558,6 +906,10 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "Types special characters.  Press Ctrl-V, then two characters that",
                 "make up the one you want: a and \" gives ä, s and s gives ß, e and",
                 "' gives é, c and , gives ç ...",
+                "",
+                "Any Unicode character by its number: Ctrl-V, U+1E62, Enter gives Ṣ.",
+                "Ctrl-V twice: a table of the WordPerfect characters and of",
+                "Unicode blocks to pick from.",
             ],
         ),
         GoTo => (
@@ -604,7 +956,7 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "programming commands ({IF}, {ASSIGN}, {CHAR} ...) to insert.",
             ],
         ),
-        CtrlLetter('Z') => ("Undo", &["Ctrl-Z takes back the last change.  Press it again to go further", "back."]),
+        CtrlLetter('Z') => ("Undo", &["Ctrl-Z takes back the last change.  Press it again to go further", "back.  Ctrl-Y does again what Ctrl-Z took back."]),
         ItemLeft | ItemRight | ItemUp | ItemDown | AltHome => (
             "Item Keys",
             &["Alt and an arrow key move to the neighbouring cell in a table."],
@@ -630,7 +982,28 @@ const TEMPLATE: &[(&str, &str, &str, &str, &str)] = &[
     ("F12", "", "", "", "Block"),
 ];
 
+/// The lines of the template for the keyboard in use (Alternate: F1
+/// Help, F3 Repeat; Esc Cancel is on the line under it).
+fn template_lines(wp: &Wp) -> Vec<String> {
+    let alt = wp.keyboard.is_none() && wp.alternate_keys;
+    TEMPLATE
+        .iter()
+        .map(|(k, c, s, a, p)| {
+            let p = match (alt, *k) {
+                (true, "F1") => "Help",
+                (true, "F3") => "Repeat",
+                _ => p,
+            };
+            format!("{k:<6}{c:<16}{s:<16}{a:<16}{p}")
+        })
+        .collect()
+}
+
 impl Help {
+    fn at(page: Page) -> Box<Help> {
+        Box::new(Help { page, sel: 0, prev: Vec::new(), search: None, ctx: None })
+    }
+
     /// Pages of the index for `letter`.
     fn index_pages(letter: char, per_page: usize) -> Vec<Vec<&'static (&'static str, &'static str, &'static str)>> {
         let items: Vec<_> = INDEX.iter().filter(|(f, _, _)| f.chars().next().map(|c| c.to_ascii_uppercase()) == Some(letter)).collect();
@@ -648,14 +1021,27 @@ impl Help {
 
 impl Screen for Help {
     fn full_screen(&self) -> bool {
-        true
+        !crate::dlg::on()
     }
     fn kind(&self) -> ScreenKind {
         ScreenKind::Help
     }
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        self.select62(wp, n, double)
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the 6.x interface has a bar, a list and buttons
+        if crate::dlg::on() {
+            if let Some(out) = self.key62(wp, i) {
+                return out;
+            }
+        }
+        if let Some(out) = self.key_topic(wp, i) {
+            return out;
+        }
         match i {
             Input::Func(Func::Enter) | Input::Char(' ') | Input::Char('0') | Input::Func(Func::Exit) => Outcome::Close,
+            Input::Func(Func::Cancel | Func::Esc) if self.ctx.is_some() => Outcome::Close,
             Input::Func(Func::Help) => {
                 self.page = if self.page == Page::Start { Page::Template } else { Page::Start };
                 Outcome::Keep
@@ -680,6 +1066,9 @@ impl Screen for Help {
         }
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && g.rows >= 24 {
+            return self.draw62(wp, g);
+        }
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         let und = st.flags(F_UNDER);
@@ -714,17 +1103,23 @@ impl Screen for Help {
                     "     Modern extras: mouse support, Alt-= menu bar, Ctrl-Z undo,",
                     "     Word documents (.docx), PDF, track changes (Alt-F5, 7),",
                     "     revisions of every save (Ctrl-F5, 6), autosave and crash recovery.",
+                    "     From WordPerfect 6: Page Mode, borders, Coaches, the 6.2 interface.",
                 ];
                 for (k, l) in lines.iter().enumerate() {
                     g.text(0, 1 + k, l, st);
+                }
+                if crate::dlg::extras() && g.rows >= 25 {
+                    for (k, l) in Help::EXTRAS.iter().enumerate() {
+                        g.text(0, 21 + k, l, st);
+                    }
                 }
                 bottom(g);
             }
             Page::Template => {
                 g.text(0, 0, "Function Key Template", hi);
                 g.text(2, 2, "Key   Ctrl            Shift           Alt             Plain", und);
-                for (r, (k, c, s, a, p)) in TEMPLATE.iter().enumerate() {
-                    g.text(2, 3 + r, &format!("{k:<6}{c:<16}{s:<16}{a:<16}{p}"), st);
+                for (r, l) in template_lines(wp).iter().enumerate() {
+                    g.text(2, 3 + r, l, st);
                 }
                 let y = 4 + TEMPLATE.len();
                 let alt = if wp.keyboard.is_none() && wp.alternate_keys {
@@ -750,7 +1145,7 @@ impl Screen for Help {
                 for (k, (feat, key, ks)) in pages[n].iter().enumerate() {
                     g.text(0, 2 + k, feat, st);
                     g.text(39, 2 + k, key, st);
-                    g.text(57, 2 + k, ks, st);
+                    g.text(57, 2 + k, crate::help_keys62::keys(feat, ks), st);
                 }
                 if pages.len() > 1 {
                     let msg = format!("More... Press {} to continue.", l.to_ascii_lowercase());
@@ -764,13 +1159,17 @@ impl Screen for Help {
                 let t = if keyname.is_empty() { title.to_string() } else { format!("{title} ({keyname})") };
                 g.text(5, 0, &t, hi);
                 for (k, l) in lines.iter().enumerate() {
-                    if 2 + k >= g.rows - 2 {
+                    if 2 + k >= g.rows - 3 {
                         break;
                     }
                     g.text(5, 2 + k, l, st);
                 }
+                if let Some(c) = &self.ctx {
+                    g.text(5, g.rows - 3, &format!("Help for {c}.  Enter or Cancel goes back to it."), hi);
+                }
                 bottom(g);
             }
+            Page::Topic(t) => self.draw_topic(wp, g, t),
         }
     }
 }
@@ -835,11 +1234,21 @@ mod tests {
         wp.input(Input::Func(Func::Bold));
         let s = screen(&wp);
         assert!(s.contains("Bold (F6)"), "{s}");
+        // every picture format the program reads
+        wp.input(Input::Func(Func::Graphics));
+        let s = screen(&wp);
+        assert!(s.contains("WPG, PNG, JPEG, BMP, GIF,") && s.contains("PCX, TIFF, TGA, MacPaint, GEM IMG, CGM, WMF, HPGL, DXF and EPS."), "{s}");
         wp.input(Input::Func(Func::Shell));
         assert!(screen(&wp).contains("Go to Shell"));
         wp.input(Input::Func(Func::Help));
         wp.input(Input::Func(Func::Help));
         assert!(screen(&wp).contains("Function Key Template"));
+        // the keyboard in use: Alternate F1 Help, F3 Repeat; original F1 Cancel, F3 Help
+        let row = |wp: &Wp, k: &str| screen(wp).lines().find(|l| l.trim_start().starts_with(&format!("{k:<6}"))).unwrap_or("").trim_end().to_string();
+        assert!(row(&wp, "F1").ends_with("Thesaurus       Help") && row(&wp, "F3").ends_with("Reveal Codes    Repeat"), "{}", screen(&wp));
+        wp.alternate_keys = false;
+        assert!(row(&wp, "F1").ends_with("Thesaurus       Cancel") && row(&wp, "F3").ends_with("Reveal Codes    Help"), "{}", screen(&wp));
+        wp.alternate_keys = true;
         wp.input(Input::Func(Func::Enter));
         assert!(!wp.has_screens());
     }

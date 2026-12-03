@@ -191,6 +191,12 @@ impl Builder {
         self.tbl_def.is_some()
     }
 
+    /// Are paragraph or page breaks waiting to be written (so the next
+    /// code will not stand directly behind the last one)?
+    pub fn breaks_pending(&self) -> bool {
+        self.pending_hrt > 0 || self.pending_hpg
+    }
+
     // ---------------------------------------------------------- tables
 
     /// Start a table; `cols` = column widths in WPU (may be empty: filled
@@ -620,6 +626,8 @@ pub struct TableIn {
     /// still taken as an ordinary table: its lines may come from a style
     /// sheet we do not read.)
     pub unstated_none: bool,
+    /// rows with a fixed height, one line of text or margins of their own
+    pub rows: std::collections::BTreeMap<usize, crate::tables::tblx::RowX>,
 }
 
 impl TableIn {
@@ -801,6 +809,12 @@ pub fn apply_table_in(els: &mut Vec<El>, def: usize, info: &TableIn) -> usize {
     if !opt.is_default() {
         els.insert(def + 1, El::Code(Code::TblOpt(opt)));
         n += 1;
+    }
+    if !info.rows.is_empty() {
+        let before = els.len();
+        let rows: Vec<(usize, crate::tables::tblx::RowX)> = info.rows.iter().map(|(r, x)| (*r, *x)).filter(|(r, _)| *r < nrows).collect();
+        crate::tables::tblx::write(els, def, &[], &[], &rows, &[]);
+        n += els.len() - before;
     }
     n
 }

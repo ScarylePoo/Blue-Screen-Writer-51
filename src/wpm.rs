@@ -1993,6 +1993,8 @@ fn attr_index(a: Attr) -> u32 {
         Attr::Strikeout => 13,
         Attr::Underline => 14,
         Attr::SmallCaps => 15,
+        // not a 5.1 attribute: a number of its own
+        Attr::Hidden => 16,
     }
 }
 
@@ -2160,6 +2162,10 @@ fn start(wp: &mut Wp, name: &str, words: Vec<u16>, key: Option<String>) {
 
 /// Run a .WPM file (Alt-F10, Alt-letter).
 pub fn run_file(wp: &mut Wp, p: &Path) {
+    // a command macro of 6.x (told by its content) has its own interpreter
+    if crate::mac6_vm::is_mac6(p) {
+        return crate::mac6_vm::run_file(wp, p);
+    }
     match load_wpm(p) {
         Ok(f) => {
             let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();

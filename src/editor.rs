@@ -46,8 +46,6 @@ pub struct Editor {
     pub reveal: bool,
     metrics: Box<dyn Metrics>,
     layout_dirty: bool,
-    /// Text of the last block operation (Move/Copy) awaiting "retrieve".
-    pub clipboard: Option<Vec<El>>,
     /// Undo (WP 5.1 had none; this is a modest modern addition).
     undo: UndoLog,
     /// Modification time of `path` when it was last read or written here;
@@ -58,12 +56,20 @@ pub struct Editor {
     pub clean_fp: Option<u64>,
     /// A failed autosave has been reported.
     pub save_warned: bool,
+    /// Block was left on after formatting (Setup option): the next cursor
+    /// movement turns it off instead of extending it.
+    pub block_kept: bool,
     /// Never-named document: its autosave file (BSW-Unsaved-….docx) and
     /// the fingerprint last written there.
     pub unsaved_file: Option<PathBuf>,
     pub unsaved_fp: Option<u64>,
     /// Where the next typed character continues the current undo step.
     typed_at: Option<usize>,
+    /// A number no other layout ever had (Page Mode: are its pages current?).
+    pub layout_gen: u64,
+    /// The outline shown collapsed (outline.rs): a way of looking at this
+    /// open document, never saved.
+    pub outline: crate::outline::View,
 }
 
 impl Editor {
@@ -87,14 +93,16 @@ impl Editor {
             reveal: false,
             metrics,
             layout_dirty: false,
-            clipboard: None,
             undo: UndoLog::default(),
             disk_stamp: None,
             clean_fp: None,
             save_warned: false,
+            block_kept: false,
             unsaved_file: None,
             unsaved_fp: None,
             typed_at: None,
+            layout_gen: crate::pagemode::next_gen(),
+            outline: Default::default(),
         }
     }
 
@@ -131,14 +139,20 @@ impl Editor {
     }
 
     pub fn relayout(&mut self) {
+        // (a collapsed outline: the layout of the screen leaves out what is folded away)
+        let folded = self.outline.begin(&self.doc, self.cursor);
+        // (what a [Filename] code shows)
+        self.doc.file_path = self.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         self.layout = layout::layout(&self.doc, self.metrics.as_ref());
+        self.outline.end(folded);
         self.layout_dirty = false;
+        self.layout_gen = crate::pagemode::next_gen();
         if self.cursor > self.doc.els.len() {
             self.cursor = self.doc.els.len();
         }
     }
 
-    fn dirty(&mut self) {
+    pub(crate) fn dirty(&mut self) {
         self.modified = true;
         self.layout_dirty = true;
     }
@@ -149,8 +163,11 @@ impl Editor {
         }
     }
 
+    /// Start an undo step: the state before an edit.  (Typing after it is
+    /// a step of its own, wherever the cursor is then.)
     pub(crate) fn snapshot(&mut self) {
         self.undo.snapshot(&self.doc.els, self.cursor);
+        self.typed_at = None;
     }
 
     /// Replace the whole text stream (sort, merge, math…) as one undo step.
@@ -203,12 +220,55 @@ impl Editor {
     }
 
     fn skip_invisible(&mut self) {
-        while self.cursor < self.doc.els.len()
-            && is_invisible(&self.doc.els[self.cursor])
-            && !matches!(self.doc.els[self.cursor], El::Code(Code::Cell | Code::Row | Code::TblOff | Code::TblDef { .. }))
-        {
-            self.cursor += 1;
+        self.cursor = self.after_invisible(self.cursor, true);
+    }
+
+    /// Hidden text that is not shown (the `[HIDDEN]` attribute while the
+    /// document's switch is off): the cursor glides over it like over
+    /// invisible codes.
+    fn hid_at(&self, idx: usize) -> bool {
+        self.doc.opts.hide_hidden && self.doc.attrs_at(idx).has(Attr::Hidden)
+    }
+
+    /// The first place at or after `c` that is not an invisible code or
+    /// unshown hidden text (`cells`: table codes stop the search).
+    fn after_invisible(&self, mut c: usize, cells: bool) -> usize {
+        let hide = self.doc.opts.hide_hidden;
+        let mut hid = self.hid_at(c);
+        // (the same for the folded text of a collapsed outline)
+        let folded = self.outline.flags(&self.doc, self.cursor);
+        while c < self.doc.els.len() {
+            let e = &self.doc.els[c];
+            if cells && matches!(e, El::Code(Code::Cell | Code::Row | Code::TblOff | Code::TblDef { .. })) {
+                break;
+            }
+            if let (true, Some((Attr::Hidden, on))) = (hide, e.code().and_then(|x| x.attr())) {
+                hid = on;
+            }
+            if !(is_invisible(e) || (hid || folded.as_ref().is_some_and(|f| f[c])) && !matches!(e, El::Code(Code::HPg))) {
+                break;
+            }
+            c += 1;
         }
+        c
+    }
+
+    /// The same backwards: the place after the last visible element before `c`.
+    fn before_invisible(&self, mut c: usize) -> usize {
+        let hide = self.doc.opts.hide_hidden;
+        let mut hid = self.hid_at(c);
+        let folded = self.outline.flags(&self.doc, self.cursor);
+        while c > 0 {
+            let e = &self.doc.els[c - 1];
+            if !(is_invisible(e) || (hid || folded.as_ref().is_some_and(|f| f[c - 1])) && !matches!(e, El::Code(Code::HPg))) {
+                break;
+            }
+            if let (true, Some((Attr::Hidden, on))) = (hide, e.code().and_then(|x| x.attr())) {
+                hid = !on;
+            }
+            c -= 1;
+        }
+        c
     }
 
     pub fn cur_line(&mut self) -> usize {
@@ -238,12 +298,8 @@ impl Editor {
         // step back over invisible codes then one visible element
         // (crossing into the previous table cell is a step of its own:
         // the cursor rests at the end of that cell)
-        let mut c = self.cursor;
-        let mut crossed = false;
-        while c > 0 && is_invisible(&self.doc.els[c - 1]) {
-            crossed |= matches!(self.doc.els[c - 1], El::Code(Code::Cell | Code::Row | Code::TblOff | Code::TblDef { .. }));
-            c -= 1;
-        }
+        let mut c = self.before_invisible(self.cursor);
+        let crossed = self.doc.els[c..self.cursor].iter().any(|e| matches!(e, El::Code(Code::Cell | Code::Row | Code::TblOff | Code::TblDef { .. })));
         if c > 0 && !crossed {
             c -= 1;
         }
@@ -531,6 +587,18 @@ impl Editor {
 
     pub fn insert_code(&mut self, c: Code) {
         self.snapshot();
+        // Auto Code Placement (Setup, Work Like): paragraph and page codes go to the start
+        if let Some((at, replace)) = crate::envx::auto_place(self, &c) {
+            if replace {
+                self.doc.els[at] = El::Code(c);
+            } else {
+                self.doc.els.insert(at, El::Code(c));
+                self.cursor += 1;
+            }
+            self.dirty();
+            self.goal_col = None;
+            return;
+        }
         self.doc.els.insert(self.cursor, El::Code(c));
         self.cursor += 1;
         self.dirty();
@@ -671,18 +739,14 @@ impl Editor {
         if self.reveal {
             return c.checked_sub(1);
         }
-        while c > 0 && is_invisible(&self.doc.els[c - 1]) {
-            c -= 1;
-        }
+        c = self.before_invisible(c);
         c.checked_sub(1)
     }
 
     pub fn del_target(&self) -> Option<usize> {
         let mut c = self.cursor;
         if !self.reveal {
-            while c < self.doc.els.len() && is_invisible(&self.doc.els[c]) {
-                c += 1;
-            }
+            c = self.after_invisible(c, false);
         }
         if c < self.doc.els.len() { Some(c) } else { None }
     }

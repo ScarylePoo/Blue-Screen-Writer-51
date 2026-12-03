@@ -118,8 +118,25 @@ fn item_row(wp: &Wp, g: &mut Grid, row: usize, key: char, label: &str, val: &str
 // ------------------------------------------------------------ Alt-F9
 
 pub fn graphics_menu(wp: &mut Wp) {
-    wp.push(MenuLine::new(&["~Figure", "~Table Box", "Text ~Box", "~User Box", "~Line", "~Equation"], |_wp, k| match k {
+    // 6.x: 1 Graphics Boxes (the kind of box is chosen there), 2 Graphics Lines, 3 Borders
+    if crate::dlg::on() {
+        wp.push(
+            MenuLine::new(&["Graphics ~Boxes", "Graphics ~Lines", "B~orders"], |_wp, k| match k {
+                // (Create, Edit, Numbering, Styles as 6.2 has them: gboxdlg.rs)
+                0 => Some(crate::gboxdlg::boxes_menu()),
+                1 => Some(line_menu()),
+                _ => Some(crate::borders::menu()),
+            })
+            .title62("Graphics"),
+        );
+        return;
+    }
+    // (7 Borders is not in 5.1: paragraph and page borders, borders.rs)
+    // (8 Box Styles neither: the styles of 6.x, button boxes among them)
+    wp.push(MenuLine::new(&["~Figure", "~Table Box", "Text ~Box", "~User Box", "~Line", "~Equation", "B~orders", "Box St~yles"], |wp, k| match k {
         4 => Some(line_menu()),
+        6 => Some(crate::borders::menu()),
+        7 => Some(box_styles(wp)),
         _ => {
             let kind = [BoxKind::Figure, BoxKind::Table, BoxKind::Text, BoxKind::User, BoxKind::User, BoxKind::Equation][k];
             Some(box_menu(kind))
@@ -127,10 +144,46 @@ pub fn graphics_menu(wp: &mut Wp) {
     }));
 }
 
-fn box_menu(kind: BoxKind) -> Box<dyn Screen> {
+/// Graphics, Box Styles: a new box based on a style; the document's own
+/// styles (gboxui.rs).
+pub(crate) fn box_styles(wp: &mut Wp) -> Box<dyn Screen> {
+    crate::gboxui::styles_screen(wp, "Figure", Some(std::rc::Rc::new(|wp: &mut Wp, name: String| {
+        if let Some(b) = crate::gbox::new_from_style(&wp.ed_ref().doc, &name) {
+            // (the Box Styles screen below the list has done its work)
+            wp.screens.pop();
+            wp.push(crate::gboxdlg::editor(b, None));
+        }
+    })))
+}
+
+/// The number of the next box of a kind (`[New Fig Num:n]`).
+pub(crate) fn new_number(kind: BoxKind) -> Box<dyn Screen> {
+    Prompt::new(&format!("{} number?", kind.name()), "1", move |wp, s| {
+        let n: u32 = s?.trim().parse().ok().filter(|n| *n > 0)?;
+        wp.ed().insert_code(Code::BoxNewNum(kind, n));
+        wp.after_edit();
+        None
+    })
+}
+
+/// The box options of a kind (`[Fig Opt]`), from those in effect here.
+pub(crate) fn options_screen(wp: &Wp, kind: BoxKind) -> Box<dyn Screen> {
+    let cur = wp.ed_ref().cursor;
+    let o = wp.ed_ref().doc.els[..cur]
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            El::Code(Code::BoxOpt(o)) if o.kind == kind => Some((**o).clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| BoxOpts::default_for(kind));
+    Box::new(OptScreen { o, ask: None, queue: vec![] })
+}
+
+pub(crate) fn box_menu(kind: BoxKind) -> Box<dyn Screen> {
     let name = kind.name();
     MenuLine::new(&["~Create", "~Edit", "~New Number", "~Options"], move |wp, k| match k {
-        0 => Some(Box::new(DefScreen::new(new_box(wp, kind), None)) as Box<dyn Screen>),
+        0 => Some(crate::gboxdlg::editor(new_box(wp, kind), None)),
         1 => {
             let list = boxes_of(&wp.ed_ref().doc, kind);
             let cur = wp.ed_ref().cursor;
@@ -145,33 +198,17 @@ fn box_menu(kind: BoxKind) -> Box<dyn Screen> {
                 let El::Code(Code::GBox(b)) = &wp.ed_ref().doc.els[idx] else { return None };
                 let b = (**b).clone();
                 wp.ed().cursor = idx + 1;
-                Some(Box::new(DefScreen::new(b, Some(idx))) as Box<dyn Screen>)
+                Some(crate::gboxdlg::editor(b, Some(idx)))
             }) as Box<dyn Screen>)
         }
-        2 => Some(Prompt::new(&format!("{name} number?"), "1", move |wp, s| {
-            let n: u32 = s?.trim().parse().ok().filter(|n| *n > 0)?;
-            wp.ed().insert_code(Code::BoxNewNum(kind, n));
-            wp.after_edit();
-            None
-        }) as Box<dyn Screen>),
-        _ => {
-            let cur = wp.ed_ref().cursor;
-            let o = wp.ed_ref().doc.els[..cur]
-                .iter()
-                .rev()
-                .find_map(|e| match e {
-                    El::Code(Code::BoxOpt(o)) if o.kind == kind => Some((**o).clone()),
-                    _ => None,
-                })
-                .unwrap_or_else(|| BoxOpts::default_for(kind));
-            Some(Box::new(OptScreen { o, ask: None, queue: vec![] }) as Box<dyn Screen>)
-        }
+        2 => Some(new_number(kind)),
+        _ => Some(options_screen(wp, kind)),
     })
     .prefix(&format!("{name}: "))
 }
 
 /// A new box with WP's defaults; an equation spans the margins.
-fn new_box(wp: &Wp, kind: BoxKind) -> GBox {
+pub(crate) fn new_box(wp: &Wp, kind: BoxKind) -> GBox {
     let mut b = GBox::new(kind);
     if kind == BoxKind::Equation {
         let d = &wp.ed_ref().doc;
@@ -183,6 +220,59 @@ fn new_box(wp: &Wp, kind: BoxKind) -> GBox {
     b
 }
 
+/// Put a new box at the cursor, or the edited box in place of the one at
+/// element `target` (the Definition screen and the 6.2 box editor).
+pub(crate) fn put_box(wp: &mut Wp, b: GBox, target: Option<usize>) {
+    let code = Code::GBox(Box::new(b));
+    let e = wp.ed();
+    match target {
+        Some(idx) if idx < e.doc.els.len() => {
+            e.delete_range(idx, idx + 1, false);
+            e.cursor = idx;
+            e.insert_code(code);
+        }
+        _ => e.insert_code(code),
+    }
+    wp.after_edit();
+}
+
+/// Filename of a box: a picture, an equation or text from the file `s`;
+/// a name that is no file may be a built-in picture.
+pub(crate) fn read_file_into(wp: &mut Wp, b: &mut GBox, s: &str) {
+    let s = s.trim().to_string();
+    if s.is_empty() {
+        return;
+    }
+    let p = wp.resolve_path(&s);
+    match std::fs::read(&p) {
+        Ok(bytes) => {
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(s.clone());
+            // PCX, TIFF, TGA, CGM, WMF, EPS … are kept as PNG
+            if let Some(img) = crate::pict::import(&name, &bytes) {
+                b.set_image(&name, img);
+            } else if let Some(f) = crate::pict::unread(&bytes) {
+                wp.flash(&format!("ERROR: {f} pictures are not read -- save the drawing as WMF or PNG"));
+            } else if b.kind == BoxKind::Equation {
+                b.equation = String::from_utf8_lossy(&bytes).replace(['\r', '\n'], " ");
+                b.contents = Contents::Equation;
+                b.file = name.to_uppercase();
+            } else if let Ok(d) = crate::fileio::load(&p) {
+                b.text = d.els;
+                b.contents = Contents::Text;
+                b.file = name.to_uppercase();
+                b.auto |= 1;
+            } else {
+                wp.flash("ERROR: Incorrect format");
+            }
+        }
+        // no such file: a built-in picture of that name
+        Err(_) => match crate::clipart::name_of(&s).and_then(|n| Some((n, crate::clipart::get(n)?))) {
+            Some((n, d)) => b.set_image(n, d),
+            None => wp.flash(&format!("ERROR: File not found -- {s}")),
+        },
+    }
+}
+
 // ------------------------------------------------------------ Definition screen
 
 pub struct DefScreen {
@@ -190,6 +280,8 @@ pub struct DefScreen {
     target: Option<usize>,
     ask: Option<Ask>,
     queue: Vec<u32>,
+    /// the box as a screen of the extras (gboxui.rs) left it
+    picked: std::rc::Rc<std::cell::RefCell<Option<GBox>>>,
 }
 
 const S_FILE: u32 = 1;
@@ -207,27 +299,53 @@ const S_WRAP: u32 = 8;
 
 impl DefScreen {
     pub fn new(b: GBox, target: Option<usize>) -> DefScreen {
-        DefScreen { b, target, ask: None, queue: vec![] }
+        DefScreen { b, target, ask: None, queue: vec![], picked: Default::default() }
+    }
+
+    /// The box as it is being defined.
+    pub fn gbox(&self) -> GBox {
+        self.picked.borrow().clone().unwrap_or_else(|| self.b.clone())
+    }
+
+    /// The extras from 6.x on free letters: A attach and position,
+    /// L text flow, B border and fill, U the border of the style again,
+    /// N caption options, P content options, Y box style.
+    fn extra(&mut self, wp: &mut Wp, c: char) -> Option<Outcome> {
+        use crate::gboxui as ui;
+        let picked = self.picked.clone();
+        let done: crate::linefill::Done<GBox> = std::rc::Rc::new(move |_, b| *picked.borrow_mut() = Some(b));
+        let b = &self.b;
+        Some(Outcome::Push(match c {
+            'a' => ui::position_screen(wp, b, done),
+            'l' => ui::flow_screen(wp, b, done),
+            'b' => ui::border_screen(wp, b, self.target, done),
+            'n' => ui::caption_screen(wp, b, self.target, done),
+            'p' => ui::content_screen(wp, b, done),
+            'y' => {
+                let b0 = b.clone();
+                ui::styles_screen(wp, &ui::style_shown(b), Some(std::rc::Rc::new(move |wp: &mut Wp, name: String| {
+                    let mut b = b0.clone();
+                    if crate::gbox::base_on(&wp.ed_ref().doc, &mut b, &name) {
+                        done(wp, b);
+                    }
+                })))
+            }
+            'u' => {
+                self.b.x.deco = None;
+                return Some(Outcome::Keep);
+            }
+            _ => return None,
+        }))
     }
 
     fn commit(self, wp: &mut Wp) {
-        let code = Code::GBox(Box::new(self.b));
-        let e = wp.ed();
-        match self.target {
-            Some(idx) if idx < e.doc.els.len() => {
-                e.delete_range(idx, idx + 1, false);
-                e.cursor = idx;
-                e.insert_code(code);
-            }
-            _ => e.insert_code(code),
-        }
-        wp.after_edit();
+        put_box(wp, self.b, self.target);
     }
 
     fn start(&mut self, step: u32) {
         let b = &self.b;
         self.ask = Some(match step {
-            S_FILE => Ask::field(S_FILE, "Enter filename: ", &b.file),
+            S_FILE => Ask::field(S_FILE, if crate::dlg::extras() { "Enter filename (F5 = Built-in pictures): " } else { "Enter filename: " }, &b.file),
             S_CONTENTS => Ask::choice(S_CONTENTS, "Contents: ", &["None", "Graphic", "Text", "Equation"]),
             S_ANCHOR => Ask::choice(S_ANCHOR, "Anchor Type: ", &["Paragraph", "Page", "Character"]),
             S_VPOS => match b.anchor {
@@ -267,33 +385,7 @@ impl DefScreen {
     fn apply(&mut self, wp: &mut Wp, step: u32, a: Answer) {
         let b = &mut self.b;
         match (step, a) {
-            (S_FILE, Answer::Text(s)) => {
-                let s = s.trim().to_string();
-                if s.is_empty() {
-                    return;
-                }
-                let p = wp.resolve_path(&s);
-                match std::fs::read(&p) {
-                    Ok(bytes) => {
-                        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(s.clone());
-                        if crate::raster::sniff(&bytes).is_some() && crate::raster::decode(&bytes).is_some() {
-                            b.set_image(&name, bytes);
-                        } else if b.kind == BoxKind::Equation {
-                            b.equation = String::from_utf8_lossy(&bytes).replace(['\r', '\n'], " ");
-                            b.contents = Contents::Equation;
-                            b.file = name.to_uppercase();
-                        } else if let Ok(d) = crate::fileio::load(&p) {
-                            b.text = d.els;
-                            b.contents = Contents::Text;
-                            b.file = name.to_uppercase();
-                            b.auto |= 1;
-                        } else {
-                            wp.flash("ERROR: Incorrect format");
-                        }
-                    }
-                    Err(_) => wp.flash(&format!("ERROR: File not found -- {s}")),
-                }
-            }
+            (S_FILE, Answer::Text(s)) => read_file_into(wp, b, &s),
             (S_CONTENTS, Answer::Pick(k)) => {
                 b.contents = [Contents::Empty, Contents::Image, Contents::Text, Contents::Equation][k];
             }
@@ -377,7 +469,25 @@ impl Screen for DefScreen {
     }
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if let Some(b) = self.picked.borrow_mut().take() {
+            self.b = b;
+        }
         if let Some(ask) = &mut self.ask {
+            // F5 at the Filename prompt: the built-in pictures
+            if ask.step == S_FILE && matches!(i, Input::Func(Func::List)) && crate::dlg::extras() {
+                let mut me = std::mem::replace(self, DefScreen::new(GBox::new(BoxKind::Figure), None));
+                me.ask = None;
+                return Outcome::Replace(crate::clipart::pick(move |_, r| {
+                    match r {
+                        Some((name, data)) => {
+                            me.b.set_image(&name, data);
+                            me.next();
+                        }
+                        None => me.queue.clear(),
+                    }
+                    Some(Box::new(me))
+                }));
+            }
             if let Some(res) = ask.input(i) {
                 let step = ask.step;
                 self.ask = None;
@@ -401,6 +511,11 @@ impl Screen for DefScreen {
             }
             _ => return Outcome::Keep,
         };
+        if crate::dlg::extras() {
+            if let Some(o) = self.extra(wp, c) {
+                return o;
+            }
+        }
         let key = match c {
             'f' => '1',
             'o' => '2',
@@ -446,14 +561,15 @@ impl Screen for DefScreen {
                 match b.contents {
                     Contents::Image => return Outcome::Replace(Box::new(ImageEdit::new(b, target))),
                     Contents::Equation => {
-                        let els: Vec<El> = b.equation.chars().map(El::Ch).collect();
+                        // the Equation Editor (eqedit.rs): F7 keeps the text, Cancel the old one
+                        let src = b.equation.clone();
                         let mut b2 = b;
-                        crate::subedit::open(wp, "Box Equation", els, false, move |wp, els| {
-                            let d = Document { els: els.clone(), ..Default::default() };
-                            b2.equation = d.plain_text(0, els.len()).replace(['\n', '\u{c}'], " ");
-                            wp.push(Box::new(DefScreen::new(b2, target)));
-                        });
-                        return Outcome::Close;
+                        return Outcome::Replace(crate::eqedit::editor(&src, move |_wp, s| {
+                            if let Some(s) = s {
+                                b2.equation = s;
+                            }
+                            Some(Box::new(DefScreen::new(b2, target)))
+                        }));
                     }
                     _ => {
                         let mut b2 = b;
@@ -475,8 +591,9 @@ impl Screen for DefScreen {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let st = wp.theme.normal;
         g.clear(st);
-        let b = &self.b;
-        g.text(0, 0, &format!("Definition: {}", b.kind.name()), st);
+        let shown = self.gbox();
+        let b = &shown;
+        g.text(0, 0, &format!("Definition: {}", if crate::dlg::extras() { crate::gboxui::style_shown(b) } else { b.kind.name().to_string() }), st);
         let anchor = match b.anchor {
             Anchor::Para => "Paragraph",
             Anchor::Page => "Page",
@@ -518,6 +635,36 @@ impl Screen for DefScreen {
         for (k, (key, label, val)) in rows.iter().enumerate() {
             let v: String = val.chars().take(g.cols.saturating_sub(35)).collect();
             item_row(wp, g, 2 + 2 * k, *key, label, &v, 34);
+        }
+        // (from 6.x, on free letters)
+        if crate::dlg::extras() && g.rows >= 24 {
+            let doc = &wp.ed_ref().doc;
+            let flow = format!("{}{}", b.flow().name().trim_start_matches("On "), if b.x.contour { ", Contour" } else { "" });
+            let border = match &b.x.deco {
+                Some(d) => crate::linefill::deco_text_in(&doc.line_defs, d),
+                None => "(of the style)".into(),
+            };
+            let cap = match &b.x.cap {
+                Some(c) => format!("{}, {}{}", ["Below", "Above", "Left", "Right"][c.side.min(3) as usize], ["Outside", "Inside", "On Border"][c.place.min(2) as usize], if c.rot != 0 { format!(", {}°", c.rot) } else { String::new() }),
+                None => "(of the style)".into(),
+            };
+            let content = if b.x.ch == 0 && b.x.cv == 0 && !b.x.stretch { String::new() } else { format!("{}/{}{}", ["-", "Left", "Center", "Right"][b.x.ch.min(3) as usize], ["-", "Top", "Center", "Bottom"][b.x.cv.min(3) as usize], if b.x.stretch { ", stretched" } else { "" }) };
+            let more: [(char, &str, String); 6] = [
+                ('A', "~Attach To", b.attach().name().into()),
+                ('L', "Text F~low", flow),
+                ('B', "~Border/Fill", border),
+                ('N', "Captio~n", cap),
+                ('Y', "Box St~yle", crate::gboxui::style_shown(b)),
+                ('P', "Content ~Pos", content),
+            ];
+            for (k, (key, label, val)) in more.iter().enumerate() {
+                let (row, col) = (20 + k / 2, if k % 2 == 0 { 5 } else { 42 });
+                g.text(col, row, &format!("{key} - "), st);
+                let end = g.text_mn(col + 4, row, label, st, wp.theme.bold);
+                let v: String = val.chars().take((if k % 2 == 0 { 41usize } else { g.cols }).saturating_sub(end + 2)).collect();
+                let e2 = g.text(end + 2, row, &v, st);
+                wp.hit(row, col, e2.max(end), HitAction::Input(Input::Char(*key)));
+            }
         }
         match &self.ask {
             Some(a) => a.draw(wp, g),
@@ -684,14 +831,14 @@ impl Screen for OptScreen {
 
 // ------------------------------------------------------------ lines
 
-fn line_menu() -> Box<dyn Screen> {
+pub(crate) fn line_menu() -> Box<dyn Screen> {
     MenuLine::new(&["~Horizontal", "~Vertical", "Edit Line: Horizontal", "Edit Line: Vertical"], |wp, k| {
         let vertical = k % 2 == 1;
         if k < 2 {
             let d = &wp.ed_ref().doc;
             let fs = wp.ed_ref().format_state_at(wp.ed_ref().cursor);
             let len = if vertical { d.init.page_height - d.init.top - d.init.bottom } else { d.init.page_width - fs.left - fs.right };
-            return Some(Box::new(LineScreen { l: GLine::new(vertical, len), target: None, ask: None }) as Box<dyn Screen>);
+            return Some(Box::new(LineScreen { l: GLine::new(vertical, len), target: None, ask: None, picked: Default::default() }) as Box<dyn Screen>);
         }
         let e = wp.ed_ref();
         let is = |el: &El| matches!(el, El::Code(Code::GLine(l)) if l.vertical == vertical);
@@ -701,15 +848,27 @@ fn line_menu() -> Box<dyn Screen> {
             return None;
         };
         let El::Code(Code::GLine(l)) = &e.doc.els[idx] else { return None };
-        Some(Box::new(LineScreen { l: l.clone(), target: Some(idx), ask: None }) as Box<dyn Screen>)
+        Some(Box::new(LineScreen { l: l.clone(), target: Some(idx), ask: None, picked: Default::default() }) as Box<dyn Screen>)
     })
     .prefix("Create Line: ")
+    .title62("Graphics Lines")
+}
+
+/// Open the line screen for the graphics line at element `idx` of the
+/// document; false when there is no line there.
+pub fn edit_line_at(wp: &mut Wp, idx: usize) -> bool {
+    let Some(El::Code(Code::GLine(l))) = wp.ed_ref().doc.els.get(idx) else { return false };
+    let s = LineScreen { l: l.clone(), target: Some(idx), ask: None, picked: Default::default() };
+    wp.push(Box::new(s));
+    true
 }
 
 pub struct LineScreen {
     l: GLine,
     target: Option<usize>,
     ask: Option<Ask>,
+    /// the line style and colour chosen on the screen of 6 (linefill.rs)
+    picked: std::rc::Rc<std::cell::Cell<Option<crate::linefill::Pen>>>,
 }
 
 impl LineScreen {
@@ -724,6 +883,7 @@ impl LineScreen {
             (21, _) => Ask::field(21, "Offset from top of page: ", &fmt_inches(l.y)),
             (3, _) => Ask::field(3, "Length of Line: ", &fmt_inches(l.length)),
             (4, _) => Ask::field(4, "Width of Line: ", &fmt_fine(l.width)),
+            (8, _) => Ask::field(8, "Spacing beside the line: ", &fmt_inches(l.space)),
             _ => Ask::field(5, "Gray Shading (% of black): ", &l.gray.to_string()),
         });
     }
@@ -749,10 +909,24 @@ impl LineScreen {
             (21, Answer::Text(s)) => l.y = measure(&s, l.y),
             (3, Answer::Text(s)) => l.length = measure(&s, l.length).max(0),
             (4, Answer::Text(s)) => l.width = measure(&s, l.width).max(1),
+            (8, Answer::Text(s)) => l.space = measure(&s, l.space).clamp(0, 6000),
             (5, Answer::Text(s)) => l.gray = s.trim().trim_end_matches('%').parse::<u32>().unwrap_or(l.gray as u32).min(100) as u8,
             _ => {}
         }
         None
+    }
+}
+
+impl LineScreen {
+    /// The pen chosen on the screen of 6: a new line style brings its
+    /// thickness.
+    fn take_picked(&mut self, wp: &Wp) {
+        if let Some(p) = self.picked.take() {
+            if p.style != self.l.pen.style {
+                self.l.width = crate::linefill::pen_natural_width(&wp.ed_ref().doc.line_defs, p);
+            }
+            self.l.pen = p;
+        }
     }
 }
 
@@ -762,6 +936,7 @@ impl Screen for LineScreen {
     }
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        self.take_picked(wp);
         if let Some(ask) = &mut self.ask {
             if let Some(res) = ask.input(i) {
                 let step = ask.step;
@@ -780,6 +955,18 @@ impl Screen for LineScreen {
             Input::Func(Func::Exit | Func::Enter) => '0',
             _ => return Outcome::Keep,
         };
+        // (from 6.x: line style, colour, spacing, the document's line styles)
+        if crate::dlg::extras() {
+            match c {
+                '6' | 's' | '7' | 'c' => {
+                    let picked = self.picked.clone();
+                    return Outcome::Push(crate::linefill::pen_screen(wp, "Line Style and Color", self.l.pen, std::rc::Rc::new(move |_, p| picked.set(Some(p)))));
+                }
+                '8' | 'p' => self.start(8),
+                '9' | 'd' => return Outcome::Push(crate::linefill::line_styles_screen(wp)),
+                _ => {}
+            }
+        }
         match c {
             '0' | ' ' => {
                 let code = Code::GLine(self.l.clone());
@@ -821,6 +1008,20 @@ impl Screen for LineScreen {
         for (k, (key, label, val)) in rows.iter().enumerate() {
             item_row(wp, g, 2 + 2 * k, *key, label, val, 40);
         }
+        if crate::dlg::extras() {
+            // (a pen just chosen shows at once; it is taken at the next key)
+            let pen = self.picked.get().unwrap_or(l.pen);
+            let defs = &wp.ed_ref().doc.line_defs;
+            let more: [(char, &str, String); 4] = [
+                ('6', "Line ~Style", crate::linefill::style_name(defs, pen.style)),
+                ('7', "~Color", crate::linefill::color_name(pen.color)),
+                ('8', "S~pacing", fmt_inches(l.space)),
+                ('9', "Line Styles of the ~Document", if defs.is_empty() { String::new() } else { defs.len().to_string() }),
+            ];
+            for (k, (key, label, val)) in more.iter().enumerate() {
+                item_row(wp, g, 12 + k, *key, label, val, 40);
+            }
+        }
         match &self.ask {
             Some(a) => a.draw(wp, g),
             None => {
@@ -840,13 +1041,21 @@ pub struct ImageEdit {
     step: i32,
     ask: Option<Ask>,
     queue: Vec<u32>,
+    /// gets the picture when the editor is left (the 6.2 box editor);
+    /// without it the Definition screen comes back
+    back: Option<crate::linefill::Done<GBox>>,
 }
 
 const STEPS: [i32; 4] = [1, 5, 10, 25];
 
 impl ImageEdit {
     pub fn new(b: GBox, target: Option<usize>) -> ImageEdit {
-        ImageEdit { b, target, step: 10, ask: None, queue: vec![] }
+        ImageEdit { b, target, step: 10, ask: None, queue: vec![], back: None }
+    }
+
+    /// The image editor that hands the box to `back` when it is left.
+    pub fn with_back(b: GBox, back: crate::linefill::Done<GBox>) -> ImageEdit {
+        ImageEdit { back: Some(back), ..ImageEdit::new(b, None) }
     }
 
     fn start(&mut self, step: u32) {
@@ -857,6 +1066,9 @@ impl ImageEdit {
             3 => Ask::field(3, "Scale X: ", &im.sx.to_string()),
             4 => Ask::field(4, "Scale Y: ", &im.sy.to_string()),
             5 => Ask::field(5, "Enter number of degrees (0-360): ", &im.rot.to_string()),
+            7 => Ask::field(7, "Brightness (-100 to 100): ", &im.bright.to_string()),
+            8 => Ask::field(8, "Contrast (-100 to 100): ", &im.contrast.to_string()),
+            9 => Ask::choice(9, "Fill: ", &crate::gbox::FILL_NAMES),
             _ => Ask::choice(6, "Mirror image: ", &["No", "Yes"]),
         });
     }
@@ -871,6 +1083,9 @@ impl ImageEdit {
             (4, Answer::Text(s)) => im.sy = num(&s, im.sy).clamp(1, 10000),
             (5, Answer::Text(s)) => im.rot = num(&s, im.rot).rem_euclid(360),
             (6, Answer::Pick(k)) => im.mirror = k == 1,
+            (7, Answer::Text(s)) => im.bright = crate::gboxui::parse_level(&s, im.bright),
+            (8, Answer::Text(s)) => im.contrast = crate::gboxui::parse_level(&s, im.contrast),
+            (9, Answer::Pick(k)) => im.fill = k as u8,
             _ => {}
         }
     }
@@ -900,9 +1115,32 @@ impl Screen for ImageEdit {
         }
         let (bw, bh) = (self.b.width, self.b.height);
         let st = self.step;
+        // (from 6.x: 6 brightness, 7 contrast, 8 fill; comma and period
+        // darker and brighter, < more and > less contrast)
+        if crate::dlg::extras() {
+            let im = &mut self.b.img;
+            let level = |v: i8, d: i32| (v as i32 + d).clamp(-100, 100) as i8;
+            match i {
+                Input::Char('6' | 'g' | 'G') => self.start(7),
+                Input::Char('7' | 'c' | 'C') => self.start(8),
+                Input::Char('8' | 'f' | 'F') => self.start(9),
+                Input::Char(',') => im.bright = level(im.bright, -st),
+                Input::Char('.') => im.bright = level(im.bright, st),
+                Input::Char('<') => im.contrast = level(im.contrast, st),
+                Input::Char('>') => im.contrast = level(im.contrast, -st),
+                _ => {}
+            }
+            if self.ask.is_some() {
+                return Outcome::Keep;
+            }
+        }
         let im = &mut self.b.img;
         match i {
             Input::Func(Func::Exit | Func::Enter | Func::Cancel | Func::Esc) | Input::Char('0') => {
+                if let Some(back) = self.back.take() {
+                    back(_wp, self.b.clone());
+                    return Outcome::Close;
+                }
                 return Outcome::Replace(Box::new(DefScreen::new(self.b.clone(), self.target)));
             }
             Input::Func(Func::Left) => im.dx -= bw * st / 100,
@@ -950,17 +1188,21 @@ impl Screen for ImageEdit {
             Some(a) => a.draw(wp, g),
             None => {
                 let row = g.rows - 1;
-                let c = g.text_mn(0, row, "1 ~Move; 2 ~Scale; 3 ~Rotate; 4 ~Invert; 5 ~B&W: ", st, wp.theme.bold);
+                let ex = crate::dlg::extras();
+                let c = g.text_mn(0, row, if ex { "1 ~Move; 2 ~Scale; 3 ~Rotate; 4 ~Invert; 5 ~B&W; 6 Bri~ght; 7 ~Contrast; 8 ~Fill: " } else { "1 ~Move; 2 ~Scale; 3 ~Rotate; 4 ~Invert; 5 ~B&W: " }, st, wp.theme.bold);
                 g.text(c, row, "0", st);
-                let right = format!("({}%)", self.step);
-                g.text(g.cols.saturating_sub(right.len() + 1), row, &right, st);
+                let im = &self.b.img;
+                let right = if ex && (im.bright != 0 || im.contrast != 0) { format!("{}/{} ({}%)", im.bright, im.contrast, self.step) } else { format!("({}%)", self.step) };
+                // (the long line of 6.x: the figures go on the line above it)
+                g.text(g.cols.saturating_sub(right.len() + 1), if ex { row - 1 } else { row }, &right, st);
                 g.cursor = Some((c, row));
             }
         }
     }
 
     fn draw_pixels(&self, _wp: &Wp, buf: &mut [u32], w: usize, h: usize, cell_h: usize) -> bool {
-        let avail_h = h.saturating_sub(cell_h + 4);
+        let lines = if crate::dlg::extras() { 2 } else { 1 };
+        let avail_h = h.saturating_sub(lines * cell_h + 4);
         for p in buf[..w * avail_h.min(h)].iter_mut() {
             *p = 0x202020;
         }
@@ -983,7 +1225,7 @@ impl Screen for ImageEdit {
         let dh = (nh as f64 * kk * im.sy as f64 / 100.0) as i32;
         let p = crate::raster::Placed {
             clip: (0, 0, fw, fh),
-            img: Some(r),
+            img: Some(crate::gbox::adjusted(r, im, false)),
             color: 0,
             dst: ((fw - dw) / 2 + im.dx, (fh - dh) / 2 - im.dy, dw.max(1), dh.max(1)),
             rot: im.rot,

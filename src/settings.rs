@@ -17,6 +17,9 @@ pub struct Settings {
     pub colors: String,
     /// The custom colour set (`colors` = "custom"; Setup: Colors).
     pub custom: crate::colors::Custom,
+    /// The colours of the scheme in use when it is not one of the three
+    /// sets of Setup: Colors nor the custom set (read from its file).
+    pub scheme: crate::colors::Custom,
     pub printer: String,
     /// Reveal Codes window size (lines) on a 25-line screen.
     pub reveal_rows: usize,
@@ -38,28 +41,115 @@ pub struct Settings {
     /// one offered for a document opened from a format that is not written
     /// (an extension from `fileio::SAVE_FORMATS`).
     pub default_format: String,
+    /// 6.2: Block stays on after formatting the blocked text.
+    pub block_stays: bool,
+    /// 6.2, the Bookmark box: a save puts the QuickMark at the cursor.
+    pub quickmark_on_save: bool,
+    /// 6.2: typing (or pasting) replaces the blocked text.
+    pub typing_replaces_block: bool,
+    /// 6.2: a formula typed into a table cell becomes the cell's formula
+    /// when the cursor leaves the cell.
+    pub formula_recognition: bool,
+    /// Table formulas: "51" = strictly left to right, "62" = powers,
+    /// then multiplication and division, then addition.
+    pub formula_order: String,
+    /// Setup, Work Like: the differences set to the 6.2 way (`compat::TOGGLES`
+    /// by id; the interface and the formula order have fields of their own).
+    pub like62: std::collections::BTreeSet<String>,
+    /// Show the choices that come from 6.x in the 5.1 menus.
+    pub show_extras: bool,
+    /// Display of Merge Codes (6.x): 0 full, 1 as markers, 2 hidden.
+    pub merge_display: u8,
+    /// List Files / File Manager, Sort/Setup: the saved defaults (`filelist::Opts`).
+    pub file_manager: String,
     pub filename_on_status: bool,
     /// Save named .docx documents automatically every N minutes (0 = off).
     pub autosave_minutes: u32,
     /// Screen: "fit" = the grid grows with the window and shows the whole
     /// page; "classic" = always 80 × `rows`, magnified.
     pub screen_mode: String,
+    /// "51": the menus of 5.1; "62": the same menus as dialog boxes over
+    /// the document, with the menu bar always shown.
+    pub interface: String,
     /// Character cell height in pixels in "fit" mode (0 = automatic: as
     /// large as possible while a whole page fits).
     pub zoom_px: u32,
+    /// Room between the text and the window's edge, in pixels for letters
+    /// 18 pixels high (it grows with the letters); 0: none.
+    pub window_margin: u32,
+    /// The edit screen: "text" = the character screen of 5.1; "page" =
+    /// Page Mode (6.x), the pages as they print; "graphics" = Graphics
+    /// Mode (6.x), the text in its real fonts without the page around it.
+    pub screen_view: String,
+    /// Page Mode zoom in percent (0 = the page width fills the window).
+    pub page_zoom: u32,
     /// Setup: Display → Comments Display (comment boxes on the edit screen).
     pub comments_display: bool,
+    /// Setup: Environment → Beep Options (error, hyphenation prompt, search failure).
+    pub beep: [bool; 3],
     /// Typing aids, recent files, line rate (see aids.rs).
     pub ext: crate::aids::Ext,
+    /// Grammar checking: where LanguageTool is (see grammar.rs).
+    pub grammar: crate::grammar::Cfg,
     /// Setup → Location of Files → Style Files: directory and library.
     pub style_dir: Option<PathBuf>,
+    /// File, Template: the folder of model documents.
+    pub template_dir: Option<PathBuf>,
     pub style_library: Option<PathBuf>,
+    /// The shared style library of 6.x (Location of Files).
+    pub style_library_shared: Option<PathBuf>,
     /// Setup → Display → Menu Options: the menu bar stays on the top row.
     pub menu_bar_visible: bool,
+    /// 6.x View menu: the tab ruler on top of the document; a scroll bar
+    /// in the last column.
+    pub ruler: bool,
+    pub scroll_bar: bool,
+    /// 6.2 Screen Setup: the horizontal scroll bar; Alt alone opens the menu
+    /// bar; the menu bar of the 6.2 interface stays on the top row.
+    pub hscroll_bar: bool,
+    pub alt_menu: bool,
+    pub pull_down62: bool,
+    pub button_bar: bool,
+    pub ribbon: bool,
+    /// View, Outline Bar (6.x): a row of buttons for outline editing.
+    pub outline_bar: bool,
+    /// The return address last used for an envelope (lines joined by `|`).
+    pub envelope_return: String,
+    /// Envelope sizes of one's own: `name;width;height` (1/1200"), joined by `|`.
+    pub envelope_sizes: String,
+    /// The POSTNET bar code of an envelope: 0 made from the address, 1 typed, 2 none.
+    pub envelope_bar: u8,
+    /// Personal Information for the shipped templates (`persinfo::FIELDS`, joined by `|`).
+    pub personal: String,
+    /// Save Setup (6.2): Fast Save.  Remembered only: every save writes the formatted document.
+    pub fast_save: bool,
     /// … with a separator line below it.
     pub menu_bar_separator: bool,
     /// How mnemonic letters are shown: "bold", "underline", "reverse", "none".
     pub menu_letters: String,
+    /// Print: Multiple Copies Generated by the printer (one job that asks
+    /// for n copies) instead of by this program (n jobs).
+    pub copies_by_printer: bool,
+    /// Print: Graphics Quality and Text Quality: 0 Do Not Print, 1 Draft,
+    /// 2 Medium, 3 High.
+    pub graphics_quality: u8,
+    pub text_quality: u8,
+    /// Print: the pages go to the printer as pictures; copies made by the
+    /// program come out copy after copy (else page after page); the Button
+    /// Bar of Print Preview.
+    pub print_graphically: bool,
+    pub print_collate: bool,
+    pub preview_bar: bool,
+    /// Document Summary Setup, and the author and typist typed last.
+    pub summary: crate::summary62::Setup,
+    /// Display characters, Cursor Speed, double-click interval, Delimited Text Options.
+    pub env: crate::envx::Env,
+    /// Speller Setup: dictionary chains and what is checked.
+    pub speller: crate::suppdict::Setup,
+    /// The Button Bar in use and where it stands.
+    pub bars: crate::bbar::Setup,
+    /// Font Setup: size ratios, initial font of new documents, hidden fonts, the colour palette.
+    pub font: crate::fontsetup::Setup,
 }
 
 impl Default for Settings {
@@ -75,6 +165,7 @@ impl Default for Settings {
             german_dates: false,
             colors: "her".into(),
             custom: Default::default(),
+            scheme: Default::default(),
             printer: String::new(),
             reveal_rows: 10,
             unit_entry: '"',
@@ -86,17 +177,58 @@ impl Default for Settings {
             initial_codes: String::new(),
             typographic: true,
             default_format: "docx".into(),
+            block_stays: false,
+            quickmark_on_save: false,
+            typing_replaces_block: false,
+            formula_recognition: false,
+            formula_order: "51".into(),
+            like62: Default::default(),
+            show_extras: true,
+            merge_display: 0,
+            file_manager: String::new(),
             filename_on_status: true,
             autosave_minutes: 5,
             screen_mode: "fit".into(),
+            interface: "51".into(),
             zoom_px: 0,
+            window_margin: 4,
+            screen_view: "text".into(),
+            page_zoom: 0,
             comments_display: true,
+            beep: [false, true, false],
             ext: Default::default(),
+            grammar: Default::default(),
             style_dir: None,
+            template_dir: None,
             style_library: None,
+            style_library_shared: None,
             menu_bar_visible: false,
+            ruler: false,
+            scroll_bar: false,
+            hscroll_bar: false,
+            alt_menu: false,
+            pull_down62: true,
+            button_bar: false,
+            ribbon: false,
+            outline_bar: false,
+            envelope_return: String::new(),
+            envelope_sizes: String::new(),
+            envelope_bar: 1,
+            personal: String::new(),
+            fast_save: false,
             menu_bar_separator: false,
             menu_letters: "bold".into(),
+            copies_by_printer: false,
+            graphics_quality: 2,
+            text_quality: 3,
+            print_graphically: false,
+            print_collate: true,
+            preview_bar: true,
+            summary: Default::default(),
+            env: Default::default(),
+            speller: Default::default(),
+            bars: Default::default(),
+            font: Default::default(),
         }
     }
 }
@@ -132,6 +264,9 @@ pub fn config_dir() -> PathBuf {
     }
     PathBuf::from(".")
 }
+
+/// The largest window margin (pixels at letters 18 pixels high).
+pub const MAX_MARGIN: u32 = 40;
 
 fn yes(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
@@ -177,23 +312,65 @@ impl Settings {
                 "initial_codes" => s.initial_codes = v.to_string(),
                 "typographic" => s.typographic = v == "yes",
                 "default_format" => s.default_format = v.to_ascii_lowercase(),
+                "block_stays" => s.block_stays = v == "yes",
+                "quickmark_on_save" => s.quickmark_on_save = v == "yes",
+                "typing_replaces_block" => s.typing_replaces_block = v == "yes",
+                "formula_recognition" => s.formula_recognition = v == "yes",
+                "formula_order" => s.formula_order = if v == "62" { "62".into() } else { "51".into() },
+                "show_extras" => s.show_extras = v != "no",
+                "merge_display" => s.merge_display = v.parse().unwrap_or(0).min(2),
+                "file_manager" => s.file_manager = v.to_string(),
+                k if k.starts_with("like_") => {
+                    if v == "62" {
+                        s.like62.insert(k[5..].to_string());
+                    }
+                }
                 "filename_on_status" => s.filename_on_status = v == "yes",
                 "autosave_minutes" => s.autosave_minutes = v.parse().unwrap_or(5),
                 "screen_mode" => s.screen_mode = v.to_string(),
+                "interface" => s.interface = if v == "62" { "62".into() } else { "51".into() },
                 "zoom_px" => s.zoom_px = v.parse().unwrap_or(0),
+                "window_margin" => s.window_margin = v.parse().unwrap_or(4).min(MAX_MARGIN),
+                "screen_view" => s.screen_view = if matches!(v, "page" | "graphics") { v.to_string() } else { "text".into() },
+                "page_zoom" => s.page_zoom = v.parse().unwrap_or(0),
                 "comments_display" => s.comments_display = v == "yes",
+                "beep_error" => s.beep[0] = v == "yes",
+                "beep_hyphenation" => s.beep[1] = v == "yes",
+                "beep_search" => s.beep[2] = v == "yes",
                 "style_dir" => s.style_dir = p(),
+                "template_dir" => s.template_dir = p(),
                 "style_library" => s.style_library = p(),
+                "style_library_shared" => s.style_library_shared = p(),
                 "menu_bar_visible" => s.menu_bar_visible = v == "yes",
+                "ruler" => s.ruler = v == "yes",
+                "scroll_bar" => s.scroll_bar = v == "yes",
+                "hscroll_bar" => s.hscroll_bar = v == "yes",
+                "alt_menu" => s.alt_menu = v == "yes",
+                "pull_down62" => s.pull_down62 = v == "yes",
+                "button_bar" => s.button_bar = v == "yes",
+                "ribbon" => s.ribbon = v == "yes",
+                "outline_bar" => s.outline_bar = v == "yes",
+                "envelope_return" => s.envelope_return = v.to_string(),
+                "envelope_sizes" => s.envelope_sizes = v.to_string(),
+                "envelope_bar" => s.envelope_bar = v.parse().unwrap_or(1).min(2),
+                "personal" => s.personal = v.to_string(),
+                "fast_save" => s.fast_save = v == "yes",
                 "menu_bar_separator" => s.menu_bar_separator = v == "yes",
                 "menu_letters" => s.menu_letters = v.to_string(),
+                "copies_by_printer" => s.copies_by_printer = v == "yes",
+                "graphics_quality" => s.graphics_quality = v.parse().unwrap_or(2).min(3),
+                "text_quality" => s.text_quality = v.parse().unwrap_or(3).min(3),
+                "print_graphically" => s.print_graphically = v == "yes",
+                "print_collate" => s.print_collate = v == "yes",
+                "preview_bar" => s.preview_bar = v == "yes",
                 k => {
-                    if !s.custom.load_kv(k, v) {
+                    if !s.env.load_kv(k, v) && !s.font.load_kv(k, v) && !s.bars.load_kv(k, v) && !s.speller.load_kv(k, v) && !s.summary.load_kv(k, v) && !s.custom.load_kv(k, v) && !s.grammar.load_kv(k, v) {
                         s.ext.load_kv(k, v);
                     }
                 }
             }
         }
+        crate::schemes::load_active(&mut s);
         s
     }
 
@@ -227,18 +404,67 @@ impl Settings {
         t.push_str(&format!("initial_codes={}\n", self.initial_codes));
         t.push_str(&format!("typographic={}\n", yes(self.typographic)));
         t.push_str(&format!("default_format={}\n", self.default_format));
+        t.push_str(&format!("block_stays={}\n", yes(self.block_stays)));
+        if self.quickmark_on_save {
+            t.push_str("quickmark_on_save=yes\n");
+        }
+        t.push_str(&format!("typing_replaces_block={}\n", yes(self.typing_replaces_block)));
+        t.push_str(&format!("formula_recognition={}\n", yes(self.formula_recognition)));
+        t.push_str(&format!("formula_order={}\n", self.formula_order));
+        t.push_str(&format!("show_extras={}\n", yes(self.show_extras)));
+        if !self.file_manager.is_empty() {
+            t.push_str(&format!("file_manager={}\n", self.file_manager));
+        }
+        if self.merge_display != 0 {
+            t.push_str(&format!("merge_display={}\n", self.merge_display));
+        }
+        for id in &self.like62 {
+            t.push_str(&format!("like_{id}=62\n"));
+        }
         t.push_str(&format!("filename_on_status={}\n", yes(self.filename_on_status)));
         t.push_str(&format!("autosave_minutes={}\n", self.autosave_minutes));
         t.push_str(&format!("screen_mode={}\n", self.screen_mode));
+        t.push_str(&format!("interface={}\n", self.interface));
         t.push_str(&format!("zoom_px={}\n", self.zoom_px));
+        t.push_str(&format!("window_margin={}\n", self.window_margin));
+        t.push_str(&format!("screen_view={}\n", self.screen_view));
+        t.push_str(&format!("page_zoom={}\n", self.page_zoom));
         t.push_str(&format!("comments_display={}\n", yes(self.comments_display)));
+        t.push_str(&format!("beep_error={}\nbeep_hyphenation={}\nbeep_search={}\n", yes(self.beep[0]), yes(self.beep[1]), yes(self.beep[2])));
         t.push_str(&self.ext.save_kv());
+        t.push_str(&self.grammar.save_kv());
+        t.push_str(&self.summary.save_kv());
+        t.push_str(&self.env.save_kv());
+        t.push_str(&self.font.save_kv());
+        t.push_str(&self.speller.save_kv());
         t.push_str(&format!("style_dir={}\n", opt(&self.style_dir)));
+        t.push_str(&format!("template_dir={}\n", opt(&self.template_dir)));
         t.push_str(&format!("style_library={}\n", opt(&self.style_library)));
+        t.push_str(&format!("style_library_shared={}\n", opt(&self.style_library_shared)));
         t.push_str(&format!("menu_bar_visible={}\n", yes(self.menu_bar_visible)));
+        t.push_str(&format!("ruler={}\n", yes(self.ruler)));
+        t.push_str(&format!("scroll_bar={}\n", yes(self.scroll_bar)));
+        t.push_str(&format!("hscroll_bar={}\n", yes(self.hscroll_bar)));
+        t.push_str(&format!("alt_menu={}\n", yes(self.alt_menu)));
+        t.push_str(&format!("pull_down62={}\n", yes(self.pull_down62)));
+        t.push_str(&format!("button_bar={}\n", yes(self.button_bar)));
+        t.push_str(&format!("ribbon={}\n", yes(self.ribbon)));
+        t.push_str(&format!("outline_bar={}\n", yes(self.outline_bar)));
+        t.push_str(&format!("envelope_return={}\n", self.envelope_return));
+        t.push_str(&format!("envelope_sizes={}\n", self.envelope_sizes));
+        t.push_str(&format!("envelope_bar={}\n", self.envelope_bar));
+        t.push_str(&format!("personal={}\n", self.personal));
+        t.push_str(&format!("fast_save={}\n", yes(self.fast_save)));
         t.push_str(&format!("menu_bar_separator={}\n", yes(self.menu_bar_separator)));
         t.push_str(&format!("menu_letters={}\n", self.menu_letters));
+        t.push_str(&format!("copies_by_printer={}\n", yes(self.copies_by_printer)));
+        t.push_str(&format!("graphics_quality={}\n", self.graphics_quality));
+        t.push_str(&format!("text_quality={}\n", self.text_quality));
+        t.push_str(&format!("print_graphically={}\n", yes(self.print_graphically)));
+        t.push_str(&format!("print_collate={}\n", yes(self.print_collate)));
+        t.push_str(&format!("preview_bar={}\n", yes(self.preview_bar)));
         t.push_str(&self.custom.save_kv());
+        t.push_str(&self.bars.save_kv());
         t
     }
 
@@ -264,11 +490,25 @@ impl Settings {
 
     pub fn apply(&self, wp: &mut Wp) {
         crate::fileio::set_default_ext(&self.default_format);
+        crate::dlg::set(self.interface == "62");
+        crate::formula::set_normal_order(self.formula_order == "62");
+        crate::dlg::set_extras(self.show_extras);
+        crate::merge::set_display(self.merge_display);
+        crate::filelist::apply_saved(&self.file_manager);
+        crate::compat::load(self);
+        crate::envx::apply(&self.env);
+        if crate::fontsetup::apply(&self.font) {
+            for e in wp.docs.iter_mut() {
+                e.relayout();
+            }
+        }
+        crate::suppdict::apply(&self.speller);
         if let Some(d) = &self.default_dir {
             if d.is_dir() {
                 wp.cwd = d.clone();
             }
         }
+        crate::sheet::DATE_FORMAT.with(|f| *f.borrow_mut() = Some((self.date_format.clone(), self.german_dates)));
         wp.macro_dirs = self.macro_dirs.clone();
         if wp.macro_dirs.is_empty() {
             // next to the program: .\WPM and the program folder itself
@@ -316,6 +556,22 @@ impl Settings {
         for e in wp.docs.iter_mut() {
             if e.is_empty() && e.path.is_none() && e.doc.initial_codes.is_empty() {
                 e.doc.initial_codes = self.initial_code_els();
+                e.relayout();
+            }
+        }
+        // … and the initial font of Font Setup
+        let f = self.font.new_doc_font();
+        for e in wp.docs.iter_mut() {
+            if e.is_empty() && e.path.is_none() && !e.modified && e.doc.init.font != f {
+                e.doc.init.font = f.clone();
+                e.relayout();
+            }
+        }
+        // … and the justification of 5.1 (Full) or of 6.2 (Left)
+        let j = crate::compat::new_doc_justify(self);
+        for e in wp.docs.iter_mut() {
+            if e.is_empty() && e.path.is_none() && !e.modified && e.doc.init.justify != j {
+                e.doc.init.justify = j;
                 e.relayout();
             }
         }

@@ -88,6 +88,7 @@ pub fn menu() -> Box<dyn Screen> {
             None
         }
     })
+    .title62("Password")
 }
 
 /// The document on disk is encrypted: ask `Enter Password:` and load it.

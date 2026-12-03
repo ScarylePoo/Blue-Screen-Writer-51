@@ -4,6 +4,10 @@ This page covers everyday typing and editing: moving around, deleting, Undo, Blo
 
 Keys are given for the standard **Alternate keyboard** (Esc = Cancel, F1 = Help, F3 = Repeat). See [The Screen and Keyboard](The-Screen-and-Keyboard) if you use the original keyboard.
 
+The keys on this page are those of the 5.1 interface. Almost all of them are the same in the 6.2 interface: there a menu on the bottom line appears as a box in the middle of the screen, with the same numbers. Where the 6.2 interface differs, its keys are given as *6.2 interface: …*; the complete list is in [The 6.2 Interface](The-6.2-Interface).
+
+Some things on this page come from WordPerfect 6: QuickMark, the QuickMenu, dragging a Block, blocking with Shift, two Setup options for Block, Append to Clipboard, Initial Caps, the search options and code lists, the table of characters, and File New and Open as Copy. Each is marked *From WordPerfect 6.* None of them changes a 5.1 key. In the 5.1 interface they belong to the WordPerfect 6 extras: **Shift-F1**, **2**, **X** hides them (see [Two Interfaces, One Program](Two-Interfaces-One-Program)).
+
 ## Typing
 
 Just type. Text wraps to the next line by itself at the right margin; press **Enter** only at the end of a paragraph. Enter inserts a hard return code **[HRt]**; the automatic line ends are soft returns **[SRt]**.
@@ -30,6 +34,8 @@ Just type. Text wraps to the next line by itself at the right margin; press **En
 
 The standard value 8 can be changed in **Shift-F1**, **4** Initial Settings, **6** Repeat Value.
 
+*6.2 interface: **Shift-F1**, **I** Initial Settings, **6** Repeat Value.*
+
 ## Moving the cursor
 
 | Key | Moves the cursor |
@@ -54,7 +60,7 @@ The standard value 8 can be changed in **Shift-F1**, **4** Initial Settings, **6
 
 ### Go To (Ctrl-Home)
 
-Press **Ctrl-Home**. The status line shows `Go to`. Then:
+Press **Ctrl-Home**, or choose **Alt-=**, **Search**, **Go to**. The status line shows `Go to`. Then:
 
 | Then press | Effect |
 |---|---|
@@ -65,9 +71,58 @@ Press **Ctrl-Home**. The status line shows `Go to`. Then:
 | **Right** / **Left arrow** | In text columns: the next / previous column |
 | **Home**, then **Right** or **Left** | In text columns: the last / first column |
 
+*6.2 interface: the same keys, or **Edit**, **Go to...** on the menu bar. The prompt is the same.*
+
+### QuickMark (Ctrl-Q, Ctrl-F)
+
+*From WordPerfect 6.*
+
+| Interface | Keys |
+|---|---|
+| 5.1 | **Ctrl-Q** sets the QuickMark, **Ctrl-F** goes to it |
+| 6.2 | The same keys, or **Edit**, **Set QuickMark** and **Edit**, **Find QuickMark** |
+
+A QuickMark is a place marker: you leave it where you are working, look something up elsewhere in the document, and jump back with one key.
+
+1. Put the cursor where you want to come back to and press **Ctrl-Q**. The status line says `QuickMark set — Ctrl-F comes back here`.
+2. Move anywhere in the document.
+3. Press **Ctrl-F**. The cursor returns to the mark.
+
+There is one QuickMark in a document: Ctrl-Q in a new place moves it. It is a bookmark with the name QuickMark, shown in Reveal Codes as **[Bookmark:QuickMark]**, so it is saved with the document and still there when you open it again. For bookmarks with names of your own, see [Document Information](Document-Information).
+
+The Bookmark box (**Ctrl-F5**, **8**, **5**; 6.2 interface **Alt-F5**, **5**) can also set the QuickMark each time you save: see [Document Information](Document-Information#5-bookmark-list).
+
+**In other programs and files:** the QuickMark is saved like any other bookmark. In a WordPerfect 6 file (.wpd) it is written as WordPerfect's own QuickMark.
+
+**Limits:** if the document has no QuickMark, Ctrl-F only shows `No QuickMark in this document (Ctrl-Q sets one)`. The Ctrl-letter keys of 6.2 (Work Like row **C**) do not change Ctrl-Q and Ctrl-F.
+
 ### Mouse
 
-Click to put the cursor anywhere. The mouse wheel scrolls.
+Click to put the cursor anywhere. The mouse wheel scrolls. Drag across text to mark it as a Block; double-click a word to mark that word. A Block can be dragged to another place: see [Dragging a Block](#dragging-a-block). The right mouse button opens the menu bar, as in 5.1, or the QuickMenu (below).
+
+### QuickMenu
+
+*From WordPerfect 6.*
+
+| Interface | Keys |
+|---|---|
+| 5.1 | Right mouse button, after **Shift-F1**, **L** Work Like, **R** Right Mouse Button, **2** 6.2 QuickMenu |
+| 6.2 | The same (the right button opens the menu bar until you change this row) |
+
+A QuickMenu is a short menu that opens where the mouse pointer is, with the things you do most often at that place. Use it if you like to work with the mouse.
+
+1. Set the right button to the QuickMenu once: **Shift-F1**, **L**, **R**, then **2** (6.2 QuickMenu). Press **F7**.
+2. Click with the right button on the text. A click outside a Block moves the cursor there first.
+3. Choose with a click, with the arrows and **Enter**, or with the highlighted letter. Any other key (for example **Esc**) closes the menu without doing anything.
+
+| Where you click | The QuickMenu offers |
+|---|---|
+| In the text | Paste, Block, Move..., Font..., Layout..., Table Edit (only in a table), Speller..., Reveal Codes, Bookmark..., Characters..., Go to... |
+| On a Block | Cut, Copy, Paste, Append to Clipboard, Delete, Font..., Convert Case..., Speller..., Block Off |
+
+The choices do the same as their keys: Move is **Ctrl-F4**, Font is **Ctrl-F8**, Layout is **Shift-F8**, Characters opens the [table of characters](#the-table-of-characters), Convert Case is **Shift-F3**. This is one of the rows of Work Like: see [Setup](Setup#l-work-like). The setting line is `like_rightclick=62`.
+
+**Limits:** WordPerfect 6.2 has QuickMenus in the margins, on graphics boxes and lines, in headers and footers and on the Ruler as well; here there are only the two menus above. Cut, Copy and Paste use the clipboard of your system (see [The Windows clipboard](#the-windows-clipboard)).
 
 ## Deleting
 
@@ -82,7 +137,7 @@ Click to put the cursor anywhere. The mouse wheel scrolls.
 | **Ctrl-Page Down** | From the cursor to the end of the page (asks first: `Delete Remainder of page?`) |
 | **Block** then **Del** or **Backspace** | The marked Block (asks `Delete Block?`) |
 
-**Hidden codes.** When Backspace or Del reaches a hidden code (for example a bold code) in the normal view, the program asks, for example `Delete [BOLD]? No (Yes)`. Press **Y** to delete it, or any other key to step over it. In Reveal Codes the code is deleted without asking, because you can see it. See [Reveal Codes](Reveal-Codes).
+**Hidden codes.** When Backspace or Del reaches a hidden code (for example a bold code) in the normal view, the program asks, for example `Delete [BOLD]? No (Yes)`. Press **Y** to delete it, or any other key to step over it. In Reveal Codes the code is deleted without asking, because you can see it. There you can also double-click a code to change it. See [Reveal Codes](Reveal-Codes).
 
 ## Undelete (Esc)
 
@@ -100,10 +155,7 @@ Tip: Undelete can be used to move text: delete it, move the cursor, press Esc, 1
 
 ## Undo and Redo (Ctrl-Z, Ctrl-Y)
 
-- **Ctrl-Z** takes back the last change. Press it again to go further back, step by step (up to about a thousand steps). Typing is undone a word or so at a time.
-- **Ctrl-Y** puts back what Ctrl-Z took away.
-
-Undo also takes back larger operations, such as Replace, Sort, Restore of a revision, or a merge. When there is nothing left, the status line says `Nothing to undo`.
+**Ctrl-Z** takes back the last change, step by step; **Ctrl-Y** puts back what Ctrl-Z took away. With the Ctrl-letter keys of 6.2 switched on (Work Like row **C**), Ctrl-Y is the next document and Redo is on the menu bar. The details are in [Safety: Undo, Recovery and Revisions](Safety-Undo-Recovery-and-Revisions#undo-and-redo).
 
 Undo and Undelete work side by side: Undelete brings back deleted text at the cursor; Undo returns the whole document to how it was.
 
@@ -121,14 +173,54 @@ A **Block** is a piece of marked text. Many keys work on the Block instead of on
 
 With the mouse: **drag** across the text, or **double-click** a word.
 
+*6.2 interface: the same keys; also **Edit**, **Block** on the menu bar.*
+
 To switch Block off without doing anything, press **Alt-F4** (or **F12**) again, or **Esc** (Cancel).
+
+In Reveal Codes, the place where the Block starts is shown as **[Block]**.
+
+### Block with Shift and the cursor keys
+
+*From WordPerfect 6.*
+
+| Interface | Keys |
+|---|---|
+| 5.1 | **Shift** with a cursor key |
+| 6.2 | The same |
+
+A quicker way to mark a short piece of text, as in most Windows programs: you do not press Alt-F4 first.
+
+1. Put the cursor at one end of the text.
+2. Hold **Shift** and press **Left**, **Right**, **Up**, **Down**, **End**, **Page Up** or **Page Down**. With **Ctrl** held as well, Left and Right go a word at a time. *Block on* appears and the Block follows the cursor.
+3. Press the key for what you want to do with the Block.
+
+A cursor key without Shift switches such a Block off again. (A Block started with Alt-F4 or F12 stays on when you move, as in 5.1.)
+
+**Limits:** Shift with **Home** does not start a Block, because Home is the first key of a cursor movement (Home, Left and so on) and not a movement by itself.
+
+### Dragging a Block
+
+*From WordPerfect 6.*
+
+| Interface | Keys |
+|---|---|
+| 5.1 | Left mouse button inside the Block, drag, let go; **Ctrl** held down copies |
+| 6.2 | The same |
+
+You can move a marked piece of text with the mouse instead of with Ctrl-F4.
+
+1. Mark the text as a Block.
+2. Press the left button inside the Block and hold it.
+3. Move the pointer to the new place and let go. The blocked text is moved there. Hold **Ctrl** down while you let go to copy it instead.
+
+One **Ctrl-Z** takes the move back. A click inside the Block that does not leave it turns Block off, as always.
 
 ### What you can do with a Block
 
 | Key | Effect on the Block |
 |---|---|
 | **F6** / **F8** | Bold / Underline |
-| **Ctrl-F8** | 1 Size or 2 Appearance (italics, double underline, small caps, redline, strikeout…) |
+| **Ctrl-F8** | 1 Size, 2 Appearance (italics, double underline, small caps, redline, strikeout…) or 3 Hidden Text (from WordPerfect 6; see [Formatting](Formatting)) |
 | **Del** or **Backspace** | Delete (asks first) |
 | **Ctrl-F4** | Move, copy, delete or append (see below) |
 | **Ctrl-Ins** / **Shift-Del** | Copy / cut to the Windows clipboard |
@@ -139,13 +231,51 @@ To switch Block off without doing anything, press **Alt-F4** (or **F12**) again,
 | **F10** | Save only the Block to a file (asks `Block name:`) |
 | **Shift-F7** | Print only the Block |
 | **Ctrl-F2** | Spell check only the Block |
-| **Ctrl-F5** | Turn the Block into a comment |
-| **Alt-F5** | Mark the Block for a table of contents, list, index or table of authorities |
+| **Ctrl-F5** | Turn the Block into a comment (asks `Create a comment?`); after No, the Text In/Out menu with the Block kept |
+| **Alt-F5** | Mark the Block for a table of contents, list, index or table of authorities; **5** Track Changes and **6** Bookmark/Link for the Block |
 | **Alt-F8** | Put a style around the Block |
 | **Ctrl-F9** | Sort the Block |
-| **Ctrl-F5**, **7** | Document Info counts the Block too |
-| **Ctrl-F5**, **8**, **1** | Make the Block a hyperlink |
-| **Alt-F5**, **7**, **3/4** | Accept or reject the tracked changes inside the Block |
+| **Shift-Ins** | Replace the Block with the text on the Windows clipboard |
+
+In WordPerfect 5.1, **Ctrl-F5** with Block on only asks about a comment, and **Alt-F5** only offers the four kinds of marking. Here both go further, because three things work on a Block: answer **N** at `Create a comment?` and the Text In/Out menu follows with the Block still on (**7** Document Info counts the Block, **8** Link/Bookmark makes a link or a bookmark of it); **Alt-F5** has **5** Track Changes (Accept and Reject inside the Block) and **6** Bookmark/Link behind the four marks. With **Shift-F1**, **2**, **X** (WordPerfect 6 Extras) set to **2** Hidden, both keys are exactly as in 5.1. In the 6.2 interface Ctrl-F5 with Block on opens the Text In/Out box at once, and asks about the comment under **4** Comment; Alt-F5 with Block on shows the same six choices as a box *Mark for*.
+
+### Block stays on after formatting
+
+*From WordPerfect 6.*
+
+| Interface | Keys |
+|---|---|
+| 5.1 | **Shift-F1**, **3** Environment, **L** Leave Block On After Formatting |
+| 6.2 | **Shift-F1**, **3** Environment, **V** Leave Block On After Block Operation |
+
+Normally Block goes off as soon as you have formatted the blocked text, as in 5.1. Set this option to **Yes** when you often give the same text two attributes, for example bold and italics.
+
+1. Press **Shift-F1**, **3**, **L**, then **Y**. Press **F7**.
+2. Mark a Block and press, for example, **F6**. The text becomes bold and Block stays on.
+3. Give the next attribute, for example **Ctrl-F8**, **2**, **4** Italc.
+4. Move the cursor to switch Block off.
+
+Block stays on after an attribute (F6, F8, Ctrl-F8), after Hidden Text and after Shift-F3 Uppercase or Lowercase.
+
+**Limits:** after Center, Flush Right, Move, Copy and the other Block commands, Block goes off as always.
+
+### Typing replaces the Block
+
+*From WordPerfect 6.*
+
+| Interface | Keys |
+|---|---|
+| 5.1 | **Shift-F1**, **3** Environment, **R** Typing Replaces Blocked Text |
+| 6.2 | **Shift-F1**, **3** Environment, **Y** Typing Replaces Blocked Text |
+
+Normally a character typed with Block on extends the Block to the next place where that character stands, as in 5.1. With this option set to **Yes**, what you type takes the place of the blocked text, as in WordPerfect 6 and in Windows programs.
+
+1. Press **Shift-F1**, **3**, **R**, then **Y**. Press **F7**.
+2. Mark a Block and type. The blocked text is removed and your typing stands in its place.
+
+The replaced text can be brought back with Undelete (**Esc**) or **Ctrl-Z**.
+
+Both options are standard **No**. They are not shown in the Environment menu when the WordPerfect 6 extras are hidden (see [Two Interfaces, One Program](Two-Interfaces-One-Program)); a setting made before stays in force. See also [Setup](Setup).
 
 ## Move and Copy (Ctrl-F4)
 
@@ -155,7 +285,7 @@ To switch Block off without doing anything, press **Alt-F4** (or **F12**) again,
 2. Press **Ctrl-F4**. The menu shows `1 Sentence; 2 Paragraph; 3 Page; 4 Retrieve`.
 3. Choose **1**, **2** or **3**. The text is highlighted.
 4. Choose **1 Move** (cut it out), **2 Copy**, or **3 Delete**.
-5. For Move and Copy, the status line says `Move cursor; press Enter to retrieve.` Move the cursor to the new place and press **Enter**. (**Esc** cancels; the text then stays in memory.)
+5. For Move and Copy, the status line says `Move cursor; press Enter to retrieve.` Move the cursor to the new place and press **Enter**. (**Esc** cancels; the text then stays in memory, see [Retrieving the moved text again](#retrieving-the-moved-text-again).) Shift-F3 does nothing while the program waits for Enter: for a place in another document, press **Esc**, switch with **Shift-F3** and retrieve the text there with **Ctrl-F4**, **4**, **1**.
 
 ### With a Block
 
@@ -164,15 +294,64 @@ To switch Block off without doing anything, press **Alt-F4** (or **F12**) again,
 3. Choose **1 Move**, **2 Copy**, **3 Delete** or **4 Append**.
 4. For Move and Copy, move the cursor and press **Enter**.
 
-**Append** adds the Block to the end of another document on disk. Type the file name at `Append to:`. If the file does not exist yet, it is created.
+**Append** adds the Block to the end of another document on disk, as in 5.1. Type the file name at `Append to:`. If the file does not exist yet, it is created; a name without an extension gets the default format's (`.docx`). The text stays in your document. Append is also the fourth choice after **1 Sentence**, **2 Paragraph** or **3 Page** without a Block.
+
+### Append to Clipboard
+
+*From WordPerfect 6.*
+
+| Interface | Keys |
+|---|---|
+| 5.1 | **Ctrl-F4**, **1** Block (or 1 Sentence, 2 Paragraph, 3 Page), **5** Append to Clipboard; or the QuickMenu on a Block |
+| 6.2 | The same (the Move menus are boxes with the same numbers) |
+
+Collects several pieces of text so that you can paste them together.
+
+1. Mark the first piece as a Block and press **Ctrl-F4**, **1**, **5**. The status line says `Block appended to the clipboard`. The text stays where it is.
+2. Do the same with the next pieces.
+3. Put the cursor where they all belong and press **Shift-Ins** (from the clipboard) or **Ctrl-F4**, **4**, **1** (Retrieve Block).
+
+Each piece is put behind what the clipboard and the Retrieve Block memory already hold.
+
+**Limits:** with the extras hidden (**Shift-F1**, **2**, **X**) the choice is not in the 5.1 menu. **Edit**, **Append** on the menu bar has only *To File*.
+
+### A tabular column (Ctrl-F4, 2)
+
+A *tabular column* is a column of text set with tabs: on every line, the text between two tabs.
+
+```
+Name[Tab]Town[Tab]Phone
+Miller[Tab]Boston[Tab]555-0101
+Smith[Tab]Denver[Tab]555-0199
+```
+
+1. Put the cursor on the first letter of the column in its first line (here the `T` of Town) and press **Alt-F4**.
+2. Move the cursor into the same column on the last line (anywhere in `Denver`, or just behind it).
+3. Press **Ctrl-F4**, **2 Tabular Column**. The column is highlighted on every line, together with the tab that goes with it.
+4. Choose **1 Move**, **2 Copy**, **3 Delete** or **4 Append**.
+5. For Move and Copy: put the cursor on the first letter of the column the moved one should stand **in front of**, in the first line, and press **Enter**. To put it behind the last column, put the cursor at the end of the first line.
+
+The column is put in line by line, with a tab behind it (in front of it at the end of a line), so the other columns keep their places. When the document has fewer lines than the column, lines are added. If the block starts in one column and ends in another, all columns from the first to the second are taken. Lines here are the lines between hard returns. Cells of a table are moved in Table Edit, not with this.
+
+### A rectangle (Ctrl-F4, 3)
+
+A *rectangle* is a block of characters that stand below each other on the screen, whatever is to the left and right of them, for example a column of figures typed with spaces, or part of a line drawing.
+
+1. Put the cursor on the upper left corner and press **Alt-F4**.
+2. Move the cursor to the position just behind the lower right corner.
+3. Press **Ctrl-F4**, **3 Rectangle**. The rectangle is highlighted.
+4. Choose **1 Move**, **2 Copy**, **3 Delete** or **4 Append**.
+5. For Move and Copy, put the cursor where the upper left corner should go and press **Enter**. Each line of the rectangle is put into one line of the screen at that column; a shorter line is filled with spaces first, and lines are added at the end of the document if needed.
+
+A rectangle is counted in screen columns, so it suits text in a fixed-width font (the edit screen always is one).
 
 ### Retrieving the moved text again
 
-**Ctrl-F4**, **4 Retrieve** (then any of 1–3) inserts the last moved or copied text again at the cursor. Use it to make several copies.
+**Ctrl-F4**, **4 Retrieve** shows `Retrieve: 1 Block; 2 Tabular Column; 3 Rectangle`. Each choice inserts the last text of that kind that was moved or copied, again at the cursor: use it to make several copies. As in 5.1, the three are kept separately. All three are shared by all open documents, as in 5.1: move or copy a Block in one document, press **Esc** at `Move cursor; press Enter to retrieve.`, switch to another document (**Shift-F3**) and press **Ctrl-F4**, **4**, **1** there.
 
 Moved and copied text also goes onto the Windows clipboard, so you can paste it into other programs.
 
-*Not available in this version:* the "Tabular Column" and "Rectangle" choices of Ctrl-F4 with a Block, and "Append" for sentence/paragraph/page without a Block.
+In the 6.2 interface the Move menus are boxes with the same numbers.
 
 ## The Windows clipboard
 
@@ -184,25 +363,98 @@ Moved and copied text also goes onto the Windows clipboard, so you can paste it 
 
 Formatting such as bold and italics is kept when copying between Blue Screen Writer 51 documents, and as far as possible with other programs.
 
+With the Ctrl-letter keys of 6.2 switched on (**Shift-F1**, **L** Work Like, **C**), **Ctrl-X**, **Ctrl-C** and **Ctrl-V** cut, copy and paste as well; see [Setup](Setup#l-work-like). The menu bar has the same under **Edit** (Move (Cut), Copy, Paste; 6.2 interface: Cut, Copy, Paste).
+
 ## Changing upper and lower case
 
 1. Mark a Block.
-2. Press **Shift-F3** (Switch).
-3. Press **1** (Uppercase) or **2** (Lowercase).
+2. Press **Shift-F3** (Switch). The menu shows `1 Uppercase; 2 Lowercase; 3 Initial Caps`.
+3. Press **1** (Uppercase) or **2** (Lowercase), or **3** (Initial Caps): every word then begins with a capital and goes on in small letters.
+
+*6.2 interface: the same keys open the box Convert Case with the same three numbers; also **Edit**, **Convert Case** on the menu bar.*
+
+Initial Caps comes from WordPerfect 6; with the extras hidden (**Shift-F1**, **2**, **X**) the 5.1 menu has only 1 and 2, as in 5.1.
+
+## Special characters (Compose)
+
+Press **Ctrl-V** (or **Ctrl-2**). The status line shows `Key =`. Type two characters that make up the one you want, for example **a** and **"** for ä, or a WordPerfect character number such as `4,23` and **Enter**. The list of pairs is in [The Screen and Keyboard](The-Screen-and-Keyboard#typing-special-characters-and-other-languages).
+
+**Any Unicode character by its number** (not in 5.1). At `Key =` type `U+` and the number in hexadecimal, then **Enter**: `U+1E62` gives Ṣ (S with dot below), `U+1E6E` gives Ṯ (T with line below). `u1e62` and `x1E62` work too: **u** or **x** and two to six hexadecimal digits. The number is the one Word shows in *Insert Symbol* (*Character code*, from *Unicode (hex)*). A pair of two characters still comes first: **x** and **\*** is ×. A number that is no character (a surrogate, a non-character, a control character) gives `ERROR: Invalid entry`.
+
+With the Ctrl-letter keys of 6.2 switched on (Work Like row **C**), Ctrl-V is Paste; Compose is then **Ctrl-2**, **Ctrl-W** or **Ctrl-A**. See [Setup](Setup#l-work-like).
+
+### The table of characters
+
+*From WordPerfect 6.*
+
+| Interface | Keys |
+|---|---|
+| 5.1 | **Ctrl-V**, **Ctrl-V** (Compose pressed twice) |
+| 6.2 | **Ctrl-V** or **Ctrl-2** (once), or **Font**, **Characters...** |
+
+A table of all WordPerfect characters, set by set, for when you do not know the two keys of a character. After the WordPerfect sets the list goes on with Unicode blocks (not in 6.2): Latin-1 Supplement, Latin Extended-A and -B, Latin Extended Additional (Ṣ, Ṯ and the other letters with dots and lines below), Greek, Cyrillic, Armenian, Hebrew, Arabic, punctuation, currency, arrows, mathematical operators, box drawing, shapes, dingbats, Hiragana, Katakana and more: 31 blocks in all.
+
+1. Press **Ctrl-V**, and at `Key =` press **Ctrl-V** again. The box *Characters* opens (6.2 interface: *WordPerfect Characters*, at once).
+2. Find the character: the arrows move in the table, **PgUp** and **PgDn** change the character set, **1** Set opens the list of the sets. In the list, a line `— Unicode —` divides the thirteen WordPerfect sets from the Unicode blocks; the arrows or a letter choose, **Enter** goes to the table. **2** Number takes a number such as `4,23` or a Unicode number such as `U+1E62`. The Number field shows the set and number of the character under the cursor (in a Unicode block: its `U+` number). The bottom line shows the Unicode number of that character.
+3. Press **Enter**, or double-click the character, to put it in the text. **Esc** closes the box without a character.
+
+The box opens where it was left last, until the program ends. In a Unicode block, places that Unicode leaves unassigned are blank and insert nothing. A combining accent is shown on a dotted circle (◌́); it goes on the letter before it in the text. A character the screen font cannot draw is shown as the font draws it elsewhere, often as an empty box; it is still the right character, and Word shows it.
+
+In the 6.2 interface the box opens with the cursor in Number: two characters or a number typed there work as at `Key =`, and **Tab** goes to the table. The QuickMenu has the same box under **Characters...**.
+
+**Limits:** with the extras hidden (**Shift-F1**, **2**, **X**) the second Ctrl-V does nothing special. The box shows no character names. The Unicode blocks are the common ones; any other character can be typed by its number at `Key =`. Saved as `.wp5` or `.wpd`, a character that the WordPerfect sets do not have is written as `?` and the save names it under "not kept" (`characters (written as ?)`); `.docx` keeps every character.
 
 ## Search (F2, Shift-F2)
 
 1. Press **F2** to search forward, or **Shift-F2** to search backward.
-2. Type the text after `-> Srch:`. The last search text is offered; just start typing to replace it.
+2. Type the text after `-> Srch:`. The last search text is offered; just start typing to replace it. While the extras from WordPerfect 6 are shown, the right end of the line names their keys: `(Shift-F1 Options; F5 Codes; Shift-F5 Specific)`.
 3. Press **F2** again (or **Esc**) to start the search.
 
 The cursor stops just after the text found (searching forward) or at its start (searching backward). If nothing is found, `* Not found *` is shown. To find the next occurrence, press **F2**, **F2**.
 
 - **Lowercase** letters find both lower- and uppercase. **Uppercase** letters find only uppercase.
 - **Codes** can be searched for by pressing their keys at the prompt: **Enter** gives [HRt], **Tab** [Tab], **F6** [BOLD] (press again for [bold]), **F8** [UND], **F4** [→Indent], **Shift-F6** [Center], **Ctrl-Enter** [HPg]. You can also type a code name in brackets, for example `[HRt]`.
-- *Extended search* (**Home**, **F2**, which in 5.1 also looks in headers, footers and notes) is accepted, but in this version it searches only the main text, like F2.
 
-The pull-down menu (Alt-=, Search) also has *Next* and *Previous*.
+### Options, the list of codes and codes with a value
+
+*From WordPerfect 6.*
+
+| Interface | Keys |
+|---|---|
+| 5.1 | At the `-> Srch:` and `Replace with:` prompts: **Shift-F1** Options, **F5** Codes, **Shift-F5** Specific codes |
+| 6.2 | Check boxes in the boxes Search and Search and Replace; **F5** Codes..., **Shift-F5** Specific Codes... |
+
+They make a search more exact: only whole words, only the same capitals, only a code with a certain value. At the prompts of the 5.1 interface they are on three keys, which do nothing when the extras are hidden (**Shift-F1**, **2**, **X**):
+
+| Key at the prompt | What it does |
+|---|---|
+| **Shift-F1** | The options, on the bottom line: **1** Case Sensitive, **2** Whole Words Only (each number switches Yes and No), **3** Limit Number of Matches (type the number). **Enter** returns to the prompt. |
+| **F5** | The box *Search Codes* with all codes. Move with the arrows or type the first letter, press **Enter**: the code is put into the search text as its name in brackets, for example `[Footnote]`. |
+| **Shift-F5** | The box *Specific Codes*: the codes that can be searched for with a certain value. Choose one, type the value in the small box that follows, press **Enter**. |
+
+- **Case Sensitive**: every letter finds only itself. While it is off, the rule of 5.1 above holds.
+- **Whole Words Only**: `cat` does not find `category`.
+- **Limit Number of Matches** is for Replace: it stops after that many matches. With confirmation the matches you skip count too.
+- The options stay as set until you change them or leave the program.
+
+**Codes with a value** are written as the name, a colon and the value: `[Lft Mar:1.5"]`, `[Rgt Mar:1"]`, `[Top Mar:1"]`, `[Bot Mar:1"]`, `[Font:Courier New]`, `[Font Size:12pt]`, `[Just:Center]`, `[Ln Spacing:2]`, `[Ovrstk:…]` with its characters, and the Advance codes with their distance. An overstrike is found only if all of it is the same; write its attribute codes as Reveal Codes shows them, for example `[Ovrstk:[SUBSCPT].[subscpt]H]` (in the small box **F6** and **F8** type the bold and underline codes). `[Ovrstk]` alone, from the **F5** list, finds any overstrike. You can also type them yourself. Such a text finds only a code with that value. In **Replace with** a code with a value changes the value of the code that was found: search for `[Lft Mar:1.5"]`, replace with `[Lft Mar:2"]`, and every left margin of 1.5 inches becomes 2 inches while the right margin stays. A code of the plain list (without a value) can be searched for but not put in as a replacement: Replace then says `Replace With: a code of the list needs a value (Shift-F5)`.
+
+**In the 6.2 interface** **F2** and **Shift-F2** open the box **Search**:
+
+1. Type the text in Search For. **Down** in this field brings back earlier search texts.
+2. Press **Enter** or **Tab** to leave the field, then mark the check boxes with their letters: **B** Backward Search, **C** Case Sensitive Search, **W** Find Whole Words Only, **X** Extended Search.
+3. **F5** opens the list of codes, **Shift-F5** the codes with a value.
+4. **F2** starts the search. **F7** closes the box without searching and keeps Case Sensitive and Whole Words for the next time; **Esc** cancels.
+
+### Extended search (Home, F2)
+
+Press **Home** first: **Home**, **F2** (forward) or **Home**, **Shift-F2** (backward). The prompt reads `-> Extended srch:`. The search then also looks into **headers, footers, watermarks, footnotes, endnotes, graphics box captions and the text of text boxes**, in the order their codes stand in the document.
+
+When the text is found inside one of these, that text is opened for you, exactly as if you had chosen to edit it, with the cursor at the match (the status line shows, for example, `Footnote: Press Exit when done`). You can change it there. Then either press **F7** to return to the document, or press **Home**, **F2**, **F2** again: the search goes on in the same note, and when nothing more is found there it closes the note (keeping your changes) and continues in the document behind it.
+
+**Extended replace** is **Home**, **Alt-F2**. It asks the same questions as Replace and replaces in all those texts too. With `w/Confirm? Yes`, each match is shown where it is, a note or header opened for it, and you answer `Confirm? No (Yes)` there.
+
+The pull-down menu of the 5.1 interface (**Alt-=**, Search) also has *Next* and *Previous*, and *Extended* with the extended searches. In the 6.2 interface, Search and Replace are on the **Edit** menu and open the boxes Search and Search and Replace; there Extended Search is a check box, and Home, F2 opens the box with it checked.
 
 ## Replace (Alt-F2)
 
@@ -216,6 +468,10 @@ With confirmation, the cursor stops at each match and asks `Confirm? No (Yes)`: 
 
 Replace works from the cursor to the end of the document; to replace everywhere, go to the beginning first (**Home**, **Home**, **Up**). Codes are entered with their keys, as for Search. Leaving the replacement empty deletes every occurrence. **Ctrl-Z** undoes a replace.
 
+The options of Search hold for Replace too: Case Sensitive, Whole Words Only, and **Limit Number of Matches**, which stops the replace after that many matches (press **Shift-F1** at the `-> Srch:` prompt). **F5** and **Shift-F5** list the codes at both prompts.
+
+*6.2 interface: **Alt-F2** opens the box **Search and Replace** with Search For, Replace With and the check boxes **F** Confirm Replacement, **B** Backward Search, **C** Case Sensitive Search, **W** Find Whole Words Only, **X** Extended Search and **L** Limit Number of Matches. **Enter** in Search For goes on to Replace With; **Enter** there leaves the fields, so that the letters mark the check boxes. The keys of the prompts still work: type the text, **F2**, type the replacement, **F2**. Without confirmation the status line then says how many replacements were made, for example `Replacements made: 3`. **Shift-F5** asks for a code, its value and the value to replace it with.*
+
 ## Several documents (Shift-F3) and split screen (Ctrl-F3)
 
 - **Shift-F3** switches between **Doc 1** and **Doc 2**, as in 5.1. Each document has its own file, cursor, Undo history and Reveal Codes setting.
@@ -224,6 +480,29 @@ Replace works from the cursor to the end of the document; to replace everywhere,
 - **F7** on a document leaves only that document; the program ends when you leave the last one in use.
 - **Ctrl-F3**, **1 Window**: type the number of lines for the current window to see two documents (the current one and the one Shift-F3 goes to) one above the other. Type 0 to go back to one full window.
 - **Ctrl-F3**, **3 Rewrite** (or pressing Ctrl-F3 twice) redraws the screen.
+
+*6.2 interface: Rewrite is **Ctrl-F3**, **R** (or Ctrl-F3 twice). Ctrl-F3, 1 opens the box Window there (Minimize, Frame, Tile and the rest, see [Screen Views and Bars](Screen-Views-and-Bars)); the split screen is its choice **L**, and **Split Screen** in the **Window** menu. The Window menu also has Switch and Switch to... (the list of the nine documents).*
+
+Ctrl-F3 also leads to Page Mode and Graphics Mode, and the Window menu to Tile and Cascade: see [Screen Views and Bars](Screen-Views-and-Bars).
+
+### File New and Open as Copy
+
+*From WordPerfect 6.*
+
+| Interface | Keys |
+|---|---|
+| 5.1 | **Alt-=**, **File**, **New** and **Alt-=**, **File**, **Open as Copy** |
+| 6.2 | **File**, **New** and **File**, **Open as Copy...** on the menu bar |
+
+**New** goes to the first of the nine documents that is not in use, so you get an empty screen without leaving the document you are in. **Open as Copy** opens a file as a new document without a name: use it when you want to start from an old letter and must not overwrite it by accident.
+
+1. Choose **File**, **Open as Copy**.
+2. Type the file name at `Document to open as a copy:` and press **Enter**.
+3. The text appears as an unnamed document (in the first free document if the current one is in use), and the status line says `Opened as a copy — it has no name yet`. The first time you save it, you are asked for a name.
+
+Without the menu bar, the 5.1 ways still give an empty screen: **Shift-F3**, **Home** and a number, or leaving the document with **F7**, **N**, **N**. The same File menu also has **Template** (see [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates#templates)) and **Exit All Docs**. Opening and saving files in general is explained in [Files and Formats](Files-and-Formats).
+
+**Limits:** when all nine documents are in use, both show `ERROR: All documents are in use — exit one first (F7)`. With the extras hidden (**Shift-F1**, **2**, **X**), New, Open as Copy, Template and Exit All Docs are not in the 5.1 File menu.
 
 ## Line Draw (Ctrl-F3, 2)
 
@@ -235,6 +514,8 @@ Line Draw draws boxes and lines with the arrow keys, as in 5.1. The menu at the 
 
 Choose the line type (single, double, or a character of your choice via 4 Change), then move the arrow keys to draw. **5 Erase** removes lines, **6 Move** moves the cursor without drawing. Press **F7** (Exit) when done.
 
+*6.2 interface: **Ctrl-F3**, **5** Line Draw. The Line Draw menu itself is the same.*
+
 ## Center, Flush Right and Indent
 
 These are explained on the [Formatting](Formatting) page: **Shift-F6** Center, **Alt-F6** Flush Right, **F4** Indent, **Shift-F4** Indent from both sides.
@@ -244,7 +525,7 @@ These are explained on the [Formatting](Formatting) page: **Shift-F6** Center, *
 Press **F7** (Exit).
 
 1. `Save document? Yes (No)` — press **Y** to save (you can change the name), **N** not to.
-2. Then `Exit Blue Screen Writer 51?` (or `Exit doc 1?` when the other document is in use):
+2. Then `Exit Blue Screen Writer 51?` (or, when another document is in use too, `Exit doc 1?` with the number of the document):
    - **Y** closes the program (or this document);
    - **N** clears the screen for a new document and keeps the program open.
 

@@ -210,3 +210,48 @@ pub fn now_local() -> (i64, u32, u32, u32, u32, u32) {
     let wd = ((days + 4).rem_euclid(7)) as u32; // 1970-01-01 was Thursday
     (y, m, d, (rem / 3600) as u32, ((rem % 3600) / 60) as u32, wd)
 }
+
+thread_local! {
+    /// Beeps asked for on this thread (tests count them; nothing sounds there).
+    pub static BEEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The system's default sound (Setup, Environment, Beep Options; BEEP of a
+/// macro).  Silent in headless and test runs, and where the system has no
+/// call for it without more libraries.
+pub fn beep() {
+    BEEPS.with(|b| b.set(b.get() + 1));
+    if cfg!(test) || crate::links::HEADLESS.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn MessageBeep(kind: u32) -> i32;
+        }
+        // SAFETY: no pointers; plays the default sound without waiting.
+        unsafe {
+            MessageBeep(0);
+        }
+    }
+}
+
+/// The locale of the user (`de-DE`, `en_US.UTF-8`), if the system says.
+pub fn system_locale() -> Option<String> {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetUserDefaultLocaleName(name: *mut u16, n: i32) -> i32;
+        }
+        let mut v = [0u16; 85];
+        // SAFETY: the buffer is LOCALE_NAME_MAX_LENGTH characters long, as the call asks.
+        let n = unsafe { GetUserDefaultLocaleName(v.as_mut_ptr(), v.len() as i32) };
+        (n > 1).then(|| String::from_utf16_lossy(&v[..n as usize - 1]))
+    }
+    #[cfg(not(windows))]
+    {
+        ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty() && s != "C" && s != "POSIX"))
+    }
+}

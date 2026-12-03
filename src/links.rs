@@ -96,7 +96,7 @@ pub fn enter_on_link(wp: &mut Wp) -> bool {
     }
     let Some(El::Code(Code::Link(u))) = e.doc.els.get(e.cursor) else { return false };
     let u = u.clone();
-    follow(wp, &u);
+    crate::hyper62::follow(wp, &u);
     true
 }
 
@@ -108,7 +108,7 @@ pub fn ctrl_click(wp: &mut Wp, col: usize, row: usize) -> bool {
     let Some(i) = wp.doc_index_at(col, row) else { return false };
     match link_at(&wp.ed_ref().doc.els, i) {
         Some(u) => {
-            follow(wp, &u);
+            crate::hyper62::follow(wp, &u);
             true
         }
         None => false,
@@ -132,7 +132,9 @@ pub fn insert_link(wp: &mut Wp, url: &str) {
         e.relayout();
     } else {
         let mut els = vec![El::Code(Code::Link(url.clone()))];
-        els.extend(url.trim_start_matches('#').chars().map(El::Ch));
+        // (the text: the address as one says it, without "https://" or "mailto:")
+        let text = ["https://", "http://", "mailto:", "#"].iter().find_map(|p| url.strip_prefix(p)).unwrap_or(&url);
+        els.extend(text.chars().map(El::Ch));
         els.push(El::Code(Code::LinkEnd));
         e.insert_els(&els);
     }
@@ -144,6 +146,45 @@ pub fn insert_bookmark(wp: &mut Wp, name: &str) {
     if !name.is_empty() {
         wp.ed().insert_code(Code::Bookmark(name.to_string()));
         wp.after_edit();
+    }
+}
+
+/// The name of the one bookmark Ctrl-Q sets (as in 6.x).
+pub const QUICKMARK: &str = "QuickMark";
+
+/// Ctrl-Q: put the QuickMark here (there is only one: an older one goes).
+pub fn set_quickmark(wp: &mut Wp) {
+    let e = wp.ed();
+    e.snapshot();
+    let mut i = 0;
+    while i < e.doc.els.len() {
+        if matches!(&e.doc.els[i], El::Code(Code::Bookmark(n)) if n == QUICKMARK) {
+            e.doc.els.remove(i);
+            if i < e.cursor {
+                e.cursor -= 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    let c = e.cursor;
+    e.doc.els.insert(c, El::Code(Code::Bookmark(QUICKMARK.into())));
+    e.cursor = c + 1;
+    e.dirty();
+    wp.flash("QuickMark set — Ctrl-F comes back here");
+    wp.after_edit();
+}
+
+/// Ctrl-F: go to the QuickMark.
+pub fn find_quickmark(wp: &mut Wp) {
+    match find_bookmark(&wp.ed_ref().doc.els, QUICKMARK) {
+        Some(i) => {
+            let e = wp.ed();
+            e.block_anchor = None;
+            e.cursor = (i + 1).min(e.doc.els.len());
+            wp.after_edit();
+        }
+        None => wp.flash("No QuickMark in this document (Ctrl-Q sets one)"),
     }
 }
 

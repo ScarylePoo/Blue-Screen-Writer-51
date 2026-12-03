@@ -110,9 +110,10 @@ pub fn format_line() -> Box<dyn Screen> {
             "~Justification",
             |wp| vec![fs(wp).just.name().into()],
             Edit::Choice(
-                vec!["Left", "Center", "Right", "Full"],
+                // (Full, All Lines is from 6.x)
+                if crate::dlg::extras() { vec!["Left", "Center", "Right", "Full", "Full, ~All Lines"] } else { vec!["Left", "Center", "Right", "Full"] },
                 Rc::new(|wp, k| {
-                    let j = [Justify::Left, Justify::Center, Justify::Right, Justify::Full][k];
+                    let j = [Justify::Left, Justify::Center, Justify::Right, Justify::Full, Justify::FullAll][k];
                     wp.ed().insert_format(Code::Just(j));
                 }),
             ),
@@ -189,12 +190,147 @@ pub fn format_line() -> Box<dyn Screen> {
             }),
         ),
         item('8', "~Tab Set", |wp| vec![crate::reveal::tabs_text(&fs(wp).tabs)], Edit::Sub(Rc::new(|wp| Box::new(crate::tabset::TabRuler::new(wp))))),
-        item('9', "~Widow/Orphan Protection", |wp| vec![yn(fs(wp).widow)], Edit::YesNo(Rc::new(|wp, y| wp.ed().insert_format(Code::WidowOrphan(y))))),
+        widow_item('9', "~Widow/Orphan Protection"),
+        // not in 5.1: a box around paragraphs (borders.rs)
+        item('B', "Paragraph ~Borders", |_| vec![], Edit::Sub(Rc::new(|wp| crate::borders::form(wp, false)))),
+        // not in 5.1: margins, first line indent and spacing of paragraphs
+        // (6.x has them in its Margins box)
+        item('P', "~Paragraph Margins", |_| vec![], Edit::Sub(Rc::new(|_| para_margins()))),
     ];
+    // 6.x: 1 Tab Set, 2 Justification, 3 Line Spacing, 4 Line Numbering,
+    // 5 Paragraph Borders, 6 Hyphenation, 7 Hyphenation Zone, 8 Line Height
+    // (Widow/Orphan is in Other Format there)
+    if crate::dlg::on() {
+        let items: Vec<Item> = items.into_iter().filter(|it| it.key != '9' && it.key != 'P').collect();
+        let items = crate::menus::rekey(items, &[('8', '1'), ('3', '2'), ('6', '3'), ('5', '4'), ('B', '5'), ('1', '6'), ('2', '7'), ('4', '8')]);
+        return Form::new("Line Format", items);
+    }
     Form::new("Format: Line", items)
 }
 
-fn line_numbering(wp: &Wp) -> Box<dyn Screen> {
+fn widow_item(key: char, label: &'static str) -> Item {
+    item(key, label, |wp| vec![yn(fs(wp).widow)], Edit::YesNo(Rc::new(|wp, y| wp.ed().insert_format(Code::WidowOrphan(y)))))
+}
+
+/// 6.x, Shift-F8, 2 Margins: the four margins of the document in one box
+/// (the same codes as Line 7 and Page 5 make).
+pub fn format_margins() -> Box<dyn Screen> {
+    let lr = |left: bool| {
+        fields(move |wp: &mut Wp, v: Vec<String>| {
+            let f = fs(wp);
+            let Some(m) = parse_measure(&v[0]) else { return };
+            let (l, r) = if left { (m, f.right) } else { (f.left, m) };
+            if (l, r) != (f.left, f.right) {
+                wp.ed().insert_format(Code::LRMargin { left: l, right: r });
+            }
+        })
+    };
+    let tb = |top: bool| {
+        fields(move |wp: &mut Wp, v: Vec<String>| {
+            let f = fs(wp);
+            let Some(m) = parse_measure(&v[0]) else { return };
+            let (t, b) = if top { (m, f.bottom) } else { (f.top, m) };
+            if (t, b) != (f.top, f.bottom) {
+                wp.ed().insert_format(Code::TBMargin { top: t, bottom: b });
+            }
+        })
+    };
+    let items = vec![
+        item('1', "~Left Margin", |wp| vec![fmt_inches(fs(wp).left)], lr(true)),
+        item('2', "~Right Margin", |wp| vec![fmt_inches(fs(wp).right)], lr(false)),
+        item('3', "~Top Margin", |wp| vec![fmt_inches(fs(wp).top)], tb(true)),
+        item('4', "~Bottom Margin", |wp| vec![fmt_inches(fs(wp).bottom)], tb(false)),
+    ];
+    let items = items.into_iter().chain(para_items(['5', '6', '7', '8'])).collect();
+    Form::new("Margin Format", items)
+}
+
+/// A paragraph format code: it stands at the start of the paragraph the
+/// cursor is in (in place of the one of its kind that is there).
+pub(crate) fn ins_para(wp: &mut Wp, f: Fmt) {
+    let e = wp.ed();
+    let els = &e.doc.els;
+    let cur = e.cursor.min(els.len());
+    let start = (0..cur).rev().find(|&i| matches!(els[i], El::Code(Code::HRt | Code::HPg | Code::Cell | Code::Row | Code::TblDef { .. } | Code::TblOff | Code::ColOn | Code::ColOff))).map_or(0, |i| i + 1);
+    let lead = els[start..].iter().take_while(|x| crate::editor::is_invisible(x)).count();
+    let old = (start..start + lead).find(|&i| matches!(&els[i], El::Code(Code::Fmt(x)) if x.same_kind(&f)));
+    // (a new one after the paragraph codes there: they stand in the order they were set)
+    let at = start + els[start..start + lead].iter().take_while(|x| matches!(x, El::Code(Code::Fmt(Fmt::ParaLeft(_) | Fmt::ParaRight(_) | Fmt::FirstIndent(_) | Fmt::ParaSpacing(_))))).count();
+    e.snapshot();
+    match old {
+        Some(i) => e.doc.els[i] = El::Code(Code::Fmt(f)),
+        None => {
+            e.doc.els.insert(at, El::Code(Code::Fmt(f)));
+            if cur >= at {
+                e.cursor = cur + 1;
+            }
+        }
+    }
+    e.dirty();
+}
+
+/// Left Margin Adjustment, Right Margin Adjustment, First Line Indent and
+/// Paragraph Spacing, on the four keys given.
+fn para_items(keys: [char; 4]) -> Vec<Item> {
+    let adj = |get: fn(&FmtState) -> i32, make: fn(i32) -> Fmt| {
+        fields(move |wp: &mut Wp, v: Vec<String>| {
+            let Some(m) = parse_signed(&v[0]) else { return };
+            if m != get(&fx(wp)) && m.abs() <= 26400 {
+                ins_para(wp, make(m));
+            }
+        })
+    };
+    vec![
+        item(keys[0], "L~eft Margin Adjustment", |wp| vec![fmt_inches(fx(wp).par_left)], adj(|s| s.par_left, Fmt::ParaLeft)),
+        item(keys[1], "R~ight Margin Adjustment", |wp| vec![fmt_inches(fx(wp).par_right)], adj(|s| s.par_right, Fmt::ParaRight)),
+        item(keys[2], "~First Line Indent", |wp| vec![fmt_inches(fx(wp).first_indent)], adj(|s| s.first_indent, Fmt::FirstIndent)),
+        item(
+            keys[3],
+            "~Paragraph Spacing",
+            |wp| vec![hundredths(fx(wp).par_spacing)],
+            fields(|wp, v| {
+                if let Ok(x) = v[0].trim().replace(',', ".").parse::<f64>() {
+                    let s = (x * 100.0).round() as i64;
+                    if (50..=2000).contains(&s) && s as u32 != fx(wp).par_spacing {
+                        ins_para(wp, Fmt::ParaSpacing(s as u32));
+                    }
+                }
+            }),
+        ),
+    ]
+}
+
+/// A measure that may be negative (`-0.25"`).
+fn parse_signed(s: &str) -> Option<i32> {
+    let t = s.trim();
+    match t.strip_prefix('-') {
+        Some(r) => parse_measure(r).map(|v| -v),
+        None => parse_measure(t),
+    }
+}
+
+/// The paragraph margins as a screen of their own (5.1: Format, Line, P;
+/// a double click on one of their codes).
+pub fn para_margins() -> Box<dyn Screen> {
+    if crate::dlg::on() {
+        return format_margins();
+    }
+    Form::new("Format: Paragraph Margins", para_items(['1', '2', '3', '4']))
+}
+
+/// 6.x, Shift-F8, 5: headers, footers and watermarks in one box.
+pub fn format_header_footer() -> Box<dyn Screen> {
+    let items = vec![
+        item('1', "~Headers", |_| vec![], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(0)))),
+        item('2', "~Footers", |_| vec![], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(2)))),
+        item('3', "~Watermarks", |_| vec![], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(4)))),
+    ];
+    let mut items = items;
+    items.extend(hf_items(['B', 'A']));
+    Form::new("Header/Footer/Watermark", items)
+}
+
+pub(crate) fn line_numbering(wp: &Wp) -> Box<dyn Screen> {
     let st = Rc::new(RefCell::new(fx(wp).ln_num.unwrap_or_default()));
     let s = st.clone();
     let get = move |f: fn(&LineNum) -> String| {
@@ -215,13 +351,28 @@ fn line_numbering(wp: &Wp) -> Box<dyn Screen> {
         item('5', "~Restart Numbering on Each Page", get(|n| yn(n.restart)), Edit::YesNo(Rc::new(move |_, y| s5.borrow_mut().restart = y))),
     ];
     let st2 = st.clone();
-    FormOnClose::new(Form::new("Format: Line Numbering", items), move |wp| {
+    // 6.x: 2 Starting Line Number, 4 Numbering Interval, 6 Position of
+    // Number, 7 Restart Numbering on Each Page, 8 Count Blank Lines
+    let form = if crate::dlg::on() {
+        Form::new("Line Numbering Format", crate::menus::rekey(items, &[('4', '2'), ('2', '4'), ('3', '6'), ('5', '7'), ('1', '8')]))
+    } else {
+        Form::new("Format: Line Numbering", items)
+    };
+    FormOnClose::new(form, move |wp| {
         let n = st2.borrow().clone();
         ins(wp, Fmt::LnNum(Some(n)));
     })
 }
 
 // =================================================================== Page
+
+/// Format, Page, Page Numbering, Insert Page Number (6.2: Ctrl-P): the
+/// number of the page, in the Page Number Style, at the cursor.
+pub fn insert_page_number(wp: &mut Wp) {
+    let style = fx(wp).pgnum_style;
+    wp.ed().insert_code(Code::Fmt(Fmt::InsertPgNum(style)));
+    wp.after_edit();
+}
 
 pub fn format_page() -> Box<dyn Screen> {
     let items = vec![
@@ -271,7 +422,63 @@ pub fn format_page() -> Box<dyn Screen> {
             Edit::Sub(Rc::new(|wp| Box::new(PaperList::new(wp)))),
         ),
         item('8', "S~uppress (this page only)", |_| vec![], Edit::Sub(Rc::new(|_| suppress_form()))),
+        // not in 5.1: text printed behind the body text
+        item('W', "~Watermarks", |_| vec![], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(4)))),
+        // from 6.x: every page centred until it is switched off; the
+        // room between headers, footers and the text
+        item(
+            'G',
+            "Center Pa~ges",
+            |wp| vec![yn(fx(wp).center_pages)],
+            Edit::YesNo(Rc::new(|wp, y| {
+                if y != fx(wp).center_pages {
+                    ins(wp, Fmt::CenterPages(y))
+                }
+            })),
+        ),
+        item('T', "Header/Foo~ter Distance", |_| vec![], Edit::Sub(Rc::new(|_| hf_distance()))),
+        item('E', "~Envelope", |_| vec![], Edit::Action(Rc::new(crate::envelope::menu))),
+        item('B', "Page ~Borders", |_| vec![], Edit::Sub(Rc::new(|wp| crate::borders::form(wp, true)))),
+        // from 6.x (pagex.rs)
+        item(
+            'V',
+            "Subdi~vide Page (Columns x Rows)",
+            |wp| {
+                let (c, r) = fx(wp).subdiv.unwrap_or((1, 1));
+                vec![format!("{c} x {r}")]
+            },
+            fields(|wp, v| {
+                // "2 x 1", "2,1", "2 1"; one number alone is the columns
+                let old = fx(wp).subdiv;
+                let mut nums = v[0].split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse::<u32>().ok());
+                let Some(c) = nums.next() else { return };
+                let (c, r) = (c.clamp(1, 32), nums.next().unwrap_or(1).clamp(1, 32));
+                let new = ((c, r) != (1, 1)).then_some((c, r));
+                if new != old {
+                    crate::pagex::put_page_code(wp, Fmt::Subdivide(new));
+                }
+            }),
+        ),
+        item(
+            'L',
+            "Doub~le-sided Printing",
+            |wp| vec![crate::pagex::DUPLEX[fx(wp).duplex.min(2) as usize].into()],
+            Edit::Choice(crate::pagex::DUPLEX.to_vec(), Rc::new(|wp, k| crate::pagex::put_page_code(wp, Fmt::Duplex(k as u8)))),
+        ),
+        item('D', "~Delay Codes", |_| vec![], Edit::Action(Rc::new(crate::pagex::delay_menu))),
     ];
+    // 6.x: 1 Page Numbering, 2 Center Page, 4 Paper Size/Type, 7 Envelope,
+    // 9 Suppress, F Force Page, B Page Borders, 6 Subdivide Page,
+    // 8 Double-sided Printing, D Delay Codes (3 and 5 are things this
+    // program has elsewhere)
+    if crate::dlg::on() {
+        // 5 Labels: the label definitions of Paper Size/Type alone
+        let mut items = items;
+        items.push(item('A', "~Labels...", |_| vec![], Edit::Sub(Rc::new(|wp| Box::new(PaperList::labels(wp))))));
+        let items: Vec<Item> = items.into_iter().filter(|it| it.key != 'T').collect();
+        let items = crate::menus::rekey(items, &[('A', '5'), ('G', '3'), ('6', '1'), ('1', '2'), ('7', '4'), ('E', '7'), ('8', '9'), ('2', 'F'), ('B', 'B'), ('W', 'W'), ('V', '6'), ('L', '8'), ('D', 'D')]);
+        return Form::new("Page Format", items);
+    }
     Form::new("Format: Page", items)
 }
 
@@ -288,17 +495,151 @@ fn cur_paper(wp: &Wp) -> (i32, i32, String) {
     }
 }
 
-fn page_numbering() -> Box<dyn Screen> {
+/// The four numbers of page numbering where the cursor is.
+fn nums_at(wp: &Wp) -> (crate::fmt::NumState, u32) {
+    let e = wp.ed_ref();
+    let page_of = |k: usize| e.layout.lines[e.layout.line_of(k)].page;
+    (crate::fmt::NumState::at(&e.doc, e.cursor, page_of), page_of(e.cursor))
+}
+
+/// What the Set box of one number holds until it is left.
+#[derive(Default)]
+struct SetNum {
+    number: Option<String>,
+    method: Option<NumMethod>,
+    inc: bool,
+    dec: bool,
+    disp: bool,
+}
+
+/// Page Numbering, Page Number / Secondary Page Number / Chapter /
+/// Volume: a new number, how it is written, one more or one less, and
+/// the number shown in the text.
+pub(crate) fn set_number(which: u8) -> Box<dyn Screen> {
+    let st = Rc::new(RefCell::new(SetNum::default()));
+    let (s1, s2, s3, s4, s5, s6) = (st.clone(), st.clone(), st.clone(), st.clone(), st.clone(), st.clone());
+    let (g1, g2, g3, g4) = (st.clone(), st.clone(), st.clone(), st.clone());
+    let items = vec![
+        item(
+            '1',
+            "New ~Number",
+            move |wp| {
+                let (ns, page) = nums_at(wp);
+                vec![g1.borrow().number.clone().unwrap_or_else(|| g1.borrow().method.unwrap_or(ns.meth[which as usize]).text(ns.num(which, page)))]
+            },
+            fields(move |_, v| s1.borrow_mut().number = Some(v[0].trim().to_string()).filter(|s| !s.is_empty())),
+        ),
+        item(
+            '2',
+            "Numbering ~Method",
+            move |wp| vec![g2.borrow().method.unwrap_or(nums_at(wp).0.meth[which as usize]).name().to_string()],
+            Edit::Choice(NumMethod::ALL.iter().map(|m| m.name()).collect(), Rc::new(move |_, k| s2.borrow_mut().method = Some(NumMethod::from_index(k)))),
+        ),
+        item('3', "~Increment Number", move |_| vec![yn(g3.borrow().inc)], Edit::YesNo(Rc::new(move |_, y| s3.borrow_mut().inc = y))),
+        item('4', "~Decrement Number", move |_| vec![yn(g4.borrow().dec)], Edit::YesNo(Rc::new(move |_, y| s4.borrow_mut().dec = y))),
+        item('5', "D~isplay in Document", move |_| vec![yn(s6.borrow().disp)], Edit::YesNo(Rc::new(move |_, y| s5.borrow_mut().disp = y))),
+    ];
+    let title = if crate::dlg::on() { format!("Set {}", NUM_NAME[which as usize]) } else { format!("Format: {}", NUM_NAME[which as usize]) };
+    FormOnClose::new(Form::new(&title, items), move |wp| {
+        let s = st.borrow();
+        let (ns, _) = nums_at(wp);
+        let cur = ns.meth[which as usize];
+        let typed = s.number.as_deref().and_then(|t| NumMethod::parse(t, s.method.unwrap_or(cur)));
+        // (a number typed in letters or roman numerals says the method too)
+        let method = s.method.or(typed.map(|t| t.1).filter(|m| *m != NumMethod::Numbers)).unwrap_or(cur);
+        match typed {
+            Some((n, _)) if which == 0 => {
+                let n = n.max(1);
+                match method {
+                    NumMethod::Numbers => wp.ed().insert_format(Code::PageNumber(n)),
+                    NumMethod::LowerRoman => ins(wp, Fmt::PgNumRoman(n)),
+                    m => {
+                        wp.ed().insert_format(Code::PageNumber(n));
+                        ins(wp, Fmt::PgNum { which, op: NumOp::Method(m) });
+                    }
+                }
+            }
+            Some((n, _)) => {
+                ins(wp, Fmt::PgNum { which, op: NumOp::Set(n.max(1)) });
+                if method != cur {
+                    ins(wp, Fmt::PgNum { which, op: NumOp::Method(method) });
+                }
+            }
+            None if method != cur => ins(wp, Fmt::PgNum { which, op: NumOp::Method(method) }),
+            None => {}
+        }
+        if s.inc {
+            wp.ed().insert_code(Code::Fmt(Fmt::PgNum { which, op: NumOp::Inc }));
+        }
+        if s.dec {
+            wp.ed().insert_code(Code::Fmt(Fmt::PgNum { which, op: NumOp::Dec }));
+        }
+        if s.disp {
+            wp.ed().insert_code(Code::Fmt(Fmt::PgNum { which, op: NumOp::Disp }));
+        }
+    })
+}
+
+/// The Page Number Format as typed (`^B`, `[page #]`, `[chpt #]` …).
+fn set_format(wp: &mut Wp, typed: &str) {
+    let s = crate::fmt::parse_format(typed);
+    if !s.is_empty() && s != fx(wp).pgnum_style {
+        ins(wp, Fmt::PgNumStyle(s));
+    }
+}
+
+fn pos_item(key: char, label: &'static str) -> Item {
+    item(
+        key,
+        label,
+        |wp| {
+            let e = wp.ed_ref();
+            let mut p = 0;
+            for el in e.doc.initial_codes.iter().chain(e.doc.els[..e.cursor.min(e.doc.els.len())].iter()) {
+                if let El::Code(Code::PageNumberPos(x)) = el {
+                    p = *x;
+                }
+            }
+            vec![if p == 0 { if crate::dlg::on() { "None".into() } else { "No page numbering".into() } } else { crate::reveal::page_num_pos_name(p).into() }]
+        },
+        Edit::Sub(Rc::new(|_| Box::new(PagePos))),
+    )
+}
+
+pub(crate) fn page_numbering() -> Box<dyn Screen> {
+    let num = |key: char, label: &'static str, which: u8| {
+        item(
+            key,
+            label,
+            move |wp| {
+                let (ns, page) = nums_at(wp);
+                vec![ns.text(which, page)]
+            },
+            Edit::Sub(Rc::new(move |_| set_number(which))),
+        )
+    };
+    // 6.x: 1 Page Number Position, 2 Page Number, 3 Secondary Page
+    // Number, 4 Chapter, 5 Volume, 6 Page Number Format, 7 Insert
+    // Formatted Page Number
+    if crate::dlg::on() {
+        let items = vec![
+            pos_item('1', "Page Number ~Position..."),
+            num('2', "Page ~Number...", 0),
+            num('3', "~Secondary Page Number...", 1),
+            num('4', "~Chapter...", 2),
+            num('5', "~Volume...", 3),
+            item('6', "Page Number ~Format", |wp| vec![crate::fmt::format_text(&fx(wp).pgnum_style)], fields(|wp, v| set_format(wp, &v[0]))),
+            item('7', "~Insert Formatted Page Number", |_| vec![], Edit::Action(Rc::new(insert_page_number))),
+        ];
+        return Form::new("Page Numbering", items);
+    }
     let items = vec![
         item(
             '1',
             "~New Page Number",
             |wp| {
-                let e = wp.ed_ref();
-                let infos = page_infos(&e.doc, &e.layout);
-                let li = e.layout.line_of(e.cursor);
-                let pg = e.layout.lines[li].page as usize;
-                vec![infos.get(pg.saturating_sub(1)).map(|i| i.num_text()).unwrap_or_else(|| "1".into())]
+                let (ns, page) = nums_at(wp);
+                vec![ns.text(0, page)]
             },
             fields(|wp, v| {
                 let s = v[0].trim();
@@ -309,44 +650,40 @@ fn page_numbering() -> Box<dyn Screen> {
                 }
             }),
         ),
-        item(
-            '2',
-            "Page Number ~Style",
-            |wp| vec![caret_text(&fx(wp).pgnum_style)],
-            fields(|wp, v| {
-                let s = v[0].replace("^B", "\u{2}").replace("^b", "\u{2}");
-                if !s.is_empty() {
-                    ins(wp, Fmt::PgNumStyle(s));
-                }
-            }),
-        ),
-        item(
-            '3',
-            "~Insert Page Number",
-            |_| vec![],
-            Edit::Action(Rc::new(|wp| {
-                let style = fx(wp).pgnum_style;
-                wp.ed().insert_code(Code::Fmt(Fmt::InsertPgNum(style)));
-                wp.after_edit();
-            })),
-        ),
-        item(
-            '4',
-            "Page Number ~Position",
-            |wp| {
-                let e = wp.ed_ref();
-                let mut p = 0;
-                for el in e.doc.initial_codes.iter().chain(e.doc.els[..e.cursor.min(e.doc.els.len())].iter()) {
-                    if let El::Code(Code::PageNumberPos(x)) = el {
-                        p = *x;
-                    }
-                }
-                vec![if p == 0 { "No page numbering".into() } else { crate::reveal::page_num_pos_name(p).into() }]
-            },
-            Edit::Sub(Rc::new(|_| Box::new(PagePos))),
-        ),
+        item('2', "Page Number ~Style", |wp| vec![caret_text(&fx(wp).pgnum_style)], fields(|wp, v| set_format(wp, &v[0]))),
+        item('3', "~Insert Page Number", |_| vec![], Edit::Action(Rc::new(insert_page_number))),
+        pos_item('4', "Page Number ~Position"),
+        // from 6.x: letters and capital roman numerals, one more, one
+        // less, the number in the text; three more numbers
+        num('M', "Numbering ~Method and More", 0),
+        num('E', "S~econdary Page Number", 1),
+        num('C', "~Chapter Number", 2),
+        num('V', "~Volume Number", 3),
     ];
     Form::new("Format: Page Numbering", items)
+}
+
+/// The room between a header and the text below it, the text and a
+/// footer below it (6.x: Header/Footer/Watermark, Space Below Header,
+/// Space Above Footer).
+fn hf_items(keys: [char; 2]) -> Vec<Item> {
+    let one = |key: char, label: &'static str, footer: bool| {
+        item(
+            key,
+            label,
+            move |wp| vec![fmt_inches(fx(wp).hf_sep[footer as usize])],
+            fields(move |wp, v| {
+                if let Some(d) = parse_measure(&v[0]).filter(|d| (0..=12000).contains(d) && *d != fx(wp).hf_sep[footer as usize]) {
+                    ins(wp, Fmt::HfSep { footer, dist: d });
+                }
+            }),
+        )
+    };
+    vec![one(keys[0], "Space ~Below Header", false), one(keys[1], "Space ~Above Footer", true)]
+}
+
+pub fn hf_distance() -> Box<dyn Screen> {
+    Form::new(if crate::dlg::on() { "Header/Footer Distance" } else { "Format: Header/Footer Distance" }, hf_items(['1', '2']))
 }
 
 /// Format: Page Number Position — the picture of the nine positions.
@@ -402,7 +739,7 @@ impl Screen for PagePos {
     }
 }
 
-fn suppress_form() -> Box<dyn Screen> {
+pub(crate) fn suppress_form() -> Box<dyn Screen> {
     let bits = Rc::new(RefCell::new(0u8));
     let opt = |key: char, label: &'static str, mask: u8, bits: &Rc<RefCell<u8>>| {
         let b1 = bits.clone();
@@ -421,7 +758,7 @@ fn suppress_form() -> Box<dyn Screen> {
             })),
         )
     };
-    let all = SUP_PGNUM | 4 | 8 | 0x10 | 0x20;
+    let all = SUP_PGNUM | 4 | 8 | 0x10 | 0x20 | if crate::dlg::extras() { SUP_WM_A | SUP_WM_B } else { 0 };
     let items = vec![
         opt('1', "Suppress ~All Page Numbering, Headers and Footers", all, &bits),
         opt('2', "Suppress ~Headers and Footers", 4 | 8 | 0x10 | 0x20, &bits),
@@ -431,8 +768,32 @@ fn suppress_form() -> Box<dyn Screen> {
         opt('6', "Suppress Header ~B", 8, &bits),
         opt('7', "Suppress Footer A", 0x10, &bits),
         opt('8', "Suppress Footer B", 0x20, &bits),
+        // from 6.x
+        opt('W', "Suppress ~Watermark A", SUP_WM_A, &bits),
+        opt('M', "Suppress Water~mark B", SUP_WM_B, &bits),
     ];
-    let mut f = Form::new("Format: Suppress (this page only)", items);
+    // 6.x: 1 Header A, 2 Header B, 3 Footer A, 4 Footer B, 7 Page
+    // Numbering, 8 Print Page Number at Bottom Center (Suppress All is a
+    // button there: a letter here)
+    let (title, items) = if crate::dlg::on() {
+        let items = crate::menus::rekey(items, &[('1', 'A'), ('2', 'H'), ('3', '8'), ('4', '7'), ('5', '1'), ('6', '2'), ('7', '3'), ('8', '4'), ('W', '5'), ('M', '6')]);
+        let labels = [
+            ('1', "Header A"),
+            ('2', "Header B"),
+            ('3', "Footer A"),
+            ('4', "Footer B"),
+            ('5', "~Watermark A"),
+            ('6', "Water~mark B"),
+            ('7', "~Page Numbering"),
+            ('8', "Print Page ~Number at Bottom Center"),
+            ('A', "Suppress ~All"),
+            ('H', "Suppress ~Headers and Footers"),
+        ];
+        ("Suppress (This Page Only)", crate::menus::relabel(items, &labels))
+    } else {
+        ("Format: Suppress (this page only)", items)
+    };
+    let mut f = Form::new(title, items);
     f.value_col = 62;
     FormOnClose::new(f, move |wp| {
         let b = *bits.borrow();
@@ -447,14 +808,37 @@ fn suppress_form() -> Box<dyn Screen> {
 /// Format: Paper Size/Type — the list of paper definitions.
 pub struct PaperList {
     sel: usize,
+    /// 6.x interface, Page Format, Labels: the label definitions alone
+    labels: bool,
 }
+
+#[path = "paper62.rs"]
+mod paper62;
 
 impl PaperList {
     pub fn new(wp: &Wp) -> PaperList {
         let defs = load_papers();
         let (w, h, _) = cur_paper(wp);
         let sel = defs.iter().position(|d| d.paper.w == w && d.paper.h == h).unwrap_or(0);
-        PaperList { sel }
+        PaperList { sel, labels: false }
+    }
+
+    pub(crate) fn labels(wp: &Wp) -> PaperList {
+        let defs = crate::labeldefs::all_defs();
+        let cur = fx(wp).paper;
+        let sel = defs.iter().filter(|d| d.paper.labels.is_some()).position(|d| Some(&d.paper) == cur.as_ref()).unwrap_or(0);
+        PaperList { sel, labels: true }
+    }
+
+    /// The definitions of the list (Labels: the user's, then the ready-made
+    /// sheets, which start at `load_papers().len()`).
+    fn list(&self) -> Vec<PaperDef> {
+        if self.labels { crate::labeldefs::all_defs() } else { load_papers() }
+    }
+
+    /// The definitions the list shows, as indexes of all of them.
+    fn shown(&self, defs: &[PaperDef]) -> Vec<usize> {
+        (0..defs.len()).filter(|k| !self.labels || defs[*k].paper.labels.is_some()).collect()
     }
 }
 
@@ -482,45 +866,67 @@ pub fn select_paper(wp: &mut Wp, p: &Paper) {
 
 impl Screen for PaperList {
     fn full_screen(&self) -> bool {
-        true
+        !crate::dlg::on()
     }
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
-        self.sel = n.min(load_papers().len().saturating_sub(1));
+        self.sel = n.min(self.shown(&self.list()).len().saturating_sub(1));
         if double { self.input(wp, &Input::Char('1')) } else { Outcome::Keep }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        let mut defs = load_papers();
-        let n = defs.len();
+        // the 6.x interface numbers the choices its own way
+        let key62;
+        let i = if crate::dlg::on() {
+            match paper62::key(i, self.labels) {
+                Some(k) => {
+                    key62 = k;
+                    &key62
+                }
+                None => return Outcome::Keep,
+            }
+        } else {
+            i
+        };
+        let mut defs = self.list();
+        // (the ready-made label sheets come after the user's definitions)
+        let nuser = if self.labels { load_papers().len() } else { defs.len() };
+        let shown = self.shown(&defs);
+        let n = shown.len();
         self.sel = self.sel.min(n.saturating_sub(1));
+        let cur = shown.get(self.sel).copied();
+        let labels = self.labels;
         match i {
             Input::Func(Func::Down) => self.sel = (self.sel + 1).min(n.saturating_sub(1)),
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
             Input::Char('1') | Input::Char('s') | Input::Char('S') | Input::Func(Func::Enter) => {
-                if let Some(d) = defs.get(self.sel) {
+                if let Some(d) = cur.and_then(|k| defs.get(k)) {
                     let p = d.paper.clone();
                     select_paper(wp, &p);
                     wp.after_edit();
                 }
                 return Outcome::Close;
             }
+            Input::Char('2') | Input::Char('a') | Input::Char('A') if labels => return Outcome::Push(paper_size_pick(wp, "Labels".into())),
             Input::Char('2') | Input::Char('a') | Input::Char('A') => {
                 return Outcome::Push(paper_type_pick(Rc::new(|wp, ty: String| Some(paper_size_pick(wp, ty)))));
             }
             Input::Char('3') | Input::Char('c') | Input::Char('C') => {
-                if let Some(d) = defs.get(self.sel).cloned() {
-                    defs.insert(self.sel + 1, d);
+                if let Some((k, d)) = cur.filter(|k| *k < nuser).and_then(|k| Some((k, defs.get(k).cloned()?))) {
+                    defs.truncate(nuser);
+                    defs.insert(k + 1, d);
                     save_papers(&defs);
                 }
             }
             Input::Char('4') | Input::Char('d') | Input::Char('D') => {
-                if n > 1 {
-                    let k = self.sel;
+                if cur.is_some_and(|k| k >= nuser) {
+                    wp.flash("A built-in label sheet cannot be deleted; Edit makes a copy of it");
+                } else if let Some(k) = cur.filter(|_| nuser > 1) {
                     return Outcome::Push(YesNo::new("Delete paper definition?", false, move |_wp, y| {
                         if y {
                             let mut v = load_papers();
                             if k < v.len() {
-                                v.remove(k);
+                                let gone = v.remove(k);
                                 save_papers(&v);
+                                crate::labeldefs::forget_handling(&gone.name);
                             }
                         }
                         None
@@ -528,17 +934,33 @@ impl Screen for PaperList {
                 }
             }
             Input::Char('5') | Input::Char('e') | Input::Char('E') => {
-                return Outcome::Push(paper_edit(self.sel));
+                if let Some(k) = cur {
+                    // a ready-made sheet is not changed: the user's copy of it is
+                    let k = if k >= nuser {
+                        let mut v = load_papers();
+                        v.push(defs[k].clone());
+                        save_papers(&v);
+                        self.sel = v.iter().filter(|d| d.paper.labels.is_some()).count().saturating_sub(1);
+                        v.len() - 1
+                    } else {
+                        k
+                    };
+                    return Outcome::Push(if labels { paper62::label_edit(k) } else { paper_edit(k) });
+                }
+            }
+            Input::Char(paper62::LABELS_OFF) => {
+                paper62::labels_off(wp);
+                return Outcome::Close;
             }
             Input::Char('n') | Input::Char('N') => {
                 return Outcome::Push(Prompt::new("(Name Search)", "", move |wp, s| {
                     if let Some(s) = s {
                         let lc = s.to_lowercase();
-                        if let Some(k) = defs.iter().position(|d| d.name.to_lowercase().starts_with(&lc)) {
+                        if let Some(k) = defs.iter().position(|d| (!labels || d.paper.labels.is_some()) && d.name.to_lowercase().starts_with(&lc)) {
                             let p = defs[k].paper.clone();
                             select_paper(wp, &p);
                             wp.after_edit();
-                            wp.screens.clear();
+                            wp.close_menus();
                         }
                     }
                     None
@@ -551,6 +973,9 @@ impl Screen for PaperList {
         Outcome::Keep
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && g.rows >= 18 {
+            return self.draw62(wp, g);
+        }
         // definitions may have been edited in a sub-screen
         let defs = load_papers();
         let st = wp.theme.normal;
@@ -582,7 +1007,7 @@ struct PickList {
 
 impl Screen for PickList {
     fn full_screen(&self) -> bool {
-        true
+        !crate::dlg::on()
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match i {
@@ -606,6 +1031,9 @@ impl Screen for PickList {
         }
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() {
+            return self.draw62(wp, g);
+        }
         let st = wp.theme.normal;
         g.clear(st);
         g.text(0, 0, &self.title, st);
@@ -630,7 +1058,7 @@ fn paper_type_pick(then: TyNext) -> Box<dyn Screen> {
     Box::new(PickList {
         title: "Format: Paper Type".into(),
         rows,
-        on_pick: Rc::new(move |_wp, k| {
+        on_pick: Rc::new(move |wp, k| {
             let then = then.clone();
             if k == 8 {
                 return Some(Prompt::new("Other form type: ", "", move |wp, s| {
@@ -638,25 +1066,9 @@ fn paper_type_pick(then: TyNext) -> Box<dyn Screen> {
                     then(wp, s.trim().to_string())
                 }) as Box<dyn Screen>);
             }
-            let ty = PAPER_TYPES[k].to_string();
-            Some(Box::new(Deferred(Some(Box::new(move |wp: &mut Wp| then(wp, ty))))) as Box<dyn Screen>)
+            then(wp, PAPER_TYPES[k].to_string())
         }),
     })
-}
-
-/// Runs a continuation on the next draw/input cycle (lets a pick list
-/// replace itself with whatever the continuation returns).
-struct Deferred(Option<Box<dyn FnOnce(&mut Wp) -> Next>>);
-
-impl Screen for Deferred {
-    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        let _ = i;
-        match self.0.take().and_then(|f| f(wp)) {
-            Some(s) => Outcome::Replace(s),
-            None => Outcome::Close,
-        }
-    }
-    fn draw(&self, _wp: &Wp, _g: &mut Grid) {}
 }
 
 const SIZES: [(&str, f64, f64, bool); 9] = [
@@ -677,7 +1089,7 @@ fn paper_size_pick(_wp: &mut Wp, ty: String) -> Box<dyn Screen> {
     Box::new(PickList {
         title: "Format: Paper Size                 Width  Height".into(),
         rows,
-        on_pick: Rc::new(move |_wp, k| {
+        on_pick: Rc::new(move |wp, k| {
             let ty = ty.clone();
             let add = move |wp: &mut Wp, w: i32, h: i32| -> Next {
                 let mut v = load_papers();
@@ -699,7 +1111,7 @@ fn paper_size_pick(_wp: &mut Wp, ty: String) -> Box<dyn Screen> {
             }
             let (_, a, b, metric) = SIZES[k];
             let (w, h) = if metric { (mm(a), mm(b)) } else { ((a * 1200.0) as i32, (b * 1200.0) as i32) };
-            Some(Box::new(Deferred(Some(Box::new(move |wp: &mut Wp| add(wp, w, h))))) as Box<dyn Screen>)
+            add(wp, w, h)
         }),
     })
 }
@@ -715,7 +1127,10 @@ fn paper_edit(k: usize) -> Box<dyn Screen> {
     let d5 = def.clone();
     let d6 = def.clone();
     let d7 = def.clone();
-    let items = vec![
+    let old_name = def.borrow().name.clone();
+    let feed = Rc::new(RefCell::new(crate::labeldefs::handling(&old_name)));
+    let [prompt_it, loc_it] = feed_items(&feed);
+    let mut items = vec![
         item(
             '1',
             "Paper ~Size",
@@ -777,19 +1192,84 @@ fn paper_edit(k: usize) -> Box<dyn Screen> {
             }),
         ),
     ];
-    FormOnClose::new(Form::new("Format: Edit Paper Definition", items), move |_| {
+    // 5.1's own numbers: 4 Prompt to Load, 5 Location
+    items.insert(2, prompt_it);
+    items.insert(3, loc_it);
+    // 6.x: 1 Paper Name, 2 Paper Type, 3 Paper Size, 4 Paper Location,
+    // 5 Prompt to Load (6 and 7 are for a printer)
+    let form = if crate::dlg::on() {
+        let items = crate::menus::rekey(items, &[('N', '1'), ('2', '2'), ('1', '3'), ('5', '4'), ('4', '5'), ('8', 'L')]);
+        Form::new("Edit Paper Size/Type", crate::menus::relabel(items, &[('1', "Paper ~Name"), ('4', "Paper L~ocation")]))
+    } else {
+        Form::new("Format: Edit Paper Definition", items)
+    };
+    FormOnClose::new(form, move |_| {
         let mut v = load_papers();
         let d = def.borrow().clone();
+        let name = d.name.clone();
         if k < v.len() {
             v[k] = d;
         } else {
             v.push(d);
         }
         save_papers(&v);
+        crate::labeldefs::keep_handling(&old_name, &name, *feed.borrow());
+    })
+}
+
+/// Prompt to Load (5.1: 4) and Location (5.1: 5) of a paper definition.
+fn feed_items(feed: &Rc<RefCell<crate::labeldefs::Handling>>) -> [Item; 2] {
+    let (a, b, c) = (feed.clone(), feed.clone(), feed.clone());
+    [
+        item('4', "~Prompt to Load", move |_| vec![yn(a.borrow().prompt)], Edit::YesNo(Rc::new(move |_, y| b.borrow_mut().prompt = y))),
+        item('5', "L~ocation", move |_| vec![c.borrow().location_text()], Edit::Sub(Rc::new({
+            let f = feed.clone();
+            move |_| location_pick(f.clone())
+        }))),
+    ]
+}
+
+/// Location: 1 Continuous, 2 Bin Number (then which bin), 3 Manual.
+fn location_pick(feed: Rc<RefCell<crate::labeldefs::Handling>>) -> Box<dyn Screen> {
+    let rows = crate::labeldefs::LOCATIONS.iter().enumerate().map(|(k, t)| ((b'1' + k as u8) as char, t.to_string())).collect();
+    Box::new(PickList {
+        title: "Format: Location".into(),
+        rows,
+        on_pick: Rc::new(move |_, k| {
+            if k == 1 {
+                let f = feed.clone();
+                let bin = f.borrow().bin.max(1);
+                return Some(Prompt::new("Bin number: ", &bin.to_string(), move |_, s| {
+                    let n = s.and_then(|s| s.trim().parse::<u8>().ok()).filter(|n| *n > 0)?;
+                    let mut h = f.borrow_mut();
+                    (h.location, h.bin) = (1, n);
+                    None
+                }) as Box<dyn Screen>);
+            }
+            feed.borrow_mut().location = k as u8;
+            None
+        }),
+    })
+}
+
+/// Printer Info of a label definition (6.x): Location and Prompt to Load
+/// (kept when it closes, also when F7 leaves the menus from here).
+fn printer_info(feed: &Rc<RefCell<crate::labeldefs::Handling>>, def: &Rc<RefCell<PaperDef>>) -> Box<dyn Screen> {
+    let [p, l] = feed_items(feed);
+    let items = crate::menus::rekey(vec![p, l], &[('5', '1'), ('4', '2')]);
+    let (f, d) = (feed.clone(), def.clone());
+    FormOnClose::new(Form::new("Labels Printer Info", crate::menus::relabel(items, &[('1', "~Location")])), move |_| {
+        crate::labeldefs::set_handling(&d.borrow().name, *f.borrow());
     })
 }
 
 fn labels_form(def: Rc<RefCell<PaperDef>>) -> Box<dyn Screen> {
+    labels_form_with(def, vec![])
+}
+
+/// The label form; `extra`: items of the 6.x box with their own keys
+/// (1 Label Description, 2 Label Paper Size, I Printer Info).
+fn labels_form_with(def: Rc<RefCell<PaperDef>>, extra: Vec<Item>) -> Box<dyn Screen> {
     let lab = Rc::new(RefCell::new(def.borrow().paper.labels.clone().unwrap_or_default()));
     type G = fn(&Labels) -> Vec<String>;
     type S = fn(&mut Labels, &[String]);
@@ -854,7 +1334,18 @@ fn labels_form(def: Rc<RefCell<PaperDef>>) -> Box<dyn Screen> {
             &lab,
         ),
     ];
-    FormOnClose::new(Form::new("Format: Labels", items), move |_| {
+    // 6.x: 3 Label Size, 4 Number of Labels, 5 Top Left Corner, 6 Distance
+    // Between Labels, 7 Label Margins (1 and 2, the description and the
+    // paper, come in `extra` when the list of labels edits a definition)
+    let form = if crate::dlg::on() {
+        let mut items = crate::menus::rekey(items, &[('1', '3'), ('2', '4'), ('3', '5'), ('4', '6'), ('5', '7')]);
+        items.extend(extra);
+        items.sort_by_key(|it| (!it.key.is_ascii_digit(), it.key));
+        Form::new("Edit Label", items)
+    } else {
+        Form::new("Format: Labels", items)
+    };
+    FormOnClose::new(form, move |_| {
         let mut d = def.borrow_mut();
         d.paper.labels = Some(lab.borrow().clone());
         d.paper.ty = "Labels".into();
@@ -890,6 +1381,10 @@ pub fn format_document() -> Box<dyn Screen> {
                 vec![format!("{} {}pt", f.name, f.size_cpt as f64 / 100.0)]
             },
             Edit::Sub(Rc::new(|wp| {
+                // 6.2: for the document or for all new documents
+                if crate::dlg::on() {
+                    return crate::fontsetup::initial_font(wp);
+                }
                 let cur = wp.ed_ref().doc.init.font.clone();
                 let mut l = crate::fonts::FontList::new(cur);
                 l.set_initial = true;
@@ -901,17 +1396,60 @@ pub fn format_document() -> Box<dyn Screen> {
             "~Redline Method",
             |wp| vec![wp.ed_ref().doc.opts.redline_name().into()],
             Edit::Choice(
-                vec!["Printer Dependent", "Left", "Alternating"],
+                // (Right is from 6.x)
+                if crate::dlg::extras() { vec!["Printer Dependent", "Left", "Alternating", "Right"] } else { vec!["Printer Dependent", "Left", "Alternating"] },
                 Rc::new(|wp, k| {
                     let e = wp.ed();
                     e.doc.opts.redline = k as u8;
                     e.modified = true;
+                    // 5.1 asks for the character of a margin method (6.x
+                    // has a field of its own for it)
+                    if k > 0 && !crate::dlg::on() {
+                        let cur = e.doc.opts.redline_char.to_string();
+                        wp.push(Prompt::new("Redline character: ", &cur, |wp, s| {
+                            if let Some(s) = s {
+                                set_redline_char(wp, &s);
+                            }
+                            None
+                        }));
+                    }
                 }),
             ),
         ),
-        item('5', "~Summary", |_| vec![], Edit::Sub(Rc::new(|_| crate::menus::summary_form()))),
+        item('5', "~Summary", |_| vec![], Edit::Sub(Rc::new(|wp| crate::summary62::open(wp)))),
     ];
+    // 6.x: 1 Document Initial Codes, 2 Initial Codes Setup (5.1 has it in
+    // Setup, Initial Settings), 3 Initial Font, 4 Summary, 5 Redline
+    // Method, 7 Display Pitch, 8 Baseline Placement (5.1: Other, Printer
+    // Functions)
+    if crate::dlg::on() {
+        let mut items = items;
+        items.push(item(
+            'x',
+            "Initial Codes Se~tup...",
+            |wp| vec![format!("{} code(s)", wp.settings.initial_code_els().len())],
+            Edit::Action(Rc::new(crate::setup::edit_initial_codes)),
+        ));
+        items.push(baseline_item('y'));
+        items.push(item('r', "Red~line Character:", |wp| vec![wp.ed_ref().doc.opts.redline_char.to_string()], fields(|wp, v| set_redline_char(wp, &v[0]))));
+        let items = crate::menus::rekey(items, &[('2', '1'), ('x', '2'), ('3', '3'), ('5', '4'), ('4', '5'), ('r', '6'), ('1', '7'), ('y', '8')]);
+        let items = crate::menus::relabel(
+            items,
+            &[('1', "Document Initial ~Codes..."), ('3', "Initial ~Font..."), ('4', "~Summary..."), ('7', "~Display Pitch - Automatic")],
+        );
+        return Form::new("Document Format", items);
+    }
     Form::new("Format: Document", items)
+}
+
+/// The redline character typed (its first character; none: the bar).
+fn set_redline_char(wp: &mut Wp, s: &str) {
+    let c = s.trim().chars().next().unwrap_or('|');
+    let e = wp.ed();
+    if e.doc.opts.redline_char != c {
+        e.doc.opts.redline_char = c;
+        e.modified = true;
+    }
 }
 
 // ================================================================== Other
@@ -940,14 +1478,7 @@ pub fn format_other() -> Box<dyn Screen> {
                 let s = fx(wp);
                 vec![s.dec.to_string(), s.thou.to_string()]
             },
-            fields(|wp, v| {
-                let s = fx(wp);
-                let d = v[0].trim().chars().next().unwrap_or(s.dec);
-                let t = v[1].chars().next().unwrap_or(s.thou);
-                if (d, t) != (s.dec, s.thou) {
-                    ins(wp, Fmt::DecAlign { dec: d, thou: t });
-                }
-            }),
+            fields(|wp, v| set_dec_align(wp, v[0].trim().chars().next(), v[1].chars().next())),
         ),
         item(
             '4',
@@ -978,12 +1509,96 @@ pub fn format_other() -> Box<dyn Screen> {
             }),
         ),
         item('8', "~Border Options", |_| vec![], Edit::Sub(Rc::new(|wp| border_options(wp)))),
+        // not in 5.1: ends a [Center], [Flsh Rgt] or tab alignment here
+        item(
+            'E',
+            "~End Centering/Alignment",
+            |_| vec![],
+            Edit::Action(Rc::new(|wp| {
+                wp.ed().insert_code(Code::Fmt(Fmt::EndCenter));
+                wp.after_edit();
+            })),
+        ),
+        // not in 5.1 (6.x has it in Character Format)
+        dot_leader_item('T', "Do~t Leader Character"),
+        // not in 5.1: a POSTNET bar code at the cursor (barcode.rs)
+        item('R', "Ba~r Code", |_| vec![], Edit::Sub(Rc::new(|wp| crate::barcode::prompt(wp, None)))),
+        // not in 5.1: counters and the name of the file (counters.rs)
+        item('N', "Cou~nters", |_| vec![], Edit::Sub(Rc::new(|wp| crate::counters::screen(wp)))),
+        item('F', "Insert ~Filename", |_| vec![], Edit::Sub(Rc::new(|_| crate::counters::filename_menu()))),
     ];
+    // 6.x: 2 Conditional End of Page, 3 Widow/Orphan Protect, 5 Insert
+    // Filename, 6 Advance, 7 Language, 8 Bar Code, 9 Printer Functions;
+    // Decimal/Align Character, Overstrike and Counters are in Character
+    // Format there, and what 6.x has in other places keeps a letter
+    if crate::dlg::on() {
+        let mut items: Vec<Item> = items.into_iter().filter(|it| it.key != '3' && it.key != '5' && it.key != 'T' && it.key != 'N').collect();
+        items.push(widow_item('x', "~Widow/Orphan Protect"));
+        let items = crate::menus::rekey(items, &[('2', '2'), ('x', '3'), ('E', '4'), ('F', '5'), ('1', '6'), ('4', '7'), ('R', '8'), ('6', '9')]);
+        let items = crate::menus::relabel(items, &[('5', "Insert ~Filename..."), ('6', "~Advance..."), ('7', "~Language..."), ('8', "Ba~r Code..."), ('9', "~Printer Functions...")]);
+        return Form::new("Other Format", items);
+    }
     Form::new("Format: Other", items)
 }
 
-fn advance_menu() -> Box<dyn Screen> {
-    MenuLine::new(&["~Up", "~Down", "L~ine", "~Left", "~Right", "~Position"], |_wp, k| {
+/// Dot Leader Character: the character and the spaces between two.
+fn dot_leader_item(key: char, label: &'static str) -> Item {
+    item2(
+        key,
+        vec![label, "    Spaces Between Dots"],
+        |wp| {
+            let (c, n) = fx(wp).dot_leader.unwrap_or(('.', 0));
+            vec![c.to_string(), n.to_string()]
+        },
+        fields(|wp, v| {
+            let old = fx(wp).dot_leader.unwrap_or(('.', 0));
+            let ch = v[0].trim().chars().next().unwrap_or(old.0);
+            let spaces = v[1].trim().parse::<u8>().unwrap_or(old.1).min(20);
+            if (ch, spaces) != old {
+                ins(wp, Fmt::DotLeader { ch, spaces });
+            }
+        }),
+    )
+}
+
+/// A new decimal/align character or thousands' separator at the cursor.
+fn set_dec_align(wp: &mut Wp, dec: Option<char>, thou: Option<char>) {
+    let s = fx(wp);
+    let (d, t) = (dec.unwrap_or(s.dec), thou.unwrap_or(s.thou));
+    if (d, t) != (s.dec, s.thou) {
+        ins(wp, Fmt::DecAlign { dec: d, thou: t });
+    }
+}
+
+/// 6.x, Shift-F8, 6 Character: what 5.1 has under Other (Decimal/Align
+/// Character, Overstrike) and under Font (Drop Cap), with 6.x's numbers.
+pub fn format_character() -> Box<dyn Screen> {
+    let over = |k: usize| Edit::Action(Rc::new(move |wp: &mut Wp| {
+        if let Some(s) = overstrike_do(wp, k) {
+            wp.push(s);
+        }
+    }));
+    let items = vec![
+        item('1', "~Decimal/Align Character", |wp| vec![fx(wp).dec.to_string()], fields(|wp, v| set_dec_align(wp, v[0].trim().chars().next(), None))),
+        item('2', "~Thousands Separator", |wp| vec![fx(wp).thou.to_string()], fields(|wp, v| set_dec_align(wp, None, v[0].chars().next()))),
+        dot_leader_item('3', "Dot ~Leader Character"),
+        item('4', "~Counters...",|_| vec![], Edit::Sub(Rc::new(|wp| crate::counters::screen(wp)))),
+        item('5', "Create ~Overstrike...", |_| vec![], over(0)),
+        item('6', "~Edit Overstrike...", |_| vec![], over(1)),
+        item('V', "Con~vert Overstrike to a Character", |_| vec![], over(2)),
+        item('8', "Dro~p Cap...", |_| vec![], Edit::Action(Rc::new(crate::extras::drop_cap))),
+    ];
+    Form::new("Character Format", items)
+}
+
+pub(crate) fn advance_menu() -> Box<dyn Screen> {
+    // 6.x: 1 Left, 2 Right, 3 From Left Edge of Page, 4 Up, 5 Down, 6 From Top of Page
+    let items: [&str; 6] = if crate::dlg::on() {
+        ["~Up from Cursor", "~Down from Cursor", "From ~Top of Page", "~Left from Cursor", "~Right from Cursor", "From Left ~Edge of Page"]
+    } else {
+        ["~Up", "~Down", "L~ine", "~Left", "~Right", "~Position"]
+    };
+    MenuLine::new(&items, |_wp, k| {
         let (a, label) = [
             (Adv::Up, "Adv. up "),
             (Adv::Down, "Adv. down "),
@@ -1001,76 +1616,19 @@ fn advance_menu() -> Box<dyn Screen> {
         }) as Box<dyn Screen>)
     })
     .prefix("Advance: ")
+    .keys62("456123")
 }
 
 fn overstrike_menu() -> Box<dyn Screen> {
-    MenuLine::new(&["~Create", "~Edit"], |wp, k| {
-        let mut at: Option<usize> = None;
-        let mut init = String::new();
-        if k == 1 {
-            let e = wp.ed_ref();
-            let els = &e.doc.els;
-            let after = (e.cursor..els.len()).find(|&i| matches!(els[i], El::Code(Code::Fmt(Fmt::Ovrstk(_)))));
-            let before = (0..e.cursor.min(els.len())).rev().find(|&i| matches!(els[i], El::Code(Code::Fmt(Fmt::Ovrstk(_)))));
-            match after.or(before) {
-                Some(i) => {
-                    at = Some(i);
-                    if let El::Code(Code::Fmt(Fmt::Ovrstk(s))) = &els[i] {
-                        init = s.clone();
-                    }
-                }
-                None => {
-                    wp.flash("* Not found *");
-                    return None;
-                }
-            }
-        }
-        Some(
-            Prompt::new("", &init, move |wp, s| {
-                let s = s.filter(|s| !s.is_empty())?;
-                let e = wp.ed();
-                match at {
-                    Some(i) => {
-                        e.doc.els[i] = El::Code(Code::Fmt(Fmt::Ovrstk(s)));
-                        e.modified = true;
-                        e.relayout();
-                    }
-                    None => e.insert_code(Code::Fmt(Fmt::Ovrstk(s))),
-                }
-                wp.after_edit();
-                None
-            })
-            .keep_text() as Box<dyn Screen>,
-        )
-    })
+    // (behind 5.1's two: an overstrike as the one character Unicode has for it)
+    let items: &[&str] = if crate::dlg::extras() { &["~Create", "~Edit", "Con~vert to a single character"] } else { &["~Create", "~Edit"] };
+    MenuLine::new(items, overstrike_do)
 }
 
-/// The character an overstrike shows: base + accents composed where
-/// possible (e´ → é), otherwise the base character.
-pub fn overstrike_char(s: &str) -> char {
-    let mut it = s.chars();
-    let Some(mut base) = it.next() else { return ' ' };
-    for c in it {
-        let acc = match c {
-            '´' | '\u{301}' => '\'',
-            '`' | '\u{300}' => '`',
-            '¨' | '\u{308}' => '"',
-            '^' | '\u{302}' => '^',
-            '~' | '\u{303}' => '~',
-            '¸' | '\u{327}' => ',',
-            '/' => '/',
-            other => other,
-        };
-        match crate::menus::compose_pair(base, acc) {
-            Some(x) => base = x,
-            None => {
-                if c == '_' || c == '-' {
-                    continue;
-                }
-            }
-        }
-    }
-    base
+/// Overstrike: 0 Create, 1 Edit (the next one, or the one before the
+/// cursor), 2 Convert to a single character.
+pub(crate) fn overstrike_do(wp: &mut Wp, k: usize) -> Option<Box<dyn Screen>> {
+    crate::ovrstk::menu_do(wp, k)
 }
 
 fn spacing_parse(s: &str, cur: Spacing) -> Spacing {
@@ -1084,7 +1642,7 @@ fn spacing_parse(s: &str, cur: Spacing) -> Spacing {
     }
 }
 
-fn printer_functions() -> Box<dyn Screen> {
+pub(crate) fn printer_functions() -> Box<dyn Screen> {
     let items = vec![
         item('1', "~Kerning", |wp| vec![yn(fx(wp).kern)], Edit::YesNo(Rc::new(|wp, y| ins(wp, Fmt::Kern(y))))),
         item(
@@ -1134,12 +1692,7 @@ fn printer_functions() -> Box<dyn Screen> {
                 }
             }),
         ),
-        item2(
-            '5',
-            vec!["~Baseline Placement for Typesetters", "      (First baseline at top margin)"],
-            |wp| vec![yn(fx(wp).bline)],
-            Edit::YesNo(Rc::new(|wp, y| ins(wp, Fmt::Bline(y)))),
-        ),
+        baseline_item('5'),
         item2(
             '6',
             vec!["~Leading Adjustment", "      Primary   - [SRt]", "      Secondary - [HRt]"],
@@ -1157,12 +1710,30 @@ fn printer_functions() -> Box<dyn Screen> {
             }),
         ),
     ];
-    let mut f = Form::new("Format: Printer Functions", items);
+    // 6.x: 1 Word Spacing Justification Limits, 3 Kerning, 4 Leading
+    // Adjustment, 5 Printer Commands, 6 Word Spacing and Letterspacing
+    // (Baseline Placement is in Document Format there)
+    let (title, items) = if crate::dlg::on() {
+        let items: Vec<Item> = items.into_iter().filter(|it| it.key != '5').collect();
+        ("Printer Functions", crate::menus::rekey(items, &[('4', '1'), ('1', '3'), ('6', '4'), ('2', '5'), ('3', '6')]))
+    } else {
+        ("Format: Printer Functions", items)
+    };
+    let mut f = Form::new(title, items);
     f.value_col = 50;
     f
 }
 
-fn border_options(wp: &Wp) -> Box<dyn Screen> {
+fn baseline_item(key: char) -> Item {
+    item2(
+        key,
+        vec!["~Baseline Placement for Typesetters", "      (First baseline at top margin)"],
+        |wp| vec![yn(fx(wp).bline)],
+        Edit::YesNo(Rc::new(|wp, y| ins(wp, Fmt::Bline(y)))),
+    )
+}
+
+pub(crate) fn border_options(wp: &Wp) -> Box<dyn Screen> {
     let v = Rc::new(RefCell::new(fx(wp).brdr));
     // (key, labels, value slots: (index, is_percent))
     let spec: [(char, Vec<&'static str>, Vec<(usize, bool)>); 6] = [
@@ -1204,7 +1775,7 @@ fn border_options(wp: &Wp) -> Box<dyn Screen> {
         ));
     }
     let orig = v.borrow().clone();
-    FormOnClose::new(Form::new("Format: Border Options", items), move |wp| {
+    FormOnClose::new(Form::new(if crate::dlg::on() { "Border Options" } else { "Format: Border Options" }, items), move |wp| {
         let n = v.borrow().clone();
         if n != orig {
             ins(wp, Fmt::BrdrOpt(n));
@@ -1296,6 +1867,9 @@ pub fn maybe_ask_hyph(wp: &mut Wp) {
         return;
     }
     let pos = letters.iter().position(|&k| k == sug).unwrap_or(letters.len() / 2).clamp(1, letters.len() - 1);
+    if wp.settings.beep[1] {
+        crate::sys::beep();
+    }
     wp.push(Box::new(HyphPrompt { a, letters, pos }));
 }
 
@@ -1325,6 +1899,9 @@ impl HyphPrompt {
 }
 
 impl Screen for HyphPrompt {
+    fn keeps_help_key(&self) -> bool {
+        true
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let alt = wp.alternate_keys;
         let done = match i {
@@ -1370,16 +1947,5 @@ impl Screen for HyphPrompt {
         }
         g.text(c, row, &word, st);
         g.cursor = Some((cur, row));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn overstrike() {
-        assert_eq!(overstrike_char("e´"), 'é');
-        assert_eq!(overstrike_char("a\u{308}"), 'ä');
-        assert_eq!(overstrike_char("x"), 'x');
     }
 }

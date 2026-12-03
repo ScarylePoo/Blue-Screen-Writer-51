@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "kb62.rs"]
+mod kb62;
+
 thread_local! {
     /// The answer to "Name search:" in the keyboard list.
     static NAME_SEARCH: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -23,7 +26,7 @@ thread_local! {
 /// Bumped whenever keyboard files are created, renamed or deleted.
 static FILES_GEN: AtomicUsize = AtomicUsize::new(1);
 
-fn files_changed() {
+pub(crate) fn files_changed() {
     FILES_GEN.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -94,7 +97,7 @@ fn is_cancel_key(wp: &Wp, k: KeyIn) -> bool {
 // =============================================================== the list
 
 fn keyboard_dir(wp: &Wp) -> PathBuf {
-    wp.macro_dirs.iter().find(|d| d.is_dir()).cloned().or_else(|| wp.macro_dirs.first().cloned()).unwrap_or_else(|| wp.cwd.clone())
+    crate::macros::save_dir(wp)
 }
 
 fn wpk_name(s: &str) -> String {
@@ -183,7 +186,7 @@ fn name_prompt(label: &str, init: &str, f: impl FnOnce(&mut Wp, PathBuf) -> Next
 
 impl Screen for KeyboardList {
     fn full_screen(&self) -> bool {
-        true
+        !crate::dlg::on()
     }
     fn kind(&self) -> ScreenKind {
         ScreenKind::List
@@ -194,6 +197,19 @@ impl Screen for KeyboardList {
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         self.refresh();
+        // the 6.x interface numbers the choices its own way
+        let key62;
+        let i = if crate::dlg::on() {
+            match kb62::key(i) {
+                Some(k) => {
+                    key62 = k;
+                    &key62
+                }
+                None => return Outcome::Keep,
+            }
+        } else {
+            i
+        };
         let n = self.files.borrow().len();
         let sel = self.selected();
         let fname = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -308,6 +324,9 @@ impl Screen for KeyboardList {
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         self.refresh();
+        if crate::dlg::on() && g.rows >= 16 {
+            return self.draw62(wp, g);
+        }
         // a pending "Name search:" prompt selects as you type
         let st = wp.theme.normal;
         g.clear(st);
@@ -342,6 +361,8 @@ struct KbState {
     defs: Vec<KeyDef>,
     sel: usize,
     modified: bool,
+    /// Key Name Search of the 6.x interface: the key to go to
+    goto: Option<KeyIn>,
 }
 
 type St = Rc<RefCell<KbState>>;
@@ -449,13 +470,13 @@ pub struct KbEdit {
 
 impl KbEdit {
     pub fn open(path: &Path, defs: Vec<KeyDef>) -> Box<dyn Screen> {
-        Box::new(KbEdit { st: Rc::new(RefCell::new(KbState { path: path.to_path_buf(), defs, sel: 0, modified: false })) })
+        Box::new(KbEdit { st: Rc::new(RefCell::new(KbState { path: path.to_path_buf(), defs, sel: 0, modified: false, goto: None })) })
     }
 }
 
 impl Screen for KbEdit {
     fn full_screen(&self) -> bool {
-        true
+        !crate::dlg::on()
     }
     fn kind(&self) -> ScreenKind {
         ScreenKind::Menu(248)
@@ -465,10 +486,33 @@ impl Screen for KbEdit {
         if double { self.input(wp, &Input::Char('1')) } else { Outcome::Keep }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the 6.x interface numbers the choices its own way
+        let key62;
+        let i = if crate::dlg::on() {
+            match kb62::edit_key(i) {
+                Some(k) => {
+                    key62 = k;
+                    &key62
+                }
+                None => return Outcome::Keep,
+            }
+        } else {
+            i
+        };
         let st = self.st.clone();
         let n = st.borrow().defs.len();
         let idx = st.borrow().sel;
         match i {
+            Input::Char(kb62::KEY_SEARCH) => {
+                return Outcome::Push(key_prompt("Key:", move |wp, key| {
+                    let mut b = st.borrow_mut();
+                    match b.defs.iter().position(|d| d.key == key) {
+                        Some(k) => b.sel = k,
+                        None => wp.flash(&format!("{} has its original action", key_label(&key))),
+                    }
+                    None
+                }));
+            }
             Input::Func(Func::Down) => st.borrow_mut().sel = (idx + 1).min(n.saturating_sub(1)),
             Input::Func(Func::Up) => st.borrow_mut().sel = idx.saturating_sub(1),
             Input::Func(Func::PgDn) => st.borrow_mut().sel = (idx + 10).min(n.saturating_sub(1)),
@@ -562,6 +606,9 @@ impl Screen for KbEdit {
         Outcome::Keep
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && g.rows >= 16 {
+            return self.draw62(wp, g);
+        }
         let st = wp.theme.normal;
         let s = self.st.borrow();
         g.clear(st);
@@ -632,11 +679,17 @@ pub struct KbMap {
 
 impl KbMap {
     pub fn open(path: &Path, defs: Vec<KeyDef>) -> Box<dyn Screen> {
-        Box::new(KbMap { st: Rc::new(RefCell::new(KbState { path: path.to_path_buf(), defs, sel: usize::MAX, modified: false })), row: 0, col: 0 })
+        Box::new(KbMap { st: Rc::new(RefCell::new(KbState { path: path.to_path_buf(), defs, sel: usize::MAX, modified: false, goto: None })), row: 0, col: 0 })
     }
 
     fn current(&self) -> Option<KeyIn> {
         map_key(self.row, self.col)
+    }
+
+    /// Where the cursor is: on the key a Key Name Search found, if one is pending.
+    fn at(&self) -> (usize, usize) {
+        let found = self.st.borrow().goto.and_then(|key| (0..MAP_ROWS.len()).find_map(|r| (0..MAP_ROWS[r].3.chars().count()).find(|c| map_key(r, *c) == Some(key)).map(|c| (r, c))));
+        found.unwrap_or((self.row, self.col))
     }
 
     /// Point the shared selection at the current key's definition.
@@ -649,7 +702,7 @@ impl KbMap {
 
 impl Screen for KbMap {
     fn full_screen(&self) -> bool {
-        true
+        !crate::dlg::on()
     }
     fn kind(&self) -> ScreenKind {
         ScreenKind::Menu(304)
@@ -661,9 +714,30 @@ impl Screen for KbMap {
         Outcome::Keep
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the 6.x interface numbers the choices its own way
+        let key62;
+        let i = if crate::dlg::on() {
+            match kb62::map_key62(i) {
+                Some(k) => {
+                    key62 = k;
+                    &key62
+                }
+                None => return Outcome::Keep,
+            }
+        } else {
+            i
+        };
+        (self.row, self.col) = self.at();
+        self.st.borrow_mut().goto = None;
         let st = self.st.clone();
         let len = |r: usize| MAP_ROWS[r].3.chars().count();
         match i {
+            Input::Char(kb62::KEY_SEARCH) => {
+                return Outcome::Push(key_prompt("Key:", move |_wp, key| {
+                    st.borrow_mut().goto = Some(key);
+                    None
+                }));
+            }
             Input::Func(Func::Right) => self.col = (self.col + 1).min(len(self.row) - 1),
             Input::Func(Func::Left) => self.col = self.col.saturating_sub(1),
             Input::Func(Func::Down) => {
@@ -724,6 +798,9 @@ impl Screen for KbMap {
         Outcome::Keep
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && g.rows >= 23 {
+            return self.draw62(wp, g);
+        }
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         let s = self.st.borrow();

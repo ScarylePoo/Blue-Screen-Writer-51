@@ -24,7 +24,7 @@ fn cell_ref(s: &str) -> Option<(usize, usize)> {
 }
 
 /// "A1:C5" → ((c0, r0), (c1, r1)); a single cell is a 1×1 range.
-fn parse_range(s: &str) -> Option<((usize, usize), (usize, usize))> {
+pub(crate) fn parse_range(s: &str) -> Option<((usize, usize), (usize, usize))> {
     let s = s.trim();
     let (a, b) = s.split_once(':').or_else(|| s.split_once("..")).unwrap_or((s, s));
     let a = cell_ref(a)?;
@@ -32,7 +32,7 @@ fn parse_range(s: &str) -> Option<((usize, usize), (usize, usize))> {
     Some(((a.0.min(b.0), a.1.min(b.1)), (a.0.max(b.0), a.1.max(b.1))))
 }
 
-fn apply_range(grid: Vec<Vec<String>>, r: Option<((usize, usize), (usize, usize))>) -> Vec<Vec<String>> {
+pub(crate) fn apply_range(grid: Vec<Vec<String>>, r: Option<((usize, usize), (usize, usize))>) -> Vec<Vec<String>> {
     let Some(((c0, r0), (c1, r1))) = r else { return trim_grid(grid) };
     (r0..=r1).map(|r| (c0..=c1).map(|c| grid.get(r).and_then(|row| row.get(c)).cloned().unwrap_or_default()).collect()).collect()
 }
@@ -53,11 +53,18 @@ fn trim_grid(mut g: Vec<Vec<String>>) -> Vec<Vec<String>> {
 /// sheet name, `A1:C5`, `Sheet!A1:C5` or a defined name.
 pub fn read_range(p: &Path, range: &str) -> Result<Vec<Vec<String>>, String> {
     let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    // (why a file could not be read, as the Import screen and Update Links say it)
+    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let why = |e: std::io::Error| if e.kind() == std::io::ErrorKind::NotFound { format!("File not found -- {name}") } else { format!("{name} -- {e}") };
     if ext == "xlsx" || ext == "xlsm" {
-        let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
-        return read_xlsx(&bytes, range);
+        let bytes = std::fs::read(p).map_err(why)?;
+        return read_xlsx(&bytes, range).map_err(|e| if e.contains("workbook") || e.contains("sheet") || e.contains("range") { e } else { format!("not an Excel workbook ({e})") });
     }
-    let b = std::fs::read(p).map_err(|e| e.to_string())?;
+    let b = std::fs::read(p).map_err(why)?;
+    // Lotus 1-2-3, Quattro Pro, Excel .xls, DIF, SYLK (by content)
+    if let Some(book) = crate::sheetbook::read(&b) {
+        return book?.range(range);
+    }
     let rows = crate::merge::parse_csv(&crate::fileio::decode_text(&b));
     let r = if range.trim().is_empty() { None } else { Some(parse_range(range).ok_or_else(|| format!("invalid range {range}"))?) };
     Ok(apply_range(rows, r))
@@ -170,8 +177,16 @@ fn date_styles(xml: &str) -> Vec<bool> {
     out
 }
 
-/// Excel serial date → `dd.mm.yyyy` (German).
-fn excel_date(v: f64) -> String {
+thread_local! {
+    /// The Date Format of Setup, Initial Settings (and whether month names
+    /// are German), as `Settings::apply` left it: dates of a spreadsheet
+    /// come in that way.  None (tests, nothing applied): day.month.year.
+    pub static DATE_FORMAT: std::cell::RefCell<Option<(String, bool)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Excel serial date → the date in the Date Format of Setup (the time
+/// parts of the format left out), or `dd.mm.yyyy` when none is set.
+pub(crate) fn excel_date(v: f64) -> String {
     let days = v.floor() as i64 - 25569; // since 1970-01-01
     // civil from days (H. Hinnant)
     let z = days + 719468;
@@ -184,6 +199,14 @@ fn excel_date(v: f64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
+    if let Some((f, german)) = DATE_FORMAT.with(|f| f.borrow().clone()) {
+        // (hours and minutes are a cell of their own kind: not in a date)
+        let f: String = f.chars().filter(|c| !"7890:".contains(*c)).collect();
+        let t = crate::menus::format_date_of(f.trim_end_matches(['%', '$']), german, (y, m as u32, d as u32, 0, 0, (days + 4).rem_euclid(7) as u32));
+        if !t.trim().is_empty() {
+            return t.trim().to_string();
+        }
+    }
     format!("{d:02}.{m:02}.{y}")
 }
 
@@ -374,7 +397,7 @@ fn text_width(wp: &Wp) -> i32 {
     e.doc.init.page_width - f.left - f.right
 }
 
-fn import_els(wp: &Wp, file: &str, range: &str, table: bool) -> Result<Vec<El>, String> {
+pub(crate) fn import_els(wp: &Wp, file: &str, range: &str, table: bool) -> Result<Vec<El>, String> {
     let p = wp.resolve_path(file);
     let rows = read_range(&p, range)?;
     if rows.is_empty() {
@@ -414,7 +437,7 @@ pub fn update_links(wp: &mut Wp) {
 }
 
 /// The link the cursor is in: (start, end) indices of the link codes.
-fn link_at(els: &[El], pos: usize) -> Option<(usize, usize)> {
+pub(crate) fn link_at(els: &[El], pos: usize) -> Option<(usize, usize)> {
     let s = (0..pos.min(els.len())).rev().find(|&k| matches!(els[k], El::Code(Code::SsLink { .. } | Code::SsLinkEnd)))?;
     if !matches!(els[s], El::Code(Code::SsLink { .. })) {
         return None;
@@ -439,6 +462,8 @@ struct SsForm {
     table: bool,
     editing: Option<(usize, Vec<char>)>,
     choosing: bool,
+    /// Why the import failed (on the bottom line until the next key).
+    error: Option<String>,
 }
 
 /// Ctrl-F5, 5.
@@ -451,6 +476,7 @@ pub fn spreadsheet_menu() -> Box<dyn Screen> {
             table: true,
             editing: Some((0, vec![])),
             choosing: false,
+            error: None,
         }) as Box<dyn Screen>),
         2 => {
             let e = wp.ed_ref();
@@ -459,7 +485,7 @@ pub fn spreadsheet_menu() -> Box<dyn Screen> {
                 return None;
             };
             let El::Code(Code::SsLink { file, range, table }) = e.doc.els[s].clone() else { return None };
-            Some(Box::new(SsForm { action: Action::EditLink(s, end), file, range, table, editing: None, choosing: false }) as Box<dyn Screen>)
+            Some(Box::new(SsForm { action: Action::EditLink(s, end), file, range, table, editing: None, choosing: false, error: None }) as Box<dyn Screen>)
         }
         _ => Some(MenuLine::new(&["~Update All Links"], |wp, _| {
             update_links(wp);
@@ -510,6 +536,7 @@ impl Screen for SsForm {
     }
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        self.error = None;
         if self.choosing {
             match i {
                 Input::Char('1') | Input::Char('t') | Input::Char('T') => self.table = true,
@@ -551,7 +578,9 @@ impl Screen for SsForm {
                         Outcome::Close
                     }
                     Err(e) => {
+                        // (this screen covers the status line: it shows the message itself)
                         wp.flash(&format!("ERROR: {e}"));
+                        self.error = wp.message.clone();
                         Outcome::Keep
                     }
                 };
@@ -586,13 +615,15 @@ impl Screen for SsForm {
             g.text(5, row, &format!("{} - ", k + 1), st);
             let end = g.text_mn(9, row, label, st, hi);
             wp.hit(row, 5, end.max(60), HitAction::Input(Input::Char((b'1' + k as u8) as char)));
+            // (a long name: while typed its end, else without its middle)
+            let room = g.cols.saturating_sub(41);
             let v = match &self.editing {
                 Some((it, buf)) if *it == k => {
-                    let s: String = buf.iter().collect();
-                    cursor = Some((40 + buf.len(), row));
+                    let s: String = buf.iter().skip(buf.len().saturating_sub(room)).collect();
+                    cursor = Some((40 + s.chars().count(), row));
                     s
                 }
-                _ => val.clone(),
+                _ => crate::ui::short_path(val, room),
             };
             g.text(40, row, &v, st);
         }
@@ -601,6 +632,9 @@ impl Screen for SsForm {
             let c = g.text_mn(0, fr, "Type: 1 ~Table; 2 Te~xt: ", st, hi);
             g.text(c, fr, "0", st);
             cursor = Some((c, fr));
+        } else if let Some(e) = self.error.as_ref().filter(|_| cursor.is_none()) {
+            let c = g.text(0, fr, &e.chars().take(g.cols - 1).collect::<String>(), hi);
+            cursor = Some((c.min(g.cols - 1), fr));
         } else if cursor.is_none() {
             let c = g.text(0, fr, "Selection: ", st);
             g.text(c, fr, "0", st);
@@ -656,6 +690,83 @@ mod tests {
         // text mode
         let t = rows_to_els(&[vec!["a".into(), "b".into()]], false, 7200);
         assert_eq!(t, vec![El::Ch('a'), El::Code(Code::Tab), El::Ch('b'), El::Code(Code::HRt)]);
+    }
+
+    /// A failed import says why, on the Import screen itself: Ctrl-F5, 5, 1,
+    /// a name, Enter, 4.
+    #[test]
+    fn a_failed_import_says_why() {
+        let dir = std::env::temp_dir().join(format!("bsw51-ssfail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("bad.xlsx"), b"not a workbook").unwrap();
+        std::fs::write(dir.join("ok.csv"), b"a;b\n1;2\n").unwrap();
+        let go = |name: &str, range: &str| {
+            let mut wp = Wp::new(80, 25);
+            wp.cwd = dir.clone();
+            wp.input(Input::Func(Func::TextInOut));
+            for c in format!("51{name}\n").chars().chain(if range.is_empty() { String::new() } else { format!("2{range}\n") }.chars()).chain("4".chars()) {
+                wp.input(if c == '\n' { Input::Func(Func::Enter) } else { Input::Char(c) });
+            }
+            let mut g = Grid::new(80, 25, wp.theme.normal);
+            wp.draw(&mut g);
+            let last: String = g.cells[24 * 80..].iter().map(|c| c.ch).collect();
+            (last.trim_end().to_string(), wp)
+        };
+        let (l, mut wp) = go("nosuch.xls", "");
+        assert!(l.starts_with("ERROR: File not found -- ") && l.contains("nosuch.xls"), "{l}");
+        // the next key takes the message away; the screen is still there
+        wp.input(Input::Char('3'));
+        wp.input(Input::Char('1'));
+        let mut g = Grid::new(80, 25, wp.theme.normal);
+        wp.draw(&mut g);
+        assert!(g.cells[24 * 80..].iter().map(|c| c.ch).collect::<String>().starts_with("Selection: 0"));
+        assert!(go("bad.xlsx", "").0.starts_with("ERROR: not an Excel workbook"), "{}", go("bad.xlsx", "").0);
+        assert_eq!(go("ok.csv", "A1:").0, "ERROR: invalid range A1:");
+        let (_, wp) = go("ok.csv", "");
+        assert!(!wp.has_screens() && wp.ed_ref().doc.els.iter().any(|e| matches!(e, El::Code(Code::TblDef { .. }))));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Dates of a spreadsheet come in the Date Format of Setup.
+    #[test]
+    fn dates_follow_the_date_format_of_setup() {
+        let serial = 34408.0; // 15 March 1994, a Tuesday
+        assert_eq!(excel_date(serial), "15.03.1994");
+        let with = |f: &str, german: bool| {
+            DATE_FORMAT.with(|d| *d.borrow_mut() = Some((f.into(), german)));
+            let t = excel_date(serial);
+            DATE_FORMAT.with(|d| *d.borrow_mut() = None);
+            t
+        };
+        assert_eq!(with("3 1, 4", false), "March 15, 1994");
+        assert_eq!(with("1. 3 4", true), "15. März 1994");
+        assert_eq!(with("%2/%1/5", false), "03/15/94");
+        assert_eq!(with("6, %1.%2.4 7:9", true), "Dienstag, 15.03.1994");
+        assert_eq!(with("7:9", false), "15.03.1994");
+        // Setup hands it over when the settings are applied
+        let mut wp = Wp::new(80, 25);
+        let mut s = wp.settings.clone();
+        s.date_format = "4-%2-%1".into();
+        s.apply(&mut wp);
+        assert_eq!(excel_date(serial), "1994-03-15");
+        DATE_FORMAT.with(|d| *d.borrow_mut() = None);
+    }
+
+    /// A long file name loses its middle: its end stays on the screen.
+    #[test]
+    fn import_screen_long_path() {
+        let file = "C:\\Users\\Somebody\\Documents\\Letters and Forms\\Archive 2026\\Figures\\prices-of-the-year.xlsx".to_string();
+        let f = SsForm { action: Action::Import, file: file.clone(), range: String::new(), table: true, editing: None, choosing: false, error: None };
+        let wp = Wp::new(80, 25);
+        let mut g = Grid::new(80, 25, wp.theme.normal);
+        f.draw(&wp, &mut g);
+        let row: String = (0..80).map(|c| g.get(c, 2).unwrap().ch).collect();
+        assert!(row.trim_end().ends_with("\\prices-of-the-year.xlsx") && row.contains("C:\\…\\"), "{row}");
+        // while it is typed: its end
+        let f = SsForm { editing: Some((0, file.chars().collect())), ..f };
+        f.draw(&wp, &mut g);
+        let row: String = (0..80).map(|c| g.get(c, 2).unwrap().ch).collect();
+        assert!(row.trim_end().ends_with("prices-of-the-year.xlsx") && g.cursor == Some((79, 2)), "{row}");
     }
 
     #[test]

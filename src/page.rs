@@ -17,7 +17,22 @@ pub struct Run {
     /// size in centi-points after attribute scaling
     pub size_cpt: u32,
     pub attrs: AttrSet,
+    /// Ink: 0 is black, anything else that gray level (watermarks).
+    pub gray: u8,
+    /// Print colour `0xRRGGBB` ([Color]; 0 = black).  Gray and redline
+    /// come before it.
+    pub color: u32,
+    /// Page Mode: the document element behind each character (`NO_EL` for
+    /// a character that has none); empty for text that is not the
+    /// document's own (headers, notes, page numbers, dot leaders).
+    pub els: Vec<u32>,
 }
+
+/// `Run::els`: a character no document element stands for.
+pub const NO_EL: u32 = u32::MAX;
+
+/// Gray level of watermark text: about 25 % black.
+pub const WATERMARK_GRAY: u8 = 191;
 
 #[derive(Clone, Debug, Default)]
 pub struct Page {
@@ -36,6 +51,8 @@ pub struct Page {
 pub fn nested_runs(doc: &Document, els: &[El], m: &dyn crate::layout::Metrics, y_top: i32) -> (Vec<Run>, i32) {
     let mut d = Document::new();
     d.init = doc.init.clone();
+    d.opts = doc.opts.clone();
+    d.file_path = doc.file_path.clone();
     d.init.top = 0;
     d.init.page_height = i32::MAX / 4;
     d.els = els.iter().filter(|e| !matches!(e, El::Code(Code::Note { .. } | Code::HeadFoot { .. }))).cloned().collect();
@@ -49,81 +66,139 @@ pub fn nested_runs(doc: &Document, els: &[El], m: &dyn crate::layout::Metrics, y
     for p in pages {
         for mut r in p.runs {
             r.y += y_top;
+            r.els = vec![];
             runs.push(r);
         }
     }
     (runs, h)
 }
 
-/// The document as printed: endnotes appended at the end.
+/// Nested text line by line (a footnote, which may be split between
+/// pages): the height of every line and its runs, placed with the top of
+/// the line at 0.
+fn nested_lines(doc: &Document, els: &[El], m: &dyn crate::layout::Metrics) -> Vec<(i32, Vec<Run>)> {
+    let mut d = Document::new();
+    d.init = doc.init.clone();
+    d.opts = doc.opts.clone();
+    d.file_path = doc.file_path.clone();
+    d.init.top = 0;
+    d.init.page_height = i32::MAX / 4;
+    d.els = els.iter().filter(|e| !matches!(e, El::Code(Code::Note { .. } | Code::HeadFoot { .. }))).cloned().collect();
+    let l = crate::layout::layout(&d, m);
+    let mut n = l.lines.len();
+    if n > 1 && l.lines.last().is_some_and(|x| x.start == x.end) {
+        n -= 1;
+    }
+    let mut out: Vec<(i32, Vec<Run>)> = l.lines[..n].iter().map(|x| (x.height, vec![])).collect();
+    for p in build_pages(&d, &l, m) {
+        for mut r in p.runs {
+            let k = l.lines[..n].partition_point(|x| x.y <= r.y).saturating_sub(1);
+            if let Some(o) = out.get_mut(k) {
+                r.y -= l.lines[k].y;
+                r.els = vec![];
+                o.1.push(r);
+            }
+        }
+    }
+    out
+}
+
+/// The document as printed: the endnotes as text, at the
+/// `[Endnote Placement]` codes and at the end (notes.rs).
 pub fn print_document(doc: &Document, layout: &Layout) -> Option<Document> {
-    let ends: Vec<(usize, &Vec<El>)> = doc
-        .els
-        .iter()
-        .enumerate()
-        .filter_map(|(i, e)| match e {
-            El::Code(Code::Note { kind: NoteKind::End, els }) => Some((i, els)),
-            _ => None,
-        })
-        .collect();
-    if ends.is_empty() {
-        return None;
-    }
-    let mut d = doc.clone();
-    if !matches!(d.els.last(), Some(El::Code(Code::HRt))) {
-        d.els.push(El::Code(Code::HRt));
-    }
-    d.els.push(El::Code(Code::HRt));
-    for (i, els) in ends {
-        let n = layout.note_nums.get(&i).copied().unwrap_or(0);
-        d.els.extend(format!("{n}. ").chars().map(El::Ch));
-        d.els.extend(els.iter().cloned());
-        d.els.push(El::Code(Code::HRt));
-    }
-    Some(d)
+    crate::notes::print_document(doc, layout, true)
+}
+
+/// … with every endnote at the end, behind all elements of the document
+/// (Page Mode: the elements keep their places).
+pub fn print_document_at_end(doc: &Document, layout: &Layout) -> Option<Document> {
+    crate::notes::print_document(doc, layout, false)
 }
 
 fn scaled(attrs: AttrSet, base: u32) -> u32 {
-    let pct = if attrs.has(Attr::ExtraLarge) {
-        200
-    } else if attrs.has(Attr::VeryLarge) {
-        150
-    } else if attrs.has(Attr::Large) {
-        120
-    } else if attrs.has(Attr::Small) {
-        80
-    } else if attrs.has(Attr::Fine) {
-        60
-    } else {
-        100
-    };
-    let pct = if attrs.has(Attr::Superscript) || attrs.has(Attr::Subscript) { pct * 60 / 100 } else { pct };
-    base * pct / 100
+    crate::fontsetup::scaled(attrs, base)
 }
 
-/// ^B in headers/footers prints the page number.
-fn substitute_page_number(els: &[El], n: &str) -> Vec<El> {
+/// ^B in headers/footers prints the page number; the numbers of 6.x
+/// (`[Chap Num Disp]` …, `[Insert Pg Num]`) print as they are on the page.
+fn substitute_page_number(els: &[El], info: &crate::fmt::PageInfo) -> Vec<El> {
+    use crate::fmt::{Fmt, NumOp};
     let mut v = vec![];
     for e in els {
         match e {
-            El::Ch('\u{2}') => v.extend(n.chars().map(El::Ch)),
+            El::Ch('\u{2}') => v.extend(info.num_text().chars().map(El::Ch)),
+            El::Code(Code::Fmt(Fmt::PgNum { which, op: NumOp::Disp })) => v.extend(info.text(*which).chars().map(El::Ch)),
+            El::Code(Code::Fmt(Fmt::InsertPgNum(style))) => v.extend(info.fill(style).chars().map(El::Ch)),
             other => v.push(other.clone()),
         }
     }
     v
 }
 
-
-pub fn build_pages(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metrics) -> Vec<Page> {
-    // styles and paragraph numbers print expanded
-    if let Some(flat) = crate::styles::flat_document(doc) {
-        let l = crate::layout::layout_flat(&flat, m);
-        return build_pages_flat(&flat, &l, m);
+/// The numbers shown in the text (`[Insert Pg Num]`, `[Pg Num Disp]`,
+/// `[Chap Num Disp]` …) as they are where each stands.
+pub fn shown_numbers(doc: &Document, layout: &Layout) -> std::collections::HashMap<usize, String> {
+    use crate::fmt::{Fmt, NumOp, NumState};
+    let mut out = std::collections::HashMap::new();
+    if !doc.els.iter().any(|e| matches!(e, El::Ch('\u{2}') | El::Code(Code::Fmt(Fmt::InsertPgNum(_) | Fmt::PgNum { op: NumOp::Disp, .. })))) {
+        return out;
     }
-    build_pages_flat(doc, layout, m)
+    let mut ns = NumState::start(doc);
+    for l in &layout.lines {
+        for k in l.start..l.end.min(doc.els.len()) {
+            match &doc.els[k] {
+                El::Code(Code::Fmt(Fmt::InsertPgNum(style))) => {
+                    out.insert(k, ns.fill(style, l.page));
+                }
+                El::Code(Code::Fmt(Fmt::PgNum { which, op: NumOp::Disp })) => {
+                    out.insert(k, ns.text(*which, l.page));
+                }
+                El::Code(c) => ns.apply(c, l.page),
+                // ^B of 5.1 in the text
+                El::Ch('\u{2}') => {
+                    out.insert(k, ns.fill("\u{2}", l.page));
+                }
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
-fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metrics) -> Vec<Page> {
+
+pub fn build_pages(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metrics) -> Vec<Page> {
+    // delayed codes in place, binding width in the margins (pagex.rs)
+    if let Some(pages) = crate::pagex::build_pages(doc, m) {
+        return pages;
+    }
+    // Page Mode asks for the pages on screen only (never for nested text)
+    let only = crate::pagemode::take_range();
+    // styles and paragraph numbers print expanded
+    if let Some(flat) = crate::styles::flat_document(doc) {
+        // (Page Mode with a collapsed outline: outline.rs)
+        let _folded = crate::outline::for_flat(doc, &flat);
+        let l = crate::layout::layout_flat(&flat, m);
+        let mut pages = build_pages_flat(&flat, &l, m, only);
+        crate::pagemode::remap_flat(doc, &mut pages);
+        return pages;
+    }
+    build_pages_flat(doc, layout, m, only)
+}
+
+/// `only`: the pages (first, last; 1-based) whose text is wanted — the
+/// others come out with their size, lines and numbers but without the text.
+fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metrics, only: Option<(u32, u32)>) -> Vec<Page> {
+    // … except lines of table header rows, which repeat on later pages
+    let mut repeated: std::collections::HashSet<usize> = Default::default();
+    if only.is_some() {
+        for rp in &layout.tbl_repeats {
+            for v in rp.first_v..=rp.last_v {
+                if let Some(crate::layout::VRow::Lines(ls)) = layout.vrows.get(v) {
+                    repeated.extend(ls.iter().copied());
+                }
+            }
+        }
+    }
     let init = &doc.init;
     let mut pages: Vec<Page> = Vec::new();
     // walk the document state alongside the lines
@@ -152,6 +227,8 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
     let mut scan = 0usize; // next element whose code effects are applied
     // Format codes of fmt.rs (underline mode, justification limits, …)
     let infos = crate::fmt::page_infos(doc, layout);
+    let shown = shown_numbers(doc, layout);
+    let counted = if crate::counters::any(&doc.els) { crate::counters::shown(doc, &doc.els) } else { Default::default() };
     let mut fxs = crate::fmt::FmtState::default();
     for e in &doc.initial_codes {
         if let El::Code(Code::Fmt(f)) = e {
@@ -195,11 +272,29 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
             }
             scan += 1;
         }
+        if only.is_some_and(|(a, b)| line.page < a || line.page > b) && !repeated.contains(&line_runs.len()) {
+            // no runs for this line, just what its codes change for the
+            // lines after it
+            for e in &doc.els[line.start..line.end] {
+                match e {
+                    El::Code(Code::AttrOn(a)) => attrs.set(*a, true),
+                    El::Code(Code::AttrOff(a)) => attrs.set(*a, false),
+                    El::Code(Code::Font(f)) => font = f.clone(),
+                    El::Code(Code::Fmt(crate::fmt::Fmt::DropCap { .. } | crate::fmt::Fmt::Adv(..))) => {}
+                    El::Code(Code::Fmt(f)) => fxs.apply(f),
+                    _ => {}
+                }
+            }
+            line_runs.push((line.page as usize - 1, 0, 0));
+            scan = scan.max(line.end);
+            continue;
+        }
         let page = &mut pages[line.page as usize - 1];
         let first_run = page.runs.len();
         let _ = (left, bottom);
         // baseline ≈ top + 0.8 × line height (single spacing component)
-        let base_h = (font.size_cpt as i64 * 12 / 72) as i32;
+        // (a taller font later in the line pushes the baseline down, never into the line above)
+        let base_h = ((font.size_cpt as i64 * 12 / 72) as i32).max(line.tall.min(line.height));
         let mut baseline = (if crate::gfx::line_has_char_box(doc, line) { line.y + line.height - base_h / 5 } else { line.y + base_h * 4 / 5 }) + adv_dy;
         // full justification: distribute slack over spaces on soft lines
         let rm = line.right;
@@ -209,7 +304,12 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
         let rtl_line = crate::bidi::line_has_rtl(&line.cells);
         // Japanese paragraph? (decided on the first CJK character)
         let mut line_jp: Option<bool> = None;
-        if just == Justify::Full && line.term == LineEnd::Soft && !rtl_line {
+        // (Full, All Lines: the last line of a paragraph too, however short)
+        // (a [Just] code before the first character of the line counts for it)
+        let first_el = line.cells.first().map_or(line.start, |c| c.el).clamp(line.start, line.end);
+        let line_just = doc.els[line.start..first_el].iter().rev().find_map(|e| if let El::Code(Code::Just(j)) = e { Some(*j) } else { None }).unwrap_or(just);
+        let all_lines = line_just == Justify::FullAll && matches!(line.term, LineEnd::Hard | LineEnd::HardPage | LineEnd::Eof);
+        if (matches!(line_just, Justify::Full | Justify::FullAll) && line.term == LineEnd::Soft || all_lines) && !rtl_line {
             let last_nonspace = line.cells.iter().rposition(|c| c.ch != ' ');
             if let Some(ln) = last_nonspace {
                 let last = &line.cells[ln];
@@ -220,7 +320,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     extra_per_space = (rm - end) as f64 / spaces as f64;
                     // [Just Lim]: spaces stretch at most to expand %
                     let (_, expand) = fxs.just_lim;
-                    if expand > 100 {
+                    if expand > 100 && !all_lines {
                         let sw = m.width(&font, font.size_cpt, ' ') as f64;
                         extra_per_space = extra_per_space.min(sw * (expand as f64 - 100.0) / 100.0);
                     }
@@ -234,10 +334,15 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
         let mut acc = 0f64;
         let mut k = line.start;
         let mut ci = 0usize;
+        // [Drop Cap] met on this line: its letter is the line's first one
+        let mut drop_cap: Option<(u8, bool)> = None;
+        // dropped characters after the first: drawn with it
+        let mut drop_skip = 0usize;
         while k < line.end {
             match &doc.els[k] {
                 El::Code(c) => {
                     match c {
+                        Code::Fmt(crate::fmt::Fmt::DropCap { lines, margin }) => drop_cap = Some((*lines, *margin)),
                         Code::AttrOn(a) => cur_attrs.set(*a, true),
                         Code::AttrOff(a) => cur_attrs.set(*a, false),
                         Code::Font(f) => cur_font = f.clone(),
@@ -245,7 +350,8 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                             let d = match a {
                                 crate::fmt::Adv::Up => -v,
                                 crate::fmt::Adv::Down => *v,
-                                crate::fmt::Adv::ToLine => *v - line.y,
+                                // (from where the line stands now: an earlier advance on the page counts)
+                                crate::fmt::Adv::ToLine => *v - line.y - adv_dy,
                                 _ => 0,
                             };
                             if d != 0 {
@@ -268,36 +374,59 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                         }
                         _ => {}
                     }
-                    if let Code::Fmt(crate::fmt::Fmt::InsertPgNum(style)) = c {
-                        // the page number as it prints on this page
+                    let counter = crate::counters::code_text(doc, &counted, k, c);
+                    if counter.is_some() || matches!(c, Code::Fmt(crate::fmt::Fmt::InsertPgNum(_) | crate::fmt::Fmt::PgNum { op: crate::fmt::NumOp::Disp, .. })) {
+                        // the number(s) as they are here (a counter, the file name)
                         if let Some(r) = run.take() {
                             page.runs.push(r);
                         }
-                        let num = infos.get(line.page as usize - 1).map(|i| i.num_text()).unwrap_or_default();
-                        let text: Vec<char> = crate::fmt::fill_style(style, &num).chars().collect();
+                        let text: Vec<char> = counter.or_else(|| shown.get(&k).cloned()).map(|s| s.chars().collect()).unwrap_or_default();
                         let size = scaled(cur_attrs, cur_font.size_cpt);
                         let adv: Vec<i32> = text.iter().map(|ch| m.width(&cur_font, size, *ch)).collect();
                         let (_, xpos) = line.caret_of(k);
-                        page.runs.push(Run { x: xpos + acc.round() as i32, y: baseline, text, adv, font: cur_font.name.clone(), size_cpt: size, attrs: cur_attrs });
+                        page.runs.push(Run { x: xpos + acc.round() as i32, y: baseline, text, adv, font: cur_font.name.clone(), size_cpt: size, attrs: cur_attrs, gray: 0, color: fxs.color, els: vec![] });
+                        k += 1;
+                        continue;
+                    }
+                    if let Code::Fmt(crate::fmt::Fmt::BarCode(d)) = c {
+                        // the bars, standing on the baseline
+                        if let Some(r) = run.take() {
+                            page.runs.push(r);
+                        }
+                        let (_, xpos) = line.caret_of(k);
+                        page.rules.extend(crate::barcode::rects(d, xpos + acc.round() as i32, baseline));
                         k += 1;
                         continue;
                     }
                     if let Code::Note { .. } = c {
-                        // reference number: superscript digits right here
+                        // the reference right here, in the style for the
+                        // number in text (superscript unless changed)
                         if let Some(r) = run.take() {
                             page.runs.push(r);
                         }
-                        let cells: Vec<_> = line.cells.iter().filter(|x| x.el == k).collect();
-                        if let Some(first) = cells.first() {
-                            let mut a = cur_attrs;
-                            a.set(Attr::Superscript, true);
-                            let size = scaled(a, cur_font.size_cpt);
-                            let (_, xpos) = line.caret_of(k);
-                            let text: Vec<char> = cells.iter().map(|x| x.ch).collect();
-                            let adv: Vec<i32> = text.iter().map(|ch| m.width(&cur_font, size, *ch)).collect();
-                            let _ = first;
-                            page.runs.push(Run { x: xpos + acc.round() as i32, y: baseline - base_h / 3, text, adv, font: cur_font.name.clone(), size_cpt: size, attrs: a });
+                        let (_, mut x) = line.caret_of(k);
+                        x += acc.round() as i32;
+                        let mut part: Option<Run> = None;
+                        for cell in line.cells.iter().filter(|x| x.el == k) {
+                            let size = scaled(cell.attrs, cur_font.size_cpt);
+                            let w = m.width(&cur_font, size, cell.ch);
+                            if part.as_ref().is_some_and(|r| r.attrs != cell.attrs) {
+                                page.runs.extend(part.take());
+                            }
+                            let dy = if cell.attrs.has(Attr::Superscript) {
+                                -(base_h / 3)
+                            } else if cell.attrs.has(Attr::Subscript) {
+                                base_h / 6
+                            } else {
+                                0
+                            };
+                            let r = part.get_or_insert_with(|| Run { x, y: baseline + dy, text: vec![], adv: vec![], font: cur_font.name.clone(), size_cpt: size, attrs: cell.attrs, gray: 0, color: fxs.color, els: vec![] });
+                            r.text.push(cell.ch);
+                            r.adv.push(w);
+                            r.els.push(k as u32);
+                            x += w;
                         }
+                        page.runs.extend(part);
                         k += 1;
                         continue;
                     }
@@ -314,28 +443,85 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                             if matches!(c, Code::Mark(_)) {
                                 let text: Vec<char> = cells.iter().map(|x| x.ch).collect();
                                 let adv: Vec<i32> = text.iter().map(|ch| m.width(&cur_font, size, *ch)).collect();
-                                page.runs.push(Run { x: x0 + acc.round() as i32, y: baseline, text, adv, font: cur_font.name.clone(), size_cpt: size, attrs: a });
+                                let els = vec![k as u32; text.len()];
+                                page.runs.push(Run { x: x0 + acc.round() as i32, y: baseline, text, adv, font: cur_font.name.clone(), size_cpt: size, attrs: a, gray: 0, color: fxs.color, els });
                             } else {
                                 let (_, x1) = line.caret_of(k + 1);
-                                let w = m.width(&cur_font, size, '.').max(1);
+                                // [Dot Lead Char]: its character, and spaces between two
+                                let (dch, between) = fxs.dot_leader.unwrap_or(('.', 0));
                                 let gap = m.width(&cur_font, size, ' ');
+                                let w = (m.width(&cur_font, size, dch) + between as i32 * gap).max(1);
                                 let n = ((x1 - x0 - 2 * gap) / w).max(0) as usize;
                                 if n > 0 {
                                     let x = x1 - gap - n as i32 * w + acc.round() as i32;
-                                    page.runs.push(Run { x, y: baseline, text: vec!['.'; n], adv: vec![w; n], font: cur_font.name.clone(), size_cpt: size, attrs: a });
+                                    page.runs.push(Run { x, y: baseline, text: vec![dch; n], adv: vec![w; n], font: cur_font.name.clone(), size_cpt: size, attrs: a, gray: 0, color: fxs.color, els: vec![] });
                                 }
                             }
                         }
                         k += 1;
                         continue;
                     }
-                    if !matches!(c, Code::HardSpace | Code::HardHyphen | Code::Fmt(crate::fmt::Fmt::Ovrstk(_))) {
+                    if let Code::Fmt(crate::fmt::Fmt::Ovrstk(s)) = c {
+                        // every character at the same place, each with its
+                        // own attributes (the widest sets the room: layout)
+                        if let Some(r) = run.take() {
+                            page.runs.push(r);
+                        }
+                        if let Some(cell) = line.cells.iter().find(|x| x.el == k) {
+                            let (_, xpos) = line.caret_of(k);
+                            let x = xpos + acc.round() as i32;
+                            // (what the line shows besides the codes: revision marks, links)
+                            let extra = cell.attrs.0 & !crate::ovrstk::last(s, cur_attrs).1 .0;
+                            let mut cs: Vec<(char, AttrSet, i32)> = crate::ovrstk::chars(s, cur_attrs)
+                                .into_iter()
+                                .map(|(ch, a)| {
+                                    let a = AttrSet(a.0 | extra);
+                                    (ch, a, m.width(&cur_font, scaled(a, cur_font.size_cpt), ch))
+                                })
+                                .collect();
+                            // a line under or through all of them is drawn once, as wide as the widest
+                            let widest = (0..cs.len()).max_by_key(|&n| (cs[n].2, std::cmp::Reverse(n))).unwrap_or(0);
+                            for line_attr in [Attr::Underline, Attr::DblUnderline, Attr::Strikeout] {
+                                if cs.iter().all(|c| c.1.has(line_attr)) {
+                                    for (n, c) in cs.iter_mut().enumerate() {
+                                        c.1.set(line_attr, n == widest);
+                                    }
+                                }
+                            }
+                            for (ch, a, w) in cs {
+                                let dy = if a.has(Attr::Superscript) {
+                                    -(base_h / 3)
+                                } else if a.has(Attr::Subscript) {
+                                    base_h / 6
+                                } else {
+                                    0
+                                };
+                                page.runs.push(Run { x, y: baseline + dy, text: vec![ch], adv: vec![w], font: cur_font.name.clone(), size_cpt: scaled(a, cur_font.size_cpt), attrs: a, gray: 0, color: fxs.color, els: vec![k as u32] });
+                            }
+                        }
+                        k += 1;
+                        continue;
+                    }
+                    if !matches!(c, Code::HardSpace | Code::HardHyphen) {
                         k += 1;
                         if let Some(r) = run.take() {
                             page.runs.push(r);
                         }
                         continue;
                     }
+                }
+                El::Ch('\u{2}') => {
+                    // ^B: the page number in its place
+                    if let Some(r) = run.take() {
+                        page.runs.push(r);
+                    }
+                    let text: Vec<char> = shown.get(&k).map(|s| s.chars().collect()).unwrap_or_default();
+                    let size = scaled(cur_attrs, cur_font.size_cpt);
+                    let adv: Vec<i32> = text.iter().map(|ch| m.width(&cur_font, size, *ch)).collect();
+                    let (_, xpos) = line.caret_of(k);
+                    page.runs.push(Run { x: xpos + acc.round() as i32, y: baseline, text, adv, font: cur_font.name.clone(), size_cpt: size, attrs: cur_attrs, gray: 0, color: fxs.color, els: vec![] });
+                    k += 1;
+                    continue;
                 }
                 El::Ch(_) => {}
             }
@@ -357,6 +543,45 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
             }
             let (_, xpos) = line.caret_of(k);
             let size = scaled(cur_attrs, cur_font.size_cpt);
+            if drop_skip > 0 {
+                drop_skip -= 1;
+                k += 1;
+                continue;
+            }
+            if let Some((dl, margin)) = drop_cap.take() {
+                if ci == 0 && cell.ch != ' ' && dl > 1 {
+                    // the drop cap: enlarged, its foot on the base line of
+                    // the last line beside it (layout left the room); with
+                    // a [Drop Cap Def] several characters, in a font and
+                    // with attributes of their own, partly in the margin
+                    if let Some(r) = run.take() {
+                        page.runs.push(r);
+                    }
+                    let o = fxs.drop_opt.clone();
+                    let n = o.as_ref().map_or(1, |o| {
+                        o.count(doc.els[k..line.end].iter().map_while(|e| match e {
+                            El::Ch(c) => Some(*c),
+                            _ => None,
+                        }))
+                    });
+                    let caps: Vec<&crate::layout::LCell> = line.cells[ci..].iter().take(n.max(1)).take_while(|c| c.ch != ' ').collect();
+                    let big = crate::layout::drop_cap_size(size, dl, line.height);
+                    let cap_font = match &o {
+                        Some(o) if !o.font.is_empty() => FontSpec { name: o.font.clone(), size_cpt: cur_font.size_cpt },
+                        _ => cur_font.clone(),
+                    };
+                    let mut cap_attrs = cur_attrs;
+                    cap_attrs.0 |= o.as_ref().map_or(0, |o| o.attrs.0);
+                    let adv: Vec<i32> = caps.iter().map(|c| m.width(&cap_font, big, c.ch)).collect();
+                    let out = if margin { 100 } else { o.as_ref().map_or(0, |o| o.pct.min(100) as i32) };
+                    let x = xpos - (adv.iter().sum::<i32>() + crate::layout::drop_cap_gap(size)) * out / 100;
+                    let y = baseline + (dl as i32 - 1) * line.height;
+                    drop_skip = caps.len().saturating_sub(1);
+                    page.runs.push(Run { x: x.max(0), y, text: caps.iter().map(|c| c.ch).collect(), adv, font: cap_font.name.clone(), size_cpt: big, attrs: cap_attrs, gray: 0, color: fxs.color, els: caps.iter().map(|c| c.el as u32).collect() });
+                    k += 1;
+                    continue;
+                }
+            }
             let w = m.width(&cur_font, size, cell.ch);
             // CJK characters the font lacks: a Windows CJK font
             let run_font = if crate::cjk::is_cjk(cell.ch) {
@@ -378,6 +603,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
             };
             let same = run.as_ref().is_some_and(|r| {
                 r.attrs == cur_attrs
+                    && r.color == fxs.color
                     && r.font == run_font
                     && r.size_cpt == size
                     && r.y == baseline + dy
@@ -387,7 +613,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                 if let Some(r) = run.take() {
                     page.runs.push(r);
                 }
-                run = Some(Run { x, y: baseline + dy, text: vec![], adv: vec![], font: run_font, size_cpt: size, attrs: cur_attrs });
+                run = Some(Run { x, y: baseline + dy, text: vec![], adv: vec![], font: run_font, size_cpt: size, attrs: cur_attrs, gray: 0, color: fxs.color, els: vec![] });
             } else if let Some(r) = run.as_mut() {
                 // keep x continuity: the previous advance absorbs rounding
                 let expected = r.x + r.adv.iter().sum::<i32>();
@@ -401,6 +627,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
             let extra = if cell.ch == ' ' && extra_per_space > 0.0 { extra_per_space.round() as i32 } else { 0 };
             r.text.push(cell.ch);
             r.adv.push(w + extra);
+            r.els.push(k as u32);
             k += 1;
         }
         if line.hyph {
@@ -411,10 +638,11 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                 Some(r) => {
                     r.text.push('-');
                     r.adv.push(hw);
+                    r.els.push(NO_EL);
                 }
                 None => {
                     let x = line.caret_of(line.end).1 + acc.round() as i32;
-                    page.runs.push(Run { x, y: baseline, text: vec!['-'], adv: vec![hw], font: cur_font.name.clone(), size_cpt: size, attrs: cur_attrs });
+                    page.runs.push(Run { x, y: baseline, text: vec!['-'], adv: vec![hw], font: cur_font.name.clone(), size_cpt: size, attrs: cur_attrs, gray: 0, color: fxs.color, els: vec![] });
                 }
             }
         }
@@ -427,17 +655,26 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
         scan = scan.max(line.end);
     }
     table_headers(layout, &mut pages, &line_runs);
-    if pages.is_empty() {
-        let (w, h) = page_size(1);
-        pages.push(Page { number: 1, width: w, height: h, runs: vec![], rules: vec![], images: vec![] });
+    // (pages behind the text: the rest of a split footnote)
+    while pages.len() < layout.page_notes.len().max(1) {
+        let n = pages.len() as u32 + 1;
+        let (w, h) = page_size(n);
+        pages.push(Page { number: n, width: w, height: h, runs: vec![], rules: vec![], images: vec![] });
     }
     // Center Page (top to bottom), line numbering, redline method
     crate::fmtpage::body_effects(doc, layout, &infos, &mut pages, m);
-    table_lines(layout, &mut pages);
+    table_lines(layout, &mut pages, &doc.line_defs);
     crate::gfx::draw(doc, layout, &mut pages, m);
+    crate::borders::draw(doc, layout, &mut pages);
     // headers, footers and footnotes
+    let hf_seps = crate::fmtpage::hf_seps(doc, layout);
+    let note_ctx = crate::notes::Ctx::new(doc);
     for p in pages.iter_mut() {
+        if only.is_some_and(|(a, b)| p.number < a || p.number > b) {
+            continue;
+        }
         let pi = p.number as usize - 1;
+        let mut wm: Vec<Run> = vec![];
         if let Some(hf) = layout.page_hf.get(pi) {
             for (w, idx) in hf.iter().enumerate() {
                 let Some(idx) = idx else { continue };
@@ -446,10 +683,21 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                         continue;
                     }
                     let info = infos.get(pi).cloned().unwrap_or_default();
+                    if w >= HF_WATERMARK as usize {
+                        // behind the body text: gray, and first in the list
+                        if info.suppress & (crate::fmt::SUP_WM_A << (w - HF_WATERMARK as usize).min(1)) != 0 {
+                            continue;
+                        }
+                        let els = substitute_page_number(&crate::counters::flatten_at(doc, *idx, els), &info);
+                        let (mut runs, _) = nested_runs(doc, &els, m, init.top);
+                        runs.iter_mut().for_each(|r| r.gray = WATERMARK_GRAY);
+                        wm.extend(runs);
+                        continue;
+                    }
                     if info.suppress & (4 << w) != 0 {
                         continue;
                     }
-                    let els = substitute_page_number(els, &info.num_text());
+                    let els = substitute_page_number(&crate::counters::flatten_at(doc, *idx, els), &info);
                     if w < 2 {
                         let (runs, _) = nested_runs(doc, &els, m, init.top);
                         p.runs.extend(runs);
@@ -468,12 +716,12 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     .page_hf
                     .get(pi)
                     .map(|hf| {
-                        hf[2..]
+                        hf[2..4]
                             .iter()
                             .flatten()
                             .filter_map(|i| match doc.els.get(*i) {
                                 Some(El::Code(Code::HeadFoot { occ, els, .. })) if occ.applies(p.number) => {
-                                    Some(crate::layout::block_height(doc, els, m) + crate::layout::HF_GAP)
+                                    Some(crate::layout::block_height(doc, els, m) + hf_seps.get(pi).map_or(crate::layout::HF_GAP, |s| s[1]))
                                 }
                                 _ => None,
                             })
@@ -481,29 +729,60 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                             .unwrap_or(0)
                     })
                     .unwrap_or(0);
-                let mut blocks = vec![];
-                let mut total = 0;
-                for idx in notes {
-                    if let Some(El::Code(Code::Note { els, .. })) = doc.els.get(*idx) {
-                        let n = layout.note_nums.get(idx).copied().unwrap_or(0);
-                        let mut v = vec![El::Code(Code::Tab), El::Code(Code::AttrOn(Attr::Superscript))];
-                        v.extend(n.to_string().chars().map(El::Ch));
-                        v.push(El::Code(Code::AttrOff(Attr::Superscript)));
-                        v.push(El::Ch(' '));
-                        v.extend(els.iter().cloned());
-                        let h = crate::layout::block_height(doc, &v, m) + 60;
-                        total += h;
-                        blocks.push((v, h));
+                // the footnotes and parts of footnotes, from the top of
+                // their area down
+                let mut area: Vec<Run> = vec![];
+                let (mut total, mut trail) = (0, 0);
+                // ([Ftn Opt]: the options at the page's first note give the
+                // separator and where the notes stand)
+                let first = note_ctx.foot(notes[0].el).clone();
+                for pc in notes {
+                    let Some(El::Code(Code::Note { els, .. })) = doc.els.get(pc.el) else { continue };
+                    let n = layout.note_nums.get(&pc.el).copied().unwrap_or(0);
+                    let o = note_ctx.foot(pc.el);
+                    let message = |above: bool, total: &mut i32, area: &mut Vec<Run>| {
+                        let (runs, h) = nested_runs(doc, &crate::notes::cont_block(o, above), m, *total);
+                        area.extend(runs);
+                        *total += h;
+                    };
+                    if pc.from > 0 && o.continued {
+                        message(true, &mut total, &mut area);
                     }
+                    for (h, runs) in nested_lines(doc, &crate::notes::foot_block(o, n, &crate::counters::flatten_at(doc, pc.el, els)), m).into_iter().take(pc.to).skip(pc.from) {
+                        area.extend(runs.into_iter().map(|mut r| {
+                            r.y += total;
+                            r
+                        }));
+                        total += h;
+                    }
+                    if !pc.last && o.continued {
+                        message(false, &mut total, &mut area);
+                    }
+                    trail = if pc.last { o.between } else { 0 };
+                    total += trail;
                 }
+                let text_end = layout.lines.iter().filter(|l| l.page == p.number).map(|l| l.y + l.height).max().unwrap_or(init.top);
                 let mut y = p.height - init.bottom - footer_h - total;
-                p.rules.push((init.left, y - crate::layout::NOTE_SEP / 2, 2400, 8));
-                for (v, h) in blocks {
-                    let (runs, _) = nested_runs(doc, &v, m, y);
-                    p.runs.extend(runs);
-                    y += h;
+                if y < text_end + crate::layout::NOTE_SEP {
+                    // (the room below the last note may hang over)
+                    y = (y + trail).min(text_end + crate::layout::NOTE_SEP);
                 }
+                if !first.bottom {
+                    // right below the text of the page
+                    y = y.min(text_end + crate::layout::NOTE_SEP);
+                }
+                let sep = [0, 2400, p.width - init.left - init.right][first.line.min(2) as usize];
+                if sep > 0 {
+                    p.rules.push((init.left, y - crate::layout::NOTE_SEP / 2, sep, 8));
+                }
+                p.runs.extend(area.into_iter().map(|mut r| {
+                    r.y += y;
+                    r
+                }));
             }
+        }
+        if !wm.is_empty() {
+            p.runs.splice(0..0, wm);
         }
     }
     // page numbers ([Pg Numbering], [Pg Num Style], [Suppress])
@@ -537,6 +816,7 @@ fn table_headers(layout: &Layout, pages: &mut [Page], line_runs: &[(usize, usize
                 let Some(p) = pages.get(pg) else { continue };
                 copies.extend(p.runs[a.min(p.runs.len())..b.min(p.runs.len())].iter().cloned().map(|mut r| {
                     r.y += dy;
+                    r.els = vec![];
                     r
                 }));
             }
@@ -561,7 +841,7 @@ fn rule_strokes(style: LineStyle) -> (i32, &'static [i32]) {
 }
 
 /// Half of the room a line takes across.
-fn rule_half(style: LineStyle) -> i32 {
+pub(crate) fn rule_half(style: LineStyle) -> i32 {
     let (w, offs) = rule_strokes(style);
     offs.iter().map(|o| o.abs()).max().unwrap_or(0) + w / 2
 }
@@ -623,8 +903,35 @@ fn table_rule(p: &mut Page, horizontal: bool, style: LineStyle, mid: i32, from: 
     }
 }
 
+/// A box of one line style (paragraph and page borders): the middle of
+/// its lines runs from (`x0`, `y0`) to (`x1`, `y1`); the corners close
+/// the way table corners do.
+pub(crate) fn frame(p: &mut Page, style: LineStyle, x0: i32, y0: i32, x1: i32, y1: i32) {
+    if style == LineStyle::None || x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let none = LineStyle::None;
+    // the line that leaves each corner at a right angle lies after
+    // (below / right of) the first end and before the second
+    let first = Meet { opp: none, before: none, after: style };
+    let last = Meet { opp: none, before: style, after: none };
+    table_rule(p, true, style, y0, x0, x1, first, first);
+    table_rule(p, true, style, y1, x0, x1, last, last);
+    table_rule(p, false, style, x0, y0, y1, first, first);
+    table_rule(p, false, style, x1, y0, y1, last, last);
+}
+
+/// A vertical line of one style (between text columns): its middle at
+/// `x`, from `y0` to `y1`.
+pub(crate) fn vrule(p: &mut Page, style: LineStyle, x: i32, y0: i32, y1: i32) {
+    if style != LineStyle::None && y1 > y0 {
+        table_rule(p, false, style, x, y0, y1, NO_MEET, NO_MEET);
+    }
+}
+
 /// Table lines and shading, and the lines of repeated header rows.
-fn table_lines(layout: &Layout, pages: &mut [Page]) {
+fn table_lines(layout: &Layout, pages: &mut [Page], defs: &[crate::linefill::LineDef]) {
+    use crate::linefill::{NOMINAL, draw_line, fill_rect};
     use crate::layout::{BorderKind, TableGeom, VRow};
     let none = LineStyle::None;
     // the border in front of row `b` (0 = top of the table) at height `y`
@@ -639,7 +946,11 @@ fn table_lines(layout: &Layout, pages: &mut [Page]) {
         for c in 0..ncols {
             let m0 = Meet { opp: if c > 0 { h(c - 1) } else { none }, before: up(c), after: down(c) };
             let m1 = Meet { opp: if c + 1 < ncols { h(c + 1) } else { none }, before: up(c + 1), after: down(c + 1) };
-            table_rule(p, true, h(c), y, geom.x[c], geom.x[c + 1], m0, m1);
+            // (a line with a colour or a style of 6.x is drawn as that pen)
+            match geom.pen_above(b, c) {
+                Some(pen) => draw_line(p, defs, pen, NOMINAL, geom.x[c], y, geom.x[c + 1], y),
+                None => table_rule(p, true, h(c), y, geom.x[c], geom.x[c + 1], m0, m1),
+            }
         }
     };
     // row `r` between `y0` and `y1`: its shading and the lines beside its
@@ -652,13 +963,19 @@ fn table_lines(layout: &Layout, pages: &mut [Page]) {
         }
         let ncols = geom.x.len() - 1;
         let nrows = geom.rows.len();
+        // fills with colours, patterns and gradients
+        for c in 0..ncols {
+            if let Some(f) = geom.fill_of(r, c).filter(|f| !f.is_none()) {
+                fill_rect(p, f, geom.x[c], y0, geom.x[c + 1] - geom.x[c], y1 - y0);
+            }
+        }
         if geom.gray > 0 {
             let color = (geom.gray.min(100) as u32 * 255 / 100) << 24;
             let mut c = 0;
             while c < ncols {
                 // (cells side by side as one area)
                 let c0 = c;
-                while c < ncols && geom.shaded(r, c) {
+                while c < ncols && geom.shaded(r, c) && geom.fill_of(r, c).is_none() {
                     c += 1;
                 }
                 if c > c0 {
@@ -683,7 +1000,10 @@ fn table_lines(layout: &Layout, pages: &mut [Page]) {
             },
         };
         for k in 0..=ncols {
-            table_rule(p, false, geom.style_v(r, k), geom.x[k], y0, y1, meet(b0, k, true), meet(b1, k, false));
+            match geom.pen_v(r, k) {
+                Some(pen) => draw_line(p, defs, pen, NOMINAL, geom.x[k], y0, geom.x[k], y1),
+                None => table_rule(p, false, geom.style_v(r, k), geom.x[k], y0, y1, meet(b0, k, true), meet(b1, k, false)),
+            }
         }
     };
     /// The table row being drawn.
@@ -719,7 +1039,7 @@ fn table_lines(layout: &Layout, pages: &mut [Page]) {
                 let mut head: Option<Open> = None;
                 for hv in rp.first_v..=rp.last_v {
                     if let VRow::Border { kind, row: b, .. } = &layout.vrows[hv] {
-                        let hy = layout.vrow_y[hv] + geom.rule_offset(*kind) + dy;
+                        let hy = layout.vrow_y[hv] + geom.rule_offset(*kind, *b) + dy;
                         if let Some(h) = head.take() {
                             span(pages, geom, pg, h.row, h.y0, hy, h.b0, Some(*b));
                         }
@@ -739,7 +1059,7 @@ fn table_lines(layout: &Layout, pages: &mut [Page]) {
         match vr {
             VRow::Border { table, kind, row } => {
                 let geom = &layout.tables[*table];
-                let yy = y + geom.rule_offset(*kind);
+                let yy = y + geom.rule_offset(*kind, *row);
                 if let Some(o) = cur.take() {
                     if o.table == *table {
                         span(pages, geom, pg, o.row, o.y0, yy, o.b0, Some(*row));
@@ -749,7 +1069,7 @@ fn table_lines(layout: &Layout, pages: &mut [Page]) {
                 if *kind != BorderKind::Bottom {
                     cur = Some(Open { table: *table, row: *row, page: pg, y0: yy, b0: Some(*row), lines: false });
                 }
-                prev_bottom = y + geom.border_height(*kind);
+                prev_bottom = y + geom.border_height(*kind, *row);
             }
             VRow::Lines(ls) => {
                 if let Some(o) = cur.as_mut() {

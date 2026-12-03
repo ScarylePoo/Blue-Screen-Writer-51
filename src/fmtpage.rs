@@ -8,7 +8,7 @@ use crate::fmt::{Fmt, PageInfo, SUP_PG_BC, SUP_PGNUM};
 use crate::layout::{Layout, Metrics};
 use crate::page::{Page, Run};
 
-fn margins_per_page(doc: &Document, layout: &Layout) -> Vec<(i32, i32, i32, i32)> {
+pub(crate) fn margins_per_page(doc: &Document, layout: &Layout) -> Vec<(i32, i32, i32, i32)> {
     // (left, right, top, bottom) in effect at the start of each page
     let init = &doc.init;
     let (mut l, mut r, mut t, mut b) = (init.left, init.right, init.top, init.bottom);
@@ -39,6 +39,12 @@ fn margins_per_page(doc: &Document, layout: &Layout) -> Vec<(i32, i32, i32, i32)
     let n = layout.pages.max(1) as usize;
     let mut out = vec![(l, r, t, b); n];
     let mut cur_page = 0usize;
+    // where each page's first line starts (looked up per line: a search
+    // through the lines here made long documents slow)
+    let mut first: std::collections::HashMap<u32, usize> = Default::default();
+    for x in &layout.lines {
+        first.entry(x.page).or_insert(x.start);
+    }
     for line in &layout.lines {
         let p = (line.page.max(1) as usize - 1).min(n - 1);
         if p != cur_page {
@@ -53,14 +59,48 @@ fn margins_per_page(doc: &Document, layout: &Layout) -> Vec<(i32, i32, i32, i32)
                 apply(c, &mut l, &mut r, &mut t, &mut b);
             }
         }
-        if line.start == layout.lines.iter().find(|x| x.page == line.page).map(|x| x.start).unwrap_or(usize::MAX) {
+        if Some(&line.start) == first.get(&line.page) {
             out[p] = (l, r, t, b);
         }
     }
     out
 }
 
-/// Center Page, line numbering and redline bars — applied to the body
+/// `[Header Sep]`, `[Footer Sep]` of the document's initial codes: the
+/// room below headers and above footers.
+pub fn hf_sep_start(doc: &Document) -> [i32; 2] {
+    let mut s = [crate::layout::HF_GAP; 2];
+    for e in &doc.initial_codes {
+        if let El::Code(Code::Fmt(Fmt::HfSep { footer, dist })) = e {
+            s[*footer as usize] = *dist;
+        }
+    }
+    s
+}
+
+/// The room below headers and above footers on every page (a code counts
+/// from the page it is on).
+pub fn hf_seps(doc: &Document, layout: &Layout) -> Vec<[i32; 2]> {
+    let n = layout.pages.max(1) as usize;
+    let mut s = hf_sep_start(doc);
+    let mut out = vec![s; n];
+    let mut li = 0;
+    for (pi, slot) in out.iter_mut().enumerate() {
+        while li < layout.lines.len() && layout.lines[li].page as usize <= pi + 1 {
+            let l = &layout.lines[li];
+            for k in l.start..l.end.min(doc.els.len()) {
+                if let El::Code(Code::Fmt(Fmt::HfSep { footer, dist })) = &doc.els[k] {
+                    s[*footer as usize] = *dist;
+                }
+            }
+            li += 1;
+        }
+        *slot = s;
+    }
+    out
+}
+
+/// Center Page, line numbering and redline marks — applied to the body
 /// text before headers, footers and notes are added.
 pub fn body_effects(doc: &Document, layout: &Layout, infos: &[PageInfo], pages: &mut [Page], m: &dyn Metrics) {
     let init = &doc.init;
@@ -139,11 +179,16 @@ pub fn body_effects(doc: &Document, layout: &Layout, infos: &[PageInfo], pages: 
         let text: Vec<char> = count.to_string().chars().collect();
         let adv: Vec<i32> = text.iter().map(|ch| m.width(&init.font, init.font.size_cpt, *ch)).collect();
         let y = line.y + base_h * 4 / 5 + shifts.get(line.page as usize - 1).copied().unwrap_or(0);
-        p.runs.push(Run { x: c.pos, y, text, adv, font: init.font.name.clone(), size_cpt: init.font.size_cpt, attrs: AttrSet::default() });
+        p.runs.push(Run { x: c.pos, y, text, adv, font: init.font.name.clone(), size_cpt: init.font.size_cpt, attrs: AttrSet::default(), gray: 0, color: 0, els: vec![] });
     }
-    // ---- Redline method: a bar in the margin
+    // ---- Redline method: the redline character in the margin beside
+    // every line with redlined text (left, right, or alternating: left on
+    // even pages, right on odd ones); printer dependent leaves it to the
+    // look of the text itself
     let method = doc.opts.redline;
     if method != 0 {
+        let ch = doc.opts.redline_char;
+        let w = m.width(&init.font, init.font.size_cpt, ch);
         for line in &layout.lines {
             if !line.cells.iter().any(|c| c.attrs.has(Attr::Redline)) {
                 continue;
@@ -151,10 +196,10 @@ pub fn body_effects(doc: &Document, layout: &Layout, infos: &[PageInfo], pages: 
             let Some(p) = pages.get_mut(line.page as usize - 1) else { continue };
             let pi = p.number as usize - 1;
             let (lm, rm, _, _) = margins.get(pi).copied().unwrap_or((init.left, init.right, 0, 0));
-            let right_side = method == 2 && p.number % 2 == 1;
-            let x = if right_side { p.width - rm + 120 } else { (lm - 180).max(0) };
-            let dy = shifts.get(pi).copied().unwrap_or(0);
-            p.rules.push((x, line.y + dy, 12, line.height));
+            let right_side = method == 3 || method == 2 && p.number % 2 == 1;
+            let x = if right_side { p.width - rm + 120 } else { (lm - 180 - w / 2).max(0) };
+            let y = line.y + base_h.max(line.tall.min(line.height)) * 4 / 5 + shifts.get(pi).copied().unwrap_or(0);
+            p.runs.push(Run { x, y, text: vec![ch], adv: vec![w], font: init.font.name.clone(), size_cpt: init.font.size_cpt, attrs: AttrSet::default(), gray: 0, color: 0, els: vec![] });
         }
     }
 }
@@ -197,6 +242,9 @@ pub fn page_numbers(doc: &Document, layout: &Layout, infos: &[PageInfo], pages: 
             continue;
         }
         let text: Vec<char> = info.styled().chars().collect();
+        if text.is_empty() {
+            continue;
+        }
         let adv: Vec<i32> = text.iter().map(|c| m.width(font, font.size_cpt, *c)).collect();
         let w: i32 = adv.iter().sum();
         let even = info.num % 2 == 0;
@@ -217,7 +265,7 @@ pub fn page_numbers(doc: &Document, layout: &Layout, infos: &[PageInfo], pages: 
             _ => p.width - rm - w,
         };
         let y = if top { tm - 200 } else { p.height - bm + 400 };
-        p.runs.push(Run { x, y, text, adv, font: font.name.clone(), size_cpt: font.size_cpt, attrs: AttrSet::default() });
+        p.runs.push(Run { x, y, text, adv, font: font.name.clone(), size_cpt: font.size_cpt, attrs: AttrSet::default(), gray: 0, color: 0, els: vec![] });
     }
 }
 
@@ -261,6 +309,11 @@ pub fn arrange_labels(pages: Vec<Page>, layout: &Layout) -> Vec<Page> {
                 }
                 for (x, y, w, h) in pg.rules {
                     s.rules.push((x + dx, y + dy, w, h));
+                }
+                for mut i in pg.images {
+                    i.clip = (i.clip.0 + dx, i.clip.1 + dy, i.clip.2, i.clip.3);
+                    i.dst = (i.dst.0 + dx, i.dst.1 + dy, i.dst.2, i.dst.3);
+                    s.images.push(i);
                 }
                 slot += 1;
             }

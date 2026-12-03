@@ -1,0 +1,263 @@
+# What Is New in Version 2
+
+Version 2.0 is the largest step since the first release. This page lists what was added or changed since version 1.7, ordered by what you do with the program, with a link to the page that explains each thing.
+
+In one paragraph: the last gaps against WordPerfect 5.1 were closed. Nearly everything that WordPerfect 6.2 for DOS had was added. The menus can be shown as the dialog boxes of 6.2 instead of the menus of 5.1. Where 5.1 and 6.2 do the same thing in two ways, one screen, **Work Like**, lets you choose. You can write on the real page (Page Mode). WordPerfect 5.1 and 6 files are read and written, and so are their macros and merge files. PDF files and printing work on Windows, Linux and macOS.
+
+| If you are | Read |
+|---|---|
+| A WordPerfect 5.1 user who wants the program to stay as it is | The next section. It tells you exactly what looks different, and how to hide it. |
+| A WordPerfect 6 user | [For WordPerfect 6 Users](For-WordPerfect-6-Users) |
+| Curious how the two fit together | [Two Interfaces, One Program](Two-Interfaces-One-Program) |
+
+Unless a line says otherwise, the keys on this page are those of the 5.1 interface. The 6.2 keys are on the page that is linked, and all together in [The 6.2 Interface](The-6.2-Interface).
+
+## For WordPerfect 5.1 users: what changed on your screens
+
+No 5.1 key and no 5.1 menu number was changed. The program still starts with the 5.1 menus, and every row of Work Like starts at the 5.1 way. These are the differences you can see:
+
+| What you see | Details |
+|---|---|
+| **Extra choices on letters** in the full-screen menus | Format has `M - Make It Fit` and `Q - QuickFormat`. Format: Line has `B` and `P`. Format: Page has `W`, `G`, `T`, `E`, `B`, `V`, `L`, `D` below choice 8. Format: Other has `E`, `T`, `R`, `N`, `F`. Page Numbering has `M`, `E`, `C`, `V`. Setup has `L - Work Like`; Display and Environment have new letters. Print has `O`, `J`, `L`, `R`. |
+| **One more number** at the end of some one-line menus | Font: `6 Other`. Graphics: `7 Borders; 8 Box Styles`. Screen: `4 Page Mode; 5 Graphics Mode`. Mark Text: `8 Bookmark/Link`. Merge Codes: `7 Field Names; 8 Data Table; 9 Display of Codes`. Merge/Sort: `R Run Merge`. Justification: `5 Full, All Lines`. Column type: `4 Balanced`. The Speller line names `G Grammar; S Setup; E Edit Sup.` |
+| **One more line in List Files** | Above the two menu lines: `Tree F8; Sort/Setup Shft-F1; Print List Shft-F7;`. The menu itself names `QuickList` and `QuickFinder` at its end. |
+| **A hint at the Search prompt** | `-> Srch:` is followed by `(Shift-F1 Options; F5 Codes; Shift-F5 Specific)`. Searching works as before if you ignore it. |
+| **A setting that hides all of these** | **Shift-F1**, **2** Display, **X** WordPerfect 6 Extras, **2** Hidden. The menus then show what 5.1 showed. See [Two Interfaces, One Program](Two-Interfaces-One-Program#what-hidden-does-exactly). |
+| **Shift with a cursor key starts a Block** | Before, Shift with an arrow key did the same as the arrow key alone. Now it turns Block on and extends it; a cursor key without Shift ends that Block. Alt-F4 and F12 work as before. See [Editing Basics](Editing-Basics). |
+| **Three Ctrl keys that were free now do something** | **Ctrl-Q** sets a QuickMark, **Ctrl-F** goes to it, **Ctrl-O** starts Outline Edit. |
+| **More entries on the menu bar** (Alt-=) | File: New, Open as Copy, Revisions, Template, Summary, Exit All Docs. Edit: Tile Windows, Cascade Windows, Window Frame. Tools: Grammar and the outline tools. Font: Hidden Text, Drop Cap. Graphics: Borders. Help: Index, How Do I, Coaches, Tutorial, Macros, Template, System Information. |
+| **Help has six topics** on its first screen | `1 What's New  2 Glossary  3 Keystrokes  4 Error Messages  5 Macros  6 System Information`. And **F1** inside a menu now opens the help for that menu. See [Help, How Do I and Coaches](Help-How-Do-I-and-Coaches). |
+| **A double click on a code** in Reveal Codes opens the menu that changes it | Reveal Codes itself looks as before. See [Reveal Codes](Reveal-Codes). |
+
+### Things that behave differently from version 1
+
+You will notice these even if you use nothing new:
+
+- **Widening a table column takes the room from the columns to its right**, as in WordPerfect: the last column gives first, each down to 0.2". Only when they have nothing left to give, or when you widen the last column, does the table itself get wider. See [Tables, Columns and Math](Tables-Columns-and-Math#column-widths).
+- **In Tab Set, a period is the dot leader**, as in 5.1. To set a tab at half an inch, type `0.5`, not `.5`. See [Formatting](Formatting#setting-tabs).
+- **Long footnotes are split** between pages, as in 5.1. Before, they were not split.
+- **Equations look slightly different.** They are drawn by a new equation engine with the palettes of the 6.2 Equation Editor. The text of your equations is unchanged. See [Graphics](Graphics#equations).
+- **F10 keeps a WordPerfect 6 file a WordPerfect 6 file**, as it already did for `.wp5` files.
+- **Merge codes entered from the keyboard** work as before. The menu on Shift-F9 has three more choices, and old merges run unchanged.
+- **Formulas in tables that change place keep pointing at their cells.** When you insert or delete a row or column, or move cells, the references in the formulas follow.
+
+### 5.1 functions that were missing and are now there
+
+| Function | Keys | Page |
+|---|---|---|
+| Footnote and endnote **New Number** and **Options** | **Ctrl-F7**, **1** or **2**, then **3** or **4** | [Footnotes, Endnotes, Headers and Footers](Footnotes-Endnotes-Headers-and-Footers) |
+| **Endnote Placement** | **Ctrl-F7**, **3** | same page |
+| Move, copy, delete or append a **Tabular Column** or a **Rectangle**; **Append** a Block to a file | **Ctrl-F4** with Block on | [Editing Basics](Editing-Basics) |
+| **Move/Copy in Table Edit** (block, row, column) | **Ctrl-F4** in Table Edit | [Tables, Columns and Math](Tables-Columns-and-Math) |
+| **Extended search** and replace through headers, footers and notes | **Home**, **F2**; **Home**, **Alt-F2** | [Editing Basics](Editing-Basics) |
+| **Look**: next and previous document without leaving Look | **1** and **2** in Look | [Files and Formats](Files-and-Formats) |
+| DOS Text **Retrieve (CR/LF to [SRt] in HZone)** | **Ctrl-F5**, **1**, **3** | [Files and Formats](Files-and-Formats) |
+| **Print Color** | **Ctrl-F8**, **5** | [Formatting](Formatting) |
+| Print options **Multiple Copies Generated by**, **Graphics Quality**, **Text Quality** | **Shift-F7**, **U**, **G**, **T** | same page |
+
+## Work Like: 5.1 or 6.2, difference by difference
+
+WordPerfect 5.1 and 6.2 do nine things in two different ways. **Shift-F1**, **L** Work Like has one row for each, and two presets:
+
+| Key | What it sets |
+|---|---|
+| **1** Everything like WordPerfect 5.1 | All rows the 5.1 way. This is how the program starts. |
+| **2** Everything like WordPerfect 6.2 | All rows the 6.2 way: the dialog boxes, the Ctrl-letter keys, and the rest. |
+| **I** Interface | 5.1 menus, or 6.2 dialog boxes |
+| **C** Ctrl-Letter Keys | The few of 5.1, or Ctrl-B, Ctrl-I, Ctrl-X, Ctrl-C, Ctrl-V and the others of 6.2 |
+| **M** Macros Recorded as | 5.1 keystrokes, or 6.2 commands |
+| **G** Merge Codes Written as | `{FIELD}1~`, or `FIELD(1)` |
+| **F** Formula Order | Left to right, or multiplication and division first |
+| **D** Formula Results Displayed as | Two decimals (5.00), or as they are (5) |
+| **R** Right Mouse Button | The menu bar, or the QuickMenu |
+| **A** Auto Code Placement | Codes at the cursor, or at the start of the paragraph or page |
+| **N** New Documents Start with | Full justification, or Left |
+
+Every row is explained in [Setup](Setup#l-work-like). How the pieces fit together is in [Two Interfaces, One Program](Two-Interfaces-One-Program).
+
+## The 6.2 interface
+
+**Shift-F1**, **2** Display, **I** Interface, **2** (or Work Like, **I**) shows every menu as a dialog box over the document, laid out and numbered as in WordPerfect 6.2, with the 6.2 menu bar always on top: File, Edit, View, Layout, Tools, Font, Table, Graphics, Window, Help.
+
+Besides the menus, these are arranged as in 6.2:
+
+- The boxes **Open Document** and **Save Document**, **Search** and **Search and Replace**, **Bookmark**, **Hypertext**, **Counters**, **Text Columns**, **Print Multiple Pages**, **Control Printer**, **Run Merge**, the **Create/Edit Graphics Box** editor, **Graphics Box Styles**, **Speller Setup**, **Edit Supplemental Dictionary**, **Font Setup**, **Color Printing Palette**, **Color Schemes**, **Button Bar Setup**, **Document Summary**, the File Manager's **Sort/Setup** and **Directory Tree**.
+- The **Window** box and menu: Minimize, Frame, Maximize, Tile, Cascade, Next, Previous, Move, Size.
+- **Print Preview** with its own menus, thumbnails and zoom.
+- In the **File** menu, **Revisions** is under **Compare Documents**. In the **Print** box, **O** is Output Options; Booklet is choice **7** of Multiple Pages.
+
+Start at [For WordPerfect 6 Users](For-WordPerfect-6-Users). Every key that differs from 5.1 is in [The 6.2 Interface](The-6.2-Interface).
+
+## Everything from WordPerfect 6
+
+Each of these works in both interfaces. The keys are those of the 5.1 interface.
+
+### Writing and editing
+
+| Feature | Keys (5.1 interface) | Page |
+|---|---|---|
+| Block with Shift and the cursor keys | **Shift** + cursor key | [Editing Basics](Editing-Basics) |
+| Drag a Block to another place with the mouse | drag the Block | [Editing Basics](Editing-Basics) |
+| QuickMark: one bookmark set and found with one key | **Ctrl-Q**, **Ctrl-F** | [Editing Basics](Editing-Basics) |
+| Search options: backward, case sensitive, whole words, extended, a limit; codes with a value | **F2**, then **Shift-F1**, **F5**, **Shift-F5** | [Editing Basics](Editing-Basics) |
+| QuickMenu on the right mouse button | **Shift-F1**, **L**, **R**, **2** | [Editing Basics](Editing-Basics) |
+| The table of characters | **Ctrl-V**, **Ctrl-V** | [Editing Basics](Editing-Basics) |
+| Any Unicode character: by its number at `Key =` (`U+1E62` is Ṣ), or from the Unicode blocks of the table of characters (not in 6.2) | **Ctrl-V**, `U+1E62`, **Enter** | [Editing Basics](Editing-Basics#special-characters-compose) |
+| The Ctrl-letter keys of 6.2 (Ctrl-B, Ctrl-I, Ctrl-U, Ctrl-N, Ctrl-X, Ctrl-C, Ctrl-V, Ctrl-W, Ctrl-A, Ctrl-R, Ctrl-T, Ctrl-P, Ctrl-Y) | **Shift-F1**, **L**, **C**, **2** | [Keyboard Reference](Keyboard-Reference#the-ctrl-letter-keys-of-62) |
+| Typing Replaces Blocked Text; Leave Block On After Formatting | **Shift-F1**, **3**, **R** and **L** | [Setup](Setup) |
+| Bookmarks with a list: find, find and block, rename, move | **Alt-F5**, **8**, **5** | [Document Information](Document-Information) |
+| Hypertext: links to bookmarks, documents, macros and web addresses | **Alt-F5**, **8**, **6** | [Document Information](Document-Information) |
+| Hidden Text | **Ctrl-F8**, **6**, **1** | [Formatting](Formatting#hidden-text) |
+| Grammar check through a LanguageTool server on your computer (in place of Grammatik) | **Ctrl-F2**, **G** | [Spelling, Thesaurus and Languages](Spelling-Thesaurus-and-Languages) |
+| Speller Setup with dictionary chains; a supplemental dictionary with Skip, Replacement and Alternates words | **Ctrl-F2**, **S** and **E** | same page |
+| Thesaurus with three columns and a history | **Alt-F1** | same page |
+| Outline Edit: move, promote and demote whole families; show levels; hide body text or one family | **Ctrl-O** | [Styles and Outlines](Styles-and-Outlines) |
+| Outline styles: Bullets, Headings, Legal, Numbers, Outline, Paragraph | **Shift-F5**, **6**, **9** | same page |
+
+### Formatting
+
+| Feature | Keys (5.1 interface) | Page |
+|---|---|---|
+| Paragraph margins, first line indent, paragraph spacing | **Shift-F8**, **1**, **P** | [Formatting](Formatting#paragraph-margins) |
+| Paragraph and page borders with fills; border, line and fill styles of your own | **Alt-F9**, **7**; **Shift-F8**, **1**, **B** | [Graphics](Graphics) |
+| Justification Full, All Lines | **Shift-F8**, **1**, **3**, **5** | [Formatting](Formatting#full-all-lines) |
+| Dot Leader Character; End Centering/Alignment | **Shift-F8**, **4**, **T** and **E** | [Formatting](Formatting) |
+| Page numbering of 6.2: numbering methods, secondary page, chapter and volume numbers, a page number format | **Shift-F8**, **2**, **6**, **M**, **E**, **C**, **V** | [Formatting](Formatting#page-numbering) |
+| Center Pages; the room below headers and above footers | **Shift-F8**, **2**, **G** and **T** | [Formatting](Formatting), [Footnotes, Endnotes, Headers and Footers](Footnotes-Endnotes-Headers-and-Footers) |
+| Watermarks A and B | **Shift-F8**, **2**, **W** | [Footnotes, Endnotes, Headers and Footers](Footnotes-Endnotes-Headers-and-Footers#watermarks) |
+| Envelope for the letter on the screen, with sizes of your own and a bar code | **Shift-F8**, **2**, **E** | [Formatting](Formatting#envelope) |
+| Labels: 37 built-in sheets beside your own definitions | **Shift-F8**, **2**, **7** | [Formatting](Formatting#built-in-label-sheets) |
+| Paper Location and Prompt to Load | in Paper Size/Type, Edit | [Formatting](Formatting#location-and-prompt-to-load) |
+| Subdivide Page, Double-sided Printing, Delay Codes | **Shift-F8**, **2**, **V**, **L**, **D** | [Formatting](Formatting) |
+| Redline Method: Right, and a Redline Character of your choice | **Shift-F8**, **3**, **4** | [Formatting](Formatting#redline-method) |
+| Counters | **Shift-F8**, **4**, **N** | [Formatting](Formatting#counters) |
+| Insert Filename | **Shift-F8**, **4**, **F** | [Formatting](Formatting#insert-filename) |
+| POSTNET Bar Code | **Shift-F8**, **4**, **R** | [Formatting](Formatting#postnet-bar-code) |
+| Drop Cap, with its options | **Ctrl-F8**, **6**, **3** | [Formatting](Formatting#drop-cap) |
+| Font Setup: initial font, which fonts the lists show, size ratios | **Ctrl-F8**, **6**, **4** | [Formatting](Formatting#font-setup) |
+| Color Printing Palettes | **Ctrl-F8**, **6**, **4**, **4** | [Formatting](Formatting#color-printing-palettes) |
+| Make It Fit: squeeze or stretch a document to a number of pages | **Shift-F8**, **M** | [Formatting](Formatting#make-it-fit) |
+| QuickFormat: copy the format of one piece of text to others | **Shift-F8**, **Q** | [Formatting](Formatting#quickformat) |
+| Styles of 6.2: Paragraph, Character, Open and Outline types, Based On, a personal and a shared library | **Alt-F8** | [Styles and Outlines](Styles-and-Outlines) |
+| Auto Code Placement | **Shift-F1**, **L**, **A** | [Setup](Setup#l-work-like) |
+
+### Columns and tables
+
+| Feature | Keys (5.1 interface) | Page |
+|---|---|---|
+| Balanced newspaper columns | **Alt-F7**, **1**, **3**, **1**, **4** | [Tables, Columns and Math](Tables-Columns-and-Math#balanced-newspaper-columns) |
+| Column borders | **Alt-F9**, **7**, **3** | [Tables, Columns and Math](Tables-Columns-and-Math#column-borders) |
+| More than a hundred functions in formulas (SUM, AVE, IF, PMT, DATE, LOOKUP …) | Table Edit, **5** Math, **7** Functions | [Tables, Columns and Math](Tables-Columns-and-Math) |
+| Names for cells, columns, rows and tables; references to other tables | Table Edit, **5**, **8** Names | same page |
+| Data Fill: continue a series | Table Edit, **5**, **9** Fill | same page |
+| Point Mode: build a formula by pointing at cells | in Table Edit, while typing a formula | same page |
+| Floating cells: a formula in ordinary text | **Alt-F7**, **3**, **5** (outside a table) | same page |
+| Number types (currency, percent, date and others) for a cell, a column or the table | Table Edit, **2** Format | same page |
+| Text attributes of cells and columns, lock a cell, ignore a cell when calculating, vertical alignment, decimal alignment, fixed column width, row height and row margins | Table Edit, **2** Format | same page |
+| Join two tables, split a table, make a table from text | see the page | same page |
+| Line colours, fill styles, a default line and a border for the whole table | Table Edit, **3** Lines | same page |
+| Formula recognition while typing in a cell | Table Edit, **6** Options | same page |
+| Formula order and how results are shown | **Shift-F1**, **L**, **F** and **D** | [Setup](Setup#l-work-like) |
+| Spreadsheet files of Lotus 1-2-3, Quattro Pro and old Excel, and DIF files | **Ctrl-F5**, **5**; **Shift-F10** | [Spreadsheets](Spreadsheets) |
+
+### Graphics
+
+| Feature | Keys (5.1 interface) | Page |
+|---|---|---|
+| What 6.2 adds to a box: text flow and contour, Attach To, border and fill of one box, caption and content options | in the Definition screen of a box | [Graphics](Graphics) |
+| Box styles: Button, Watermark Image, Inline Equation and styles of your own | **Alt-F9**, **8** | [Graphics](Graphics) |
+| Move and size a box with the mouse | click the box, drag it or a handle | [Graphics](Graphics) |
+| Image editor: brightness, contrast, fill | in the Definition screen, Edit | [Graphics](Graphics) |
+| Graphics lines with line styles, colours and spacing | **Alt-F9**, **5** | [Graphics](Graphics) |
+| The Equation Editor with its palettes | **Alt-F9**, **6** | [Graphics](Graphics#equations) |
+| Some thirty built-in pictures | **F5** at the Filename prompt of a box | [Graphics](Graphics#built-in-pictures) |
+| Old picture formats: PCX, TIFF, TGA, CGM, WMF, HPGL, DXF, EPS (its preview) | as any picture | [Graphics](Graphics#older-picture-formats) |
+
+### Merge and macros
+
+| Feature | Keys (5.1 interface) | Page |
+|---|---|---|
+| The merge of WordPerfect 6: form files and data files, data in a table, named fields, the Run Merge box with record selection, envelopes and blank-field handling | **Shift-F9**; **Ctrl-F9**, **R** | [Merge and Sort](Merge-and-Sort) |
+| The merge commands of 6.x beside those of 5.1 | **Shift-F9**, **6** More | same page |
+| The macro language of WordPerfect 6: macros are played, recorded, edited and compiled; a converter for 5.1 macros | **Alt-F10**, **Ctrl-F10** | [WordPerfect 6 Macros](WordPerfect-6-Macros) |
+| Sort: an order for each key (6.2 interface) | **Ctrl-F9**, **2** | [Merge and Sort](Merge-and-Sort) |
+
+### The screen
+
+| Feature | Keys (5.1 interface) | Page |
+|---|---|---|
+| Page Mode: write on the page as it prints | **Ctrl-F3**, **4** | [Screen Views and Bars](Screen-Views-and-Bars) |
+| Graphics Mode: the real fonts without the paper | **Ctrl-F3**, **5** | same page |
+| Zoom in both modes | in those modes, **Ctrl-F3** | same page |
+| Button Bar, with Button Bar Setup: bars of your own, on any side | **Shift-F1**, **2**, **B** and **T** | same page |
+| Ribbon, Outline Bar, Ruler, vertical and horizontal scroll bars | **Shift-F1**, **2**, **N**, **O**, **U**, **V**, **H** | same page |
+| Framed windows; Tile and Cascade | **Shift-F1**, **2**, **W**; **Alt-=**, Edit | same page |
+| Color schemes with names | **Shift-F1**, **2**, **1**, **5** | [Setup](Setup) |
+| Window Margin: room between the text and the edge of the window (not in 6.2) | **Shift-F1**, **2**, **M** | [Setup](Setup) |
+
+### Files
+
+| Feature | Keys (5.1 interface) | Page |
+|---|---|---|
+| QuickFinder: find documents by their words, with an index or without one, by date and by part of the document | **F5**, Enter, **F4** | [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates) |
+| QuickList: names for your folders | **F5**, Enter, **F6** | same page |
+| Templates: Letter, Memo and Fax Cover Sheet, filled in with your personal information; your own | **Alt-=**, File, Template | same page |
+| List Files: sort and setup, descriptive names, the directory tree, Print List | **Shift-F1**, **F8**, **Shift-F7** in List Files | [Files and Formats](Files-and-Formats) |
+| New, Open as Copy, Exit All Docs | **Alt-=**, File | [Files and Formats](Files-and-Formats) |
+| Document summary with descriptive name and type, Extract, and a summary asked for on Save | **Shift-F8**, **3**, **5** | [Document Information](Document-Information) |
+
+### Printing
+
+| Feature | Keys (5.1 interface) | Page |
+|---|---|---|
+| Booklet printing; the binding offset follows the bound edge | **Shift-F7**, **O** and **B** | [Printing, View Document and PDF](Printing-View-Document-and-PDF) |
+| Print Job Graphically; Collate Copies | **Shift-F7**, **J** and **L** | same page |
+| Printer Properties: the printer's own dialog for trays and bins | **Shift-F7**, **R** | same page |
+| Control Printer shows the print queue of your system: cancel, stop and release jobs | **Shift-F7**, **4** | same page |
+| Multiple Pages: odd or even pages, the summary, last page first; by chapter, volume or secondary page number (6.2 interface) | **Shift-F7**, **5** | same page |
+| View Document with thumbnails, zoom on an area, select an area | **Shift-F7**, **6** | same page |
+
+### Help
+
+| Feature | Keys (5.1 interface) | Page |
+|---|---|---|
+| Help inside a menu or box | **F1** in the menu | [Help, How Do I and Coaches](Help-How-Do-I-and-Coaches) |
+| What's New, Glossary, Keystrokes, Error Messages, Macros, System Information | **F1**, then **1** to **6** | same page |
+| How Do I: a list of tasks that presses the keys | **Alt-=**, Help, How Do I | same page |
+| Coaches: lessons, step by step, in your own document; the Tutorial | **Alt-=**, Help, Coaches or Tutorial | same page |
+
+## Files
+
+| What | Details | Page |
+|---|---|---|
+| **WordPerfect 6 files are written** | Ctrl-F5, 3, 9 More, 3; or a name ending in `.wpd`. The files were opened and checked in WordPerfect 6.2 for DOS. When a file cannot keep something, the Replace question and the status line say what. | [Files and Formats](Files-and-Formats) |
+| **WordPerfect 6 files are read far more completely** | Tab settings, hidden text, watermarks, notes, comments, page numbering with chapters and volumes, counters, columns, borders, drop caps, bar codes, bookmarks, hypertext, merge codes, tables with formulas and number types, graphics boxes with their pictures, graphics lines, styles, outline numbers, the document summary. | [Files and Formats](Files-and-Formats) |
+| **Merge files and macros of WordPerfect 6** | Form and data files of 6.x are read and written with their merge codes. Macros of 6.x for DOS are played from their own files. | [Merge and Sort](Merge-and-Sort), [WordPerfect 6 Macros](WordPerfect-6-Macros) |
+| **WordPerfect 5.1 files checked in WordPerfect** | Files written here were opened in WordPerfect 6.2 for DOS (which reads 5.1 files) and corrected: hard tabs, notes, word and letter spacing, printer commands, tables of authorities. Print colour, note options, new note numbers and endnote placement are now kept in `.wp5` files. | [Files and Formats](Files-and-Formats) |
+| **Old spreadsheets, pictures and word processors** | Lotus 1-2-3, Quattro Pro, Excel 2 to 2003, DIF and SYLK files open as tables. PCX, TIFF, TGA, CGM, WMF, HPGL, DXF and EPS pictures. Microsoft Works, Windows Write, Ami Pro, XyWrite, old Word for DOS. | [Files and Formats](Files-and-Formats) |
+| **Default Save Format** can be WordPerfect 6 | Shift-F1, 3, F. | [Setup](Setup) |
+| **OpenDocument and RTF** keep more | Print colour, note numbering, paragraph and page borders, drop caps. Checked with LibreOffice. | [Files and Formats](Files-and-Formats) |
+| **Built-in PDF writer** | Fonts are stored in the file, cut down to the characters used. Always used on Linux; on Windows when "Microsoft Print to PDF" is missing or when you ask for it. | [Printing, View Document and PDF](Printing-View-Document-and-PDF) |
+| **Printing on Linux** | Through CUPS (`lp`). Never run against a real print queue. | same page |
+
+## Corrections to earlier versions
+
+- **Passwords in 5.1 files.** Version 1.7.0 protected `.wp5` files in a way WordPerfect did not accept. Version 2 writes them correctly. Files protected by 1.7.0 still open here with their password; save them again to make them right. A WordPerfect 6 file is written without a password. See [Files and Formats](Files-and-Formats).
+- **Overstrike works as in 5.1.** View Document, print and PDF showed only one character of an overstrike. Now all characters print on top of each other. The Overstrike prompt takes attributes (F6, F8, Ctrl-F8), so a character can be a subscript or bold on its own: `[Ovrstk:[SUBSCPT][BOLD].[bold][subscpt]H]` is an H with a dot below. WordPerfect 5.1 and 6 files keep the code with its attributes in both directions; before, an overstrike of a 5.1 file came in as loose characters. Search finds a certain overstrike (Shift-F5 at the search prompt). New: Convert to a single character (`Ḥ`), and Word gets that character or an `EQ \o` field. See [Formatting](Formatting#overstrike).
+- A larger font in a line no longer prints into the line above.
+- A header, footer or note you were editing is no longer lost when you leave a Format menu inside it with F7.
+- **List Files remembers Short or Long Display.** **5** Short/Long Display holds for the next list and is the default at the next start, as in 5.1. See [Files and Formats](Files-and-Formats).
+
+## Not tested on the real thing
+
+So that you know what to check yourself:
+
+- Nothing was tried in Microsoft Word. Word files were checked with LibreOffice and by reading the files.
+- WordPerfect 5.1 itself was not run. The 5.1 and 6 files, the merge files and the macros were checked in WordPerfect 6.2 for DOS. WordPerfect for Windows was not tried.
+- Grammar checking was never run against a real LanguageTool server.
+- Printing on Linux was never run on a Linux print queue. On Windows only "Microsoft Print to PDF" was used, not a physical printer. Trays, bins, duplex units and label sheets were never fed.
+- The macOS code for the new print features was not compiled or run by the authors of this version.
+- Files of WordPerfect 6 that are protected with a password were not tried.
+- The old spreadsheet, picture and word-processor formats were tested with files made for the tests and with the few real files at hand, not with a large collection.
+
+What WordPerfect 6.2 has and this program does not is listed in [For WordPerfect 6 Users](For-WordPerfect-6-Users#not-here). The list of open items is in the project's `docs/TODO.md`.

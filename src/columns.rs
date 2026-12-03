@@ -54,6 +54,7 @@ pub struct LineCol {
 pub fn kind_name(k: ColKind) -> &'static str {
     match k {
         ColKind::Newspaper => "Newspaper",
+        ColKind::Balanced => "Balanced Newspaper",
         ColKind::Parallel => "Parallel",
         ColKind::ParallelProtect => "Parallel/Block Pro",
     }
@@ -143,7 +144,7 @@ impl ColRun {
     }
 
     pub fn parallel(&self) -> bool {
-        self.kind != ColKind::Newspaper
+        !self.kind.newspaper()
     }
 
     /// Column edges for the line starting at element `start`.
@@ -205,6 +206,10 @@ pub struct Flow {
     row: usize,
     /// Lowest bottom of any column on this page.
     ymax: i32,
+    /// Balanced newspaper columns: where the columns of this page end so
+    /// that they come out equally long (found at the first line of the
+    /// page; `None`: not looked for yet).
+    bal: Option<i32>,
 }
 
 impl Flow {
@@ -213,12 +218,62 @@ impl Flow {
         self.ymax = y;
         self.col = 0;
         self.row = 0;
+        self.bal = None;
     }
+}
+
+/// Balanced newspaper columns: the lines of block `b` from line `li` on
+/// go into columns that start at `y0` (the first one has `used` of its
+/// height taken already) and must end above `limit`.  The lowest column
+/// end at which they all fit in the `ncols` columns; `limit` when they do
+/// not fit on this page (it is filled, the rest is balanced on a later
+/// page).
+fn balance(l: &Layout, b: usize, li: usize, ncols: usize, y0: i32, used: i32, limit: i32) -> i32 {
+    let mut hs: Vec<(i32, bool)> = vec![];
+    let mut k = li;
+    while k < l.lines.len() && l.line_col[k].is_some_and(|c| c.block == b) {
+        hs.push((l.lines[k].height.max(1), l.lines[k].term == LineEnd::HardPage));
+        k += 1;
+    }
+    // (do the lines fit when no column is longer than h?  a column break
+    // in the last column ends what belongs to this page)
+    let fits = |h: i32| -> bool {
+        let (mut col, mut y) = (0usize, used);
+        for &(lh, brk) in &hs {
+            if y + lh > h && y > 0 {
+                col += 1;
+                y = 0;
+                if col >= ncols {
+                    return false;
+                }
+            }
+            y += lh;
+            if brk {
+                col += 1;
+                y = 0;
+                if col >= ncols {
+                    return true;
+                }
+            }
+        }
+        true
+    };
+    let room = limit - y0;
+    if ncols < 2 || hs.is_empty() || !fits(room) {
+        return limit;
+    }
+    let total: i32 = used + hs.iter().map(|h| h.0).sum::<i32>();
+    let step = (hs.iter().map(|h| h.0).min().unwrap_or(1) / 4).max(1);
+    let mut h = (total / ncols as i32).max(hs.iter().map(|h| h.0).max().unwrap_or(1)).max(used);
+    while h < room && !fits(h) {
+        h += step;
+    }
+    y0 + h.min(room)
 }
 
 fn newspaper_block(l: &Layout, line_ids: &[usize]) -> Option<usize> {
     match line_ids {
-        [li] => l.line_col.get(*li).copied().flatten().filter(|c| l.col_blocks[c.block].kind == ColKind::Newspaper).map(|c| c.block),
+        [li] => l.line_col.get(*li).copied().flatten().filter(|c| l.col_blocks[c.block].kind.newspaper()).map(|c| c.block),
         _ => None,
     }
 }
@@ -236,18 +291,29 @@ pub fn paginate_row(l: &Layout, line_ids: &[usize], flow: &mut Option<Flow>, y: 
         *brk = *y + height > limit && !first_on_page;
     }
     if let Some(b) = news {
-        let f = flow.get_or_insert(Flow { block: b, ncols: l.col_blocks[b].x.len(), y0: *y, col: 0, row: 0, ymax: *y });
+        let f = flow.get_or_insert(Flow { block: b, ncols: l.col_blocks[b].x.len(), y0: *y, col: 0, row: 0, ymax: *y, bal: None });
         *brk = false;
+        let page_limit = limit;
+        let limit = if l.col_blocks[b].kind == ColKind::Balanced {
+            // (the first line of a page is placed before the page begins:
+            // the line behind it finds the end, with that line counted)
+            if f.bal.is_none() && f.col == 0 {
+                f.bal = Some(balance(l, b, line_ids[0], f.ncols, f.y0, (*y - f.y0).max(0), limit));
+            }
+            f.bal.map_or(limit, |x| x.min(limit))
+        } else {
+            limit
+        };
         if *y + height > limit {
             if *y > f.y0 {
                 if f.col + 1 < f.ncols {
                     f.col += 1;
                     f.row = 0;
                     *y = f.y0;
-                } else {
+                } else if *y + height > page_limit {
                     *brk = true;
                 }
-            } else if f.col == 0 && !first_on_page {
+            } else if f.col == 0 && !first_on_page && *y + height > page_limit {
                 *brk = true;
             }
         }
@@ -326,7 +392,7 @@ pub fn rewrap_hints(l: &Layout) -> Option<HashMap<usize, usize>> {
     for (li, lc) in l.line_col.iter().enumerate() {
         let Some(c) = lc else { continue };
         let b = &l.col_blocks[c.block];
-        if b.kind != ColKind::Newspaper {
+        if !b.kind.newspaper() {
             continue;
         }
         let w = |k: usize| b.x.get(k).map(|(a, z)| z - a).unwrap_or(0);
@@ -460,7 +526,7 @@ pub fn goto_column(e: &mut Editor, how: GoCol) -> bool {
         return false;
     }
     let page = lay.lines[li].page;
-    let parallel = lay.col_blocks[lc.block].kind != ColKind::Newspaper;
+    let parallel = !lay.col_blocks[lc.block].kind.newspaper();
     // lines of the target column in the same group / on the same page
     let cands: Vec<usize> = (0..lay.lines.len())
         .filter(|&k| {
@@ -485,7 +551,7 @@ pub fn hard_page(e: &mut Editor) {
     let li = e.layout.line_of(e.cursor);
     if let Some(lc) = e.layout.line_col.get(li).copied().flatten() {
         let b = &e.layout.col_blocks[lc.block];
-        if b.kind != ColKind::Newspaper && lc.col + 1 >= b.x.len() {
+        if !b.kind.newspaper() && lc.col + 1 >= b.x.len() {
             e.insert_els(&[El::Code(Code::ColOff), El::Code(Code::HRt), El::Code(Code::ColOn)]);
             return;
         }
@@ -521,6 +587,173 @@ pub fn columns_menu_line() -> Box<dyn Screen> {
         _ => Some(Box::new(ColDefScreen::new(wp)) as Box<dyn Screen>),
     })
     .prefix("Columns: ")
+    .title62("Text Columns")
+}
+
+/// Alt-F7, 1: the menu line of 5.1, or the Text Columns box of 6.x.
+pub fn open(wp: &mut Wp) -> Box<dyn Screen> {
+    if crate::dlg::on() { text_columns_box(wp) } else { columns_menu_line() }
+}
+
+// ------------------------------------------------- the Text Columns box (6.x)
+
+const TYPES: [&str; 4] = ["~Newspaper", "Balanced N~ewspaper", "~Parallel", "Parallel with ~Block Protect"];
+const KINDS: [ColKind; 4] = [ColKind::Newspaper, ColKind::Balanced, ColKind::Parallel, ColKind::ParallelProtect];
+
+/// `3", 0.5", 3"`: column, space, column … as the Custom Widths line shows them.
+fn widths_text(cols: &[(i32, i32)]) -> String {
+    let mut v = vec![];
+    for (k, c) in cols.iter().enumerate() {
+        if k > 0 {
+            v.push(fmt_inches(c.0 - cols[k - 1].1));
+        }
+        v.push(fmt_inches(c.1 - c.0));
+    }
+    v.join(", ")
+}
+
+/// The columns a Custom Widths line describes, the first one at `left`.
+fn widths_parse(s: &str, left: i32) -> Option<Vec<(i32, i32)>> {
+    let v: Vec<i32> = s.split([',', ';']).map(|x| parse_measure(x.trim())).collect::<Option<_>>()?;
+    if v.len() % 2 == 0 || v.len() > 47 || v.iter().step_by(2).any(|w| *w <= 0) || v.iter().any(|w| *w < 0) {
+        return None;
+    }
+    let (mut x, mut cols) = (left, vec![]);
+    for (k, w) in v.iter().enumerate() {
+        if k % 2 == 0 {
+            cols.push((x, x + w));
+        }
+        x += w;
+    }
+    Some(cols)
+}
+
+/// The Text Columns box: 1 the type, 2 the number of columns, 3 the
+/// distance between them, 5 the column border, W the widths one by one,
+/// F columns off.  F7 or Enter defines the columns and turns them on (in
+/// columns: changes the definition they have).
+struct ColBox {
+    form: Box<crate::menus::Form>,
+    st: std::rc::Rc<std::cell::RefCell<ColDefScreen>>,
+    off: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+fn text_columns_box(wp: &mut Wp) -> Box<dyn Screen> {
+    use crate::menus::{Edit, Form, Item};
+    use std::rc::Rc;
+    let st = Rc::new(std::cell::RefCell::new(ColDefScreen::new(wp)));
+    let off = Rc::new(std::cell::Cell::new(false));
+    let field = |key: char, label: &'static str, f: Field| {
+        let (a, b) = (st.clone(), st.clone());
+        Item {
+            key,
+            labels: vec![label],
+            value: Rc::new(move |_| vec![a.borrow().value(f)]),
+            edit: Edit::Fields(Rc::new(move |wp, v| {
+                let r = b.borrow_mut().commit(f, v.first().map_or("", |s| s.as_str()));
+                if let Err(m) = r {
+                    if !m.is_empty() {
+                        wp.flash(m);
+                    }
+                }
+            })),
+        }
+    };
+    let (t1, t2, w1, w2, o) = (st.clone(), st.clone(), st.clone(), st.clone(), off.clone());
+    let items = vec![
+        Item {
+            key: '1',
+            labels: vec!["Column ~Type"],
+            value: Rc::new(move |_| vec![TYPES[KINDS.iter().position(|k| *k == t1.borrow().kind).unwrap_or(0)].replace('~', "")]),
+            edit: Edit::Choice(TYPES.to_vec(), Rc::new(move |_, k| t2.borrow_mut().kind = KINDS[k.min(3)])),
+        },
+        field('2', "~Number of Columns", Field::Num),
+        field('3', "~Distance Between Columns", Field::Gap),
+        Item { key: '5', labels: vec!["Column ~Borders..."], value: Rc::new(|_| vec![]), edit: Edit::Sub(Rc::new(|wp| crate::borders::col_form_in(wp, true))) },
+        Item {
+            key: 'F',
+            labels: vec!["O~ff"],
+            value: Rc::new(|_| vec![]),
+            edit: Edit::Action(Rc::new(move |wp| {
+                o.set(true);
+                wp.ed().insert_code(Code::ColOff);
+                wp.after_edit();
+            })),
+        },
+        Item {
+            key: 'W',
+            labels: vec!["Custom ~Widths"],
+            value: Rc::new(move |_| vec![widths_text(&w1.borrow().cols)]),
+            edit: Edit::Fields(Rc::new(move |wp, v| {
+                let mut s = w2.borrow_mut();
+                let left = s.cols.first().map_or(s.left, |c| c.0);
+                match widths_parse(v.first().map_or("", |x| x.as_str()), left) {
+                    Some(c) => {
+                        if c.len() > 1 {
+                            s.gap = c[1].0 - c[0].1;
+                        }
+                        s.cols = c;
+                    }
+                    None => wp.flash("ERROR: Column, space, column ... (for example 3\", 0.5\", 3\")"),
+                }
+            })),
+        },
+    ];
+    Box::new(ColBox { form: Form::new("Text Columns", items), st, off })
+}
+
+impl ColBox {
+    /// Put the definition in: in columns it replaces theirs, elsewhere
+    /// `[Col Def][Col On]` go in at the cursor.
+    fn apply(&self, wp: &mut Wp) {
+        let s = self.st.borrow();
+        if overlap(&s.cols) {
+            wp.flash("ERROR: Text columns can't overlap");
+            return;
+        }
+        let def = El::Code(Code::ColDef { kind: s.kind, cols: s.cols.clone() });
+        let e = wp.ed();
+        match crate::borders::col_region(&e.doc.els, e.cursor) {
+            Some((a, _)) => {
+                let on = a - 1;
+                e.snapshot();
+                if on > 0 && matches!(e.doc.els[on - 1], El::Code(Code::ColDef { .. })) {
+                    e.doc.els[on - 1] = def;
+                } else {
+                    e.doc.els.insert(on, def);
+                    e.cursor += 1;
+                }
+                e.dirty();
+            }
+            None => {
+                if e.cursor > 0 && matches!(e.doc.els.get(e.cursor - 1), Some(El::Code(Code::ColDef { .. }))) {
+                    e.doc.els.remove(e.cursor - 1);
+                    e.cursor -= 1;
+                }
+                e.insert_els(&[def, El::Code(Code::ColOn)]);
+            }
+        }
+        wp.after_edit();
+    }
+}
+
+impl Screen for ColBox {
+    fn kind(&self) -> crate::ui::ScreenKind {
+        self.form.kind()
+    }
+    fn full_screen(&self) -> bool {
+        self.form.full_screen()
+    }
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        let out = self.form.input(wp, i);
+        if matches!(out, Outcome::Close | Outcome::CloseAll) && !matches!(i, Input::Func(Func::Cancel | Func::Esc)) && !self.off.get() {
+            self.apply(wp);
+        }
+        out
+    }
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        self.form.draw(wp, g)
+    }
 }
 
 // ---------------------------------------------------- Text Column Definition
@@ -634,6 +867,7 @@ impl Screen for ColDefScreen {
         if self.choosing_type {
             self.choosing_type = false;
             let k = match i {
+                Input::Char('4' | 'a' | 'A') if crate::dlg::extras() => Some(ColKind::Balanced),
                 Input::Char('1' | 'n' | 'N') => Some(ColKind::Newspaper),
                 Input::Char('2' | 'p' | 'P') => Some(ColKind::Parallel),
                 Input::Char('3' | 'b' | 'B') => Some(ColKind::ParallelProtect),
@@ -687,6 +921,8 @@ impl Screen for ColDefScreen {
             Input::Char('2' | 'n' | 'N') => self.edit = Some((Field::Num, self.value(Field::Num), true)),
             Input::Char('3' | 'd' | 'D') => self.edit = Some((Field::Gap, self.value(Field::Gap), true)),
             Input::Char('4' | 'm' | 'M') => self.edit = Some((Field::Margin(0, false), self.value(Field::Margin(0, false)), true)),
+            // (not in 5.1: a letter)
+            Input::Char('b' | 'B') if crate::dlg::extras() => return Outcome::Push(crate::borders::col_form_in(wp, true)),
             Input::Func(Func::Exit) | Input::Func(Func::Enter) | Input::Char('0') | Input::Char(' ') => {
                 return match self.finish(wp) {
                     Some(n) => Outcome::Replace(n),
@@ -705,13 +941,15 @@ impl Screen for ColDefScreen {
         g.clear(st);
         g.text(0, 0, "Text Column Definition", st);
         let items = [(2, '1', "~Type"), (4, '2', "~Number of Columns"), (6, '3', "~Distance Between Columns"), (8, '4', "~Margins")];
-        for (row, key, label) in items {
+        let extra = [(9, 'B', "Column ~Borders")];
+        for (row, key, label) in items.into_iter().chain(extra.into_iter().filter(|_| crate::dlg::extras() && self.cols.len() <= 12)) {
             g.text(5, row, &format!("{key} - "), st);
             let end = g.text_mn(9, row, label, st, hi);
             wp.hit(row, 5, end.max(60), crate::ui::HitAction::Input(Input::Char(key)));
         }
         let kind = match self.kind {
             ColKind::Newspaper => "Newspaper",
+            ColKind::Balanced => "Balanced Newspaper",
             ColKind::Parallel => "Parallel",
             ColKind::ParallelProtect => "Parallel with Block Protect",
         };
@@ -752,12 +990,13 @@ impl Screen for ColDefScreen {
         }
         let fr = g.rows - 1;
         if self.choosing_type {
-            let c = g.text(0, fr, "Column Type: ", st);
+            let c = g.text(0, fr, if crate::dlg::extras() { "Type: " } else { "Column Type: " }, st);
             let mut c = c;
-            for (n, o) in ["~Newspaper", "~Parallel", "Parallel with ~Block Protect"].iter().enumerate() {
+            let opts: &[&str] = if crate::dlg::extras() { &["~Newspaper", "~Parallel", "Parallel with ~Block Protect", "B~alanced"] } else { &["~Newspaper", "~Parallel", "Parallel with ~Block Protect"] };
+            for (n, o) in opts.iter().enumerate() {
                 c = g.text(c, fr, &format!("{} ", n + 1), st);
                 c = g.text_mn(c, fr, o, st, hi);
-                if n < 2 {
+                if n + 1 < opts.len() {
                     c = g.text(c, fr, "; ", st);
                 }
             }
@@ -891,6 +1130,69 @@ mod tests {
         assert!(l.lines[t("next")].y > l.lines[t("left two")].y);
         assert_eq!(l.lines[t("next")].cells[0].col, 10);
         assert_eq!(l.pages, 1);
+    }
+
+    /// Lines of the region per column on page `page`.
+    fn per_col(l: &Layout, page: u32) -> Vec<usize> {
+        let mut n = vec![0; 2];
+        for (li, c) in l.line_col.iter().enumerate() {
+            if let Some(c) = c.filter(|_| l.lines[li].page == page) {
+                n[c.col] += 1;
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn balanced_columns_are_equally_long() {
+        // 20 lines: 10 and 10 instead of 20 and none
+        let mut d = doc_with(ColKind::Balanced, &text_els(&"line\n".repeat(20)));
+        d.els.extend(text_els("below"));
+        let l = layout(&d, &MonoMetrics);
+        assert_eq!(per_col(&l, 1), vec![10, 10]);
+        assert_eq!(l.pages, 1);
+        let first = l.lines.iter().position(|x| !x.cells.is_empty()).unwrap();
+        assert_eq!(l.lines[first + 10].y, l.lines[first].y, "column 2 starts at the top");
+        // the text behind the columns stands below the longer one
+        let below = l.lines.iter().position(|x| x.cells.iter().map(|c| c.ch).collect::<String>() == "below").unwrap();
+        assert_eq!(l.lines[below].y, l.lines[first].y + 10 * l.lines[first].height);
+        // plain newspaper columns fill the first column first
+        let l = layout(&doc_with(ColKind::Newspaper, &text_els(&"line\n".repeat(20))), &MonoMetrics);
+        assert_eq!(per_col(&l, 1), vec![20, 0]);
+        // an odd number: the first column gets the line more
+        let l = layout(&doc_with(ColKind::Balanced, &text_els(&"line\n".repeat(21))), &MonoMetrics);
+        assert_eq!(per_col(&l, 1), vec![11, 10]);
+    }
+
+    #[test]
+    fn balanced_columns_fill_a_page_and_balance_the_rest() {
+        // 54 lines a column: page 1 is full, the 22 lines left are halved
+        let l = layout(&doc_with(ColKind::Balanced, &text_els(&"line\n".repeat(130))), &MonoMetrics);
+        assert_eq!(l.pages, 2);
+        assert_eq!(per_col(&l, 1), vec![54, 54]);
+        assert_eq!(per_col(&l, 2), vec![11, 11]);
+    }
+
+    #[test]
+    fn balanced_columns_keep_a_column_break() {
+        let mut body = text_els("one\ntwo");
+        body.push(El::Code(Code::HPg));
+        body.extend(text_els(&"x\n".repeat(5)));
+        let l = layout(&doc_with(ColKind::Balanced, &body), &MonoMetrics);
+        // (the break ends column 1; the five lines behind it are column 2)
+        assert_eq!(per_col(&l, 1), vec![2, 5]);
+        assert_eq!(l.pages, 1);
+    }
+
+    #[test]
+    fn custom_widths_line() {
+        let c = vec![(1200, 3600), (4200, 9000)];
+        assert_eq!(widths_text(&c), "2\", 0.5\", 4\"");
+        assert_eq!(widths_parse("2\", 0.5\", 4\"", 1200), Some(c));
+        assert_eq!(widths_parse("2, 0.5", 1200), None, "a space without a column behind it");
+        assert_eq!(widths_parse("0, 1, 2", 1200), None);
+        assert_eq!(kind_name(ColKind::Balanced), "Balanced Newspaper");
+        assert_eq!(reveal_text(ColKind::Balanced, &[(1200, 4800), (5400, 9000)]), "[Col Def:Balanced Newspaper;2;1\",4\";4.5\",7.5\"]");
     }
 
     #[test]

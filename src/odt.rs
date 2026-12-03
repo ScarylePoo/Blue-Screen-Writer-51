@@ -14,6 +14,8 @@
 
 
 use crate::doc::*;
+use crate::fmt::{Border, Fmt};
+use crate::notes::NoteOpts;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use std::collections::{BTreeSet, HashMap};
@@ -78,6 +80,9 @@ struct ParaFmt {
     right: i32,
     spacing: u32,
     tabs: TabSet,
+    /// paragraph margins: left and right adjustment, first line indent
+    /// (WPU), paragraph spacing (hundredths of a line)
+    par: (i32, i32, i32, u32),
 }
 
 fn apply_para(pf: &mut ParaFmt, font: &mut FontSpec, c: &Code) {
@@ -90,6 +95,10 @@ fn apply_para(pf: &mut ParaFmt, font: &mut FontSpec, c: &Code) {
         Code::LineSpacing(s) => pf.spacing = *s,
         Code::TabSet(t) => pf.tabs = t.clone(),
         Code::Font(f) => *font = f.clone(),
+        Code::Fmt(Fmt::ParaLeft(v)) => pf.par.0 = *v,
+        Code::Fmt(Fmt::ParaRight(v)) => pf.par.1 = *v,
+        Code::Fmt(Fmt::FirstIndent(v)) => pf.par.2 = *v,
+        Code::Fmt(Fmt::ParaSpacing(v)) => pf.par.3 = *v,
         _ => {}
     }
 }
@@ -166,6 +175,9 @@ fn text_props(a: AttrSet, font: &FontSpec, base: &FontSpec, fonts: &mut BTreeSet
     }
     if a.has(Attr::Shadow) {
         s.push_str(" fo:text-shadow=\"1pt 1pt\"");
+    }
+    if a.has(Attr::Hidden) {
+        s.push_str(" text:display=\"none\"");
     }
     if a.has(Attr::Redline) {
         s.push_str(" fo:color=\"#c00000\"");
@@ -290,6 +302,51 @@ struct W<'a> {
     nend: usize,
     ntable: usize,
     hf: Vec<(u8, Occurrence, String)>,
+    /// print colour in effect (`[Color]`, 0 = black)
+    color: u32,
+    /// footnote / endnote options of the whole document and the number
+    /// of the first note
+    nopt: [(NoteOpts, u32); 2],
+}
+
+/// The page border of the document: its first `[Page Border]` code that
+/// draws something (ODF has one border for a page layout).
+fn first_page_border(doc: &Document) -> Option<Border> {
+    doc.initial_codes.iter().chain(doc.els.iter()).find_map(|e| match e {
+        El::Code(Code::Fmt(Fmt::PageBorder(Some(b)))) if !b.is_empty() => Some(*b),
+        _ => None,
+    })
+}
+
+/// Width of a border line in WPU (as `odf_border` writes it).
+fn line_wpu(l: LineStyle) -> i32 {
+    match l {
+        LineStyle::None => 0,
+        LineStyle::Single | LineStyle::Dashed | LineStyle::Dotted => 8,
+        LineStyle::Double | LineStyle::Thick => 25,
+        LineStyle::ExtraThick => 50,
+    }
+}
+
+/// `style:num-format` of a numbering method (numbers, letters, characters).
+fn note_num_format(method: u8) -> &'static str {
+    ["1", "a", "*, †, ‡, §, **, ††, ..."][method.min(2) as usize]
+}
+
+/// `text:notes-configuration` for footnotes and endnotes: numbering
+/// method, first number (`text:start-value` counts from 0) and footnote
+/// numbers that start again on every page.
+fn notes_config(nopt: &[(NoteOpts, u32); 2]) -> String {
+    let (f, fs) = &nopt[0];
+    let (e, es) = &nopt[1];
+    format!(
+        "<text:notes-configuration text:note-class=\"footnote\" style:num-format=\"{}\" text:start-value=\"{}\" text:footnotes-position=\"page\" text:start-numbering-at=\"{}\"/><text:notes-configuration text:note-class=\"endnote\" style:num-format=\"{}\" text:start-value=\"{}\"/>",
+        note_num_format(f.method),
+        fs.saturating_sub(1),
+        if f.per_page { "page" } else { "document" },
+        note_num_format(e.method),
+        es.saturating_sub(1)
+    )
 }
 
 fn change_info(author: &str, date: &str) -> String {
@@ -303,7 +360,11 @@ impl<'a> W<'a> {
     }
 
     fn tstyle(&mut self, st: &St, hdr: bool) -> Option<String> {
-        let p = text_props(st.attrs, &st.font, &self.base, &mut self.fonts);
+        let mut p = text_props(st.attrs, &st.font, &self.base, &mut self.fonts);
+        // print colour (redlined text keeps its red)
+        if self.color != 0 && !st.attrs.has(Attr::Redline) {
+            p.push_str(&format!(" fo:color=\"#{}\"", crate::pcolor::hex(self.color).to_lowercase()));
+        }
         if p.is_empty() { None } else { Some(self.reg(hdr).get("text", "T", &format!("><style:text-properties{p}/>"))) }
     }
 
@@ -371,7 +432,10 @@ impl<'a> W<'a> {
                         });
                     }
                     Code::Note { kind, els: nels } if !hdr && !del => {
+                        // (the text of a note starts black)
+                        let color = std::mem::take(&mut self.color);
                         let inner = self.body(nels, false);
+                        self.color = color;
                         let (class, num, pre) = if *kind == NoteKind::Foot {
                             self.nfoot += 1;
                             ("footnote", self.nfoot, "ftn")
@@ -379,15 +443,22 @@ impl<'a> W<'a> {
                             self.nend += 1;
                             ("endnote", self.nend, "edn")
                         };
+                        // the number as the numbering method shows it
+                        let (o, start) = &self.nopt[(*kind == NoteKind::End) as usize];
+                        let label = esc(&o.label(start + num as u32 - 1));
                         out.raw(&format!(
-                            "<text:note text:id=\"{pre}{num}\" text:note-class=\"{class}\"><text:note-citation>{num}</text:note-citation><text:note-body>{inner}</text:note-body></text:note>"
+                            "<text:note text:id=\"{pre}{num}\" text:note-class=\"{class}\"><text:note-citation>{label}</text:note-citation><text:note-body>{inner}</text:note-body></text:note>"
                         ));
                     }
                     Code::HeadFoot { which, occ, els: hels } if !hdr && !del => {
+                        // a watermark has no place in the master page
                         if *occ != Occurrence::Discontinue
+                            && *which < HF_WATERMARK
                             && !self.hf.iter().any(|(w, o, _)| *w == *which || (*w < 2) == (*which < 2) && *o == *occ)
                         {
+                            let color = std::mem::take(&mut self.color);
                             let x = self.body(hels, true);
+                            self.color = color;
                             self.hf.push((*which, *occ, x));
                         }
                     }
@@ -433,6 +504,7 @@ impl<'a> W<'a> {
                     }
                     Code::AttrOn(a) => st.attrs.set(*a, true),
                     Code::AttrOff(a) => st.attrs.set(*a, false),
+                    Code::Fmt(Fmt::Color(r, g, b)) => self.color = crate::pcolor::rgb(*r, *g, *b),
                     other => apply_para(&mut st.pf, &mut st.font, other),
                 },
             }
@@ -452,6 +524,11 @@ impl<'a> W<'a> {
         let doc = self.doc;
         let init = &doc.init;
         let mut st = St { attrs: AttrSet::default(), font: self.base.clone(), pf: pf.clone(), rev: None, ins: None };
+        // paragraph border in effect (main text)
+        let mut border = None;
+        if !hdr {
+            crate::borders::scan_para(&mut border, &doc.initial_codes);
+        }
         let mut x = String::new();
         let n = els.len();
         let mut i = 0;
@@ -499,11 +576,11 @@ impl<'a> W<'a> {
                 Justify::Left => "start",
                 Justify::Center => "center",
                 Justify::Right => "end",
-                Justify::Full => "justify",
+                Justify::Full | Justify::FullAll => "justify",
             };
             // indents (as docx.rs)
-            let mut ml = st.pf.left - init.left;
-            let mut mr = st.pf.right - init.right;
+            let mut ml = st.pf.left - init.left + st.pf.par.0;
+            let mut mr = st.pf.right - init.right + st.pf.par.1;
             let mut hanging = 0;
             {
                 let mut k = 0;
@@ -534,17 +611,67 @@ impl<'a> W<'a> {
                     hanging = 600;
                 }
             }
+            // [First Ln Ind], and [Para Spacing] as room below the paragraph
+            let first = if hanging == 0 { st.pf.par.2 } else { -hanging };
+            let below = (st.font.size_cpt as i64 * 12 / 72 * st.pf.spacing as i64 / 100 * (st.pf.par.3 as i64 - 100).max(0) / 100) as i32;
             let mut pp = format!(
-                "<style:paragraph-properties fo:text-align=\"{align}\" fo:margin-left=\"{}\" fo:margin-right=\"{}\" fo:text-indent=\"{}\" fo:margin-top=\"0in\" fo:margin-bottom=\"0in\"",
+                "<style:paragraph-properties fo:text-align=\"{align}\" fo:margin-left=\"{}\" fo:margin-right=\"{}\" fo:text-indent=\"{}\" fo:margin-top=\"0in\" fo:margin-bottom=\"{}\"",
                 inch(ml),
                 inch(mr),
-                inch(-hanging)
+                inch(first),
+                if below > 0 { inch(below) } else { "0in".to_string() }
             );
+            if para_just.unwrap_or(st.pf.just) == Justify::FullAll {
+                pp.push_str(" fo:text-align-last=\"justify\"");
+            }
             if st.pf.spacing != 100 {
                 pp.push_str(&format!(" fo:line-height=\"{}%\"", st.pf.spacing));
             }
+            if !hdr {
+                crate::borders::scan_para(&mut border, p);
+            }
+            if let Some(d) = border.filter(|b| !hdr && !b.is_empty()).and_then(|b| b.deco) {
+                // (linefill.rs: each side its own line and colour, the
+                // spacing inside, a shadow, the fill as a flat colour)
+                for (k, side) in ["left", "right", "top", "bottom"].iter().enumerate() {
+                    pp.push_str(&format!(" fo:border-{side}=\"{}\"", crate::linefill::odt_pen(&doc.line_defs, d.sides[k])));
+                    if let Some(w) = crate::linefill::odt_pen_widths(d.sides[k]) {
+                        pp.push_str(&format!(" style:border-line-width-{side}=\"{w}\""));
+                    }
+                    pp.push_str(&format!(" fo:padding-{side}=\"{}\"", inch(if k < 2 { 67 } else { 33 } + d.inside[k])));
+                }
+                if let Some(c) = crate::linefill::odt_fill_color(d.fill) {
+                    pp.push_str(&format!(" fo:background-color=\"{c}\""));
+                }
+                if d.shadow.dir != 0 && d.shadow.width > 0 {
+                    pp.push_str(&format!(" style:shadow=\"{}\"", crate::linefill::odt_shadow(d.shadow)));
+                }
+            } else if let Some(b) = border.filter(|b| !hdr && !b.is_empty()) {
+                if b.line != LineStyle::None {
+                    for side in ["left", "right", "top", "bottom"] {
+                        pp.push_str(&odf_border(side, b.line));
+                    }
+                    pp.push_str(" fo:padding-left=\"4pt\" fo:padding-right=\"4pt\" fo:padding-top=\"2pt\" fo:padding-bottom=\"2pt\"");
+                }
+                if b.fill > 0 {
+                    pp.push_str(&format!(" fo:background-color=\"#{}\"", crate::fmt_build::gray_hex(b.fill).to_lowercase()));
+                }
+            }
             if brk {
                 pp.push_str(" fo:break-before=\"page\"");
+            }
+            // child elements: the drop cap ([Drop Cap] before the first
+            // letter of the paragraph; ODF has none in the margin), tabs
+            let mut kids = String::new();
+            if let Some((dc, _)) = crate::docx::drop_cap_at(p) {
+                if let El::Code(Code::Fmt(Fmt::DropCap { lines, .. })) = &p[dc] {
+                    // ([Drop Cap Def]: several characters or the first word)
+                    let len = match crate::fmt::DropOpt::before(els, i + dc).chars {
+                        0 => "word".to_string(),
+                        n => n.to_string(),
+                    };
+                    kids.push_str(&format!("<style:drop-cap style:lines=\"{lines}\" style:length=\"{len}\" style:distance=\"0.03in\"/>"));
+                }
             }
             if st.pf.tabs != TabSet::default_tabs() {
                 let mut t = String::new();
@@ -563,9 +690,12 @@ impl<'a> W<'a> {
                     let lead = if s.dot_leader { " style:leader-style=\"dotted\" style:leader-text=\".\"" } else { "" };
                     t.push_str(&format!("<style:tab-stop style:position=\"{}\"{ty}{lead}/>", inch(pos)));
                 }
-                pp.push_str(&format!("><style:tab-stops>{t}</style:tab-stops></style:paragraph-properties>"));
-            } else {
+                kids.push_str(&format!("<style:tab-stops>{t}</style:tab-stops>"));
+            }
+            if kids.is_empty() {
                 pp.push_str("/>");
+            } else {
+                pp.push_str(&format!(">{kids}</style:paragraph-properties>"));
             }
             let pname = self.reg(hdr).get("paragraph", "P", &format!(" style:parent-style-name=\"Standard\">{pp}"));
 
@@ -715,8 +845,13 @@ struct Pieces {
 }
 
 fn build(doc: &Document) -> Pieces {
+    // counters and file names as the text they show (no fields here)
+    let counted = crate::counters::as_text(doc, true);
+    let doc = counted.as_ref().unwrap_or(doc);
+    let baked = crate::tables::tblx::for_export(doc);
+    let doc = &*baked;
     let init = &doc.init;
-    let mut pf0 = ParaFmt { just: init.justify, left: init.left, right: init.right, spacing: init.line_spacing, tabs: init.tabs.clone() };
+    let mut pf0 = ParaFmt { just: init.justify, left: init.left, right: init.right, spacing: init.line_spacing, tabs: init.tabs.clone(), par: (0, 0, 0, 100) };
     let mut base = init.font.clone();
     for e in &doc.initial_codes {
         if let El::Code(c) = e {
@@ -736,7 +871,14 @@ fn build(doc: &Document) -> Pieces {
         nend: 0,
         ntable: 0,
         hf: vec![],
+        color: 0,
+        nopt: [crate::notes::document_wide(doc, false), crate::notes::document_wide(doc, true)],
     };
+    for e in &doc.initial_codes {
+        if let El::Code(Code::Fmt(Fmt::Color(r, g, b))) = e {
+            w.color = crate::pcolor::rgb(*r, *g, *b);
+        }
+    }
     let body = w.body(&doc.els, false);
     w.fonts.insert(base.name.clone());
 
@@ -768,23 +910,76 @@ fn build(doc: &Document) -> Pieces {
     let has_h = hd.iter().any(|x| x.is_some());
     let has_f = ft.iter().any(|x| x.is_some());
     let orient = if init.page_width > init.page_height { "landscape" } else { "portrait" };
+    // Page border: in ODF it stands inside the page margins, with the
+    // padding between it and the text.  Ours stands 12 pt outside the
+    // text area, so the margins shrink by the padding and the line.  A
+    // fill alone is the background of the page.
+    let mut pb = String::new();
+    let mut inset = 0;
+    if let Some(d) = first_page_border(doc).and_then(|b| b.deco) {
+        // (linefill.rs: each side its own line and colour, a shadow)
+        let w = (0..4).map(|k| crate::linefill::pen_width(&doc.line_defs, d.sides[k], 0)).max().unwrap_or(0);
+        if w > 0 {
+            inset = crate::borders::GAP_PAGE + w.max(8);
+            for (k, side) in ["left", "right", "top", "bottom"].iter().enumerate() {
+                pb.push_str(&format!(" fo:border-{side}=\"{}\"", crate::linefill::odt_pen(&doc.line_defs, d.sides[k])));
+                if let Some(w) = crate::linefill::odt_pen_widths(d.sides[k]) {
+                    pb.push_str(&format!(" style:border-line-width-{side}=\"{w}\""));
+                }
+            }
+            pb.push_str(&format!(" fo:padding=\"{}\"", inch(crate::borders::GAP_PAGE)));
+        }
+        if let Some(c) = crate::linefill::odt_fill_color(d.fill) {
+            pb.push_str(&format!(" fo:background-color=\"{c}\""));
+        }
+        if d.shadow.dir != 0 && d.shadow.width > 0 {
+            pb.push_str(&format!(" style:shadow=\"{}\"", crate::linefill::odt_shadow(d.shadow)));
+        }
+    } else if let Some(b) = first_page_border(doc) {
+        if b.line != LineStyle::None {
+            inset = crate::borders::GAP_PAGE + line_wpu(b.line);
+            pb.push_str(&odf_border("", b.line).replace("border-=", "border=").replace("width-=", "width="));
+            pb.push_str(&format!(" fo:padding=\"{}\"", inch(crate::borders::GAP_PAGE)));
+        }
+        if b.fill > 0 {
+            pb.push_str(&format!(" fo:background-color=\"#{}\"", crate::fmt_build::gray_hex(b.fill).to_lowercase()));
+        }
+    }
+    let inset = inset.min(init.top).min(init.bottom).min(init.left).min(init.right).max(0);
+    // [Header Sep], [Footer Sep] at the start of the document (without
+    // one: 0.1667in); how the page number is written
+    let seps = doc.initial_codes.iter().chain(doc.els.iter().take_while(|e| matches!(e, El::Code(_)))).fold([None; 2], |mut s, e| {
+        if let El::Code(Code::Fmt(crate::fmt::Fmt::HfSep { footer, dist })) = e {
+            s[*footer as usize] = Some(*dist);
+        }
+        s
+    });
+    let hf_room = |k: usize| seps[k].map_or("0.1667in".to_string(), inch);
+    let numfmt = match crate::fmtdocx::start_numbering(doc).1 {
+        crate::fmt::NumMethod::Numbers => "",
+        crate::fmt::NumMethod::LowerLetters => " style:num-format=\"a\"",
+        crate::fmt::NumMethod::UpperLetters => " style:num-format=\"A\"",
+        crate::fmt::NumMethod::LowerRoman => " style:num-format=\"i\"",
+        crate::fmt::NumMethod::UpperRoman => " style:num-format=\"I\"",
+    };
     let mut auto_styles = format!(
-        "<style:page-layout style:name=\"pm1\"><style:page-layout-properties fo:page-width=\"{}\" fo:page-height=\"{}\" style:print-orientation=\"{orient}\" fo:margin-top=\"{}\" fo:margin-bottom=\"{}\" fo:margin-left=\"{}\" fo:margin-right=\"{}\" style:writing-mode=\"lr-tb\"/><style:header-style>{}</style:header-style><style:footer-style>{}</style:footer-style></style:page-layout>",
+        "<style:page-layout style:name=\"pm1\"><style:page-layout-properties fo:page-width=\"{}\" fo:page-height=\"{}\" style:print-orientation=\"{orient}\"{numfmt} fo:margin-top=\"{}\" fo:margin-bottom=\"{}\" fo:margin-left=\"{}\" fo:margin-right=\"{}\"{pb} style:writing-mode=\"lr-tb\"/><style:header-style>{}</style:header-style><style:footer-style>{}</style:footer-style></style:page-layout>",
         inch(init.page_width),
         inch(init.page_height),
-        inch(init.top),
-        inch(init.bottom),
-        inch(init.left),
-        inch(init.right),
-        if has_h { "<style:header-footer-properties fo:min-height=\"0in\" fo:margin-bottom=\"0.1667in\"/>" } else { "" },
-        if has_f { "<style:header-footer-properties fo:min-height=\"0in\" fo:margin-top=\"0.1667in\"/>" } else { "" },
+        inch(init.top - inset),
+        inch(init.bottom - inset),
+        inch(init.left - inset),
+        inch(init.right - inset),
+        if has_h { format!("<style:header-footer-properties fo:min-height=\"0in\" fo:margin-bottom=\"{}\"/>", hf_room(0)) } else { String::new() },
+        if has_f { format!("<style:header-footer-properties fo:min-height=\"0in\" fo:margin-top=\"{}\"/>", hf_room(1)) } else { String::new() },
     );
     auto_styles.push_str(&w.hreg.xml);
 
     let f = esc(&base.name);
     let sz = pt(base.size_cpt);
     let common = format!(
-        "<style:default-style style:family=\"paragraph\"><style:paragraph-properties style:tab-stop-distance=\"0.5in\" style:writing-mode=\"page\"/><style:text-properties style:font-name=\"{f}\" fo:font-size=\"{sz}\" fo:language=\"de\" fo:country=\"DE\" style:font-name-asian=\"{f}\" style:font-size-asian=\"{sz}\" style:font-name-complex=\"{f}\" style:font-size-complex=\"{sz}\"/></style:default-style><style:style style:name=\"Standard\" style:family=\"paragraph\" style:class=\"text\"/>"
+        "<style:default-style style:family=\"paragraph\"><style:paragraph-properties style:tab-stop-distance=\"0.5in\" style:writing-mode=\"page\"/><style:text-properties style:font-name=\"{f}\" fo:font-size=\"{sz}\" fo:language=\"de\" fo:country=\"DE\" style:font-name-asian=\"{f}\" style:font-size-asian=\"{sz}\" style:font-name-complex=\"{f}\" style:font-size-complex=\"{sz}\"/></style:default-style><style:style style:name=\"Standard\" style:family=\"paragraph\" style:class=\"text\"/>{}",
+        notes_config(&w.nopt)
     );
     let mut font_decls = String::from("<office:font-face-decls>");
     for name in &w.fonts {
@@ -1147,6 +1342,34 @@ struct SInfo {
     /// cell: lines, fill and padding (left, right, top, bottom)
     cell: crate::fmt_build::CellIn,
     cell_pad: [Option<i32>; 4],
+    /// paragraph: `style:drop-cap`, its lines (0 = said to have none)
+    drop: Option<u8>,
+    /// … and its length in characters (0 = the first word)
+    drop_len: u8,
+}
+
+/// One `fo:border…` / `fo:background-color` attribute of a paragraph or
+/// a page layout: the lines top, left, bottom, right and the gray fill.
+fn border_attr(sides: &mut [Option<LineStyle>; 4], fill: &mut u8, k: &str, v: &str) {
+    match k {
+        "fo:border" => {
+            if let Some(l) = crate::fmt_build::css_border(v) {
+                *sides = [Some(l); 4];
+            }
+        }
+        "fo:background-color" => *fill = crate::fmt_build::gray_of_hex(v).unwrap_or(0),
+        _ => {
+            if let Some(i) = ["fo:border-top", "fo:border-left", "fo:border-bottom", "fo:border-right"].iter().position(|x| *x == k) {
+                sides[i] = crate::fmt_build::css_border(v).or(sides[i]);
+            }
+        }
+    }
+}
+
+/// `#rrggbb` → `0xRRGGBB`.
+fn hex_color(v: &str) -> Option<u32> {
+    let h = v.trim().strip_prefix('#')?;
+    if h.len() == 6 && h.is_ascii() { u32::from_str_radix(h, 16).ok() } else { None }
 }
 
 fn sinfo(n: &Node) -> SInfo {
@@ -1155,6 +1378,13 @@ fn sinfo(n: &Node) -> SInfo {
         match k.name.as_str() {
             "style:paragraph-properties" => {
                 s.ppr = k.attrs.clone();
+                if let Some(dc) = k.child("style:drop-cap") {
+                    s.drop = Some(dc.attr("style:lines").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0).min(9) as u8);
+                    s.drop_len = match dc.attr("style:length") {
+                        Some("word") => 0,
+                        v => v.and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).clamp(1, crate::fmt::DropOpt::MAX_CHARS as u32) as u8,
+                    };
+                }
                 if let Some(ts) = k.child("style:tab-stops") {
                     let mut v = vec![];
                     for t in ts.nodes().filter(|t| t.name == "style:tab-stop") {
@@ -1216,12 +1446,20 @@ struct Styles {
     lists: HashMap<String, Vec<ListLevel>>,
     layouts: HashMap<String, Vec<(String, String)>>,
     masters: Vec<Node>,
+    /// `text:notes-configuration` of footnotes and endnotes: numbering
+    /// method, numbers restarting on each page, first number
+    notes: [Option<(u8, bool, u32)>; 2],
+    /// the file was written by this program (its dark red is redlined
+    /// text, not a print colour)
+    own: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 struct TS {
     attrs: AttrSet,
     font: FontSpec,
+    /// `fo:color` (0 = black / automatic)
+    color: u32,
 }
 
 #[derive(Clone, Default)]
@@ -1230,10 +1468,21 @@ struct PP {
     ml: i32,
     mr: i32,
     ti: i32,
+    /// room below the paragraph; the last line is justified too
+    mb: i32,
+    last: bool,
     lh: Option<u32>,
     bb: bool,
     ba: bool,
     tabs: Option<Vec<TabStop>>,
+    /// border lines top, left, bottom, right and the gray fill
+    sides: [Option<LineStyle>; 4],
+    fill: u8,
+    /// … and all of the border: each side, colours, shadow (linefill.rs)
+    bx: crate::linefill::OdtBorder,
+    /// lines of a drop cap, its length in characters (0 = the first word)
+    drop: u8,
+    drop_len: u8,
 }
 
 fn list_levels(n: &Node) -> Vec<ListLevel> {
@@ -1290,6 +1539,18 @@ impl Styles {
                                 if let Some(n) = s.attr("style:name") {
                                     self.lists.insert(n.to_string(), list_levels(s));
                                 }
+                            }
+                            "text:notes-configuration" => {
+                                let end = s.attr("text:note-class") == Some("endnote");
+                                // (roman numbers and the like stay numbers)
+                                let method = match s.attr("style:num-format").unwrap_or("1") {
+                                    "a" | "A" => 1,
+                                    f if f.contains('*') => 2,
+                                    _ => 0,
+                                };
+                                let per_page = !end && s.attr("text:start-numbering-at") == Some("page");
+                                let start = s.attr("text:start-value").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0).min(9998) + 1;
+                                self.notes[end as usize] = Some((method, per_page, start));
                             }
                             _ => {}
                         }
@@ -1439,11 +1700,21 @@ impl Styles {
         if let Some(v) = get("fo:text-shadow") {
             ts.attrs.set(Attr::Shadow, v != "none");
         }
+        if let Some(v) = get("text:display") {
+            ts.attrs.set(Attr::Hidden, v == "none");
+        }
+        // print colour; "window font colour" is the automatic one
+        if let Some(c) = get("fo:color").and_then(hex_color) {
+            ts.color = if self.own && c == 0xC00000 { 0 } else { c };
+        }
+        if get("style:use-window-font-color") == Some("true") {
+            ts.color = 0;
+        }
     }
 
     /// Text state of a paragraph style (default style + chain).
     fn para_ts(&self, name: Option<&str>, hdr: bool) -> TS {
-        let mut ts = TS { attrs: AttrSet::default(), font: FontSpec { name: "Times New Roman".into(), size_cpt: 1200 } };
+        let mut ts = TS { attrs: AttrSet::default(), font: FontSpec { name: "Times New Roman".into(), size_cpt: 1200 }, color: 0 };
         if let Some(d) = self.defaults.get("paragraph") {
             self.apply_tpr(&mut ts, &d.tpr, false);
         }
@@ -1487,16 +1758,25 @@ impl Styles {
                     "fo:margin-left" => p.ml = len_wpu(v).unwrap_or(p.ml),
                     "fo:margin-right" => p.mr = len_wpu(v).unwrap_or(p.mr),
                     "fo:text-indent" => p.ti = len_wpu(v).unwrap_or(p.ti),
+                    "fo:margin-bottom" => p.mb = len_wpu(v).unwrap_or(p.mb),
+                    "fo:text-align-last" => p.last = v == "justify",
                     "fo:line-height" => {
                         p.lh = pct_of(v).filter(|x| *x > 0.0).map(|x| (x.round() as u32).min(1000));
                     }
                     "fo:break-before" => p.bb = v == "page",
                     "fo:break-after" => p.ba = v == "page",
-                    _ => {}
+                    _ => {
+                        p.bx.attr(k, v);
+                        border_attr(&mut p.sides, &mut p.fill, k, v)
+                    }
                 }
             }
             if s.tabs.is_some() {
                 p.tabs = s.tabs.clone();
+            }
+            if let Some(n) = s.drop {
+                p.drop = n;
+                p.drop_len = s.drop_len;
             }
         }
         p
@@ -1533,6 +1813,20 @@ struct Rd<'a> {
     in_del: bool,
     prefix: Option<String>,
     in_table: usize,
+    /// print colour of the text so far (`[Color]`)
+    color: u32,
+    /// inside `text:a`: the colour of a link is not a print colour
+    in_link: usize,
+    /// paragraph border in effect (`[Para Border]`, main text only)
+    border: Option<Border>,
+    /// the text of a note
+    nested: bool,
+    /// where the text of the current paragraph begins
+    para_at: usize,
+    /// the length of the drop caps as the last `[Drop Cap Def]` has it
+    drop_len: u8,
+    /// `[First Ln Ind]` and `[Para Spacing]` in effect
+    par: (i32, u32),
 }
 
 fn is_fmt_code(e: &El) -> bool {
@@ -1595,7 +1889,9 @@ fn offs_before_breaks(els: Vec<El>) -> Vec<El> {
     while i < els.len() {
         if matches!(els[i], El::Code(Code::HRt | Code::HPg)) {
             let mut j = i + 1;
-            while j < els.len() && matches!(els[j], El::Code(Code::Just(_) | Code::LRMargin { .. } | Code::LineSpacing(_) | Code::TabSet(_))) {
+            while j < els.len()
+                && matches!(els[j], El::Code(Code::Just(_) | Code::LRMargin { .. } | Code::LineSpacing(_) | Code::TabSet(_) | Code::Fmt(Fmt::ParaBorder(_) | Fmt::Color(..))))
+            {
                 j += 1;
             }
             let mut k = j;
@@ -1689,11 +1985,18 @@ impl<'a> Rd<'a> {
             in_del: false,
             prefix: None,
             in_table: 0,
+            color: 0,
+            in_link: 0,
+            border: None,
+            nested: false,
+            para_at: 0,
+            drop_len: 1,
+            par: (0, 100),
         }
     }
 
     fn sub(&self, hdr: bool) -> Rd<'a> {
-        Rd::new(self.s, self.changes, self.init, hdr)
+        Rd { nested: true, ..Rd::new(self.s, self.changes, self.init, hdr) }
     }
 
     fn finish(mut self) -> Vec<El> {
@@ -1705,7 +2008,21 @@ impl<'a> Rd<'a> {
     }
 
     fn sync(&mut self) {
-        let t = self.ts.last().cloned().unwrap_or_else(|| TS { attrs: AttrSet::default(), font: self.init.font.clone() });
+        let t = self.ts.last().cloned().unwrap_or_else(|| TS { attrs: AttrSet::default(), font: self.init.font.clone(), color: 0 });
+        // print colour: a [Color] code wherever the colour of the text changes
+        let color = if self.in_link > 0 { 0 } else { t.color };
+        if color != self.color {
+            let (r, g, b) = crate::pcolor::from_rgb(color);
+            self.els.push(El::Code(Code::Fmt(Fmt::Color(r, g, b))));
+            self.color = color;
+        }
+        crate::rtf::sync_attrs(&mut self.els, &mut self.attrs, &mut self.font, t.attrs, t.font);
+    }
+
+    /// Attributes and font for a code that stands outside the spans (a
+    /// note, a comment): the print colour stays as it is.
+    fn sync_attrs(&mut self) {
+        let t = self.ts.last().cloned().unwrap_or_else(|| TS { attrs: AttrSet::default(), font: self.init.font.clone(), color: 0 });
         crate::rtf::sync_attrs(&mut self.els, &mut self.attrs, &mut self.font, t.attrs, t.font);
     }
 
@@ -1790,7 +2107,10 @@ impl<'a> Rd<'a> {
         let page = (pp.bb || std::mem::take(&mut self.page_next)) && self.in_table == 0;
         self.sep(page);
         self.page_next = pp.ba;
-        let just = pp.align.unwrap_or(Justify::Left);
+        let just = match pp.align.unwrap_or(Justify::Left) {
+            Justify::Full if pp.last => Justify::FullAll,
+            j => j,
+        };
         if just != self.just {
             self.els.push(El::Code(Code::Just(just)));
             self.just = just;
@@ -1816,13 +2136,36 @@ impl<'a> Rd<'a> {
             self.els.push(El::Code(Code::TabSet(tabs.clone())));
             self.tabs = tabs;
         }
+        // border and fill of the paragraph (main text outside tables)
+        if !self.hdr && !self.nested && self.in_table == 0 {
+            // (each side its own line and colour, the shadow, a fill in colour)
+            let b = pp.bx.deco().map(crate::fmt::Border::from_deco);
+            if b != self.border {
+                self.els.push(El::Code(Code::Fmt(Fmt::ParaBorder(b))));
+                self.border = b;
+            }
+        }
         self.ts.clear();
         self.ts.push(self.s.para_ts(sn, self.hdr));
         self.last_space = true;
         if hang {
             self.put(El::Code(Code::Indent));
             self.els.push(El::Code(Code::MarRel));
-        } else if pp.ti > 0 {
+        }
+        // first line indent, and the room below as paragraph spacing (of
+        // a line of 12 points)
+        let first = if hang { 0 } else { pp.ti };
+        let sp = if pp.mb > 12 { (100 + pp.mb as i64 * 10000 / (200 * sp.max(50) as i64)).clamp(100, 2000) as u32 } else { 100 };
+        if !self.hdr && !self.nested && self.in_table == 0 {
+            if first != self.par.0 {
+                self.els.push(El::Code(Code::Fmt(Fmt::FirstIndent(first))));
+                self.par.0 = first;
+            }
+            if sp.abs_diff(self.par.1) > 2 {
+                self.els.push(El::Code(Code::Fmt(Fmt::ParaSpacing(sp))));
+                self.par.1 = sp;
+            }
+        } else if first > 0 {
             self.put(El::Code(Code::Tab));
         }
         if let Some(p) = self.prefix.take() {
@@ -1830,6 +2173,14 @@ impl<'a> Rd<'a> {
                 self.put(El::Ch(c));
             }
         }
+        if pp.drop >= 2 {
+            if pp.drop_len != self.drop_len {
+                self.drop_len = pp.drop_len;
+                self.els.push(El::Code(Code::Fmt(Fmt::DropCapOpt(Box::new(crate::fmt::DropOpt { chars: pp.drop_len, ..Default::default() })))));
+            }
+            self.els.push(El::Code(Code::Fmt(Fmt::DropCap { lines: pp.drop, margin: false })));
+        }
+        self.para_at = self.els.len();
         self.inline(n);
     }
 
@@ -1898,11 +2249,32 @@ impl<'a> Rd<'a> {
                 self.inline(e);
                 self.ts.pop();
             }
+            // What LibreOffice makes of the drop cap of a Word or RTF file:
+            // a text frame at the start of the paragraph that holds the
+            // letter alone, in lines as high as the cap (6 lines to an inch).
+            "draw:frame" if !self.in_del && self.in_table == 0 && !self.els[self.para_at.min(self.els.len())..].iter().any(|x| x.is_char()) => {
+                let paras: Vec<&Node> = e.child("draw:text-box").map(|b| b.nodes().filter(|p| p.name == "text:p").collect()).unwrap_or_default();
+                let [p] = paras[..] else { return };
+                let mut t = String::new();
+                plain(p, &mut t);
+                let mut cs = t.trim().chars();
+                let (Some(c), None) = (cs.next(), cs.next()) else { return };
+                let lh = self.s.chain("paragraph", p.attr("text:style-name"), self.hdr).iter().rev().find_map(|s| s.ppr.iter().find(|(k, _)| k == "fo:line-height")).and_then(|(_, v)| len_in(v));
+                let lines = lh.map_or(3, |x| (x * 6.0).round() as i64).clamp(2, 9) as u8;
+                self.els.push(El::Code(Code::Fmt(Fmt::DropCap { lines, margin: false })));
+                self.put(El::Ch(c));
+                self.last_space = false;
+            }
+            "text:a" => {
+                self.in_link += 1;
+                self.inline(e);
+                self.in_link -= 1;
+            }
             "text:note" => {
                 if self.in_del {
                     return;
                 }
-                self.sync();
+                self.sync_attrs();
                 let kind = if e.attr("text:note-class") == Some("endnote") { NoteKind::End } else { NoteKind::Foot };
                 let mut sub = self.sub(self.hdr);
                 if let Some(b) = e.child("text:note-body") {
@@ -1916,7 +2288,7 @@ impl<'a> Rd<'a> {
                 self.last_space = false;
             }
             "office:annotation" => {
-                self.sync();
+                self.sync_attrs();
                 let mut s = String::new();
                 let mut first = true;
                 for p in e.nodes() {
@@ -2149,12 +2521,19 @@ impl<'a> Rd<'a> {
 
 fn convert(content: &Node, styles: Option<&Node>, meta: Option<&Node>) -> Document {
     let mut s = Styles::default();
+    let meta = meta.and_then(|m| if m.name == "office:meta" { Some(m) } else { m.child("office:meta") });
+    s.own = meta.and_then(|m| m.child("meta:generator")).is_some_and(|g| {
+        let mut t = String::new();
+        plain(g, &mut t);
+        t.trim_start().starts_with("Blue Screen Writer")
+    });
     if let Some(st) = styles {
         s.load(st, false);
     }
     s.load(content, true);
     let mut d = Document::new();
     let mut init = InitialFormat::default();
+    let mut page_border = None;
     let master = s.masters.iter().find(|m| m.attr("style:name") == Some("Standard")).or(s.masters.first());
     if let Some(pl) = master.and_then(|m| m.attr("style:page-layout-name")).and_then(|n| s.layouts.get(n)) {
         for (k, v) in pl {
@@ -2169,6 +2548,27 @@ fn convert(content: &Node, styles: Option<&Node>, meta: Option<&Node>) -> Docume
                 _ => {}
             }
         }
+        // Page border: it stands inside the margins, so the text begins
+        // behind margin, line and padding.
+        let get = |k: &str| pl.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
+        let (mut sides, mut fill) = ([None; 4], 0);
+        let mut bx = crate::linefill::OdtBorder::default();
+        for (k, v) in pl {
+            border_attr(&mut sides, &mut fill, k, v);
+            bx.attr(k, v);
+        }
+        for (i, side) in ["top", "left", "bottom", "right"].iter().enumerate() {
+            if sides[i].is_none_or(|l| l == LineStyle::None) {
+                continue;
+            }
+            let v = get(&format!("fo:border-{side}")).or(get("fo:border")).unwrap_or("");
+            let line = v.split_whitespace().find_map(crate::fmt_build::css_len_pt).map_or(0, |p| (p * WPU_PER_INCH as f64 / 72.0).round() as i32);
+            let pad = get(&format!("fo:padding-{side}")).or(get("fo:padding")).and_then(len_wpu).unwrap_or(0);
+            let m = [&mut init.top, &mut init.left, &mut init.bottom, &mut init.right];
+            *m.into_iter().nth(i).unwrap() += (line + pad).clamp(0, 1200);
+        }
+        let _ = fill;
+        page_border = bx.deco().map(crate::fmt::Border::from_deco);
     }
     init.font = s.para_ts(Some("Standard"), false).font;
     init.line_spacing = 100;
@@ -2225,11 +2625,26 @@ fn convert(content: &Node, styles: Option<&Node>, meta: Option<&Node>) -> Docume
         rd.blocks(t);
     }
     let els = rd.finish();
-    d.els = hf;
+    // what holds for the whole document stands at its top: footnote and
+    // endnote numbering that differs from ours, the page border
+    for (end, cfg) in s.notes.iter().enumerate() {
+        let Some((method, per_page, start)) = *cfg else { continue };
+        let o = NoteOpts { method, per_page, ..NoteOpts::new(end == 1) };
+        if o != NoteOpts::new(end == 1) {
+            d.els.push(El::Code(Code::Fmt(Fmt::NoteOpt(Box::new(o)))));
+        }
+        if start > 1 {
+            d.els.push(El::Code(Code::Fmt(Fmt::NoteNum { end: end == 1, n: start })));
+        }
+    }
+    if page_border.is_some() {
+        d.els.push(El::Code(Code::Fmt(Fmt::PageBorder(page_border))));
+    }
+    d.els.extend(hf);
     d.els.extend(els);
     d.init = init;
 
-    if let Some(m) = meta.and_then(|m| if m.name == "office:meta" { Some(m) } else { m.child("office:meta") }) {
+    if let Some(m) = meta {
         let get = |tag: &str| {
             let mut s = String::new();
             if let Some(n) = m.child(tag) {
@@ -2276,7 +2691,9 @@ pub fn read_odt(bytes: &[u8]) -> std::io::Result<Document> {
     let croot = doc_elem(&c).ok_or_else(|| bad("content.xml is empty"))?;
     let sroot = s.as_ref().and_then(doc_elem);
     let mroot = m.as_ref().and_then(doc_elem);
-    Ok(convert(croot, sroot, mroot))
+    let mut d = convert(croot, sroot, mroot);
+    d.hide_foreign_hidden();
+    Ok(d)
 }
 
 /// Read a flat OpenDocument Text file (.fodt).
@@ -2284,7 +2701,9 @@ pub fn read_fodt(bytes: &[u8]) -> std::io::Result<Document> {
     let s = String::from_utf8_lossy(bytes);
     let dom = parse_dom(s.trim_start_matches('\u{feff}'));
     let root = doc_elem(&dom).filter(|r| r.name == "office:document").ok_or_else(|| bad("not a flat OpenDocument text file"))?;
-    Ok(convert(root, Some(root), Some(root)))
+    let mut d = convert(root, Some(root), Some(root));
+    d.hide_foreign_hidden();
+    Ok(d)
 }
 
 // ================================================================= tests
@@ -2914,6 +3333,280 @@ mod tests {
                 };
                 assert_eq!(strip(&l.els), strip(&d.els), "{f}");
             }
+        }
+    }
+
+    // ---- print colour, note numbering, borders, drop caps
+
+    fn fmt(f: Fmt) -> El {
+        El::Code(Code::Fmt(f))
+    }
+
+    /// The `Fmt` codes of `els`, as Reveal Codes shows them.
+    fn fmts(els: &[El]) -> String {
+        els.iter().filter_map(|e| if let El::Code(Code::Fmt(f)) = e { Some(f.reveal()) } else { None }).collect()
+    }
+
+    /// A flat ODF file as another program writes it.
+    fn foreign(styles: &str, auto: &str, body: &str) -> Document {
+        let x = format!("<?xml version=\"1.0\"?><office:document{} office:mimetype=\"{MIME}\"><office:styles>{styles}</office:styles><office:automatic-styles>{auto}</office:automatic-styles><office:master-styles><style:master-page style:name=\"Standard\" style:page-layout-name=\"pm1\"/></office:master-styles><office:body><office:text>{body}</office:text></office:body></office:document>", ns_decls());
+        read_fodt(x.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn print_colour_roundtrip() {
+        let mut d = Document::new();
+        d.els = chars("a");
+        d.els.push(fmt(Fmt::Color(67, 0, 0)));
+        d.els.extend(chars("red"));
+        d.els.push(code(Code::Note { kind: NoteKind::Foot, els: chars("note") }));
+        d.els.push(code(Code::HRt));
+        d.els.push(code(Code::AttrOn(Attr::Bold)));
+        d.els.extend(chars("still"));
+        d.els.push(fmt(Fmt::Color(10, 20, 30)));
+        d.els.push(code(Code::AttrOff(Attr::Bold)));
+        d.els.extend(chars("mix"));
+        d.els.push(fmt(Fmt::Color(0, 0, 0)));
+        d.els.extend(chars("black"));
+        let x = write_fodt(&d);
+        assert_eq!(x.matches("<style:text-properties fo:color=\"#ab0000\"/>").count(), 1, "{x}");
+        assert!(x.contains(" fo:font-weight=\"bold\" style:font-weight-complex=\"bold\" fo:color=\"#ab0000\"") && x.contains(" fo:color=\"#1a334d\""), "{x}");
+        // the note starts black, the text behind it is red again
+        assert!(x.contains("<text:note-body><text:p text:style-name=\"P1\">note</text:p></text:note-body></text:note></text:p>"), "{x}");
+        for r in [rt(&d), read_fodt(x.as_bytes()).unwrap()] {
+            assert_eq!(r.els, d.els);
+        }
+        // a colour in the document's initial codes
+        let mut i = Document::from_text("all blue");
+        i.initial_codes.push(fmt(Fmt::Color(0, 0, 67)));
+        assert_eq!(fmts(&rt(&i).els), "[Color:Blue]");
+        // redlined text is written in its red and is no print colour
+        let mut r = Document::new();
+        r.els = vec![code(Code::AttrOn(Attr::Redline))];
+        r.els.extend(chars("new"));
+        r.els.push(code(Code::AttrOff(Attr::Redline)));
+        assert!(write_fodt(&r).contains("fo:color=\"#c00000\""));
+        assert_eq!(fmts(&rt(&r).els), "");
+    }
+
+    #[test]
+    fn foreign_colours() {
+        let auto = "<style:style style:name=\"P1\" style:family=\"paragraph\"><style:text-properties fo:color=\"#008000\"/></style:style>\
+            <style:style style:name=\"T1\" style:family=\"text\"><style:text-properties fo:color=\"#ff0000\" loext:opacity=\"100%\"/></style:style>\
+            <style:style style:name=\"T2\" style:family=\"text\"><style:text-properties style:use-window-font-color=\"true\"/></style:style>\
+            <style:style style:name=\"T3\" style:family=\"text\"><style:text-properties fo:color=\"#c00000\"/></style:style>";
+        let styles = "<style:default-style style:family=\"paragraph\"><style:text-properties fo:color=\"#000000\" style:use-window-font-color=\"true\"/></style:default-style>\
+            <style:style style:name=\"Internet_20_link\" style:family=\"text\"><style:text-properties fo:color=\"#000080\"/></style:style>";
+        let body = "<text:p>plain <text:span text:style-name=\"T1\">red</text:span> plain \
+            <text:a xlink:href=\"http://example.org/\" text:style-name=\"Internet_20_link\"><text:span text:style-name=\"Internet_20_link\">link</text:span></text:a> \
+            <text:span text:style-name=\"T3\">dark</text:span></text:p>\
+            <text:p text:style-name=\"P1\">green <text:span text:style-name=\"T2\">auto</text:span></text:p>";
+        let d = foreign(styles, auto, body);
+        assert_eq!(text(&d), "plain red plain link dark\ngreen auto");
+        let mut want = chars("plain ");
+        want.push(fmt(Fmt::Color(100, 0, 0)));
+        want.extend(chars("red"));
+        want.push(fmt(Fmt::Color(0, 0, 0)));
+        want.extend(chars(" plain link "));
+        // (another program's dark red is a colour like any other)
+        want.push(fmt(Fmt::Color(75, 0, 0)));
+        want.extend(chars("dark"));
+        want.push(code(Code::HRt));
+        want.push(fmt(Fmt::Color(0, 50, 0)));
+        want.extend(chars("green "));
+        want.push(fmt(Fmt::Color(0, 0, 0)));
+        want.extend(chars("auto"));
+        assert_eq!(d.els, want);
+    }
+
+    #[test]
+    fn note_numbering_roundtrip() {
+        let mut d = Document::new();
+        let fo = NoteOpts { method: 1, per_page: true, ..NoteOpts::new(false) };
+        let eo = NoteOpts { method: 2, ..NoteOpts::new(true) };
+        d.els = vec![fmt(Fmt::NoteOpt(Box::new(fo.clone()))), fmt(Fmt::NoteNum { end: false, n: 3 }), fmt(Fmt::NoteOpt(Box::new(eo.clone()))), fmt(Fmt::NoteNum { end: true, n: 2 })];
+        d.els.extend(chars("a"));
+        d.els.push(code(Code::Note { kind: NoteKind::Foot, els: chars("foot") }));
+        d.els.push(code(Code::Note { kind: NoteKind::End, els: chars("end") }));
+        d.els.push(code(Code::Note { kind: NoteKind::Foot, els: chars("more") }));
+        let x = write_fodt(&d);
+        assert!(x.contains("<text:notes-configuration text:note-class=\"footnote\" style:num-format=\"a\" text:start-value=\"2\" text:footnotes-position=\"page\" text:start-numbering-at=\"page\"/><text:notes-configuration text:note-class=\"endnote\" style:num-format=\"*, †, ‡, §, **, ††, ...\" text:start-value=\"1\"/></office:styles>"), "{x}");
+        assert!(x.contains("<text:note-citation>c</text:note-citation>") && x.contains("<text:note-citation>**</text:note-citation>") && x.contains("<text:note-citation>d</text:note-citation>"), "{x}");
+        for r in [rt(&d), read_fodt(x.as_bytes()).unwrap()] {
+            assert_eq!(r.els, d.els);
+        }
+        // nothing special: numbers from 1, and no codes when read
+        let mut p = Document::from_text("a");
+        p.els.push(code(Code::Note { kind: NoteKind::End, els: chars("end") }));
+        let x = write_fodt(&p);
+        assert!(x.contains("text:note-class=\"footnote\" style:num-format=\"1\" text:start-value=\"0\" text:footnotes-position=\"page\" text:start-numbering-at=\"document\"/>") && x.contains("text:note-class=\"endnote\" style:num-format=\"1\" text:start-value=\"0\"/>"), "{x}");
+        assert!(x.contains("<text:note-citation>1</text:note-citation>"));
+        assert_eq!(fmts(&rt(&p).els), "");
+    }
+
+    #[test]
+    fn foreign_note_numbering() {
+        // what LibreOffice writes by default (roman endnotes stay numbers)
+        let lo = "<text:notes-configuration text:note-class=\"footnote\" style:num-format=\"1\" text:start-value=\"0\" text:footnotes-position=\"page\" text:start-numbering-at=\"document\"/><text:notes-configuration text:note-class=\"endnote\" style:num-format=\"i\" text:start-value=\"0\"/>";
+        assert_eq!(fmts(&foreign(lo, "", "<text:p>a</text:p>").els), "");
+        let lo = "<text:notes-configuration text:note-class=\"footnote\" text:citation-style-name=\"Footnote_20_Symbol\" style:num-format=\"*, †, ‡, §, **, ††, ...\" text:start-value=\"2\" text:footnotes-position=\"page\" text:start-numbering-at=\"page\"/><text:notes-configuration text:note-class=\"endnote\" text:master-page-name=\"Endnote\" style:num-format=\"A\" style:num-letter-sync=\"true\" text:start-value=\"1\"/>";
+        let d = foreign(lo, "", "<text:p>a</text:p>");
+        let want = vec![
+            fmt(Fmt::NoteOpt(Box::new(NoteOpts { method: 2, per_page: true, ..NoteOpts::new(false) }))),
+            fmt(Fmt::NoteNum { end: false, n: 3 }),
+            fmt(Fmt::NoteOpt(Box::new(NoteOpts { method: 1, ..NoteOpts::new(true) }))),
+            fmt(Fmt::NoteNum { end: true, n: 2 }),
+            El::Ch('a'),
+        ];
+        assert_eq!(d.els, want);
+    }
+
+    #[test]
+    fn paragraph_and_page_border_roundtrip() {
+        let bd = |line, fill| Some(Border { line, fill, deco: None });
+        let mut d = Document::from_text("one\ntwo\nthree\nfour");
+        d.els.insert(14, fmt(Fmt::ParaBorder(bd(LineStyle::None, 20))));
+        d.els.insert(8, fmt(Fmt::ParaBorder(None)));
+        d.els.insert(4, fmt(Fmt::ParaBorder(bd(LineStyle::Double, 10))));
+        d.els.insert(0, fmt(Fmt::PageBorder(bd(LineStyle::Thick, 0))));
+        let x = write_fodt(&d);
+        // the border stands inside the margins: 1" less 12 pt and 1.5 pt
+        assert!(x.contains(" fo:margin-top=\"0.8125in\" fo:margin-bottom=\"0.8125in\" fo:margin-left=\"0.8125in\" fo:margin-right=\"0.8125in\" fo:border=\"1.5pt solid #000000\" fo:padding=\"0.1667in\" style:writing-mode"), "{x}");
+        for r in [rt(&d), read_fodt(x.as_bytes()).unwrap()] {
+            assert_eq!(r.els, d.els);
+            assert_eq!((r.init.top, r.init.bottom, r.init.left, r.init.right), (d.init.top, d.init.bottom, d.init.left, d.init.right));
+        }
+        // a double line with a fill; a fill alone leaves the margins
+        let mut p = Document::from_text("x");
+        p.els.insert(0, fmt(Fmt::PageBorder(bd(LineStyle::Double, 10))));
+        let x = write_fodt(&p);
+        assert!(x.contains(" fo:border=\"1.5pt double #000000\" style:border-line-width=\"0.5pt 0.5pt 0.5pt\" fo:padding=\"0.1667in\" fo:background-color=\"#e5e5e5\""), "{x}");
+        assert_eq!((rt(&p).els, rt(&p).init.left), (p.els.clone(), p.init.left));
+        let mut f = Document::from_text("x");
+        f.els.insert(0, fmt(Fmt::PageBorder(bd(LineStyle::None, 30))));
+        let x = write_fodt(&f);
+        assert!(x.contains(" fo:margin-left=\"1.0000in\"") && !x.contains("fo:padding=\"0.1667in\""), "{x}");
+        assert_eq!(rt(&f).els, f.els);
+        // no border: nothing in the page layout, no code
+        let n = Document::from_text("x");
+        assert!(!write_fodt(&n).contains("fo:border"));
+        assert_eq!(fmts(&rt(&n).els), "");
+    }
+
+    #[test]
+    fn foreign_borders() {
+        // as LibreOffice writes them: one fo:border, the page border
+        // inside smaller margins, a bottom line alone (a border with that one side)
+        let auto = "<style:page-layout style:name=\"pm1\"><style:page-layout-properties fo:page-width=\"8.5in\" fo:page-height=\"11in\" fo:margin-top=\"0.8126in\" fo:margin-bottom=\"0.8126in\" fo:margin-left=\"0.8126in\" fo:margin-right=\"0.8126in\" fo:border=\"1.5pt double #000000\" style:border-line-width=\"0.0071in 0.0071in 0.0071in\" fo:padding=\"0.1665in\" fo:background-color=\"transparent\"/></style:page-layout>\
+            <style:style style:name=\"P2\" style:family=\"paragraph\" style:parent-style-name=\"Standard\"><style:paragraph-properties fo:padding=\"0.028in\" fo:border=\"0.51pt solid #000000\" fo:background-color=\"#cccccc\" style:shadow=\"none\"/></style:style>\
+            <style:style style:name=\"P3\" style:family=\"paragraph\"><style:paragraph-properties fo:border-left=\"none\" fo:border-right=\"none\" fo:border-top=\"none\" fo:border-bottom=\"0.06pt solid #000000\"/></style:style>\
+            <style:style style:name=\"P4\" style:family=\"paragraph\"><style:paragraph-properties fo:background-color=\"transparent\" fo:border=\"none\"/></style:style>";
+        let body = "<text:p text:style-name=\"P2\">box</text:p><text:p text:style-name=\"P2\">box</text:p><text:p text:style-name=\"P3\">rule</text:p><text:p text:style-name=\"P4\">none</text:p>\
+            <table:table><table:table-row><table:table-cell><text:p text:style-name=\"P2\">cell</text:p></table:table-cell></table:table-row></table:table>";
+        let d = foreign("", auto, body);
+        assert_eq!(fmts(&d.els), "[Page Border:Double][Para Border:Single;Fill 20%][Para Border:L None,R None,T None,B Single][Para Border:Off]");
+        assert!(matches!(d.els[0], El::Code(Code::Fmt(Fmt::PageBorder(_)))) && matches!(d.els[1], El::Code(Code::Fmt(Fmt::ParaBorder(_)))));
+        let off = d.els.iter().position(|e| *e == fmt(Fmt::ParaBorder(None))).unwrap();
+        assert_eq!(d.plain_text(off, off + 5), "none");
+        assert_eq!((d.init.top, d.init.left, d.init.right, d.init.bottom), (1200, 1200, 1200, 1200));
+    }
+
+    #[test]
+    fn drop_cap_roundtrip() {
+        let mut d = Document::from_text("Once upon a time\nnext");
+        d.els.insert(0, fmt(Fmt::DropCap { lines: 4, margin: false }));
+        let x = write_fodt(&d);
+        assert_eq!(x.matches("<style:drop-cap style:lines=\"4\" style:length=\"1\" style:distance=\"0.03in\"/></style:paragraph-properties>").count(), 1, "{x}");
+        for r in [rt(&d), read_fodt(x.as_bytes()).unwrap()] {
+            assert_eq!(r.els, d.els);
+        }
+        // with tab stops in the same paragraph; a cap in the margin comes back in the text
+        let mut m = Document::from_text("Once");
+        m.els.insert(0, fmt(Fmt::DropCap { lines: 2, margin: true }));
+        m.els.insert(0, code(Code::TabSet(TabSet { stops: vec![TabStop { pos: 3000, kind: TabKind::Left, dot_leader: false }], relative: true })));
+        let x = write_fodt(&m);
+        assert!(x.contains("<style:drop-cap style:lines=\"2\" style:length=\"1\" style:distance=\"0.03in\"/><style:tab-stops>"), "{x}");
+        assert_eq!(fmts(&rt(&m).els), "[Drop Cap:2]");
+        // as LibreOffice writes it; one line is no drop cap
+        let auto = "<style:style style:name=\"P1\" style:family=\"paragraph\"><style:paragraph-properties><style:drop-cap style:lines=\"3\" style:length=\"word\"/></style:paragraph-properties></style:style>\
+            <style:style style:name=\"P2\" style:family=\"paragraph\"><style:paragraph-properties><style:drop-cap style:lines=\"1\"/></style:paragraph-properties></style:style>";
+        let f = foreign("", auto, "<text:p text:style-name=\"P1\">Big</text:p><text:p text:style-name=\"P2\">small</text:p>");
+        assert_eq!(f.els[1], fmt(Fmt::DropCap { lines: 3, margin: false }));
+        assert_eq!(fmts(&f.els), "[Drop Cap Def:First Word][Drop Cap:3]");
+        // what LibreOffice makes of a Word drop cap: a frame with the
+        // letter; other frames (and one in the middle of the text) are left out
+        let auto = "<style:style style:name=\"P3\" style:family=\"paragraph\"><style:paragraph-properties fo:line-height=\"0.6665in\"/></style:style>";
+        let frame = |t: &str| format!("<draw:frame draw:name=\"Frame1\" text:anchor-type=\"paragraph\"><draw:text-box><text:p text:style-name=\"P3\"><text:span>{t}</text:span></text:p></draw:text-box></draw:frame>");
+        let f = foreign("", auto, &format!("<text:p>{}rop</text:p><text:p>{}box</text:p><text:p>a{}b</text:p>", frame("D"), frame("More text"), frame("X")));
+        let mut want = vec![fmt(Fmt::DropCap { lines: 4, margin: false })];
+        want.extend(chars("Drop"));
+        want.push(code(Code::HRt));
+        want.extend(chars("box"));
+        want.push(code(Code::HRt));
+        want.extend(chars("ab"));
+        assert_eq!(f.els, want);
+    }
+
+    /// Sample files for a look in LibreOffice (test-out/v51o/), and what
+    /// our readers make of LibreOffice's own conversions of them
+    /// (test-out/v51o/lo/) when those are there.
+    #[test]
+    #[ignore]
+    fn v51_check_files() {
+        let bd = |line, fill| Some(Border { line, fill, deco: None });
+        let mut d = Document::new();
+        d.init.font = FontSpec { name: "Times New Roman".into(), size_cpt: 1200 };
+        d.init.justify = Justify::Left;
+        d.els = vec![
+            fmt(Fmt::PageBorder(bd(LineStyle::Double, 0))),
+            fmt(Fmt::NoteOpt(Box::new(NoteOpts { method: 1, ..NoteOpts::new(false) }))),
+            fmt(Fmt::NoteNum { end: false, n: 3 }),
+            fmt(Fmt::NoteOpt(Box::new(NoteOpts { method: 2, ..NoteOpts::new(true) }))),
+        ];
+        d.els.extend(chars("Plain "));
+        d.els.push(fmt(Fmt::Color(67, 0, 0)));
+        d.els.extend(chars("red text"));
+        d.els.push(fmt(Fmt::Color(0, 0, 0)));
+        d.els.extend(chars(" plain again"));
+        d.els.push(code(Code::Note { kind: NoteKind::Foot, els: chars("Footnote c.") }));
+        d.els.extend(chars(" and"));
+        d.els.push(code(Code::Note { kind: NoteKind::End, els: chars("Endnote star.") }));
+        d.els.extend(chars(" more"));
+        d.els.push(code(Code::Note { kind: NoteKind::Foot, els: chars("Footnote d.") }));
+        d.els.push(code(Code::HRt));
+        d.els.push(fmt(Fmt::ParaBorder(bd(LineStyle::Single, 10))));
+        d.els.extend(chars("Bordered paragraph with a fill"));
+        d.els.push(code(Code::HRt));
+        d.els.extend(chars("second paragraph in the same box"));
+        d.els.push(code(Code::HRt));
+        d.els.push(fmt(Fmt::ParaBorder(None)));
+        d.els.push(fmt(Fmt::DropCap { lines: 3, margin: false }));
+        d.els.extend(chars(&"Drop cap paragraph with enough text to wrap over several lines so that the cap can be seen. ".repeat(4)));
+        d.els.push(code(Code::HRt));
+        d.els.push(fmt(Fmt::Color(0, 0, 67)));
+        d.els.push(code(Code::AttrOn(Attr::Bold)));
+        d.els.extend(chars("Blue and bold"));
+        d.els.push(code(Code::AttrOff(Attr::Bold)));
+        d.els.extend(chars(" blue "));
+        d.els.push(fmt(Fmt::Color(0, 0, 0)));
+        d.els.extend(chars("black"));
+        std::fs::create_dir_all("test-out/v51o").unwrap();
+        std::fs::write("test-out/v51o/v51.odt", write_odt(&d).unwrap()).unwrap();
+        std::fs::write("test-out/v51o/v51r.rtf", crate::export::to_rtf(&d)).unwrap();
+        let show = |name: &str, l: &Document| {
+            let t: String = l.els.iter().map(|e| match e {
+                El::Ch(c) => c.to_string(),
+                El::Code(Code::HRt) => "[HRt]\n".into(),
+                El::Code(c) => crate::reveal::code_text(c),
+            }).collect();
+            println!("{name}: margins {} {} {} {}\n{t}\n", l.init.left, l.init.right, l.init.top, l.init.bottom);
+        };
+        show("own odt", &read_odt(&write_odt(&d).unwrap()).unwrap());
+        show("own rtf", &crate::rtf::read(crate::export::to_rtf(&d).as_bytes()).unwrap());
+        for f in ["v51.odt", "v51r.odt", "v51.rtf", "v51r.rtf"] {
+            let Ok(b) = std::fs::read(format!("test-out/v51o/lo/{f}")) else { continue };
+            let l = if f.ends_with(".odt") { read_odt(&b).unwrap() } else { crate::rtf::read(&b).unwrap() };
+            show(&format!("LibreOffice {f}"), &l);
         }
     }
 }

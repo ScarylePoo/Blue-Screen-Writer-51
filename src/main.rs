@@ -6,23 +6,40 @@ mod agile;
 mod aids;
 mod app;
 mod bidi;
+mod borders;
 mod cjk;
+mod bbar;
 mod colors;
+mod schemes;
+mod colmove;
 mod comments;
 mod columns;
+mod clipart;
 mod clipboard;
 mod doc;
 mod docx;
 mod docx_styles;
 mod editor;
 mod export;
+mod extsearch;
 mod equation;
+mod eqpal;
+mod eqedit;
+mod gbox;
+#[cfg(test)]
+mod gbox_tests;
+mod gboxdlg;
+mod gboxui;
 mod gfx;
 mod gfxdocx;
 mod gfxui;
+mod grammar;
 mod raster;
 mod wpg;
 mod filelist;
+mod quickfinder;
+mod qfsearch;
+mod summary62;
 mod fileio;
 mod fmt;
 mod fmtdocx;
@@ -43,16 +60,56 @@ mod fmt_wordxml;
 mod fmt_works;
 mod fmt_wp42;
 mod fmt_wp6;
+mod fmt_wp6w;
 mod fmt_wpmac;
 mod fmt_write;
+mod fmt_xywrite;
 mod fonts;
+mod fontsetup;
+mod formula;
 mod grid;
 mod history;
 mod hyph;
 mod keys;
 mod layout;
 mod linedraw;
+mod linefill;
+mod linefill_io;
+mod linefill_ui;
+mod tbllook;
+#[cfg(test)]
+mod tbllook_tests;
+#[cfg(test)]
+mod linefill_tests;
 mod links;
+mod bookmarks;
+mod blockextra;
+mod search62;
+mod search62_box;
+#[cfg(test)]
+mod search62_tests;
+mod dirtree;
+mod chargrid;
+mod quickmenu;
+mod dragblock;
+mod gfxmouse;
+mod mac6;
+mod mac6_conv;
+mod mac6_table;
+#[cfg(test)]
+mod mac6_tests;
+mod mac6_ui;
+mod mac6_vm;
+mod mac6c;
+mod mac6c_dlg;
+mod mac6c_files;
+mod mac6c_gfx;
+mod mac6c_gfx2;
+mod mac6c_layout;
+mod mac6c_mark;
+mod mac6c_more;
+mod mac6c_table;
+mod mac6c_vars;
 mod macros;
 mod marktext;
 #[cfg(target_os = "macos")]
@@ -62,18 +119,72 @@ mod merge;
 mod menubar;
 mod menus;
 mod help;
+mod help_ctx;
+mod help_keys62;
+mod help_text;
+mod help_topics;
+mod howdoi;
+mod tutorial;
 mod macroedit;
 mod kbedit;
 mod shell;
 mod msdoc;
 mod odt;
 mod page;
+mod outline;
+mod ovrstk;
+#[cfg(test)]
+mod ovrstk_tests;
+mod coach;
+mod compat;
+mod pagemode;
+mod pagex;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod pdfw;
 mod password;
+mod pcolor;
+mod palette;
+mod notes;
+mod dlg;
+mod dlg_font;
+#[cfg(test)]
+mod dlg62_tests;
+#[cfg(test)]
+mod pgnum_tests;
+#[cfg(test)]
+mod parfmt_tests;
+#[cfg(test)]
+mod styles_box_tests;
+#[cfg(test)]
+mod barcode_tests;
+#[cfg(test)]
+mod dropcap_tests;
+#[cfg(test)]
+mod redline_tests;
+#[cfg(test)]
+mod counters_tests;
 mod docinfo;
+mod barcode;
+mod counters;
+mod envelope;
+mod labeldefs;
+mod envx;
+mod suppdict;
+mod hyper62;
+mod spellsetup;
+mod extras;
 mod recent;
+mod open62;
+mod save62;
+mod persinfo;
 mod pagerender;
+mod pict;
+mod pict_tiff;
+mod pictvec;
 mod png;
 mod print;
+mod printx;
+mod preview;
 mod present;
 mod render;
 mod register;
@@ -82,20 +193,27 @@ mod rtf;
 mod screens;
 mod settings;
 mod sheet;
+mod sheet_biff;
+mod sheet_lotus;
+mod sheetbook;
 mod sort;
 mod setup;
 mod spell;
 mod subedit;
 mod stream;
 mod styles;
+mod styles_sys;
 mod styles_ui;
 mod sys;
 mod tables;
+mod templates;
 mod tabset;
 mod track;
 mod doclist;
 mod revisions;
 mod ui;
+mod frames;
+mod viewbars;
 mod wp5;
 mod wp5w;
 mod wpchars;
@@ -128,7 +246,7 @@ pub fn dispatch_key(wp: &mut Wp, ki: KeyIn) {
         keys::default_map(ki)
     };
     let Some(input) = input else { return };
-    if wpm::feed_key(wp, &input) {
+    if wpm::feed_key(wp, &input) || mac6_vm::feed_key(wp, &input) {
         return;
     }
     wp.input(input);
@@ -138,9 +256,17 @@ pub fn dispatch_key(wp: &mut Wp, ki: KeyIn) {
 pub fn pump(wp: &mut Wp) -> bool {
     let mut any = false;
     for _ in 0..20_000 {
-        if !wpm::step(wp) {
+        if !wpm::step(wp) && !mac6_vm::step(wp) {
             break;
         }
+        any = true;
+    }
+    // an index being generated (QuickFinder) goes on between the keys
+    if quickfinder::step(wp) {
+        any = true;
+    }
+    // a grammar check waiting for LanguageTool
+    if grammar::step(wp) {
         any = true;
     }
     any
@@ -349,7 +475,11 @@ fn main() {
             wp.draw(&mut g);
             match a {
                 Act::Key(k) => dispatch_key(&mut wp, k),
-                Act::Mouse(kind, c, r) => wp.mouse(kind, c, r),
+                Act::Mouse(kind, c, r) => {
+                    // Page Mode: a click needs the pages where the picture has them
+                    pagemode::prime(&wp, &g, 1040, 650);
+                    wp.mouse(kind, c, r)
+                }
             }
             pump(&mut wp);
             wp.after_edit();
@@ -382,16 +512,20 @@ fn main() {
         if let Some(p) = png_out {
             let (w, h) = (1040usize, 650usize);
             let mut r = render::Renderer::new();
+            r.margin = render::margin_px(wp.settings.window_margin, h as f32 / g.rows as f32);
             r.fit(w, h, g.cols, g.rows);
             r.palette = wp.palette();
             let mut buf = vec![0u32; w * h];
             r.render(&g, &mut buf, w, h, true, wp.theme.screen_bg);
-            wp.draw_pixels(&mut buf, w, h, r.cell_h);
+            if !wp.draw_pixels(&mut buf, w, h, r.cell_h) {
+                pagemode::paint(&wp, &g, &mut buf, w, h, (r.off_x, r.off_y, r.cell_w, r.cell_h), true);
+            }
             let _ = std::fs::write(p, png::encode(&buf, w, h));
         }
         history::shutdown();
         return;
     }
     app::run(wp);
+    grammar::shutdown();
     history::shutdown();
 }

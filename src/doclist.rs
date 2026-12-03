@@ -205,4 +205,348 @@ mod tests {
         assert_eq!(wp.docs[0].doc.plain_text(0, 99), "/ss=50,100");
         let _ = std::fs::remove_file(&dest);
     }
+    #[test]
+    fn block_options_from_6_2() {
+        use crate::doc::{Attr, Code, El};
+        use crate::keys::{Func, Input};
+        // as in 5.1: typing with Block on extends the block (nothing is typed), formatting turns it off
+        let mut wp = Wp::new(80, 25);
+        typed(&mut wp, "hello world");
+        wp.ed().block_anchor = Some(6);
+        typed(&mut wp, "x");
+        assert_eq!(wp.ed_ref().doc.plain_text(0, 99), "hello world");
+        assert!(wp.ed_ref().block_anchor.is_some());
+        wp.attr_block(Attr::Bold);
+        assert!(wp.ed_ref().block_anchor.is_none());
+        // Typing Replaces Blocked Text
+        let mut wp = Wp::new(80, 25);
+        wp.settings.typing_replaces_block = true;
+        typed(&mut wp, "hello world");
+        wp.ed().block_anchor = Some(6);
+        typed(&mut wp, "you");
+        assert_eq!(wp.ed_ref().doc.plain_text(0, 99), "hello you");
+        assert!(wp.ed_ref().block_anchor.is_none());
+        // Leave Block On After Formatting: a second attribute goes on the same text, a movement ends the block
+        let mut wp = Wp::new(80, 25);
+        wp.settings.block_stays = true;
+        typed(&mut wp, "hello world");
+        wp.ed().block_anchor = Some(0);
+        wp.ed().cursor = 5;
+        wp.attr_block(Attr::Bold);
+        assert!(wp.ed_ref().block_anchor.is_some() && wp.ed_ref().block_kept);
+        wp.attr_block(Attr::Underline);
+        let codes: Vec<&Code> = wp.ed_ref().doc.els.iter().filter_map(|e| if let El::Code(c) = e { Some(c) } else { None }).collect();
+        assert!(codes.contains(&&Code::AttrOn(Attr::Bold)) && codes.contains(&&Code::AttrOn(Attr::Underline)), "{codes:?}");
+        assert_eq!(wp.ed_ref().doc.plain_text(0, 99), "hello world");
+        wp.edit_input(Input::Func(Func::Right));
+        assert!(wp.ed_ref().block_anchor.is_none());
+    }
+
+    #[test]
+    fn double_click_on_a_code_opens_its_dialog() {
+        use crate::doc::{Code, El, NoteKind};
+        let mut wp = Wp::new(80, 25);
+        typed(&mut wp, "ab");
+        let note = Code::Note { kind: NoteKind::Foot, els: "old".chars().map(El::Ch).collect() };
+        wp.ed().doc.els.insert(1, El::Code(note));
+        wp.ed().doc.els.insert(0, El::Code(Code::CenterPage));
+        // a format code: its menu opens, the cursor right behind the code
+        wp.edit_code_at(0);
+        assert!(wp.has_screens());
+        assert_eq!(wp.ed_ref().cursor, 1);
+        // a footnote opens for editing; what is typed goes back into the code
+        let mut wp2 = Wp::new(80, 25);
+        typed(&mut wp2, "ab");
+        wp2.ed().doc.els.insert(1, El::Code(Code::Note { kind: NoteKind::Foot, els: "old".chars().map(El::Ch).collect() }));
+        wp2.edit_code_at(1);
+        typed(&mut wp2, " new");
+        wp2.input(crate::keys::Input::Func(crate::keys::Func::Exit));
+        match &wp2.ed_ref().doc.els[1] {
+            El::Code(Code::Note { els, .. }) => assert_eq!(crate::fmt_build::plain(els), "old new"),
+            x => panic!("{x:?}"),
+        }
+        // a character is not a code
+        wp2.edit_code_at(0);
+    }
+
+    #[test]
+    fn the_dialog_box_interface_draws_menus_over_the_document() {
+        use crate::keys::{Func, Input};
+        let text_of = |wp: &Wp| {
+            let mut g = crate::grid::Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>()).collect::<Vec<_>>().join("\n")
+        };
+        // 5.1 (the default): the Format menu takes the whole screen
+        let mut wp = Wp::new(80, 25);
+        typed(&mut wp, "body text");
+        wp.input(Input::Func(Func::Format));
+        let t = text_of(&wp);
+        assert!(!t.contains("body text") && !t.contains('╔') && t.contains("1 - Line"), "{t}");
+        // 6.2 look: a box over the document, the same numbers, the menu bar on top
+        let mut wp = Wp::new(80, 25);
+        wp.settings.interface = "62".into();
+        crate::dlg::set(true);
+        typed(&mut wp, "body text");
+        wp.input(Input::Func(Func::Format));
+        let t = text_of(&wp);
+        assert!(t.contains("body text") && t.contains('╔') && t.contains("1. Line") && t.contains("Close") && t.starts_with(" File"), "{t}");
+        // the keys are the same: 1 opens Format: Line as a box
+        typed(&mut wp, "1");
+        let t = text_of(&wp);
+        assert!(t.contains("Line Format") && t.contains("3. Line Spacing") && t.contains("M. Margins"), "{t}");
+        // a yes/no question and a one-line menu are boxes too
+        wp.input(Input::Func(Func::Exit));
+        wp.input(Input::Func(Func::Exit));
+        wp.input(Input::Func(Func::Exit));
+        let t = text_of(&wp);
+        assert!(t.contains("Save document?") && t.contains(" Yes ") && t.contains(" No "), "{t}");
+        crate::dlg::set(false);
+    }
+
+    #[test]
+    fn the_font_dialog_box_applies_what_is_marked() {
+        use crate::keys::{Func, Input};
+        let codes = |wp: &Wp| crate::ui::els_to_prompt(&wp.ed_ref().doc.els);
+        let mut wp = Wp::new(80, 25);
+        wp.settings.interface = "62".into();
+        crate::dlg::set(true);
+        typed(&mut wp, "plain ");
+        wp.input(Input::Func(Func::Font));
+        typed(&mut wp, "bi");
+        wp.input(Input::Func(Func::Tab));
+        typed(&mut wp, "l");
+        wp.input(Input::Func(Func::Enter));
+        typed(&mut wp, "fancy");
+        let c = codes(&wp);
+        assert!(c.contains("[BOLD]") && c.contains("[ITALC]") && c.contains("[LARGE]fancy"), "{c}");
+        // inside the bold text the box shows Bold marked; unmarking it and OK ends bold
+        wp.input(Input::Func(Func::Font));
+        typed(&mut wp, "b");
+        wp.input(Input::Func(Func::Enter));
+        typed(&mut wp, "x");
+        let c = codes(&wp);
+        assert!(c.contains("[bold]") && !c.contains("x[bold]"), "{c}");
+        // Cancel changes nothing
+        let before = codes(&wp);
+        wp.input(Input::Func(Func::Font));
+        typed(&mut wp, "u");
+        wp.input(Input::Func(Func::Cancel));
+        assert_eq!(codes(&wp), before);
+        // with Block on, every marked attribute goes around the block
+        let mut wp = Wp::new(80, 25);
+        wp.settings.interface = "62".into();
+        typed(&mut wp, "hello world");
+        wp.ed().block_anchor = Some(0);
+        wp.input(Input::Func(Func::Font));
+        typed(&mut wp, "us");
+        wp.input(Input::Func(Func::Enter));
+        let c = codes(&wp);
+        assert!(c.contains("[UND]") && c.contains("[STKOUT]") && c.contains("hello world[") && wp.ed_ref().block_anchor.is_none(), "{c}");
+        crate::dlg::set(false);
+    }
+
+    #[test]
+    fn shift_arrows_block_and_quickmark_comes_back() {
+        use crate::keys::{Func, Input, SEL_KEYS};
+        let mut wp = Wp::new(80, 25);
+        typed(&mut wp, "hello world");
+        // Shift-Left three times blocks "rld"; a plain Left ends the block
+        for _ in 0..3 {
+            wp.input(Input::Func(Func::Other(SEL_KEYS)));
+        }
+        assert_eq!(wp.ed_ref().block_range(), Some((8, 11)));
+        // Shift-Right takes one back
+        wp.input(Input::Func(Func::Other(SEL_KEYS + 1)));
+        assert_eq!(wp.ed_ref().block_range(), Some((9, 11)));
+        wp.input(Input::Func(Func::Left));
+        assert!(wp.ed_ref().block_anchor.is_none());
+        // back to where it started: no block is left on
+        wp.input(Input::Func(Func::Other(SEL_KEYS)));
+        wp.input(Input::Func(Func::Other(SEL_KEYS + 1)));
+        assert!(wp.ed_ref().block_anchor.is_none());
+        // QuickMark: Ctrl-Q here, move away, Ctrl-F comes back; a second Ctrl-Q moves the mark
+        let at = wp.ed_ref().cursor;
+        wp.input(Input::Func(Func::CtrlLetter('Q')));
+        wp.input(Input::Func(Func::Home));
+        wp.input(Input::Func(Func::Home));
+        wp.input(Input::Func(Func::Up));
+        assert_eq!(wp.ed_ref().cursor, 0);
+        wp.input(Input::Func(Func::CtrlLetter('F')));
+        assert_eq!(wp.ed_ref().cursor, at + 1);
+        wp.input(Input::Func(Func::Home));
+        wp.input(Input::Func(Func::Home));
+        wp.input(Input::Func(Func::Up));
+        wp.input(Input::Func(Func::CtrlLetter('Q')));
+        let marks = wp.ed_ref().doc.els.iter().filter(|e| matches!(e, crate::doc::El::Code(crate::doc::Code::Bookmark(n)) if n == crate::links::QUICKMARK)).count();
+        assert_eq!(marks, 1);
+        assert_eq!(wp.ed_ref().doc.plain_text(0, 99), "hello world");
+    }
+
+    #[test]
+    fn ruler_and_scroll_bar_take_their_places() {
+        let text_of = |wp: &Wp| {
+            let mut g = crate::grid::Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>()).collect::<Vec<_>>()
+        };
+        let mut wp = Wp::new(80, 25);
+        typed(&mut wp, "text");
+        let plain = text_of(&wp);
+        assert!(plain[0].contains("text") && !plain.iter().any(|l| l.contains('▲')));
+        wp.settings.ruler = true;
+        wp.settings.scroll_bar = true;
+        let t = text_of(&wp);
+        // the ruler in the first row, the document one row lower, the bar in the last column
+        assert!(t[0].contains('▲') && t[0].contains('{') && t[1].contains("text"), "{t:?}");
+        assert!(t[1].ends_with('▲') && t.iter().any(|l| l.ends_with('█')) && t[23].ends_with('▼'), "{t:?}");
+        assert_eq!(wp.doc_rows(), 23);
+    }
+
+    #[test]
+    fn tile_and_cascade_show_the_open_documents() {
+        let text_of = |wp: &Wp| {
+            let mut g = crate::grid::Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>()).collect::<Vec<_>>()
+        };
+        let mut wp = Wp::new(80, 25);
+        typed(&mut wp, "first document");
+        wp.switch_to(2);
+        typed(&mut wp, "third document");
+        // one document in use besides the current one: two frames, twelve rows each
+        wp.tile_mode = 1;
+        let t = text_of(&wp);
+        assert!(t[0].contains("1-(Untitled)") && t[1].contains("first document"), "{t:?}");
+        assert!(t[12].contains("3-(Untitled)") && t[13].contains("third document"), "{t:?}");
+        assert_eq!(wp.doc_rows(), 10);
+        // a click in the other window goes to that document
+        wp.mouse(crate::ui::MouseKind::Down, 9, 1);
+        assert_eq!(wp.cur, 0);
+        // Cascade: the frames a step apart, the current one on top
+        wp.tile_mode = 2;
+        let t = text_of(&wp);
+        assert!(t[0].contains("3-(Untitled)") && t[1].contains("1-(Untitled)") && t[2].contains("first document"), "{t:?}");
+        assert_eq!(wp.doc_rows(), 21);
+        // one document alone is tiled as one frame
+        let mut wp = Wp::new(80, 25);
+        wp.tile_mode = 1;
+        assert!(wp.tiles().is_some());
+        assert_eq!(wp.doc_rows(), 22);
+        wp.tile_mode = 0;
+        assert_eq!(wp.doc_rows(), 24);
+    }
+
+    #[test]
+    fn the_extras_of_6_can_be_hidden_in_the_5_1_menus() {
+        use crate::keys::{Func, Input};
+        let text_of = |wp: &Wp| {
+            let mut g = crate::grid::Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>()).collect::<Vec<_>>().join("\n")
+        };
+        let screen = |hide: bool, keys: &[Input]| {
+            let mut wp = Wp::new(80, 25);
+            crate::dlg::set_extras(!hide);
+            for k in keys {
+                wp.input(k.clone());
+            }
+            let t = text_of(&wp);
+            crate::dlg::set_extras(true);
+            t
+        };
+        let page = [Input::Func(Func::Format), Input::Char('2')];
+        // shown (the standard): the letters below the eight 5.1 choices
+        let t = screen(false, &page);
+        assert!(t.contains("8 - Suppress") && t.contains("W - Watermarks") && t.contains("E - Envelope"), "{t}");
+        // hidden: the menu of 5.1
+        let t = screen(true, &page);
+        assert!(t.contains("8 - Suppress") && !t.contains("Watermarks") && !t.contains("Envelope") && !t.contains("Delay"), "{t}");
+        let t = screen(true, &[Input::Func(Func::Format)]);
+        assert!(!t.contains("Make It Fit") && !t.contains("QuickFormat"), "{t}");
+        // one-line menus end with their last 5.1 choice, and the hidden number does nothing
+        let t = screen(false, &[Input::Func(Func::Font)]);
+        assert!(t.contains("5 Print Color; 6 Other"), "{t}");
+        let t = screen(true, &[Input::Func(Func::Font)]);
+        assert!(t.contains("5 Print Color: 0") && !t.contains("Other"), "{t}");
+        let t = screen(true, &[Input::Func(Func::MarkText)]);
+        assert!(t.contains("7 Track Changes") && !t.contains("Bookmark"), "{t}");
+        let t = screen(true, &[Input::Func(Func::Graphics)]);
+        assert!(t.contains("6 Equation") && !t.contains("Borders"), "{t}");
+        let t = screen(true, &[Input::Func(Func::Screen)]);
+        assert!(t.contains("3 Rewrite") && !t.contains("Page Mode"), "{t}");
+        // Alt-F7, Math ends with 4 Calculate
+        let math = [Input::Func(Func::ColumnsTable), Input::Char('3')];
+        assert!(screen(false, &math).contains("5 Floating Cell: 0"));
+        let t = screen(true, &math);
+        assert!(t.contains("4 Calculate: 0") && !t.contains("Floating"), "{t}");
+        // Table Edit, Options: the four choices of 5.1
+        let c = Input::Char;
+        let f = |f: Func| Input::Func(f);
+        let options = [f(Func::ColumnsTable), c('2'), c('1'), f(Func::Enter), f(Func::Enter), c('6')];
+        assert!(screen(false, &options).contains("5 - Number Type of the Table"));
+        let t = screen(true, &options);
+        assert!(t.contains("4 - Gray Shading") && !t.contains("Number Type") && !t.contains("Formula Recognition"), "{t}");
+        // the menu bar: what 5.1 had (Help keeps How Do I and Coaches)
+        let bar = |hide: bool, menu: char, sub: &str| {
+            let mut keys = vec![f(Func::MenuBar), c(menu)];
+            keys.extend(sub.chars().map(Input::Char));
+            screen(hide, &keys)
+        };
+        for (menu, sub, extras, stays) in [
+            ('f', "", &["New", "Open as Copy", "Template", "Exit All Docs"][..], "Retrieve"),
+            ('e', "", &["Tile Windows", "Cascade Windows", "Window Frame"][..], "Switch Document"),
+            ('l', "m", &["Floating Cell"][..], "Calculate"),
+            ('t', "", &["Grammar"][..], "Thesaurus"),
+            ('t', "o", &["Edit Outline", "Show Levels", "Hide/Show Body Text", "Outline Bar"][..], "Delete Family"),
+            ('o', "", &["Hidden Text", "Drop Cap"][..], "Print Color"),
+            ('g', "", &["Borders"][..], "Equation"),
+        ] {
+            let (with, without) = (bar(false, menu, sub), bar(true, menu, sub));
+            assert!(with.contains(stays) && without.contains(stays), "{menu}{sub}: {without}");
+            for x in extras {
+                assert!(with.contains(x), "{menu}{sub}: no {x} in\n{with}");
+                assert!(!without.contains(x), "{menu}{sub}: {x} in\n{without}");
+            }
+        }
+        let t = bar(true, 'h', "");
+        assert!(t.contains("How Do I") && t.contains("Coaches"), "{t}");
+        // a hidden choice does not act either: G in the Speller, K and Q in List Files, O at Print
+        for (hide, opens) in [(false, true), (true, false)] {
+            crate::dlg::set_extras(!hide);
+            let mut wp = Wp::new(80, 25);
+            wp.input(f(Func::Spell));
+            let before = text_of(&wp);
+            assert_eq!(before.contains("G Grammar"), opens);
+            wp.input(c('g'));
+            assert_eq!(text_of(&wp) != before, opens, "G in the Speller: {}", text_of(&wp));
+            let dir = std::env::temp_dir().join(format!("bsw51-extras-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("a.txt"), "a").unwrap();
+            for key in [c('k'), c('q'), f(Func::Indent), f(Func::Bold)] {
+                let mut wp = Wp::new(80, 25);
+                wp.push(Box::new(crate::filelist::FileList::open(dir.clone(), "*.*".into())));
+                let before = text_of(&wp);
+                wp.input(key.clone());
+                assert_eq!(text_of(&wp) != before, opens, "{key:?} in List Files: {}", text_of(&wp));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+            let mut wp = Wp::new(80, 25);
+            wp.input(f(Func::Print));
+            assert_eq!(text_of(&wp).contains("Booklet"), opens);
+            wp.input(c('o'));
+            assert_eq!(wp.message.is_some(), opens, "O at Print: {:?}", wp.message);
+            crate::dlg::set_extras(true);
+        }
+        // the 6.x interface always has them
+        let mut wp = Wp::new(80, 25);
+        crate::dlg::set_extras(false);
+        crate::dlg::set(true);
+        wp.input(Input::Func(Func::Format));
+        let t = text_of(&wp);
+        crate::dlg::set(false);
+        crate::dlg::set_extras(true);
+        assert!(t.contains("Make It Fit"), "{t}");
+    }
+
 }

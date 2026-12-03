@@ -9,9 +9,15 @@ use crate::screens::*;
 use crate::ui::{Outcome, Screen, Wp};
 
 pub fn menu(wp: &mut Wp) {
-    wp.push(MenuLine::new(&["~Go to Shell", "Shell ~Command"], |wp, k| {
+    // (from 6.x, where the Shell had clipboards: the clipboard of the system)
+    let items: &[&str] = if crate::dlg::extras() { &["~Go to Shell", "Shell ~Command", "~Save to Clipboard", "~Append to Clipboard", "~Retrieve Clipboard"] } else { &["~Go to Shell", "Shell ~Command"] };
+    wp.push(MenuLine::new(items, |wp, k| {
         if k == 0 {
             go_to_shell(wp);
+            return None;
+        }
+        if k >= 2 {
+            clipboard(wp, k - 2);
             return None;
         }
         Some(Prompt::new("Shell Command:", "", |wp, s| {
@@ -22,7 +28,31 @@ pub fn menu(wp: &mut Wp) {
             let out = run_command(wp, &cmd);
             Some(Box::new(Output { cmd, lines: out.lines().map(|l| l.to_string()).collect(), scroll: 0 }) as Box<dyn Screen>)
         }))
-    }));
+    })
+    // 6.x: 1 Go to DOS, 3 to 5 the clipboard, 6 DOS Command
+    .title62("Shell")
+    .keys62("16345"));
+}
+
+/// 0 Save the Block (without one: the document) to the clipboard, 1
+/// Append it to what the clipboard holds, 2 Retrieve the clipboard.
+fn clipboard(wp: &mut Wp, what: usize) {
+    if what == 2 {
+        wp.edit_func(crate::keys::Func::Other(crate::clipboard::CLIP_PASTE), 0);
+        return;
+    }
+    let els = wp.ed_ref().block_els().unwrap_or_else(|| wp.ed_ref().doc.els.clone());
+    wp.ed().block_anchor = None;
+    if els.is_empty() {
+        return;
+    }
+    if what == 1 {
+        crate::blockextra::append_clip(wp, &els);
+    } else {
+        crate::clipboard::export_block(wp, &els);
+        wp.block_buffer = Some(els);
+        wp.flash("Saved to the clipboard");
+    }
 }
 
 /// Folder the shell starts in: the document's folder, else the default.
@@ -30,7 +60,12 @@ fn shell_dir(wp: &Wp) -> std::path::PathBuf {
     wp.ed_ref().path.as_ref().and_then(|p| p.parent()).filter(|p| p.is_dir()).map(|p| p.to_path_buf()).unwrap_or_else(|| wp.cwd.clone())
 }
 
-fn go_to_shell(wp: &mut Wp) {
+pub(crate) fn go_to_shell(wp: &mut Wp) {
+    // a scripted run opens no window on the desktop
+    if cfg!(test) || crate::links::HEADLESS.load(std::sync::atomic::Ordering::Relaxed) {
+        wp.flash("* Shell not opened (headless run) *");
+        return;
+    }
     let dir = shell_dir(wp);
     #[cfg(windows)]
     let r = std::process::Command::new("cmd.exe")
@@ -157,5 +192,49 @@ mod tests {
         assert!(s.contains("hallo-shell") && s.contains("Press any key to continue"), "{s}");
         wp.input(Input::Char('x'));
         assert!(!wp.has_screens());
+    }
+
+    fn screen(wp: &Wp) -> String {
+        let mut g = Grid::new(80, 25, wp.theme.normal);
+        wp.draw(&mut g);
+        (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>().trim_end().to_string() + "\n").collect()
+    }
+
+    #[test]
+    fn the_clipboard_choices_of_the_shell_use_the_clipboard() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        let mut wp = Wp::new(80, 25);
+        crate::dlg::set(false);
+        crate::dlg::set_extras(true);
+        for c in "abc def".chars() {
+            wp.input(Input::Char(c));
+        }
+        let text = |wp: &Wp| wp.ed_ref().doc.plain_text(0, wp.ed_ref().doc.len());
+        // the Block "abc " is saved, "def" appended, both retrieved
+        wp.ed().block_anchor = Some(0);
+        wp.ed().cursor = 4;
+        wp.input(Input::Func(Func::Shell));
+        let s = screen(&wp);
+        assert!(s.contains("1 Go to Shell; 2 Shell Command; 3 Save to Clipboard; 4 Append to Clipboard;") && s.contains("5 Retrieve Clipboard: 0"), "{s}");
+        wp.input(Input::Char('3'));
+        assert!(wp.ed_ref().block_anchor.is_none() && wp.message.as_deref() == Some("Saved to the clipboard"));
+        wp.ed().block_anchor = Some(4);
+        wp.ed().cursor = 7;
+        wp.input(Input::Func(Func::Shell));
+        wp.input(Input::Char('a'));
+        wp.input(Input::Func(Func::Shell));
+        wp.input(Input::Char('5'));
+        assert_eq!(text(&wp), "abc defabc def");
+        // hidden with the extras; the numbers of 6.2 in its box
+        crate::dlg::set_extras(false);
+        wp.input(Input::Func(Func::Shell));
+        assert!(screen(&wp).contains("1 Go to Shell; 2 Shell Command: 0"), "{}", screen(&wp));
+        wp.input(Input::Func(Func::Cancel));
+        crate::dlg::set_extras(true);
+        crate::dlg::set(true);
+        wp.input(Input::Func(Func::Shell));
+        let s = screen(&wp);
+        assert!(s.contains("3. Save to Clipboard") && s.contains("5. Retrieve Clipboard") && s.contains("6. Shell Command"), "{s}");
+        crate::dlg::set(false);
     }
 }

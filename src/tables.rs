@@ -10,6 +10,18 @@ use crate::keys::{Func, Input};
 use crate::screens::*;
 use crate::ui::{Outcome, Screen, Wp};
 
+#[path = "table62.rs"]
+pub(crate) mod table62;
+#[path = "table_move.rs"]
+mod table_move;
+#[path = "tblx.rs"]
+pub(crate) mod tblx;
+#[path = "tblui.rs"]
+mod tblui;
+#[path = "tblops.rs"]
+pub(crate) mod tblops;
+pub(crate) use table_move::{PARTS, Part, move_copy, retrieve};
+
 /// Structure of one table: element indices.
 #[derive(Debug, Clone)]
 pub struct Table {
@@ -323,7 +335,7 @@ pub fn is_structure(e: &El) -> bool {
 /// The codes a table is made of: its structure and the settings that
 /// belong to it (joined cells, lines, options).
 fn is_table_code(e: &El) -> bool {
-    matches!(e, El::Code(Code::Row | Code::Cell | Code::TblOff | Code::TblDef { .. } | Code::Join { .. } | Code::TblOpt(_) | Code::CellFmt(_)))
+    matches!(e, El::Code(Code::Row | Code::Cell | Code::TblOff | Code::TblDef { .. } | Code::Join { .. } | Code::TblOpt(_) | Code::CellFmt(_) | Code::NumType { .. } | Code::CellOpt(_) | Code::TblX(_) | Code::NumVal { .. }))
 }
 
 /// Is the element before `k` the start of a row or of the table (so that
@@ -425,7 +437,7 @@ pub fn remove_structure(e: &mut Editor, def: usize) {
                     continue;
                 }
                 // what only means something in a table goes with it
-                El::Code(Code::Join { .. } | Code::TblOpt(_) | Code::CellFmt(_)) => continue,
+                El::Code(Code::Join { .. } | Code::TblOpt(_) | Code::CellFmt(_) | Code::TblName { .. } | Code::NumType { .. } | Code::CellOpt(_) | Code::TblX(_) | Code::NumVal { .. }) => continue,
                 _ => {}
             }
         }
@@ -444,7 +456,12 @@ pub fn columns_tables_menu(wp: &mut Wp) {
         wp.push(Box::new(TableEdit::default()));
         return;
     }
-    wp.push(MenuLine::new(&["~Columns", "~Tables", "~Math"], |wp, k| match k {
+    // 6.x has two more in this box: 4 Floating Cell (5.1: under Math) and
+    // 5 Spreadsheet (5.1: Ctrl-F5, 5)
+    let items: &[&str] = if crate::dlg::on() { &["~Columns...", "~Tables", "~Math", "~Floating Cell...", "~Spreadsheet"] } else { &["~Columns", "~Tables", "~Math"] };
+    wp.push(MenuLine::new(items, |wp, k| match k {
+        3 => Some(crate::math::floating_cell(wp)),
+        4 => Some(crate::sheet::spreadsheet_menu()),
         1 => Some(MenuLine::new(&["~Create", "~Edit"], |wp, k| {
             if k == 1 {
                 if table_at(&wp.ed_ref().doc.els, wp.ed_ref().cursor).is_some() {
@@ -452,6 +469,10 @@ pub fn columns_tables_menu(wp: &mut Wp) {
                 }
                 wp.flash("ERROR: Not in a table");
                 return None;
+            }
+            // with Block on: the block becomes the table
+            if wp.ed_ref().block_range().is_some_and(|(a, b)| a < b) {
+                return Some(tblops::from_block_menu());
             }
             Some(Prompt::new("Number of Columns:", "3", |_wp, s| {
                 let cols: usize = s?.trim().parse().ok().filter(|c| (1..=32).contains(c))?;
@@ -475,14 +496,16 @@ pub fn columns_tables_menu(wp: &mut Wp) {
                     Some(Box::new(TableEdit::default()) as Box<dyn Screen>)
                 }) as Box<dyn Screen>)
             }) as Box<dyn Screen>)
-        }) as Box<dyn Screen>),
-        0 => Some(crate::columns::columns_menu_line()),
+        })
+        .title62("Tables") as Box<dyn Screen>),
+        0 => Some(crate::columns::open(wp)),
         2 => Some(crate::math::math_columns_menu()),
         _ => {
             crate::menus::not_yet(wp, "Math");
             None
         }
-    }));
+    })
+    .title62("Columns/Tables"));
 }
 
 /// The Table Edit screen (Alt-F7 inside a table).
@@ -490,6 +513,8 @@ pub fn columns_tables_menu(wp: &mut Wp) {
 pub struct TableEdit {
     /// Block on (Alt-F4): the cell where the block of cells started.
     block: Option<(usize, usize)>,
+    /// After Ctrl-F4 Move or Copy: Enter retrieves this at the cursor.
+    pending: std::rc::Rc<std::cell::Cell<Option<Part>>>,
 }
 
 /// All cell contents of a table (rows × cells).
@@ -558,7 +583,7 @@ fn area(t: &Table, slots: &[Vec<Slot>], a: (usize, usize), b: (usize, usize)) ->
 
 /// Table Edit, 3 Lines: which lines of the cell (or of the block of cells).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Which {
+pub(crate) enum Which {
     Left,
     Right,
     Top,
@@ -581,7 +606,12 @@ const WHICH: [Which; 7] = [Which::Left, Which::Right, Which::Top, Which::Bottom,
 /// first, see `layout::table_rules`), and only at the right and bottom
 /// edge of the table as `Right` / `Bottom`.  A line that gets the default
 /// style is not stored at all.
-fn set_lines(wp: &mut Wp, from: Option<(usize, usize)>, which: Which, style: Option<LineStyle>, shade: bool) {
+///
+/// `pen`: the line has a colour or a style of 6.x (`style` is then the
+/// nearest of the seven); `fill`: the cells get this fill instead of the
+/// grey shading.  They are stored in `[Cell Look]` codes, on the same
+/// sides as the styles.
+pub(crate) fn set_lines(wp: &mut Wp, from: Option<(usize, usize)>, which: Which, style: Option<LineStyle>, shade: bool, pen: Option<crate::linefill::Pen>, fill: Option<crate::linefill::Fill>) {
     TableEdit::with_table(wp, |e, t, r, c| {
         let els = &e.doc.els;
         let slots = t.slots(els);
@@ -594,12 +624,16 @@ fn set_lines(wp: &mut Wp, from: Option<(usize, usize)>, which: Which, style: Opt
         };
         let mut fmts: std::collections::BTreeMap<(usize, usize), CellFmt> = Default::default();
         let old = |rc: (usize, usize)| t.fmt_of(els, rc.0, rc.1).map(|x| x.1).unwrap_or_default();
+        let info = tblx::Info::of(els, &t);
+        let looks: std::cell::RefCell<std::collections::BTreeMap<(usize, usize), tblx::LookX>> = Default::default();
+        let set_pen = |rc: (usize, usize), side: usize, p: Option<crate::linefill::Pen>| looks.borrow_mut().entry(rc).or_insert_with(|| info.look(rc.0, rc.1)).pens[side] = p;
         match style {
             None => {
                 for rr in r0..=r1 {
                     for cc in c0..=c1 {
                         if let Some(o) = owner(rr, cc) {
                             fmts.entry(o).or_insert_with(|| old(o)).shade = shade;
+                            looks.borrow_mut().entry(o).or_insert_with(|| info.look(o.0, o.1)).fill = fill.filter(|_| shade);
                         }
                     }
                 }
@@ -617,11 +651,16 @@ fn set_lines(wp: &mut Wp, from: Option<(usize, usize)>, which: Which, style: Opt
                     match (left, right) {
                         (l, Some(o)) => {
                             fmts.entry(o).or_insert_with(|| old(o)).lines[0] = val;
+                            set_pen(o, 0, pen);
                             if let Some(l) = l {
                                 fmts.entry(l).or_insert_with(|| old(l)).lines[1] = None;
+                                set_pen(l, 1, None);
                             }
                         }
-                        (Some(l), None) => fmts.entry(l).or_insert_with(|| old(l)).lines[1] = val,
+                        (Some(l), None) => {
+                            fmts.entry(l).or_insert_with(|| old(l)).lines[1] = val;
+                            set_pen(l, 1, pen);
+                        }
                         (None, None) => {}
                     }
                 };
@@ -653,11 +692,16 @@ fn set_lines(wp: &mut Wp, from: Option<(usize, usize)>, which: Which, style: Opt
                     match (up, down) {
                         (u, Some(o)) => {
                             fmts.entry(o).or_insert_with(|| old(o)).lines[2] = val;
+                            set_pen(o, 2, pen);
                             if let Some(u) = u {
                                 fmts.entry(u).or_insert_with(|| old(u)).lines[3] = None;
+                                set_pen(u, 3, None);
                             }
                         }
-                        (Some(u), None) => fmts.entry(u).or_insert_with(|| old(u)).lines[3] = val,
+                        (Some(u), None) => {
+                            fmts.entry(u).or_insert_with(|| old(u)).lines[3] = val;
+                            set_pen(u, 3, pen);
+                        }
                         (None, None) => {}
                     }
                 };
@@ -671,7 +715,8 @@ fn set_lines(wp: &mut Wp, from: Option<(usize, usize)>, which: Which, style: Opt
             }
         }
         fmts.retain(|rc, f| *f != old(*rc));
-        if fmts.is_empty() {
+        let looks: Vec<((usize, usize), tblx::LookX)> = looks.into_inner().into_iter().filter(|(rc, l)| *l != info.look(rc.0, rc.1)).collect();
+        if fmts.is_empty() && looks.is_empty() {
             return;
         }
         e.snapshot();
@@ -679,6 +724,7 @@ fn set_lines(wp: &mut Wp, from: Option<(usize, usize)>, which: Which, style: Opt
         for (&(rr, cc), f) in fmts.iter().rev() {
             write_fmt(&mut e.doc.els, &t, rr, cc, *f);
         }
+        tblx::write(&mut e.doc.els, t.def, &[], &[], &[], &looks);
         e.modified = true;
         e.relayout();
         if let Some(t) = parse(&e.doc.els, t.def) {
@@ -689,7 +735,7 @@ fn set_lines(wp: &mut Wp, from: Option<(usize, usize)>, which: Which, style: Opt
 
 /// Table Edit, 4 Header and 6 Options: change the table-wide settings of
 /// the table the cursor is in (one undo step).
-fn change_opt(wp: &mut Wp, f: impl FnOnce(&mut TblOpt)) {
+pub(crate) fn change_opt(wp: &mut Wp, f: impl FnOnce(&mut TblOpt)) {
     TableEdit::with_table(wp, |e, t, r, c| {
         let old = opt_at(&e.doc.els, t.def);
         let mut new = old;
@@ -724,7 +770,7 @@ struct TableOptions {
 
 impl Screen for TableOptions {
     fn full_screen(&self) -> bool {
-        true
+        !crate::dlg::on()
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match self.form.input(wp, i) {
@@ -738,7 +784,31 @@ impl Screen for TableOptions {
 }
 
 fn table_options() -> Box<dyn Screen> {
-    use crate::menus::{Edit, Form, Item};
+    let mut items = option_items();
+    if !crate::dlg::on() {
+        // (6.x has them in its Table Lines box: default line, border and fill of the whole table)
+        items.extend(crate::tbllook::option_items());
+    }
+    let mut form = crate::menus::Form::new("Table Options", items);
+    form.headings = true;
+    Box::new(TableOptions { form })
+}
+
+/// Formula Recognition while Typing: a setting of the program.
+pub(crate) fn set_recognition(wp: &mut Wp, y: bool) {
+    let mut s = wp.settings.clone();
+    s.formula_recognition = y;
+    if !cfg!(test) {
+        if let Err(e) = s.save() {
+            wp.flash(&format!("ERROR: cannot save settings — {e}"));
+        }
+    }
+    s.apply(wp);
+}
+
+/// The choices of Table Options, keys 1 to 6.
+fn option_items() -> Vec<crate::menus::Item> {
+    use crate::menus::{Edit, Item};
     use std::rc::Rc;
     let items = vec![
         Item {
@@ -810,14 +880,272 @@ fn table_options() -> Box<dyn Screen> {
             })),
         },
     ];
-    let mut form = Form::new("Table Options", items);
-    form.headings = true;
-    Box::new(TableOptions { form })
+    let mut items = items;
+    items.push(Item {
+        key: '5',
+        labels: vec!["~Number Type of the Table"],
+        value: Rc::new(|wp| vec![num_type_name(wp, NumScope::Table)]),
+        edit: Edit::Sub(Rc::new(|_| num_type_screen(NumScope::Table, None))),
+    });
+    items.push(Item {
+        key: '6',
+        labels: vec!["Formula ~Recognition while Typing", "         (every document)"],
+        value: Rc::new(|wp| vec![(if wp.settings.formula_recognition { "Yes" } else { "No" }).into()]),
+        edit: Edit::YesNo(Rc::new(set_recognition)),
+    });
+    items
+}
+
+/// The cells Table Edit, 2 Format, 1 Cell works on: the cell (r, c), or
+/// with Block on the cells from `from` to it.
+fn cells_of(t: &Table, from: Option<(usize, usize)>, r: usize, c: usize) -> Vec<(usize, usize)> {
+    let (a, b) = (from.unwrap_or((r, c)), (r, c));
+    let mut v = vec![];
+    for rr in a.0.min(b.0)..=a.0.max(b.0) {
+        for cc in a.1.min(b.1)..=a.1.max(b.1) {
+            if rr < t.rows.len() && cc < t.rows[rr].len() {
+                v.push((rr, cc));
+            }
+        }
+    }
+    v
+}
+
+/// Table Edit, 2 Format, 1 Cell: Lock, Ignore, Vertical Alignment of the
+/// cell (with Block on: of the block of cells).
+pub(crate) fn change_cell_opt(wp: &mut Wp, from: Option<(usize, usize)>, f: impl Fn(&mut CellOpt)) {
+    TableEdit::with_table(wp, |e, t, r, c| {
+        e.snapshot();
+        // from the last cell backwards: the cells before keep their place
+        for (rr, cc) in cells_of(&t, from, r, c).into_iter().rev() {
+            let mut o = crate::math::cell_opt(&e.doc.els, &t, rr, cc);
+            f(&mut o);
+            crate::math::set_cell_opt(&mut e.doc.els, &t, rr, cc, o);
+        }
+        // (a cell that is ignored, or no longer, changes the results)
+        crate::math::calc_table(&mut e.doc.els, t.def);
+        e.modified = true;
+        e.relayout();
+        if let Some(t) = parse(&e.doc.els, t.def) {
+            goto_cell(e, &t, r, c);
+        }
+    });
+    wp.after_edit();
+}
+
+/// The number type set for the cell at the cursor, its column or its
+/// table, and the one that counts there.
+fn cur_num(wp: &Wp, scope: NumScope) -> (Option<CellNum>, Option<CellNum>) {
+    let e = wp.ed_ref();
+    let Some(t) = table_at(&e.doc.els, e.cursor) else { return (None, None) };
+    let Some((r, c)) = t.locate(e.cursor) else { return (None, None) };
+    let n = crate::math::NumTypes::of(&e.doc.els, &t);
+    let below = match scope {
+        NumScope::Cell => n.at(r, c),
+        NumScope::Column => n.cols.get(c).copied().flatten().or(n.table),
+        NumScope::Table => n.table,
+    };
+    (n.own(scope, r, c), below)
+}
+
+fn num_type_name(wp: &Wp, scope: NumScope) -> String {
+    match (cur_num(wp, scope), scope) {
+        ((Some(f), _), _) => f.kind.name().into(),
+        ((None, Some(f)), NumScope::Cell) => format!("{} (as the column or table)", f.kind.name()),
+        ((None, Some(f)), _) => format!("{} (as the table)", f.kind.name()),
+        ((None, None), _) => "None".into(),
+    }
+}
+
+/// Change the number type of the cell at the cursor (with Block on: of
+/// the cells from `from` to it), of its column or of the table.  `f`
+/// gets the type that counts now and gives the new one (`None`: none of
+/// its own any more).
+pub(crate) fn change_num(wp: &mut Wp, scope: NumScope, from: Option<(usize, usize)>, f: impl FnOnce(CellNum) -> Option<CellNum>) {
+    let (own, below) = cur_num(wp, scope);
+    let new = f(own.or(below).unwrap_or_default());
+    TableEdit::with_table(wp, |e, t, r, c| {
+        let cells = if scope == NumScope::Cell { cells_of(&t, from, r, c) } else { vec![(r, c)] };
+        if new == own && cells.len() == 1 {
+            return;
+        }
+        e.snapshot();
+        // (the numbers in the cells stay the same numbers)
+        let all: Vec<(usize, usize)> = (0..t.rows.len()).flat_map(|rr| (0..t.rows[rr].len()).map(move |cc| (rr, cc))).collect();
+        let touched: Vec<(usize, usize)> = match scope {
+            NumScope::Cell => cells.clone(),
+            NumScope::Column => all.into_iter().filter(|x| x.1 == c).collect(),
+            NumScope::Table => all,
+        };
+        crate::math::keep_values(&mut e.doc.els, t.def, &touched);
+        for (rr, cc) in cells.into_iter().rev() {
+            crate::math::set_num_type(&mut e.doc.els, t.def, rr, cc, scope, new);
+        }
+        // the numbers are written again in the new type
+        crate::math::calc_table(&mut e.doc.els, t.def);
+        e.modified = true;
+        e.relayout();
+        if let Some(t) = parse(&e.doc.els, t.def) {
+            goto_cell(e, &t, r, c);
+        }
+    });
+    wp.after_edit();
+}
+
+/// Table Edit, 2 Format, Number Type (of a cell or column) and 6 Options,
+/// Number Type (of the table).  Exit returns to where it was called.
+fn num_type_screen(scope: NumScope, from: Option<(usize, usize)>) -> Box<dyn Screen> {
+    use crate::formula::{CURRENCIES, DATE_FORMATS, typed};
+    use crate::menus::{Edit, Form, Item};
+    use std::rc::Rc;
+    // what the screen shows: the type that counts
+    let cur = move |wp: &Wp| {
+        let (own, below) = cur_num(wp, scope);
+        own.or(below).unwrap_or_default()
+    };
+    let yes = |b: bool| if b { "Yes".to_string() } else { "No".to_string() };
+    let unset = match scope {
+        NumScope::Cell => "Use Column",
+        NumScope::Column => "Use Table",
+        NumScope::Table => "None",
+    };
+    let items = vec![
+        Item {
+            key: '1',
+            labels: vec!["~Type", "    Example"],
+            value: Rc::new(move |wp| {
+                let f = cur(wp);
+                vec![num_type_name(wp, scope), format!("{}   {}", typed(1234.567, &f), typed(-1234.567, &f))]
+            }),
+            edit: Edit::Sub(Rc::new(move |_| {
+                let mut rows: Vec<(String, String)> = NumKind::ALL
+                    .iter()
+                    .map(|k| {
+                        let f = CellNum::of(*k);
+                        (k.name().to_string(), if *k == NumKind::Text { "what is typed stays as it is".into() } else { format!("{}   {}", typed(1234.567, &f), typed(-1234.567, &f)) })
+                    })
+                    .collect();
+                rows.push((unset.to_string(), "no number type of its own".into()));
+                crate::math::pick_list("Number Type", "Enter chooses the type, with the options it starts with", rows, move |wp, k| {
+                    let kind = NumKind::ALL.get(k).copied();
+                    change_num(wp, scope, from, |_| kind.map(CellNum::of));
+                    None
+                })
+            })),
+        },
+        Item {
+            key: '2',
+            labels: vec!["~Digits After Decimal"],
+            value: Rc::new(move |wp| vec![cur(wp).digits.to_string()]),
+            edit: Edit::Fields(Rc::new(move |wp, vals| {
+                if let Some(n) = vals.first().and_then(|s| s.trim().parse::<u8>().ok()) {
+                    change_num(wp, scope, from, |mut f| {
+                        f.digits = n.min(15);
+                        Some(f)
+                    });
+                }
+            })),
+        },
+        Item {
+            key: '3',
+            labels: vec!["Use ~Commas"],
+            value: Rc::new(move |wp| vec![yes(cur(wp).commas)]),
+            edit: Edit::YesNo(Rc::new(move |wp, y| {
+                change_num(wp, scope, from, |mut f| {
+                    f.commas = y;
+                    Some(f)
+                })
+            })),
+        },
+        Item {
+            key: '4',
+            labels: vec!["~Negative Numbers"],
+            value: Rc::new(move |wp| vec![["Minus Sign", "Parentheses", "CR/DR"][cur(wp).neg as usize].into()]),
+            edit: Edit::Choice(
+                vec!["Minus Sign", "Parentheses", "CR/DR"],
+                Rc::new(move |wp, k| {
+                    change_num(wp, scope, from, |mut f| {
+                        f.neg = [NegStyle::Minus, NegStyle::Paren, NegStyle::CrDr][k.min(2)];
+                        Some(f)
+                    })
+                }),
+            ),
+        },
+        Item {
+            key: '5',
+            labels: vec!["Currency ~Symbol"],
+            value: Rc::new(move |wp| {
+                let f = cur(wp);
+                vec![match (f.cur_on, f.cur_align) {
+                    (false, _) => "No".into(),
+                    (true, false) => "Yes".to_string(),
+                    (true, true) => "Yes, before the sign".to_string(),
+                }]
+            }),
+            edit: Edit::Choice(
+                vec!["No", "Yes", "Before the Sign"],
+                Rc::new(move |wp, k| {
+                    change_num(wp, scope, from, |mut f| {
+                        (f.cur_on, f.cur_align) = (k > 0, k == 2);
+                        Some(f)
+                    })
+                }),
+            ),
+        },
+        Item {
+            key: '6',
+            labels: vec!["~Which Symbol"],
+            value: Rc::new(move |wp| {
+                let c = CURRENCIES.get(cur(wp).currency as usize).unwrap_or(&CURRENCIES[0]);
+                vec![format!("{}  {}", c.1, c.0)]
+            }),
+            edit: Edit::Sub(Rc::new(move |_| {
+                let rows = CURRENCIES.iter().map(|c| (c.1.to_string(), c.0.to_string())).collect();
+                crate::math::pick_list("Currency Symbol", "Enter chooses the symbol and switches it on", rows, move |wp, k| {
+                    change_num(wp, scope, from, |mut f| {
+                        (f.currency, f.cur_on) = (k as u8, true);
+                        Some(f)
+                    });
+                    None
+                })
+            })),
+        },
+        Item {
+            key: '7',
+            labels: vec!["Date ~Format"],
+            value: Rc::new(move |wp| vec![DATE_FORMATS.get(cur(wp).date as usize).unwrap_or(&DATE_FORMATS[0]).to_string()]),
+            edit: Edit::Sub(Rc::new(move |_| {
+                let rows = DATE_FORMATS.iter().map(|d| (d.to_string(), String::new())).collect();
+                crate::math::pick_list("Date Format", "Enter chooses the format; the number type becomes Date", rows, move |wp, k| {
+                    change_num(wp, scope, from, |f| Some(CellNum { date: k as u8, round: f.round, ..CellNum::of(NumKind::Date) }));
+                    None
+                })
+            })),
+        },
+        Item {
+            key: '8',
+            labels: vec!["~Round for Calculation"],
+            value: Rc::new(move |wp| vec![yes(cur(wp).round)]),
+            edit: Edit::YesNo(Rc::new(move |wp, y| {
+                change_num(wp, scope, from, |mut f| {
+                    f.round = y;
+                    Some(f)
+                })
+            })),
+        },
+    ];
+    let title = match (scope, from) {
+        (NumScope::Cell, Some(_)) => "Number Type: Block of Cells",
+        (NumScope::Cell, None) => "Number Type: Cell",
+        (NumScope::Column, _) => "Number Type: Column",
+        (NumScope::Table, _) => "Number Type: Table",
+    };
+    Box::new(TableOptions { form: Form::new(title, items) })
 }
 
 /// Table Edit, 7 Join: the cells from (r0, c0) to (r1, c1) become one.
 /// Their text is collected in the first cell.
-fn join_cells(wp: &mut Wp, a: (usize, usize), b: (usize, usize)) {
+pub(crate) fn join_cells(wp: &mut Wp, a: (usize, usize), b: (usize, usize)) {
     TableEdit::with_table(wp, |e, t, _, _| {
         let slots = t.slots(&e.doc.els);
         let (r0, r1, c0, c1) = area(&t, &slots, a, b);
@@ -830,8 +1158,15 @@ fn join_cells(wp: &mut Wp, a: (usize, usize), b: (usize, usize)) {
         for r in r0..=r1 {
             for c in c0..=c1.min(cells[r].len().saturating_sub(1)) {
                 let mut cell = std::mem::take(&mut cells[r][c]);
-                // (the joined cell keeps the lines and shading of its first cell)
-                cell.retain(|el| !matches!(el, El::Code(Code::Join { .. })) && ((r, c) == (r0, c0) || !matches!(el, El::Code(Code::CellFmt(_)))));
+                // (the joined cell keeps the lines, shading and settings of
+                // its first cell; the number type of a column or of the
+                // table stays in the cell it stands in)
+                let scoped = |el: &El| matches!(el, El::Code(Code::NumType { scope: NumScope::Column | NumScope::Table, .. } | Code::TblX(tblx::TblX::Col(_) | tblx::TblX::Row(_))));
+                if (r, c) != (r0, c0) {
+                    cells[r][c] = cell.iter().filter(|el| scoped(el)).cloned().collect();
+                    cell.retain(|el| !scoped(el));
+                }
+                cell.retain(|el| !matches!(el, El::Code(Code::Join { .. })) && ((r, c) == (r0, c0) || !matches!(el, El::Code(Code::CellFmt(_) | Code::NumType { .. } | Code::CellOpt(_) | Code::TblX(_) | Code::NumVal { .. }))));
                 let has_text = cell.iter().any(|el| !crate::editor::is_invisible(el));
                 if has_text || (r, c) == (r0, c0) {
                     if joined.iter().any(|el| !crate::editor::is_invisible(el)) && has_text {
@@ -851,7 +1186,7 @@ fn join_cells(wp: &mut Wp, a: (usize, usize), b: (usize, usize)) {
 }
 
 /// Table Edit, 8 Split: a joined cell becomes separate cells again.
-fn split_cell(wp: &mut Wp) -> bool {
+pub(crate) fn split_cell(wp: &mut Wp) -> bool {
     TableEdit::with_table(wp, |e, t, r, c| {
         let Some((i, _, _)) = t.join_of(&e.doc.els, r, c) else { return false };
         e.snapshot();
@@ -875,7 +1210,7 @@ impl TableEdit {
     }
 }
 
-fn set_cols(e: &mut Editor, t: &Table, cols: Vec<i32>) {
+pub(crate) fn set_cols(e: &mut Editor, t: &Table, cols: Vec<i32>) {
     e.snapshot();
     e.doc.els[t.def] = El::Code(Code::TblDef { cols });
     e.modified = true;
@@ -883,10 +1218,18 @@ fn set_cols(e: &mut Editor, t: &Table, cols: Vec<i32>) {
 }
 
 fn insert_rows(wp: &mut Wp, n: usize) {
+    insert_rows_at(wp, n, false)
+}
+
+/// `n` rows before the row of the cursor, or after it (the Insert box of 6.x).
+pub(crate) fn insert_rows_at(wp: &mut Wp, n: usize, after: bool) {
     TableEdit::with_table(wp, |e, t, r, _| {
         e.snapshot();
         let ncols = t.cols.len();
-        let at = t.row_codes[r];
+        let at = if after { t.row_codes.get(r + 1).copied().unwrap_or(t.off) } else { t.row_codes[r] };
+        let r = r + usize::from(after);
+        // (formulas follow their cells)
+        tblops::shift(&mut e.doc.els, t.def, tblops::Shift::Rows { at: r, n: n as isize });
         let mut v = vec![];
         for _ in 0..n {
             v.push(El::Code(Code::Row));
@@ -906,17 +1249,27 @@ fn insert_rows(wp: &mut Wp, n: usize) {
 }
 
 fn insert_cols(wp: &mut Wp, n: usize) {
-    TableEdit::with_table(wp, |e, t, r, c| {
+    insert_cols_at(wp, n, false)
+}
+
+/// `n` columns before the column of the cursor, or after it (the Insert box of 6.x).
+pub(crate) fn insert_cols_at(wp: &mut Wp, n: usize, after: bool) {
+    TableEdit::with_table(wp, |e, t, r, old| {
         e.snapshot();
         let mut cols = t.cols.clone();
         // split the current column's width
-        let w = (cols[c] / (n as i32 + 1)).max(240);
+        let w = (cols[old] / (n as i32 + 1)).max(240);
+        // (the column the new ones stand in front of)
+        let c = old + usize::from(after);
+        tblops::shift(&mut e.doc.els, t.def, tblops::Shift::Cols { at: c, n: n as isize });
         for _ in 0..n {
             cols.insert(c, w);
         }
-        cols[c + n] = w;
-        // insert cells before column c in every row (from the end backwards)
-        let mut points: Vec<usize> = t.rows.iter().filter_map(|row| row.get(c).copied()).collect();
+        cols[if after { old } else { c + n }] = w;
+        // insert cells before column c in every row (from the end
+        // backwards); behind the last column: at the end of the row
+        let end = |k: usize| t.row_codes.get(k + 1).copied().unwrap_or(t.off);
+        let mut points: Vec<usize> = t.rows.iter().enumerate().filter_map(|(k, row)| row.get(c).copied().or_else(|| (after && row.len() == c).then(|| end(k)))).collect();
         points.sort_unstable_by(|a, b| b.cmp(a));
         for p in points {
             for _ in 0..n {
@@ -963,7 +1316,7 @@ fn append_cols(wp: &mut Wp, n: usize) {
 
 const KEEP_ONE: &str = "ERROR: A table needs one row and one column — to remove the table, delete its [Tbl Def] code";
 
-fn delete_rows(wp: &mut Wp, n: usize) {
+pub(crate) fn delete_rows(wp: &mut Wp, n: usize) {
     let refused = TableEdit::with_table(wp, |e, t, r, _| {
         // as many as there are from this row down, but not the whole table
         let n = n.min(t.rows.len() - r);
@@ -971,11 +1324,15 @@ fn delete_rows(wp: &mut Wp, n: usize) {
             return true;
         }
         e.snapshot();
+        crate::math::keep_types(&mut e.doc.els, t.def, r..r + n, 0..0);
+        tblx::keep(&mut e.doc.els, t.def, r..r + n, 0..0);
+        let Some(t) = parse(&e.doc.els, t.def) else { return false };
         let a = t.row_codes[r];
         let b = t.row_codes.get(r + n).copied().unwrap_or(t.off);
         let removed: Vec<El> = e.doc.els.drain(a..b).collect();
         e.undelete.insert(0, removed);
         e.undelete.truncate(3);
+        tblops::shift(&mut e.doc.els, t.def, tblops::Shift::Rows { at: r, n: -(n as isize) });
         e.modified = true;
         e.relayout();
         if let Some(t) = parse(&e.doc.els, t.def) {
@@ -988,7 +1345,7 @@ fn delete_rows(wp: &mut Wp, n: usize) {
     }
 }
 
-fn delete_cols(wp: &mut Wp, n: usize) {
+pub(crate) fn delete_cols(wp: &mut Wp, n: usize) {
     let refused = TableEdit::with_table(wp, |e, t, r, c| {
         let n = n.min(t.cols.len() - c);
         if t.cols.len() <= n {
@@ -996,6 +1353,9 @@ fn delete_cols(wp: &mut Wp, n: usize) {
         }
         e.snapshot();
         let def = t.def;
+        crate::math::keep_types(&mut e.doc.els, def, 0..0, c..c + n);
+        tblx::keep(&mut e.doc.els, def, 0..0, c..c + n);
+        let Some(t) = parse(&e.doc.els, def) else { return false };
         // remove cells c..c+n in every row, from the end backwards
         let mut ranges: Vec<(usize, usize)> = vec![];
         for (ri, row) in t.rows.iter().enumerate() {
@@ -1007,15 +1367,19 @@ fn delete_cols(wp: &mut Wp, n: usize) {
             }
         }
         ranges.sort_unstable_by(|x, y| y.0.cmp(&x.0));
+        let fixed: Vec<bool> = (0..t.cols.len()).filter(|k| !(c..c + n).contains(k)).map(|k| tblx::Info::of(&e.doc.els, &t).col(k).fixed).collect();
         for (a, b) in ranges {
             e.doc.els.drain(a..b);
         }
         let mut cols = t.cols.clone();
         let freed: i32 = cols.drain(c..c + n).sum();
-        if let Some(last) = cols.last_mut() {
+        // (the last column that is not of fixed width takes the room)
+        let k = fixed.iter().rposition(|f| !f).unwrap_or(cols.len().saturating_sub(1));
+        if let Some(last) = cols.get_mut(k) {
             *last += freed;
         }
         e.doc.els[def] = El::Code(Code::TblDef { cols });
+        tblops::shift(&mut e.doc.els, def, tblops::Shift::Cols { at: c, n: -(n as isize) });
         e.modified = true;
         e.relayout();
         if let Some(t) = parse(&e.doc.els, def) {
@@ -1028,11 +1392,105 @@ fn delete_cols(wp: &mut Wp, n: usize) {
     }
 }
 
-impl Screen for TableEdit {
-    fn kind(&self) -> crate::ui::ScreenKind {
-        crate::ui::ScreenKind::Menu(298)
+/// Table Edit, 1 Size: the table gets `n` rows (`k` 0) or columns; they
+/// are added or removed at its end.
+fn resize(wp: &mut Wp, k: usize, n: usize) -> Option<()> {
+    let (rows, cols) = TableEdit::with_table(wp, |_, t, _, _| (t.rows.len(), t.cols.len()))?;
+    if k == 0 {
+        TableEdit::with_table(wp, |e, t, _, _| goto_cell(e, &t, t.rows.len() - 1, 0));
+        if n > rows {
+            // append rows after the last one
+            TableEdit::with_table(wp, |e, t, _, _| {
+                e.snapshot();
+                let mut v = vec![];
+                for _ in 0..n - rows {
+                    v.push(El::Code(Code::Row));
+                    for _ in 0..t.cols.len() {
+                        v.push(El::Code(Code::Cell));
+                    }
+                }
+                let tail = e.doc.els.split_off(t.off);
+                e.doc.els.extend(v);
+                e.doc.els.extend(tail);
+                e.modified = true;
+                e.relayout();
+            });
+        } else if n < rows {
+            TableEdit::with_table(wp, |e, t, _, _| goto_cell(e, &t, n, 0));
+            delete_rows(wp, rows - n);
+        }
+    } else if n > cols {
+        append_cols(wp, n - cols);
+    } else if n < cols {
+        TableEdit::with_table(wp, |e, t, r, _| goto_cell(e, &t, r, n));
+        delete_cols(wp, cols - n);
     }
-    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+    wp.after_edit();
+    Some(())
+}
+
+/// Table Edit, 2 Format: justification of the cell (`scope` 0), of
+/// every cell of the column (1) or of the table (2: 6.x, Table Format).
+pub(crate) fn justify_cells(wp: &mut Wp, scope: usize, j: Justify) {
+    TableEdit::with_table(wp, |e, t, r, c| {
+        e.snapshot();
+        let targets: Vec<(usize, usize)> = if scope == 0 {
+            vec![(r, c)]
+        } else if scope == 2 {
+            (0..t.rows.len()).flat_map(|rr| (0..t.rows[rr].len()).map(move |cc| (rr, cc))).collect()
+        } else {
+            (0..t.rows.len()).filter(|rr| c < t.rows[*rr].len()).map(|rr| (rr, c)).collect()
+        };
+        // [Just:x] at the start of each cell, and the
+        // justification that was in effect again where
+        // the next cell (or the text after the table)
+        // starts, so it stays in this cell (back to front)
+        let mut spans: Vec<(usize, usize)> = targets
+            .iter()
+            .map(|&(rr, cc)| {
+                let (s, end) = t.cell_range(&e.doc.els, rr, cc);
+                // first place after the codes that end the cell
+                // ([Cell], [Row][Cell] or [Tbl Off])
+                let mut after = (end + 1).min(e.doc.els.len());
+                if matches!(e.doc.els.get(end), Some(El::Code(Code::Row))) && matches!(e.doc.els.get(after), Some(El::Code(Code::Cell))) {
+                    after += 1;
+                }
+                (s, after)
+            })
+            .collect();
+        spans.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        for (s, after) in spans {
+            // (the [Just] of a cell is among the codes at its start)
+            let lead_just = |els: &[El], from: usize| {
+                (from..els.len()).take_while(|&k| matches!(&els[k], El::Code(c) if !matches!(c, Code::Cell | Code::Row | Code::TblOff | Code::HRt | Code::Tab))).find(|&k| matches!(els[k], El::Code(Code::Just(_))))
+            };
+            // what was in effect in this cell: its own code (which may be
+            // the one that ends the justification of the cell before), else
+            // what reaches it
+            let before = match lead_just(&e.doc.els, s).map(|k| &e.doc.els[k]) {
+                Some(El::Code(Code::Just(x))) => *x,
+                _ => e.format_state_at(s).just,
+            };
+            if lead_just(&e.doc.els, after).is_none() {
+                e.doc.els.insert(after, El::Code(Code::Just(before)));
+            }
+            match lead_just(&e.doc.els, s) {
+                Some(k) => e.doc.els[k] = El::Code(Code::Just(j)),
+                None => e.doc.els.insert(s, El::Code(Code::Just(j))),
+            }
+        }
+        e.modified = true;
+        e.relayout();
+        if let Some(t) = parse(&e.doc.els, t.def) {
+            goto_cell(e, &t, r, c);
+        }
+    });
+    wp.after_edit();
+}
+
+impl TableEdit {
+    /// The keys of Table Edit in 5.1, and what both interfaces share.
+    fn input51(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let moved = |wp: &mut Wp, dr: isize, dc: isize| {
             TableEdit::with_table(wp, |e, t, r, c| {
                 // step over the cells that belong to the same joined cell
@@ -1059,6 +1517,14 @@ impl Screen for TableEdit {
             wp.after_edit();
         };
         match i {
+            // after Move or Copy: Enter retrieves at the cursor
+            Input::Func(Func::Enter) if self.pending.get().is_some() => {
+                if let Some(part) = self.pending.take() {
+                    retrieve(wp, part);
+                    wp.after_edit();
+                }
+            }
+            Input::Func(Func::Cancel) if self.pending.get().is_some() => self.pending.set(None),
             Input::Func(Func::Cancel) if self.block.is_some() => {
                 self.block = None;
                 wp.ed().block_anchor = None;
@@ -1066,6 +1532,41 @@ impl Screen for TableEdit {
             Input::Func(Func::Exit) | Input::Func(Func::ColumnsTable) | Input::Func(Func::Cancel) => {
                 wp.ed().block_anchor = None;
                 return Outcome::Close;
+            }
+            // Move: a block of cells, rows or columns (with Block on: all
+            // it reaches) are moved, copied or deleted; Retrieve puts the
+            // last ones back at the cursor
+            Input::Func(Func::Move) => {
+                let from = self.block.take();
+                wp.ed().block_anchor = None;
+                self.pending.set(None);
+                let pending = self.pending.clone();
+                // (6.x has the single cell as a choice of its own)
+                let boxes = crate::dlg::on();
+                let items: &[&str] = if boxes { &["~Block", "~Row", "C~olumn", "~Cell", "R~etrieve"] } else { &["~Block", "~Row", "~Column", "R~etrieve"] };
+                return Outcome::Push(
+                    MenuLine::new(items, move |_wp, k| {
+                        if k == if boxes { 4 } else { 3 } {
+                            return Some(MenuLine::new(&["~Block", "~Row", "~Column"], |wp, k| {
+                                retrieve(wp, PARTS[k.min(2)]);
+                                wp.after_edit();
+                                None
+                            })
+                            .prefix("Retrieve: ") as Box<dyn Screen>);
+                        }
+                        let (part, from) = if k == 3 { (Part::Block, None) } else { (PARTS[k], from) };
+                        Some(MenuLine::new(&["~Move", "~Copy", "~Delete"], move |wp, act| {
+                            if move_copy(wp, part, act, from) && act < 2 {
+                                pending.set(Some(part));
+                            }
+                            wp.after_edit();
+                            None
+                        })
+                        .title62(["Block", "Row", "Column"][part as usize]) as Box<dyn Screen>)
+                    })
+                    .prefix("Move: ")
+                    .keys62("1234R"),
+                );
             }
             // Block on/off: mark cells for Join
             Input::Func(Func::Block) => {
@@ -1095,7 +1596,7 @@ impl Screen for TableEdit {
             }
             Input::Char('8') | Input::Char('p') | Input::Char('P') => {
                 if !split_cell(wp) {
-                    wp.flash("This cell is not joined — Split separates cells that were joined with 7 Join");
+                    wp.flash("This cell is not joined (Split undoes a Join)");
                 }
                 wp.after_edit();
             }
@@ -1105,13 +1606,10 @@ impl Screen for TableEdit {
             Input::Func(Func::Right) | Input::Func(Func::Tab) => moved(wp, 0, 1),
             Input::Func(Func::WordLeft) | Input::Func(Func::WordRight) => {
                 let grow = matches!(i, Input::Func(Func::WordRight));
-                TableEdit::with_table(wp, |e, t, _, c| {
-                    let mut cols = t.cols.clone();
-                    cols[c] = (cols[c] + if grow { 120 } else { -120 }).max(240);
-                    set_cols(e, &t, cols);
-                });
-                wp.after_edit();
+                tblx::set_width(wp, |_, t, c| t.cols[c] + if grow { 120 } else { -120 });
             }
+            // (6.x: a box that also asks before or after the cursor)
+            Input::Func(Func::Typeover) if crate::dlg::on() => return Outcome::Push(table62::insert_box()),
             Input::Func(Func::Typeover) => {
                 return Outcome::Push(MenuLine::new(&["~Rows", "~Columns"], |_wp, k| {
                     let label = if k == 0 { "Number of Rows:" } else { "Number of Columns:" };
@@ -1121,7 +1619,7 @@ impl Screen for TableEdit {
                         wp.after_edit();
                         None
                     }) as Box<dyn Screen>)
-                }).prefix("Insert: "));
+                }).prefix("Insert: ").keys62("21"));
             }
             Input::Func(Func::Del) => {
                 return Outcome::Push(MenuLine::new(&["~Rows", "~Columns"], |_wp, k| {
@@ -1132,119 +1630,133 @@ impl Screen for TableEdit {
                         wp.after_edit();
                         None
                     }) as Box<dyn Screen>)
-                }).prefix("Delete: "));
+                }).prefix("Delete: ").keys62("21"));
             }
             Input::Char('1') | Input::Char('s') | Input::Char('S') => {
-                return Outcome::Push(MenuLine::new(&["~Rows", "~Columns"], |wp, k| {
+                // (behind the size of 5.1: the whole table joined with the
+                // next one, or split in front of the row of the cursor)
+                return Outcome::Push(MenuLine::new(&["~Rows", "~Columns", "~Join with Next Table", "~Split Table Here"], |wp, k| {
+                    if k >= 2 {
+                        tblops::join_or_split(wp, k == 3);
+                        return None;
+                    }
                     let cur = TableEdit::with_table(wp, |_, t, _, _| (t.rows.len(), t.cols.len())).unwrap_or((1, 1));
                     let (label, v) = if k == 0 { ("Number of Rows:", cur.0) } else { ("Number of Columns:", cur.1) };
                     Some(Prompt::new(label, &v.to_string(), move |wp, s| {
                         let n: usize = s?.trim().parse().ok().filter(|n| *n >= 1)?;
-                        let (rows, cols) = TableEdit::with_table(wp, |_, t, _, _| (t.rows.len(), t.cols.len()))?;
-                        // add / remove at the end of the table
-                        if k == 0 {
-                            TableEdit::with_table(wp, |e, t, _, _| goto_cell(e, &t, t.rows.len() - 1, 0));
-                            if n > rows {
-                                // append rows after the last one
-                                TableEdit::with_table(wp, |e, t, _, _| {
-                                    e.snapshot();
-                                    let mut v = vec![];
-                                    for _ in 0..n - rows {
-                                        v.push(El::Code(Code::Row));
-                                        for _ in 0..t.cols.len() {
-                                            v.push(El::Code(Code::Cell));
-                                        }
-                                    }
-                                    let tail = e.doc.els.split_off(t.off);
-                                    e.doc.els.extend(v);
-                                    e.doc.els.extend(tail);
-                                    e.modified = true;
-                                    e.relayout();
-                                });
-                            } else if n < rows {
-                                TableEdit::with_table(wp, |e, t, _, _| goto_cell(e, &t, n, 0));
-                                delete_rows(wp, rows - n);
-                            }
-                        } else if n > cols {
-                            append_cols(wp, n - cols);
-                        } else if n < cols {
-                            TableEdit::with_table(wp, |e, t, r, _| goto_cell(e, &t, r, n));
-                            delete_cols(wp, cols - n);
-                        }
-                        wp.after_edit();
+                        resize(wp, k, n);
                         None
                     }) as Box<dyn Screen>)
                 }));
             }
             Input::Char('2') | Input::Char('f') | Input::Char('F') => {
-                return Outcome::Push(MenuLine::new(&["~Cell", "C~olumn"], |_wp, scope| {
-                    Some(MenuLine::new(&["~Left", "~Center", "~Right", "~Full"], move |wp, k| {
-                        let j = [Justify::Left, Justify::Center, Justify::Right, Justify::Full][k];
-                        TableEdit::with_table(wp, |e, t, r, c| {
-                            e.snapshot();
-                            let targets: Vec<(usize, usize)> = if scope == 0 {
-                                vec![(r, c)]
+                // (the block ends with the menu; the cell settings work on it)
+                let from = self.block.take();
+                wp.ed().block_anchor = None;
+                return Outcome::Push(MenuLine::new(&["~Cell", "C~olumn", "~Row Height"], move |_wp, scope| {
+                    if scope == 2 {
+                        return Some(tblui::row_height51(from));
+                    }
+                    // behind the justification of 5.1: what 6.x has in
+                    // Cell Format and Column Format; the attributes of
+                    // 5.1 come last there, and fifth without the extras
+                    let extras = crate::dlg::extras();
+                    let items: &[&str] = match (scope, extras) {
+                        (_, false) => &["~Left", "~Center", "~Right", "~Full", "~Attributes"],
+                        (0, _) => &["~Left", "~Center", "~Right", "~Full", "~Number Type", "Loc~k", "~Ignore When Calculating", "~Vertical Alignment", "~Attributes"],
+                        _ => &["~Left", "~Center", "~Right", "~Full", "~Number Type", "~Attributes", "~Decimal Align", "Decimal ~Position", "Fi~xed Width"],
+                    };
+                    Some(MenuLine::new(items, move |wp, k| match k {
+                        0..=3 => {
+                            // (a justification ends the decimal alignment)
+                            if tblui::cur_dec(wp, scope) {
+                                tblui::pick_just(wp, scope, from, k);
                             } else {
-                                (0..t.rows.len()).filter(|rr| c < t.rows[*rr].len()).map(|rr| (rr, c)).collect()
-                            };
-                            // [Just:x] at the start of each cell, and the
-                            // justification that was in effect again where
-                            // the next cell (or the text after the table)
-                            // starts, so it stays in this cell (back to front)
-                            let mut spans: Vec<(usize, usize)> = targets
-                                .iter()
-                                .map(|&(rr, cc)| {
-                                    let (s, end) = t.cell_range(&e.doc.els, rr, cc);
-                                    // first place after the codes that end the cell
-                                    // ([Cell], [Row][Cell] or [Tbl Off])
-                                    let mut after = (end + 1).min(e.doc.els.len());
-                                    if matches!(e.doc.els.get(end), Some(El::Code(Code::Row))) && matches!(e.doc.els.get(after), Some(El::Code(Code::Cell))) {
-                                        after += 1;
-                                    }
-                                    (s, after)
-                                })
-                                .collect();
-                            spans.sort_unstable_by(|a, b| b.0.cmp(&a.0));
-                            for (s, after) in spans {
-                                let before = e.format_state_at(s).just;
-                                if !matches!(e.doc.els.get(after), Some(El::Code(Code::Just(_)))) {
-                                    e.doc.els.insert(after, El::Code(Code::Just(before)));
-                                }
-                                if let Some(El::Code(Code::Just(_))) = e.doc.els.get(s) {
-                                    e.doc.els[s] = El::Code(Code::Just(j));
-                                } else {
-                                    e.doc.els.insert(s, El::Code(Code::Just(j)));
-                                }
+                                justify_cells(wp, scope, [Justify::Left, Justify::Center, Justify::Right, Justify::Full][k]);
                             }
-                            e.modified = true;
-                            e.relayout();
-                            if let Some(t) = parse(&e.doc.els, t.def) {
-                                goto_cell(e, &t, r, c);
-                            }
-                        });
-                        wp.after_edit();
-                        None
-                    }) as Box<dyn Screen>)
+                            None
+                        }
+                        4 if !extras => Some(tblui::attributes51(scope, from)),
+                        8 if scope == 0 => Some(tblui::attributes51(0, from)),
+                        5 if scope == 1 => Some(tblui::attributes51(1, from)),
+                        6 if scope == 1 => Some(tblui::on_off("Decimal Align", move |wp, on| tblui::pick_just(wp, 1, from, if on { 5 } else { 0 }))),
+                        7 if scope == 1 => Some(tblui::dec_pos51(from)),
+                        8 if scope == 1 => Some(tblui::on_off("Fixed Width", move |wp, on| tblx::change_cols(wp, from, |x| x.fixed = on))),
+                        4 => Some(num_type_screen(if scope == 0 { NumScope::Cell } else { NumScope::Column }, from)),
+                        5 | 6 => Some(MenuLine::new(&["~On", "O~ff"], move |wp, on| {
+                            change_cell_opt(wp, from, |o| if k == 5 { o.lock = on == 0 } else { o.ignore = on == 0 });
+                            None
+                        })
+                        .prefix(if k == 5 { "Lock: " } else { "Ignore When Calculating: " }) as Box<dyn Screen>),
+                        _ => Some(MenuLine::new(&["~Top", "~Center", "~Bottom"], move |wp, v| {
+                            change_cell_opt(wp, from, |o| o.valign = [VAlign::Top, VAlign::Center, VAlign::Bottom][v.min(2)]);
+                            None
+                        })
+                        .prefix("Vertical Alignment: ") as Box<dyn Screen>),
+                    })
+                    .prefix(if scope == 0 { "Cell: " } else { "Column: " }) as Box<dyn Screen>)
                 }).prefix("Format: "));
             }
             Input::Char('3') | Input::Char('l') | Input::Char('L') => {
                 // (the block ends with the menu, as with Join)
                 let from = self.block.take();
                 wp.ed().block_anchor = None;
-                return Outcome::Push(MenuLine::new(&["~Left", "~Right", "~Top", "~Bottom", "~Inside", "~Outside", "~All", "~Shade"], move |_wp, k| {
+                // (6.x: the box Table Lines, with Fill and the darkness of the fill)
+                let boxes = crate::dlg::on();
+                let items: &[&str] = if boxes { &["~Default Line...", "Bord~er/Fill...", "~Left...", "~Right...", "~Top...", "~Bottom...", "~Inside...", "~Outside...", "~All...", "~Fill..."] } else { &["~Left", "~Right", "~Top", "~Bottom", "~Inside", "~Outside", "~All", "~Shade"] };
+                return Outcome::Push(MenuLine::new(items, move |wp, k| {
+                    // (6.x: 1 and 2 are for the entire table, tbllook.rs)
+                    let k = match (boxes, k) {
+                        (true, 0) => return Some(crate::tbllook::default_line_screen(wp)),
+                        (true, 1) => return Some(crate::tbllook::border_fill_screen(wp)),
+                        (true, k) => k - 2,
+                        (false, k) => k,
+                    };
                     if k == 7 {
-                        return Some(MenuLine::new(&["~On", "O~ff"], move |wp, on| {
-                            set_lines(wp, from, Which::All, None, on == 0);
+                        // (behind them: a fill with colours, a pattern or a gradient)
+                        let items: &[&str] = if boxes { &["~On", "O~ff", "~Gray Shading (% of black)", "~Fill Style..."] } else { &["~On", "O~ff", "~Fill Style..."] };
+                        return Some(MenuLine::new(items, move |wp, on| {
+                            if on == if boxes { 3 } else { 2 } {
+                                let cur = tblx::cur_info(wp).and_then(|(n, r, c)| n.look(r, c).fill).unwrap_or(crate::linefill::Fill::gray(cur_opt(wp).gray));
+                                return Some(crate::linefill_ui::fill_screen(wp, "Fill Style", cur, std::rc::Rc::new(move |wp, f| {
+                                    set_lines(wp, from, Which::All, None, !f.is_none(), None, Some(f));
+                                    wp.after_edit();
+                                })));
+                            }
+                            if on == 2 {
+                                return Some(Prompt::new("Gray Shading (% of black):", &cur_opt(wp).gray.to_string(), |wp, s| {
+                                    let g: u32 = s?.trim().trim_end_matches('%').trim().parse().ok()?;
+                                    change_opt(wp, |o| o.gray = g.min(100) as u8);
+                                    wp.after_edit();
+                                    None
+                                }) as Box<dyn Screen>);
+                            }
+                            set_lines(wp, from, Which::All, None, on == 0, None, None);
                             wp.after_edit();
                             None
-                        }).prefix("Shade: ") as Box<dyn Screen>);
+                        }).prefix("Shade: ").title62("Fill") as Box<dyn Screen>);
                     }
-                    Some(MenuLine::new(&["~None", "~Single", "~Double", "D~ashed", "D~otted", "~Thick", "~Extra Thick"], move |wp, s| {
-                        set_lines(wp, from, WHICH[k], LineStyle::from_index(s), false);
+                    // (behind the seven of 5.1: every line style, and a colour)
+                    Some(MenuLine::new(&["~None", "~Single", "~Double", "D~ashed", "D~otted", "~Thick", "~Extra Thick", "~More..."], move |wp, s| {
+                        if s == 7 {
+                            return Some(crate::linefill_ui::pen_screen(wp, "Line", crate::linefill::Pen::default(), std::rc::Rc::new(move |wp, pen| {
+                                use crate::linefill as lf;
+                                // the nearest of the seven, for where colours are not known
+                                let near = match pen.style {
+                                    0..=6 => LineStyle::from_index(pen.style as usize).unwrap_or_default(),
+                                    lf::THIN_THICK | lf::THICK_THIN => LineStyle::Double,
+                                    _ => LineStyle::Single,
+                                };
+                                let special = pen.color.is_some() || pen.style > lf::EXTRA_THICK;
+                                set_lines(wp, from, WHICH[k], Some(near), false, special.then_some(pen), None);
+                                wp.after_edit();
+                            })));
+                        }
+                        set_lines(wp, from, WHICH[k], LineStyle::from_index(s), false, None, None);
                         wp.after_edit();
                         None
-                    }) as Box<dyn Screen>)
-                }).prefix("Lines: "));
+                    }).title62("Line Styles") as Box<dyn Screen>)
+                }).prefix("Lines: ").title62("Table Lines").keys62("12345678AF"));
             }
             Input::Char('4') | Input::Char('h') | Input::Char('H') => {
                 let cur = cur_opt(wp).header_rows;
@@ -1257,14 +1769,20 @@ impl Screen for TableEdit {
                 }));
             }
             Input::Char('6') | Input::Char('o') | Input::Char('O') => return Outcome::Push(table_options()),
-            Input::Char('5') | Input::Char('m') | Input::Char('M') => return Outcome::Push(crate::math::table_math_menu()),
+            Input::Char('5') | Input::Char('m') | Input::Char('M') => {
+                // (the block ends with the menu; Names and Fill work on it)
+                let from = self.block.take();
+                wp.ed().block_anchor = None;
+                return Outcome::Push(crate::math::table_math_menu(from));
+            }
             Input::Char(_) => {}
             _ => {}
         }
         Outcome::Keep
     }
 
-    fn draw(&self, wp: &Wp, g: &mut Grid) {
+    /// The bottom lines of Table Edit in 5.1.
+    fn draw51(&self, wp: &Wp, g: &mut Grid) {
         let st = wp.theme.normal;
         let e = wp.ed_ref();
         let status_row = wp.status_row();
@@ -1287,9 +1805,14 @@ impl Screen for TableEdit {
                 // the cells from where Block started to the cursor are
                 // what Lines and Join work on
                 let c = g.text(0, rows - 2, "Block on", wp.theme.bold);
-                g.text(c, rows - 2, "; move to the last cell, then 3 Lines or 7 Join", st);
+                g.text(c, rows - 2, "; move to the last cell, then 2 Format, 3 Lines, 5 Math or 7 Join", st);
+            } else if let Some(m) = &wp.message {
+                // (the status line is covered: messages are shown here)
+                g.text(0, rows - 2, m, st);
+            } else if self.pending.get().is_some() {
+                g.text(0, rows - 2, RETRIEVE_HINT, st);
             } else {
-                g.text(0, rows - 2, "Ctrl-Arrows Column Widths; Ins Insert; Del Delete; Alt-F4 Block;", st);
+                g.text(0, rows - 2, "Ctrl-Arrows Column Widths; Ins Insert; Del Delete; Move Move/Copy;", st);
             }
             if status_row + 2 >= rows {
                 g.text(g.cols.saturating_sub(addr.len() + 1), rows - 2, &addr, st);
@@ -1299,6 +1822,37 @@ impl Screen for TableEdit {
         }
     }
 }
+
+const RETRIEVE_HINT: &str = "Move cursor; press Enter to retrieve.";
+
+impl Screen for TableEdit {
+    fn kind(&self) -> crate::ui::ScreenKind {
+        crate::ui::ScreenKind::Menu(298)
+    }
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if !crate::dlg::on() {
+            return self.input51(wp, i);
+        }
+        // the 6.x interface: its own numbers and letters
+        let out = match i {
+            Input::Char(ch) => self.input62(wp, ch.to_ascii_lowercase()),
+            _ => self.input51(wp, i),
+        };
+        table62::keep_clear(wp);
+        out
+    }
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && g.rows >= 8 {
+            self.draw62(wp, g);
+        } else {
+            self.draw51(wp, g);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "tblx_tests.rs"]
+mod tblx_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1427,6 +1981,26 @@ mod tests {
         let c = codes(&wp);
         assert!(c.contains("[Cell][Just:Right]b2[Cell][Just:"), "{c}");
         assert!(!c.contains("[Just:Right]c2") && c.matches("[Just:Right]").count() == 1, "{c}");
+    }
+
+    /// A cell after a justified cell: what ends ITS justification is the
+    /// justification of the text, not that of the cell before.
+    #[test]
+    fn justifying_the_cell_after_a_justified_cell_restores_the_text_justification() {
+        let mut wp = table33();
+        f(&mut wp, Func::Up);
+        wp.input(Input::Func(Func::MarRel)); // b2
+        let base = wp.ed_ref().format_state_at(0).just;
+        justify_cells(&mut wp, 0, Justify::Center);
+        f(&mut wp, Func::Tab); // c2
+        justify_cells(&mut wp, 0, Justify::Right);
+        let c = codes(&wp);
+        assert!(c.contains(&format!("[Just:Center]b2[Cell][Just:Right]c2[Row][Cell][Just:{}]a3", base.name())), "{c}");
+        // … and justifying the first of the two again changes only its code
+        wp.input(Input::Func(Func::MarRel));
+        justify_cells(&mut wp, 0, Justify::Full);
+        let c = codes(&wp);
+        assert!(c.contains(&format!("[Just:Full]b2[Cell][Just:Right]c2[Row][Cell][Just:{}]a3", base.name())), "{c}");
     }
 
     #[test]
@@ -2112,5 +2686,352 @@ mod tests {
         keys(&mut wp, "Header C ");
         let c = codes(&wp);
         assert!(c.contains("[Cell]Header A[Cell]Header B[Cell]Header C"), "{c}");
+    }
+
+    // ---- number types, cell options, formula recognition (from 6.x) ----
+
+    /// A 3×3 table with `cells` typed into it from A1 on, the cursor behind
+    /// the last one.
+    fn typed33(cells: &[&str]) -> Wp {
+        let mut wp = Wp::new(80, 25);
+        f(&mut wp, Func::ColumnsTable);
+        keys(&mut wp, "213");
+        f(&mut wp, Func::Enter);
+        keys(&mut wp, "3");
+        f(&mut wp, Func::Enter);
+        f(&mut wp, Func::Exit);
+        for (k, cell) in cells.iter().enumerate() {
+            if k > 0 {
+                f(&mut wp, Func::Tab);
+            }
+            keys(&mut wp, cell);
+        }
+        wp
+    }
+
+    fn text_of(wp: &Wp, r: usize, c: usize) -> String {
+        let els = &wp.ed_ref().doc.els;
+        let t = parse(els, 0).unwrap();
+        let (a, b) = t.cell_range(els, r, c);
+        els[a..b].iter().filter_map(|e| if let El::Ch(c) = e { Some(*c) } else { None }).collect()
+    }
+
+    fn shown(wp: &mut Wp) -> String {
+        let mut g = Grid::new(80, 25, wp.theme.normal);
+        wp.draw(&mut g);
+        (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>().trim_end().to_string() + "\n").collect()
+    }
+
+    #[test]
+    fn format_number_type() {
+        let mut wp = typed33(&["1234.567", "-2", "3", "4", "5", "6", "7", "8", "9"]);
+        go(&mut wp, 1, 1);
+        f(&mut wp, Func::ColumnsTable);
+        // 2 Format, 1 Cell: the justification of 5.1 first, then what 6.x has
+        keys(&mut wp, "2");
+        assert!(shown(&mut wp).contains("Format: 1 Cell; 2 Column; 3 Row Height: 0"), "{}", shown(&mut wp));
+        keys(&mut wp, "1");
+        let s = shown(&mut wp);
+        assert!(s.contains("Cell: 1 Left; 2 Center; 3 Right; 4 Full; 5 Number Type; 6 Lock;") && s.contains("7 Ignore When Calculating; 8 Vertical Alignment; 9 Attributes: 0"), "{s}");
+        // 5 Number Type: the screen; 1 Type: the list, C goes to Currency
+        keys(&mut wp, "5");
+        let s = shown(&mut wp);
+        assert!(s.contains("Number Type: Cell") && s.contains("1 - Type") && s.contains("None") && s.contains("8 - Round for Calculation"), "{s}");
+        keys(&mut wp, "1");
+        let s = shown(&mut wp);
+        assert!(s.contains("Accounting") && s.contains("$(1,234.57)") && s.contains("Use Column"), "{s}");
+        keys(&mut wp, "c");
+        f(&mut wp, Func::Enter);
+        assert_eq!(text_of(&wp, 1, 1), "$5.00");
+        assert!(codes(&wp).contains("[Cell][Num Type:Currency][Value:5]$5.00[Cell]"), "{}", codes(&wp));
+        let s = shown(&mut wp);
+        assert!(s.contains("Currency") && s.contains("$1,234.57   ($1,234.57)"), "{s}");
+        // the options: digits, negative numbers, the symbol
+        typed(&mut wp, "23\n");
+        keys(&mut wp, "43");
+        assert_eq!(text_of(&wp, 1, 1), "$5.000 CR");
+        keys(&mut wp, "6");
+        f(&mut wp, Func::Down);
+        f(&mut wp, Func::Enter);
+        assert_eq!(text_of(&wp, 1, 1), "€5.000 CR");
+        keys(&mut wp, "3n");
+        keys(&mut wp, "51");
+        assert!(codes(&wp).contains("[Num Type:Currency 3;No Commas;Neg CR/DR;No Symbol]"), "{}", codes(&wp));
+        // Exit returns to Table Edit, one undo step per change
+        f(&mut wp, Func::Exit);
+        assert!(shown(&mut wp).contains("1 Size; 2 Format; 3 Lines; 4 Header; 5 Math; 6 Options; 7 Join; 8 Split: 0"));
+        wp.ed().undo();
+        assert_eq!(text_of(&wp, 1, 1), "€5.000 CR");
+        // 2 Format, 2 Column: every cell of the column without a type of its own
+        go(&mut wp, 2, 1);
+        keys(&mut wp, "225");
+        assert!(shown(&mut wp).contains("Number Type: Column"));
+        keys(&mut wp, "1p");
+        f(&mut wp, Func::Enter);
+        f(&mut wp, Func::Exit);
+        assert_eq!((text_of(&wp, 0, 1), text_of(&wp, 1, 1), text_of(&wp, 2, 1)), ("-200.00%".into(), "€5.000 CR".into(), "800.00%".into()));
+        // 6 Options, 5 Number Type: the rest of the table
+        keys(&mut wp, "6");
+        assert!(shown(&mut wp).contains("5 - Number Type of the Table") && shown(&mut wp).contains("6 - Formula Recognition while Typing"));
+        keys(&mut wp, "51f");
+        f(&mut wp, Func::Enter);
+        let s = shown(&mut wp);
+        assert!(s.contains("Number Type: Table") && s.contains("Fixed") && s.contains("1234.57   -1234.57"), "{s}");
+        f(&mut wp, Func::Exit);
+        assert!(shown(&mut wp).contains("5 - Number Type of the Table") && shown(&mut wp).contains("Fixed"));
+        f(&mut wp, Func::Exit);
+        assert_eq!((text_of(&wp, 0, 0), text_of(&wp, 0, 1), text_of(&wp, 0, 2), text_of(&wp, 2, 2)), ("1234.57".into(), "-200.00%".into(), "3.00".into(), "9.00".into()));
+        // the cell goes back to its column: 1 Type, Use Column
+        go(&mut wp, 1, 1);
+        keys(&mut wp, "2151u");
+        f(&mut wp, Func::Enter);
+        assert_eq!(text_of(&wp, 1, 1), "500.00%");
+        let s = shown(&mut wp);
+        assert!(s.contains("Percent (as the column or table)"), "{s}");
+        f(&mut wp, Func::Exit);
+        // Block: the type of several cells at once
+        go(&mut wp, 0, 0);
+        f(&mut wp, Func::Block);
+        f(&mut wp, Func::Down);
+        keys(&mut wp, "215");
+        assert!(shown(&mut wp).contains("Number Type: Block of Cells"));
+        keys(&mut wp, "1i");
+        f(&mut wp, Func::Enter);
+        f(&mut wp, Func::Exit);
+        assert_eq!((text_of(&wp, 0, 0), text_of(&wp, 1, 0), text_of(&wp, 2, 0)), ("1235".into(), "4".into(), "7.00".into()));
+        // in the 6.2 dialog boxes the same screens are boxes
+        crate::dlg::set(true);
+        keys(&mut wp, "16"); // (6.2: 1 Cell, 6 Number Type)
+        let s = shown(&mut wp);
+        crate::dlg::set(false);
+        assert!(s.contains("Number Type: Block of Cells") || s.contains("Number Type: Cell"), "{s}");
+        assert!(s.contains("Digits After Decimal") && s.contains('║'), "{s}");
+    }
+
+    #[test]
+    fn typed_numbers_take_the_type_when_the_cursor_leaves() {
+        let mut wp = typed33(&["1", "2", "3"]);
+        go(&mut wp, 0, 0);
+        f(&mut wp, Func::ColumnsTable);
+        keys(&mut wp, "65");
+        keys(&mut wp, "1cc");
+        f(&mut wp, Func::Enter);
+        f(&mut wp, Func::Exit);
+        f(&mut wp, Func::Exit);
+        f(&mut wp, Func::Exit);
+        assert_eq!((text_of(&wp, 0, 0), text_of(&wp, 0, 2)), ("1.00".into(), "3.00".into()));
+        // typing: nothing happens while the cursor is in the cell …
+        go(&mut wp, 1, 0);
+        keys(&mut wp, "1234567.891");
+        assert_eq!(text_of(&wp, 1, 0), "1234567.891");
+        // … when it leaves, the number is shown as Commas; the cursor is in the next cell
+        f(&mut wp, Func::Tab);
+        assert_eq!(text_of(&wp, 1, 0), "1,234,567.89");
+        keys(&mut wp, "-8");
+        f(&mut wp, Func::Down);
+        assert_eq!((text_of(&wp, 1, 1), text_of(&wp, 2, 1)), ("(8.00)".into(), "".into()));
+        // text stays text; a number typed over the old one counts
+        keys(&mut wp, "n/a");
+        f(&mut wp, Func::Up);
+        assert_eq!(text_of(&wp, 2, 1), "n/a");
+        go(&mut wp, 0, 0);
+        f(&mut wp, Func::Del);
+        keys(&mut wp, "7");
+        f(&mut wp, Func::Down);
+        assert_eq!(text_of(&wp, 0, 0), "7.00");
+        // one undo step takes the typed number back to how it was typed
+        wp.ed().undo();
+        assert_eq!(text_of(&wp, 0, 0), "7.00");
+    }
+
+    #[test]
+    fn formula_recognition() {
+        // off (as 5.1): what is typed is text
+        let wp = typed33(&["5", "a1*2", "+a1+1", "x"]);
+        assert_eq!((text_of(&wp, 0, 1), text_of(&wp, 0, 2)), ("a1*2".into(), "+a1+1".into()));
+        assert!(!codes(&wp).contains("[Formula"));
+        // Table Edit, 6 Options, 6 Formula Recognition: Yes
+        let mut wp = typed33(&["5"]);
+        f(&mut wp, Func::ColumnsTable);
+        keys(&mut wp, "66y");
+        assert!(wp.settings.formula_recognition && shown(&mut wp).contains("Yes"));
+        f(&mut wp, Func::Exit);
+        f(&mut wp, Func::Exit);
+        for cell in ["a1*2", "+a1+1", "222-5000", "sum(a1:b1)", "7/9/94", "(7/9/94)", "hello", "=c1+1"] {
+            f(&mut wp, Func::Tab);
+            keys(&mut wp, cell);
+        }
+        // (the last one is recognized when the cursor leaves it)
+        assert_eq!(text_of(&wp, 2, 2), "=c1+1");
+        f(&mut wp, Func::Up);
+        let c = codes(&wp);
+        assert!(c.contains("[Cell][Formula:A1*2]10.00[Cell][Formula:+A1+1]6.00[Row][Cell]222-5000[Cell][Formula:SUM(A1:B1)]15[Cell]7/9/94[Row][Cell][Formula:(7/9/94)]0.01[Cell]hello[Cell][Formula:C1+1]"), "{c}");
+        // the cursor went up from C3 to C2 and stays there
+        let e = wp.ed_ref();
+        assert_eq!(table_at(&e.doc.els, e.cursor).unwrap().locate(e.cursor), Some((1, 2)));
+        // a number is no formula, and nothing is recognized in a Text cell
+        go(&mut wp, 1, 2);
+        f(&mut wp, Func::ColumnsTable);
+        keys(&mut wp, "2151t");
+        f(&mut wp, Func::Enter);
+        f(&mut wp, Func::Exit);
+        f(&mut wp, Func::Exit);
+        for _ in 0..6 {
+            f(&mut wp, Func::Del);
+        }
+        keys(&mut wp, "a1+1");
+        f(&mut wp, Func::Up);
+        assert_eq!(text_of(&wp, 1, 2), "a1+1");
+        assert_eq!(codes(&wp).matches("[Formula").count(), 5);
+    }
+
+    #[test]
+    fn locked_cells() {
+        let mut wp = typed33(&["5", "=", "c1"]);
+        go(&mut wp, 0, 1);
+        f(&mut wp, Func::ColumnsTable);
+        // a formula, then 2 Format, 1 Cell, 6 Lock, 1 On
+        keys(&mut wp, "52");
+        for _ in 0..1 {
+            f(&mut wp, Func::Backspace);
+        }
+        keys(&mut wp, "A1*3");
+        f(&mut wp, Func::Enter);
+        keys(&mut wp, "2161");
+        f(&mut wp, Func::Exit);
+        let before = codes(&wp);
+        assert!(before.contains("[Cell][Cell Opt:Lock][Formula:A1*3]15.00[Cell]c1"), "{before}");
+        // typing, deleting, Enter in the cell: refused with a message
+        for i in [Input::Char('x'), Input::Func(Func::Del), Input::Func(Func::Backspace), Input::Func(Func::Enter), Input::Func(Func::DelEol)] {
+            go(&mut wp, 0, 1);
+            f(&mut wp, Func::Right);
+            wp.input(i.clone());
+            assert_eq!(codes(&wp), before, "{i:?}");
+            assert!(wp.message.as_deref().is_some_and(|m| m.contains("locked")), "{i:?}");
+        }
+        // the cursor moves through it, and the other cells are typed into as ever
+        f(&mut wp, Func::Tab);
+        assert!(wp.message.is_none());
+        keys(&mut wp, "!");
+        assert!(codes(&wp).contains("!c1"));
+        // its formula still follows the cells it uses
+        go(&mut wp, 0, 0);
+        f(&mut wp, Func::Del);
+        keys(&mut wp, "7");
+        f(&mut wp, Func::ColumnsTable);
+        keys(&mut wp, "51");
+        assert_eq!(text_of(&wp, 0, 1), "21.00");
+        // 2 Format, 1 Cell, 6 Lock, 2 Off
+        go(&mut wp, 0, 1);
+        keys(&mut wp, "2162");
+        f(&mut wp, Func::Exit);
+        assert!(!codes(&wp).contains("[Cell Opt"));
+        keys(&mut wp, "x");
+        assert!(codes(&wp).contains("x21.00") && wp.message.is_none(), "{}", codes(&wp));
+    }
+
+    #[test]
+    fn ignore_and_vertical_alignment() {
+        // B1 has three lines; A1 and C1 one
+        let mut wp = typed33(&["3", "b", "c", "2"]);
+        go(&mut wp, 0, 1);
+        f(&mut wp, Func::End);
+        typed(&mut wp, "\nx\nx");
+        let line_y = |wp: &Wp, r: usize, c: usize| {
+            let e = wp.ed_ref();
+            let t = parse(&e.doc.els, 0).unwrap();
+            let l = &e.layout;
+            let first = l.line_of(t.cell_range(&e.doc.els, r, c).1);
+            (l.lines[first].y, l.lines[first].page)
+        };
+        let (top, bottom) = (line_y(&wp, 0, 0).0, line_y(&wp, 0, 1).0);
+        assert!(bottom > top && line_y(&wp, 0, 2).0 == top);
+        // 2 Format, 1 Cell, 8 Vertical Alignment: 3 Bottom, 2 Center, 1 Top
+        go(&mut wp, 0, 2);
+        f(&mut wp, Func::ColumnsTable);
+        keys(&mut wp, "218");
+        assert!(shown(&mut wp).contains("Vertical Alignment: 1 Top; 2 Center; 3 Bottom: 0"));
+        keys(&mut wp, "3");
+        assert!(codes(&wp).contains("[Cell][Cell Opt:Bottom]c"), "{}", codes(&wp));
+        assert_eq!(line_y(&wp, 0, 2).0, bottom);
+        // (on the screen too: c stands in the third line of the row)
+        let s = shown(&mut wp);
+        let rows: Vec<&str> = s.lines().filter(|l| l.contains('║') || l.contains('│')).collect();
+        assert!(rows[0].contains('b') && !rows[0].contains('c') && rows[2].contains('c') && !rows[2].contains('b'), "{s}");
+        keys(&mut wp, "2182");
+        assert_eq!(line_y(&wp, 0, 2).0, (top + bottom) / 2);
+        // in print the text stands where the layout has it
+        let e = wp.ed_ref();
+        let pages = crate::page::build_pages(&e.doc, &e.layout, &MonoMetrics);
+        let y_of = |ch: char| pages[0].runs.iter().find(|r| r.text.contains(&ch)).map(|r| r.y);
+        assert!(y_of('c') > y_of('b') && y_of('b').is_some(), "{:?} {:?}", y_of('b'), y_of('c'));
+        keys(&mut wp, "2181");
+        assert_eq!(line_y(&wp, 0, 2).0, top);
+        assert!(!codes(&wp).contains("[Cell Opt"));
+        // a cell as high as its row stays where it is
+        go(&mut wp, 0, 1);
+        keys(&mut wp, "2183");
+        assert_eq!(line_y(&wp, 0, 1).0, bottom);
+        // 7 Ignore When Calculating: A2 = 2 is passed over by the subtotal in A3
+        go(&mut wp, 2, 0);
+        keys(&mut wp, "54");
+        assert_eq!(text_of(&wp, 2, 0), "5.00");
+        go(&mut wp, 1, 0);
+        keys(&mut wp, "2171");
+        assert!(codes(&wp).contains("[Cell Opt:Ignore]2"), "{}", codes(&wp));
+        assert_eq!(text_of(&wp, 2, 0), "3.00");
+        keys(&mut wp, "2172");
+        assert_eq!(text_of(&wp, 2, 0), "5.00");
+    }
+
+    #[test]
+    fn settings_of_cells_survive_table_edit() {
+        let mut wp = typed33(&["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+        go(&mut wp, 0, 0);
+        f(&mut wp, Func::ColumnsTable);
+        // table: Fixed; column B: Percent; A2 locked; then a formula in A1
+        keys(&mut wp, "651f");
+        f(&mut wp, Func::Enter);
+        f(&mut wp, Func::Exit);
+        f(&mut wp, Func::Exit);
+        go(&mut wp, 0, 1);
+        keys(&mut wp, "2251p");
+        f(&mut wp, Func::Enter);
+        f(&mut wp, Func::Exit);
+        go(&mut wp, 1, 0);
+        keys(&mut wp, "2161");
+        // lines of a cell with a formula and a number type are still its lines
+        go(&mut wp, 0, 0);
+        keys(&mut wp, "315");
+        keys(&mut wp, "52C1*2");
+        f(&mut wp, Func::Enter);
+        let t = parse(&wp.ed_ref().doc.els, 0).unwrap();
+        assert_eq!(t.fmt_of(&wp.ed_ref().doc.els, 0, 0).unwrap().1.lines[0], Some(LineStyle::Dotted));
+        assert_eq!(text_of(&wp, 0, 0), "6.00");
+        // justification finds its code among the others
+        keys(&mut wp, "213");
+        keys(&mut wp, "212");
+        let c = codes(&wp);
+        assert!(c.matches("[Just:Center]").count() == 1 && !c.contains("[Just:Right]"), "{c}");
+        // deleting the first row and the first column keeps table and column types
+        f(&mut wp, Func::Del);
+        keys(&mut wp, "1");
+        f(&mut wp, Func::Enter);
+        f(&mut wp, Func::Del);
+        keys(&mut wp, "2");
+        f(&mut wp, Func::Enter);
+        let c = codes(&wp);
+        assert!(c.contains("[Tbl Num Type:Fixed]") && c.contains("[Col Num Type:Percent]") && c.contains("500.00%") && c.contains("6.00[Row]"), "{c}");
+        // joining cells: the joined cell keeps its own settings, the column types stay
+        go(&mut wp, 0, 0);
+        f(&mut wp, Func::Block);
+        f(&mut wp, Func::Right);
+        keys(&mut wp, "7y");
+        let c = codes(&wp);
+        assert!(c.contains("[Join:2x1]") && c.contains("[Tbl Num Type:Fixed]") && c.contains("[Col Num Type:Percent]"), "{c}");
+        // copying text out of the table leaves the settings behind
+        let e = wp.ed_ref();
+        let part = copy_range(&e.doc.els, 2, e.doc.els.len() - 2);
+        assert!(!part.iter().any(|e| matches!(e, El::Code(Code::NumType { .. } | Code::CellOpt(_) | Code::NumVal { .. }))));
     }
 }

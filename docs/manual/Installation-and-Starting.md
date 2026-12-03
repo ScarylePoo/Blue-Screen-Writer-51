@@ -2,9 +2,13 @@
 
 Blue Screen Writer 51 needs no installation and no administrator rights. You unzip it and start it.
 
-**Requirements:** Windows 10 or Windows 11, 64-bit.
+**Requirements:** Windows 10 or Windows 11, 64-bit. There are also packages for Linux and for the Mac (see [Linux and macOS](#linux-and-macos)).
+
+The keys on this page are those of the 5.1 interface. Where the 6.2 interface differs, its keys are given as *6.2 interface: …*; the complete list is in [The 6.2 Interface](The-6.2-Interface).
 
 ## Downloading
+
+On Windows:
 
 1. Open the project's **Releases** page on GitHub.
 2. Under the newest release, download the file named `BlueScreenWriter51-…-windows-x64.zip`.
@@ -15,12 +19,39 @@ You now have a folder called *Blue Screen Writer 51*.
 
 ### Linux and macOS
 
-Blue Screen Writer 51 is made for Windows, but there are also packages for Linux and macOS on the Releases page:
+Blue Screen Writer 51 is made for Windows first. The Releases page also has packages for Linux and for the Mac.
 
-- **Linux** (64-bit PC, Ubuntu 22.04 / Debian 12 / Fedora 36 or newer): download `BlueScreenWriter51-…-linux-x64.tar.gz`, unpack it, and run `./bsw51` in the folder. For a menu entry, edit the included `bsw51.desktop` (put in the folder's path) and copy it to `~/.local/share/applications/`.
-- **macOS 11 or newer** (Apple Silicon and Intel): download `BlueScreenWriter51-…-macos-universal.zip`, open it, and drag *Blue Screen Writer 51.app* into *Applications*. The app is not signed by Apple, so the first time **right-click** it and choose **Open**, then **Open** again (or use *System Settings → Privacy & Security → Open Anyway*). On a Mac the **Option** key is Alt, and the function keys need the **fn** key unless you switch on "Use F1, F2, etc. keys as standard function keys".
+**Linux** (64-bit PC; Ubuntu 22.04, Debian 12, Fedora 36 or newer, and similar; X11 or Wayland):
 
-On both, everything works except **printing and PDF** (they use the Windows printer system; save as .docx or .odt with Ctrl-F5, 3 and print from another program) and *Setup 7* (registering with Windows). Settings, revisions and recovery copies are in `~/.config/blue-screen-writer-51` on Linux and in `~/Library/Application Support/Blue Screen Writer 51` on a Mac (a folder from an earlier version in `~/.config` is moved there at the first start); on a Mac, your macros go into its `WPM` folder.
+1. Download `BlueScreenWriter51-…-linux-x64.tar.gz` and unpack it anywhere.
+2. In the folder *Blue Screen Writer 51*, run `./bsw51` (or `./bsw51 "My Letter.docx"` to open a document).
+3. For a menu entry, edit the included `bsw51.desktop` (put the full path of the folder into the `Exec=` and `Icon=` lines) and copy it to `~/.local/share/applications/`.
+
+If your desktop uses a function key or an Alt key for itself (for example Alt-F4 to close a window), switch that shortcut off in the desktop's keyboard settings.
+
+**macOS 11 or newer** (Apple Silicon and Intel):
+
+1. Download `BlueScreenWriter51-…-macos-universal.zip` and open it.
+2. Drag *Blue Screen Writer 51.app* into *Applications*.
+3. Open it. The app is not signed by Apple, so the first start is refused. Then go to *System Settings → Privacy & Security*, scroll down and click **Open Anyway**. Or open Terminal, type `xattr -rc ` (with the space), drag the app into the Terminal window and press Return. (On macOS 14 and older you can also right-click the app and choose **Open**, then **Open** again.)
+
+On a Mac the **Option** key is Alt, and the function keys need the **fn** key unless you switch on "Use F1, F2, etc. keys as standard function keys". Some function keys are used by macOS itself (Mission Control, Show Desktop); switch those shortcuts off in *System Settings → Keyboard → Keyboard Shortcuts* if you need the keys in the program.
+
+What differs from Windows:
+
+| | Linux | Mac |
+|---|---|---|
+| Printing | Through CUPS (the `lp` command) | To the printers set up in System Settings |
+| PDF files | Made by the program itself | Made by macOS |
+| Registering as the program for documents (Setup 7) | Not available | Not available |
+| Settings, revisions, recovery copies | `~/.config/blue-screen-writer-51` | `~/Library/Application Support/Blue Screen Writer 51` (a folder from an earlier version in `~/.config` is moved there at the first start) |
+| Your macros and keyboards | The `WPM` folder next to the program | The `WPM` folder inside the settings folder |
+
+On a Mac, a document dropped on the app's icon (or opened with "Open With") is not opened yet; drop it on the program's window instead.
+
+See [Printing, View Document and PDF](Printing-View-Document-and-PDF) for printing on Linux and on a Mac.
+
+**Not tested:** the Linux and Mac versions are built and checked by automatic tests on those systems. Printing on Linux has never been run on a real print queue, and the Mac version has not been tried on a real Mac.
 
 ## What is in the folder
 
@@ -30,7 +61,7 @@ On both, everything works except **printing and PDF** (they use the Windows prin
 | `dict` | Spelling dictionaries (German, English US and UK, French, Italian, Spanish, Russian, Arabic). |
 | `thes` | Thesaurus files for the same languages. |
 | `hyph` | Hyphenation patterns (all of the above except Arabic). |
-| `WPM` | Your macros (`.WPM`) and keyboard files (`.WPK`). It starts empty; copy your own files into it. |
+| `WPM` | Your macros (`.WPM`) and keyboard files (`.WPK`). At first it holds only a short README; copy your own files into it. |
 | `Guide - What Is New.docx` | A short guide for WordPerfect 5.1 users (it opens in the program or in Word). |
 | `READ ME.txt` | A one-page summary. |
 | `LICENSE.txt`, `DejaVu-LICENSE.txt` | The licence of the program (public domain) and of the screen font. The licences of the dictionaries, thesauri and hyphenation patterns are inside their folders. |
@@ -53,6 +84,7 @@ You can also start the program with a document: drag a document file onto `bsw51
 
 On the first start, the program uses its standard settings:
 
+- the **5.1 interface**: menus that look and are numbered as in WordPerfect 5.1, with the features from WordPerfect 6 as extra choices on letters. If you come from WordPerfect 6, you can switch to the 6.2 interface: **Shift-F1**, **2** Display, **I** Interface, **2**. See [Two Interfaces, One Program](Two-Interfaces-One-Program);
 - the **Alternate keyboard** (F1 = Help, Esc = Cancel, F3 = Repeat);
 - large letters that fill the window (80 columns);
 - a recovery copy of unsaved work every 30 seconds, automatic saving of named Word documents every 5 minutes, and a revision history of every save.
@@ -75,7 +107,7 @@ You can make Windows open documents in Blue Screen Writer 51 when you double-cli
 
 1. Start Blue Screen Writer 51.
 2. Press **Shift-F1** (Setup).
-3. Press **7** (Windows: open .docx/.wpd… files).
+3. Press **7** (Windows: open .docx/.wpd… files). *6.2 interface: **W**.*
 4. Press **1** (Register and choose as default).
 5. The Windows **Default apps** window opens. Choose *Blue Screen Writer 51* for `.docx`, `.doc`, and any other file types you want.
 
@@ -89,23 +121,37 @@ The registration is made for your Windows user only and needs no administrator r
 
 ## Where your settings are kept
 
-Settings, recovery copies, revisions and your own word lists are kept in this folder:
+Settings, recovery copies, revisions and your own lists are kept in this folder (on Linux and macOS see [Linux and macOS](#linux-and-macos)):
 
 ```
 %APPDATA%\Blue Screen Writer 51
 ```
 
-To open it, type that line into the address bar of Windows Explorer and press Enter. Inside you find:
+To open it, type that line into the address bar of Windows Explorer and press Enter. Or press **Shift-F1**, **6** Location of Files, **8** Settings Folder in the program (*6.2 interface: **Shift-F1**, **5**, **E***). Most of these files and folders appear only once you use the feature they belong to. Inside you can find:
 
 | File or folder | Contents |
 |---|---|
-| `settings.txt` | All Setup settings, the recent documents list, typing aids settings. |
-| `Recovery` | Crash recovery copies of unsaved work. |
+| `settings.txt` | All Setup settings, the recent documents list, the typing aids settings, the speller setup, your personal information (for templates) and the other choices the program remembers. |
+| `startup.txt` | Start-up switches such as `/ss=43,80`, one or more per line (see [Building from Source](Building-from-Source#other-command-line-options)). You write this file yourself. |
+| `Recovery` | Crash recovery copies of unsaved work, one folder for each program window that is running (with the files `owner.lock` and `open.txt`). |
 | `History` | The revision history of your documents (one folder per document). |
-| `Backup` | Timed backup files (Setup, Backup Options). |
+| `Backup` | Timed backup files (Setup, Backup Options), unless you chose another folder there. |
+| `Templates` | Your templates, unless you chose another folder (**Shift-F1**, **6**, **T**). |
+| `WPM` | Macros and keyboards kept in the settings folder (on a Mac the place where new ones are recorded; see [Macros and Keyboard Layouts](Macros-and-Keyboard-Layouts)). |
 | `autocorrect.txt` | Your own autocorrect list. |
-| `sup_xx.txt` | Words you added to the speller, one file per language (for example `sup_de.txt`). |
 | `spell_lang.txt` | The speller language you chose last. |
+| `sup_xx.txt` | Words you added to the speller, one file per language (for example `sup_de.txt`): the supplemental dictionary of that language, unless Speller Setup names others. |
+| `hyph_prompt.txt` | The setting Prompt for Hyphenation. |
+| `papers.txt` | Paper sizes and label definitions you made or changed. |
+| `paperfeed.txt` | How each paper is fed (Location, Prompt to Load). |
+| `quicklist.txt` | Your QuickList. |
+| `quickfinder.txt`, `qfgroups.txt`, folder `quickfinder` | Your QuickFinder indexes: their definitions, their groups, and the index files themselves (`.qfx`). |
+| `tutorial.txt` | Where you are in the Tutorial. |
+| `bars` | Button Bars you made (`.bar` files). |
+| `Palettes` | Colour printing palettes you made (`.pal` files). |
+| `schemes` | Colour schemes you made (`.txt` files). |
+| `dict`, `thes`, `hyph` | Dictionaries, thesaurus files and hyphenation patterns you add yourself (optional; see [Spelling, Thesaurus and Languages](Spelling-Thesaurus-and-Languages)). |
+| `bsw51.ico` | The icon Windows shows for documents, written when you register the program (Shift-F1, 7). |
 
 Your documents are kept wherever you save them.
 
@@ -125,7 +171,7 @@ Your settings and revision history are in `%APPDATA%\Blue Screen Writer 51` and 
 
 ## Running from a USB stick
 
-The program can keep its settings in a folder of your choice instead of `%APPDATA%`. Start it with the `--config` option, for example from a shortcut whose target is:
+The program can keep its settings in a folder of your choice instead of `%APPDATA%`. Start it with the `--config` option followed by the folder, for example from a shortcut whose target is:
 
 ```
 "E:\Blue Screen Writer 51\bsw51.exe" --config "E:\Blue Screen Writer 51\Settings"

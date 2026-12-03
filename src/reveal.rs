@@ -39,6 +39,20 @@ pub fn tabs_text(t: &TabSet) -> String {
     s
 }
 
+/// `code_text` with what the document knows: the style codes of a
+/// paragraph or a character style (6.x) say what kind of style it is; a
+/// paired style of 5.1 keeps `[Style On]`.
+pub fn doc_code_text(doc: &Document, c: &Code) -> String {
+    let (Code::StyleOn(n) | Code::StyleOff(n)) = c else { return code_text(c) };
+    let on = matches!(c, Code::StyleOn(_));
+    match doc.styles.iter().find(|s| s.name == *n).map(|s| s.kind) {
+        Some(StyleKind::Paragraph) if on => format!("[Para Style:{n}]"),
+        Some(StyleKind::Paragraph) => format!("[Para Style End:{n}]"),
+        Some(StyleKind::Character) => format!("[Char Style {}:{n}]", if on { "On" } else { "Off" }),
+        _ => code_text(c),
+    }
+}
+
 /// The bracketed Reveal Codes token for a code, e.g. `[BOLD]`.
 pub fn code_text(c: &Code) -> String {
     match c {
@@ -83,7 +97,7 @@ pub fn code_text(c: &Code) -> String {
             format!("[{label}:#;[Note Num]{}]", preview(els))
         }
         Code::HeadFoot { which, occ, els } => {
-            let name = ["Header A", "Header B", "Footer A", "Footer B"][*which as usize & 3];
+            let name = hf_name(*which);
             if *occ == Occurrence::Discontinue {
                 format!("[{name}:Discontinue]")
             } else {
@@ -133,6 +147,31 @@ pub fn code_text(c: &Code) -> String {
             }
             format!("[Cell Lines:{}]", parts.join(";"))
         }
+        Code::NumType { scope, fmt } => {
+            let pre = match scope {
+                NumScope::Cell => "",
+                NumScope::Column => "Col ",
+                NumScope::Table => "Tbl ",
+            };
+            format!("[{pre}Num Type:{}]", crate::math::num_fmt_text(fmt))
+        }
+        Code::CellOpt(o) => {
+            let mut parts: Vec<&str> = vec![];
+            if o.lock {
+                parts.push("Lock");
+            }
+            if o.ignore {
+                parts.push("Ignore");
+            }
+            match o.valign {
+                VAlign::Top => {}
+                VAlign::Center => parts.push("Center"),
+                VAlign::Bottom => parts.push("Bottom"),
+            }
+            format!("[Cell Opt:{}]", parts.join(";"))
+        }
+        Code::TblX(x) => crate::tables::tblx::reveal(x),
+        Code::NumVal { val, .. } => format!("[Value:{val}]"),
         Code::Cell => "[Cell]".into(),
         Code::TblOff => "[Tbl Off]".into(),
         Code::ColDef { kind, cols } => crate::columns::reveal_text(*kind, cols),
@@ -148,6 +187,15 @@ pub fn code_text(c: &Code) -> String {
         Code::Math(on) => if *on { "[Math On]".into() } else { "[Math Off]".into() },
         Code::MathOp(c) => c.to_string(),
         Code::Formula(f) => format!("[Formula:{f}]"),
+        Code::TblName { name, cols, rows } => match (cols, rows) {
+            (1, 1) => format!("[Name:{name}]"),
+            (0, 0) => format!("[Name:{name};Table]"),
+            (1, 0) => format!("[Name:{name};Column]"),
+            (0, 1) => format!("[Name:{name};Row]"),
+            _ => format!("[Name:{name};Block {cols}x{rows}]"),
+        },
+        Code::FltCell(f) => format!("[Flt Cell Begin:{f}]"),
+        Code::FltCellEnd => "[Flt Cell End]".into(),
         Code::SsLink { file, range, .. } => {
             let name = std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| file.clone());
             if range.is_empty() { format!("[Link:{name}]") } else { format!("[Link:{name};{range}]") }
@@ -237,6 +285,7 @@ pub fn preview(els: &[El]) -> String {
     let mut s = String::new();
     for e in els {
         match e {
+            El::Ch('\u{2}') => s.push_str("^B"),
             El::Ch(c) => s.push(*c),
             El::Code(Code::HRt) => s.push_str("[HRt]"),
             El::Code(Code::Tab) => s.push_str("[Tab]"),
@@ -257,5 +306,429 @@ pub fn tab_text(k: TabKind) -> &'static str {
         TabKind::Center => "[Cntr Tab]",
         TabKind::Right => "[Rgt Tab]",
         TabKind::Decimal => "[Dec Tab]",
+    }
+}
+
+/// A double-click on a code in Reveal Codes (`Wp::edit_code_at`).
+#[cfg(test)]
+mod edit_code_tests {
+    use crate::doc::*;
+    use crate::fmt::{Adv, Border, Fmt, LineNum, Paper, Spacing};
+    use crate::gfx::{BoxKind, BoxOpts, GBox, GLine};
+    use crate::keys::{Func, Input};
+    use crate::ui::{ScreenKind, Wp};
+
+    /// What a double-click on a code leads to.
+    #[derive(Debug, PartialEq)]
+    enum Want {
+        /// A screen that shows this text: the name of the setting.
+        Shows(&'static str),
+        /// The editing screen of the text or codes inside the code.
+        Editor,
+        /// The message that the code has no screen.
+        Message,
+    }
+    use Want::*;
+
+    /// Every code and what sets it (no wildcard: a new code needs a line).
+    fn want(c: &Code, boxes: bool) -> Want {
+        match c {
+            Code::Note { .. } | Code::HeadFoot { .. } => Editor,
+            Code::Comment(_) => Shows("Comment"),
+            Code::AttrOn(_) | Code::AttrOff(_) | Code::Font(_) => Shows("Appearance"),
+            Code::LRMargin { .. } => Shows("Margins"),
+            Code::LineSpacing(_) => Shows("Line Spacing"),
+            Code::Just(_) => Shows("Justification"),
+            Code::TabSet(_) => Shows("Tab Set"),
+            Code::Hyphenation(_) => Shows("Hyphenation"),
+            Code::WidowOrphan(_) => Shows("Widow/Orphan Protect"),
+            Code::TBMargin { .. } => Shows("Margins"),
+            Code::CenterPage => Shows("Center Page"),
+            Code::PageNumber(_) | Code::PageNumberPos(_) => Shows("Page Numbering"),
+            Code::Suppress(_) => Shows("Suppress"),
+            Code::Fmt(f) => match f {
+                Fmt::HZone { .. } => Shows("Hyphenation Zone"),
+                Fmt::LnHeight(_) => Shows("Line Height"),
+                Fmt::LnNum(_) => Shows("Line Numbering"),
+                Fmt::Force { .. } => Shows("Force"),
+                Fmt::PgNumRoman(_) | Fmt::PgNumStyle(_) | Fmt::InsertPgNum(_) => Shows("Page Numbering"),
+                Fmt::Paper(_) => Shows("Paper Size"),
+                Fmt::Subdivide(_) => Shows("Subdivide Page"),
+                Fmt::PgNum { .. } => Shows("Page Numbering"),
+                Fmt::CenterPages(_) => Shows("Center Page"),
+                Fmt::HfSep { .. } => Shows("Space Below Header"),
+                Fmt::Duplex(_) => Shows("Double-sided Printing"),
+                Fmt::CndlEop(_) => Shows("Conditional End of Page"),
+                Fmt::DecAlign { .. } => Shows("Decimal/Align Character"),
+                Fmt::Lang(_) => Shows("Language"),
+                // (Edit Overstrike for this one: the prompt of 5.1, the box of 6.x)
+                Fmt::Ovrstk(_) => Shows(if boxes { "Edit Overstrike" } else { "[Ovrstk] a`" }),
+                Fmt::Undrln { .. } => Shows("Underline"),
+                Fmt::Adv(..) => Shows("Advance"),
+                Fmt::Kern(_) => Shows("Kerning"),
+                Fmt::PtrCmnd(_) => Shows("Printer Command"),
+                Fmt::WrdLtr { .. } => Shows("Word Spacing"),
+                Fmt::JustLim { .. } => Shows("Justification Limits"),
+                Fmt::LeadingAdj { .. } => Shows("Leading Adjustment"),
+                Fmt::Bline(_) => Shows("Baseline Placement"),
+                Fmt::BrdrOpt(_) => Shows("Border Options"),
+                Fmt::ParaBorder(_) => Shows("Paragraph Border"),
+                Fmt::PageBorder(_) => Shows("Page Border"),
+                Fmt::ColBorder(_) => Shows("Column Border"),
+                Fmt::DropCap { .. } | Fmt::DropCapOpt(_) => Shows("Drop Cap"),
+                Fmt::ParaLeft(_) | Fmt::ParaRight(_) | Fmt::FirstIndent(_) | Fmt::ParaSpacing(_) => Shows("First Line Indent"),
+                Fmt::EndCenter => Shows("End Centering/Alignment"),
+                Fmt::DotLeader { .. } => Shows("Leader Character"),
+                Fmt::Color(..) => Shows("Print Color"),
+                Fmt::Binding(_) => Shows("Binding Offset"),
+                Fmt::NoteNum { end: false, .. } => Shows("Footnote"),
+                Fmt::NoteNum { end: true, .. } => Shows("Endnote"),
+                Fmt::NoteOpt(o) => Shows(if o.end { "Endnote Options" } else { "Footnote Options" }),
+                Fmt::EndPlace => Shows("Restart endnote numbering?"),
+                Fmt::BarCode(_) => Shows("POSTNET Bar Code"),
+                Fmt::Counter { .. } => Shows("Counters"),
+                Fmt::FileName { .. } => Shows("Insert Filename"),
+                Fmt::Delay(..) => Editor,
+                Fmt::CancelHyph | Fmt::BlockPro(_) | Fmt::HardTab(_) | Fmt::DecTab | Fmt::ISRt | Fmt::Nop => Message,
+            },
+            Code::TblDef { .. }
+            | Code::Row
+            | Code::Cell
+            | Code::Join { .. }
+            | Code::TblOpt(_)
+            | Code::CellFmt(_)
+            | Code::NumType { .. }
+            | Code::CellOpt(_) | Code::TblX(_)
+            | Code::NumVal { .. }
+            | Code::Formula(_)
+            | Code::TblName { .. }
+            | Code::TblOff => Shows(if boxes { "Table Edit" } else { "Ctrl-Arrows Column Widths" }),
+            Code::FltCell(_) | Code::FltCellEnd => Shows("Floating cell formula"),
+            Code::HRt
+            | Code::HPg
+            | Code::Tab
+            | Code::Indent
+            | Code::DblIndent
+            | Code::MarRel
+            | Code::Center
+            | Code::FlushRight
+            | Code::FlushRightDot
+            | Code::HardSpace
+            | Code::HardHyphen
+            | Code::SoftHyphen
+            | Code::DateCode(_)
+            | Code::ColDef { .. }
+            | Code::ColOn
+            | Code::ColOff
+            | Code::RevOn { .. }
+            | Code::RevOff { .. }
+            | Code::Merge(_)
+            | Code::MathDef(_)
+            | Code::Math(_)
+            | Code::MathOp(_)
+            | Code::SsLink { .. }
+            | Code::SsLinkEnd
+            | Code::Link(_)
+            | Code::LinkEnd
+            | Code::Bookmark(_)
+            | Code::StyleOn(_)
+            | Code::StyleOff(_)
+            | Code::OpenStyle(_)
+            | Code::ParNum(_)
+            | Code::ParNumDef(_)
+            | Code::Outline(_)
+            | Code::GBox(_)
+            | Code::BoxOpt(_)
+            | Code::BoxNewNum(..)
+            | Code::BoxNum
+            | Code::GLine(_)
+            | Code::Unknown { .. }
+            | Code::Mark(_) => Message,
+        }
+    }
+
+    fn samples() -> Vec<Code> {
+        let s = String::new;
+        let mut v = vec![
+            Code::HRt,
+            Code::HPg,
+            Code::Tab,
+            Code::Indent,
+            Code::DblIndent,
+            Code::MarRel,
+            Code::Center,
+            Code::FlushRight,
+            Code::FlushRightDot,
+            Code::HardSpace,
+            Code::HardHyphen,
+            Code::SoftHyphen,
+            Code::AttrOn(Attr::Bold),
+            Code::AttrOff(Attr::Bold),
+            Code::Font(FontSpec::default_font()),
+            Code::LRMargin { left: 1200, right: 1200 },
+            Code::TBMargin { top: 1200, bottom: 1200 },
+            Code::LineSpacing(200),
+            Code::Just(Justify::Center),
+            Code::TabSet(TabSet::default_tabs()),
+            Code::CenterPage,
+            Code::Comment("c".into()),
+            Code::DateCode("3 1, 4".into()),
+            Code::Hyphenation(true),
+            Code::WidowOrphan(true),
+            Code::PageNumber(3),
+            Code::PageNumberPos(1),
+            Code::Suppress(1),
+            Code::Note { kind: NoteKind::Foot, els: vec![] },
+            Code::Note { kind: NoteKind::End, els: vec![] },
+            Code::HeadFoot { which: 0, occ: Occurrence::Every, els: vec![] },
+            Code::HeadFoot { which: 2, occ: Occurrence::Every, els: vec![] },
+            Code::HeadFoot { which: 4, occ: Occurrence::Every, els: vec![] },
+            Code::TblDef { cols: vec![] },
+            Code::Row,
+            Code::Cell,
+            Code::Join { cols: 1, rows: 1 },
+            Code::TblOpt(TblOpt::default()),
+            Code::CellFmt(CellFmt::default()),
+            Code::NumType { scope: NumScope::Cell, fmt: CellNum::default() },
+            Code::CellOpt(CellOpt::default()),
+            Code::TblX(crate::tables::tblx::TblX::Row(Default::default())),
+            Code::NumVal { val: "1".into(), shown: "1".into() },
+            Code::TblOff,
+            Code::ColDef { kind: ColKind::Newspaper, cols: vec![] },
+            Code::ColOn,
+            Code::ColOff,
+            Code::RevOn { del: false, author: s(), date: s() },
+            Code::RevOff { del: false },
+            Code::Merge("{END RECORD}".into()),
+            Code::MathDef(vec![]),
+            Code::Math(true),
+            Code::MathOp('+'),
+            Code::Formula("1+1".into()),
+            Code::TblName { name: "n".into(), cols: 1, rows: 1 },
+            Code::FltCell("1+1".into()),
+            Code::FltCellEnd,
+            Code::SsLink { file: s(), range: s(), table: false },
+            Code::SsLinkEnd,
+            Code::Link("https://example.org".into()),
+            Code::LinkEnd,
+            Code::Bookmark("b".into()),
+            Code::StyleOn("s".into()),
+            Code::StyleOff("s".into()),
+            Code::OpenStyle("s".into()),
+            Code::ParNum(None),
+            Code::ParNumDef(ParNumDef { levels: vec![], enter_inserts: false, auto_adjust: false, outline_style: s() }),
+            Code::Outline(true),
+            Code::GBox(Box::new(GBox::new(BoxKind::Figure))),
+            Code::BoxOpt(Box::new(BoxOpts::default_for(BoxKind::Figure))),
+            Code::BoxNewNum(BoxKind::Figure, 1),
+            Code::BoxNum,
+            Code::GLine(GLine::new(false, 1200)),
+            Code::Unknown { name: "x".into(), data: vec![] },
+            Code::Mark(Mark::EndDef),
+        ];
+        let fmts = vec![
+            Fmt::HZone { left: 10, right: 4 },
+            Fmt::CancelHyph,
+            Fmt::LnHeight(None),
+            Fmt::LnNum(Some(LineNum::default())),
+            Fmt::JustLim { compress: 60, expand: 400 },
+            Fmt::Force { odd: true },
+            Fmt::PgNumRoman(1),
+            Fmt::PgNumStyle("Page ^B".into()),
+            Fmt::InsertPgNum("^B".into()),
+            Fmt::Paper(Paper { w: 10200, h: 13200, ty: "Standard".into(), labels: None }),
+            Fmt::BlockPro(true),
+            Fmt::CndlEop(3),
+            Fmt::Adv(Adv::Up, 600),
+            Fmt::DecAlign { dec: ',', thou: '.' },
+            Fmt::Lang("DE".into()),
+            Fmt::Ovrstk("a`".into()),
+            Fmt::Kern(true),
+            Fmt::PtrCmnd("x".into()),
+            Fmt::WrdLtr { word: Spacing::Normal, letter: Spacing::Normal },
+            Fmt::Bline(true),
+            Fmt::LeadingAdj { primary: 0, secondary: 0 },
+            Fmt::Undrln { spaces: true, tabs: true },
+            Fmt::BrdrOpt(vec![]),
+            Fmt::ParaBorder(Some(Border::default())),
+            Fmt::PageBorder(Some(Border::default())),
+            Fmt::ColBorder(Some(Default::default())),
+            Fmt::HardTab(TabKind::Left),
+            Fmt::DecTab,
+            Fmt::ISRt,
+            Fmt::DropCap { lines: 3, margin: false },
+            Fmt::Subdivide(Some((2, 1))),
+            Fmt::Delay(1, vec![El::Code(Code::LineSpacing(200))]),
+            Fmt::Duplex(1),
+            Fmt::Binding(600),
+            Fmt::Color(255, 0, 0),
+            Fmt::NoteNum { end: false, n: 3 },
+            Fmt::NoteNum { end: true, n: 3 },
+            Fmt::NoteOpt(Box::new(crate::notes::NoteOpts::new(false))),
+            Fmt::NoteOpt(Box::new(crate::notes::NoteOpts::new(true))),
+            Fmt::EndPlace,
+            Fmt::ParaLeft(600),
+            Fmt::ParaRight(300),
+            Fmt::FirstIndent(360),
+            Fmt::ParaSpacing(150),
+            Fmt::EndCenter,
+            Fmt::DotLeader { ch: '-', spaces: 1 },
+            Fmt::BarCode("12345".into()),
+            Fmt::Counter { name: "Figure Box".into(), level: 1, op: crate::counters::CountOp::Inc },
+            Fmt::FileName { path: true },
+            Fmt::Nop,
+        ];
+        v.extend(fmts.into_iter().map(Code::Fmt));
+        v
+    }
+
+    /// The other forms of the codes that have several names: every
+    /// attribute, justification, header and footer, kind of box, page
+    /// number and counter code, tab and advance.
+    fn more() -> Vec<Code> {
+        use crate::counters::CountOp;
+        use crate::fmt::{NumMethod, NumOp};
+        let mut v: Vec<Code> = Attr::ALL.iter().flat_map(|a| [Code::AttrOn(*a), Code::AttrOff(*a)]).collect();
+        v.extend([Justify::Left, Justify::Center, Justify::Right, Justify::Full, Justify::FullAll].map(Code::Just));
+        v.extend((0..6).map(|which| Code::HeadFoot { which, occ: Occurrence::Odd, els: vec![] }));
+        v.push(Code::HeadFoot { which: 0, occ: Occurrence::Even, els: vec![] });
+        v.push(Code::HeadFoot { which: 0, occ: Occurrence::Discontinue, els: vec![] });
+        v.extend([Code::Hyphenation(false), Code::WidowOrphan(false), Code::Math(false), Code::Outline(false)]);
+        v.extend([BoxKind::Figure, BoxKind::Table, BoxKind::Text, BoxKind::User, BoxKind::Equation].map(|k| Code::GBox(Box::new(GBox::new(k)))));
+        v.push(Code::GLine(GLine::new(true, 1200)));
+        let mut f = vec![];
+        for which in 0..4 {
+            f.extend([NumOp::Set(2), NumOp::Method(NumMethod::UpperRoman), NumOp::Inc, NumOp::Dec, NumOp::Disp].map(|op| Fmt::PgNum { which, op }));
+        }
+        f.extend([CountOp::Set(2), CountOp::Inc, CountOp::Dec, CountOp::Disp, CountOp::Method(1)].map(|op| Fmt::Counter { name: "Figure Box".into(), level: 1, op }));
+        f.extend([TabKind::Left, TabKind::Center, TabKind::Right, TabKind::Decimal].map(Fmt::HardTab));
+        f.extend([Adv::Up, Adv::Down, Adv::ToLine, Adv::Left, Adv::Right, Adv::ToPos].map(|a| Fmt::Adv(a, 600)));
+        f.extend([Fmt::CenterPages(true), Fmt::CenterPages(false), Fmt::HfSep { footer: false, dist: 300 }, Fmt::HfSep { footer: true, dist: 300 }, Fmt::DropCapOpt(Default::default()), Fmt::FileName { path: false }]);
+        f.extend([Fmt::Kern(false), Fmt::Bline(false), Fmt::BlockPro(false), Fmt::ParaBorder(None), Fmt::PageBorder(None), Fmt::ColBorder(None), Fmt::Subdivide(None), Fmt::Duplex(0)]);
+        // an overstrike with attribute codes inside, as 5.1 writes it
+        f.push(Fmt::Ovrstk(crate::ovrstk::parse("[SUBSCPT][BOLD].[bold][subscpt]H")));
+        v.extend(f.into_iter().map(Code::Fmt));
+        v
+    }
+
+    /// The Reveal Codes name of one sample of every code, as frozen in
+    /// `reveal_names.txt` (a renamed code is noticed: `BSW_DUMP_NAMES=1`
+    /// writes the names as they are now to test-out/fu/names.txt).
+    #[test]
+    fn every_code_has_its_frozen_name() {
+        let got: Vec<String> = samples().iter().chain(&more()).map(super::code_text).collect();
+        if std::env::var("BSW_DUMP_NAMES").is_ok() {
+            std::fs::write("test-out/fu/names.txt", got.join("\n") + "\n").unwrap();
+        }
+        let frozen: Vec<&str> = include_str!("reveal_names.txt").lines().collect();
+        let bad: Vec<String> = got.iter().zip(&frozen).filter(|(g, f)| g != f).map(|(g, f)| format!("{g}  (frozen: {f})")).collect();
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+        assert_eq!(got.len(), frozen.len(), "a code was added or taken away");
+    }
+
+    /// The manual's page lists every one of those names (up to its value).
+    #[test]
+    fn the_manual_lists_every_code_name() {
+        let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/manual/Reveal-Codes.md");
+        let Ok(page) = std::fs::read_to_string(page) else { return };
+        let page = page.replace("\\[", "[").replace("\\]", "]").replace("\\|", "|");
+        let mut missing = Vec::new();
+        for name in include_str!("reveal_names.txt").lines() {
+            // `[Ln Spacing:2]` is known by `[Ln Spacing`, `[HRt]` by `[HRt]`
+            let key: String = match name.find([':', ';']) {
+                Some(k) => name[..k].to_string(),
+                None => name.to_string(),
+            };
+            // (`[x]` is the sample of a code of another program: it shows the name it came with)
+            if key != "[x]" && !page.contains(&key) && !missing.contains(&key) {
+                missing.push(key);
+            }
+        }
+        assert!(missing.is_empty(), "Reveal-Codes.md does not name:\n{}", missing.join("\n"));
+    }
+
+    fn screen(wp: &Wp) -> String {
+        let mut g = crate::grid::Grid::new(80, 25, wp.theme.normal);
+        wp.draw(&mut g);
+        (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>().trim_end().to_string() + "\n").collect()
+    }
+
+    /// A document with the code in it, and where it is.
+    fn doc_with(code: &Code) -> (Wp, usize) {
+        let mut wp = Wp::new(80, 25);
+        let table = want(code, true) == Shows("Table Edit");
+        if table {
+            // Alt-F7, 2 Tables, 1 Create: 3 columns, 1 row
+            wp.input(Input::Func(Func::ColumnsTable));
+            for c in ['2', '1'] {
+                wp.input(Input::Char(c));
+            }
+            wp.input(Input::Func(Func::Enter));
+            wp.input(Input::Func(Func::Enter));
+            while wp.has_screens() {
+                wp.input(Input::Func(Func::Exit));
+            }
+            let els = &mut wp.ed().doc.els;
+            let own = els.iter().position(|e| matches!(e, El::Code(c) if std::mem::discriminant(c) == std::mem::discriminant(code)));
+            let i = match own {
+                Some(i) if matches!(code, Code::TblDef { .. } | Code::Row | Code::Cell | Code::TblOff) => i,
+                _ => {
+                    let cell = els.iter().position(|e| matches!(e, El::Code(Code::Cell))).expect("a table");
+                    els.insert(cell + 1, El::Code(code.clone()));
+                    cell + 1
+                }
+            };
+            wp.ed().relayout();
+            return (wp, i);
+        }
+        let els = match code {
+            Code::FltCell(_) => vec![El::Code(code.clone()), El::Ch('2'), El::Code(Code::FltCellEnd)],
+            Code::FltCellEnd => vec![El::Code(Code::FltCell("1+1".into())), El::Ch('2'), El::Code(code.clone())],
+            _ => vec![El::Code(code.clone()), El::Ch('x')],
+        };
+        let i = usize::from(matches!(code, Code::FltCellEnd)) * 2;
+        wp.ed().doc.els = els;
+        wp.ed().relayout();
+        (wp, i)
+    }
+
+    #[test]
+    fn a_double_click_on_a_code_opens_the_screen_that_sets_it() {
+        let mut bad = Vec::new();
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            for code in samples() {
+                let (mut wp, i) = doc_with(&code);
+                wp.message = None;
+                wp.edit_code_at(i);
+                let name = super::code_text(&code);
+                let s = screen(&wp);
+                let top = wp.screens.last().map(|x| x.kind());
+                let ok = match want(&code, boxes) {
+                    Shows(t) => wp.has_screens() && s.contains(t),
+                    Editor => top == Some(ScreenKind::SubEdit) && s.contains("Press Exit when done"),
+                    Message => !wp.has_screens() && wp.message.as_deref().is_some_and(|m| m.starts_with("This code has no dialog")),
+                };
+                if !ok {
+                    bad.push(format!("{name} ({}): wanted {:?}, message {:?}\n{s}", if boxes { "6.2" } else { "5.1" }, want(&code, boxes), wp.message));
+                }
+            }
+        }
+        crate::dlg::set(false);
+        assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// The codes that wait in a [Delay] are edited in place.
+    #[test]
+    fn delay_codes_are_edited_in_the_code() {
+        let (mut wp, i) = doc_with(&Code::Fmt(Fmt::Delay(2, vec![El::Code(Code::LineSpacing(200))])));
+        wp.edit_code_at(i);
+        assert_eq!(wp.ed_ref().doc.els, vec![El::Code(Code::LineSpacing(200))]);
+        wp.ed().insert_code(Code::Just(Justify::Center));
+        wp.ed().insert_char('x');
+        wp.input(Input::Func(Func::Exit));
+        assert!(!wp.has_screens());
+        let want = Fmt::Delay(2, vec![El::Code(Code::LineSpacing(200)), El::Code(Code::Just(Justify::Center))]);
+        assert_eq!(wp.ed_ref().doc.els[i], El::Code(Code::Fmt(want)));
     }
 }

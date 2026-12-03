@@ -249,6 +249,26 @@ fn row_lines(p: &[u8], ncols: usize) -> Option<Vec<(u8, u8)>> {
     (v.len() == ncols && ncols > 0).then_some(v)
 }
 
+/// The height of the row a `[Row]` code starts, from the flag byte of its
+/// second block (1 = several lines of text, 2 = as high as its text) and
+/// the height behind it.  `None`: several lines, automatic.
+fn row_format(p: &[u8]) -> Option<crate::tables::tblx::RowX> {
+    let n1 = *p.get(3)?;
+    if n1 & 0x80 == 0 {
+        return None;
+    }
+    let k = 4 + (n1 & 0x7F) as usize;
+    let flags = *p.get(k)?;
+    let h = u16::from_le_bytes([*p.get(k + 1)?, *p.get(k + 2)?]) as i32;
+    let x = crate::tables::tblx::RowX { height: (flags & 2 == 0 && h > 0).then_some(h), single: flags & 1 == 0, mar: None };
+    (x != Default::default()).then_some(x)
+}
+
+/// A word of attribute bits of a cell or column as bits of `Attr`.
+fn attr_bits(w: u16) -> u32 {
+    (0..16).filter(|bit| w & (1 << bit) != 0).fold(0, |m, bit| m | ATTRS[bit].bit())
+}
+
 /// The `[Cell Lines]` of the cell at row `r`, column `c` (joined over `cs`
 /// columns and `rs` rows) from the rows' line bytes: only what differs
 /// from the standard lines (double outside, single inside).  5.1 keeps a
@@ -315,6 +335,11 @@ struct Ctx {
     fonts: Vec<(usize, u32)>,
     /// Packet 8: embedded WPG images.
     images: Vec<Vec<u8>>,
+    /// Packet 0x30, which WordPerfect 6 writes in place of packets 7 and
+    /// 15 when it saves in 5.1 format: font descriptor (24 bytes) → name.
+    fonts6: Vec<(Vec<u8>, String)>,
+    /// A 5.1 file (5.0 has no hard tabs: all its tab codes are plain tabs).
+    v51: bool,
 }
 
 impl Ctx {
@@ -361,6 +386,19 @@ fn read_fonts(d: &[u8], pk: &HashMap<u16, (usize, usize)>) -> Ctx {
     if let Some(&(o, l)) = pk.get(&7) {
         ctx.pool = d[o..o + l].to_vec();
     }
+    // packet 0x30: a word with the size of a record (171), then the
+    // records: descriptor (24), point size, flags, 22 bytes, a word,
+    // then at +51 the name in UTF-16, NUL-terminated
+    if let Some(&(o, l)) = pk.get(&0x30) {
+        let p = &d[o..o + l];
+        let size = u16_at(p, 0) as usize;
+        if size >= 53 {
+            for r in p[2..].chunks_exact(size) {
+                let name: Vec<u16> = r[51..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+                ctx.fonts6.push((r[..24].to_vec(), String::from_utf16_lossy(&name).trim().to_string()));
+            }
+        }
+    }
     let (rec, size_off, blob) = if let Some(&(o, l)) = pk.get(&15) {
         (86usize, 47usize, &d[o..o + l])
     } else if let Some(&(o, l)) = pk.get(&2) {
@@ -383,10 +421,19 @@ fn read_summary(b: &[u8]) -> Summary {
     let wp51 = b.last() == Some(&0xFF);
     let mut p = 0;
     let f = |p: &mut usize| next_cstr(b, p).trim().to_string();
-    let _created = f(&mut p);
-    s.descriptive_name = f(&mut p);
-    if wp51 {
-        let _ty = f(&mut p);
+    // 5.1: the date (26 bytes), the name (68) and the type (21) are
+    // fields of a fixed size, padded with spaces.  WordPerfect 6 writes
+    // no NUL behind the name, so they are taken by their place.
+    if wp51 && b.len() > 115 && b[25] == 0 && b[114] == 0 {
+        s.descriptive_name = wpstr(&b[26..94]).trim().to_string();
+        s.doc_type = wpstr(&b[94..114]).trim().to_string();
+        p = 115;
+    } else {
+        let _created = f(&mut p);
+        s.descriptive_name = f(&mut p);
+        if wp51 {
+            s.doc_type = f(&mut p);
+        }
     }
     s.subject = f(&mut p);
     s.author = f(&mut p);
@@ -427,6 +474,9 @@ impl Parser<'_> {
         // attributes of the open cell (bits as in ATTRS), the
         // justification before the table and the one last set in it
         let mut cell_attrs: u16 = 0;
+        // column settings of the table being read; the row format that waits for its first cell
+        let mut tbl_colx: Vec<crate::tables::tblx::ColX> = Vec::new();
+        let mut row_x: Option<crate::tables::tblx::RowX> = None;
         // lines and shading: every row code lists them per column; they are
         // put on the cells when the table ends
         let mut tbl_lines: Vec<Option<Vec<(u8, u8)>>> = Vec::new();
@@ -503,11 +553,6 @@ impl Parser<'_> {
                         if matches!(out.last(), Some(El::Code(Code::HRt))) {
                             out.pop();
                         }
-                        for bit in (0..16).rev() {
-                            if *attrs & (1 << bit) != 0 {
-                                out.push(code(Code::AttrOff(ATTRS[bit])));
-                            }
-                        }
                         *attrs = 0;
                     };
                     match (c, sub) {
@@ -542,6 +587,16 @@ impl Parser<'_> {
                             if !opt.is_default() {
                                 out.push(code(Code::TblOpt(opt)));
                             }
+                            // every column: its attributes, and the byte of
+                            // its alignment (4 = decimal align, the digits
+                            // behind the point in the upper half)
+                            tbl_colx = (0..ncols)
+                                .map(|k| {
+                                    let al = g.b(base + 24 + 4 * ncols + k);
+                                    crate::tables::tblx::ColX { attrs: attr_bits(g.w(base + 24 + 2 * ncols + 2 * k)), dec: al & 7 == 4, pos: crate::tables::tblx::DecPos::Digits(if al >> 4 == 0 { 2 } else { al >> 4 }), fixed: false }
+                                })
+                                .collect();
+                            row_x = None;
                             tbl_cols = Some(ncols as u32);
                             pre_just = out
                                 .iter()
@@ -592,11 +647,13 @@ impl Parser<'_> {
                             // the cell's own justification (0x20: set for
                             // this cell/column) and attributes
                             let fmt = g.b(14);
-                            let want = if fmt & 0x20 != 0 {
+                            let want = if fmt & 0x20 != 0 || g.b(4) & 1 != 0 {
                                 match fmt & 7 {
                                     1 => Justify::Full,
                                     2 => Justify::Center,
-                                    3 | 4 => Justify::Right,
+                                    3 => Justify::Right,
+                                    // (decimal align: stored with the cell, see below)
+                                    4 => pre_just,
                                     _ => Justify::Left,
                                 }
                             } else {
@@ -606,10 +663,27 @@ impl Parser<'_> {
                                 out.push(code(Code::Just(want)));
                                 tbl_just = Some(want);
                             }
+                            // attributes and decimal alignment: the cell's own
+                            // where they differ from its column's; the
+                            // column's stand in its first cell, the row's
+                            // height in the row's first cell
                             cell_attrs = g.w(12);
-                            for bit in 0..16 {
-                                if cell_attrs & (1 << bit) != 0 {
-                                    out.push(code(Code::AttrOn(ATTRS[bit])));
+                            {
+                                use crate::tables::tblx::{CellX, ColX, TblX};
+                                let colx = tbl_colx.get(col as usize).copied().unwrap_or_default();
+                                let own = attr_bits(cell_attrs);
+                                // (a cell that states its justification states whether it is decimal aligned)
+                                let stated = fmt & 0x20 != 0 || g.b(4) & 1 != 0;
+                                let dec = fmt & 7 == 4;
+                                let x = CellX { attrs: (own != colx.attrs && !from_above).then_some(own), dec: (stated && dec != colx.dec && !from_above).then_some(dec) };
+                                if x != CellX::default() {
+                                    out.push(code(Code::TblX(TblX::Cell(x))));
+                                }
+                                if rows == 1 && colx != ColX::default() {
+                                    out.push(code(Code::TblX(TblX::Col(colx))));
+                                }
+                                if let Some(rx) = row_x.take() {
+                                    out.push(code(Code::TblX(TblX::Row(rx))));
                                 }
                             }
                             i = end;
@@ -627,6 +701,7 @@ impl Parser<'_> {
                             rows += 1;
                             cells = 0;
                             tbl_lines.push(row_lines(g.p, tbl_cols.unwrap_or(0) as usize));
+                            row_x = row_format(g.p);
                             i = end;
                             continue;
                         }
@@ -736,6 +811,15 @@ impl Parser<'_> {
                     3 if f & 0x20 != 0 || f & 0x08 == 0 => Code::Center,
                     1 if f & 0x20 != 0 && f & 0x10 != 0 => Code::FlushRightDot,
                     1 if f & 0x20 != 0 => Code::FlushRight,
+                    // bit 1 clear: a hard tab, which keeps its kind
+                    // whatever the tab stop (Home,Tab …; real 5.1: 00
+                    // left, C8 centre, 48 right, 40 decimal)
+                    _ if f & 2 == 0 && self.ctx.v51 => Code::Fmt(crate::fmt::Fmt::HardTab(match (kind, f & 8 != 0) {
+                        (0, _) => TabKind::Left,
+                        (3, _) => TabKind::Center,
+                        (_, true) => TabKind::Right,
+                        _ => TabKind::Decimal,
+                    })),
                     _ => Code::Tab,
                 };
                 out.push(code(e));
@@ -810,10 +894,16 @@ impl Parser<'_> {
                 _ => push_u!("Unknown"),
             },
             0xD1 => match s {
-                0 => push_u!(format!("Color:{},{},{}", g.b(7), g.b(8), g.b(9))),
+                // print colour: red, green, blue as bytes (0–255)
+                0 => {
+                    let rgb = (g.b(7) as u32) << 16 | (g.b(8) as u32) << 8 | g.b(9) as u32;
+                    let (r, gr, b) = crate::pcolor::from_rgb(rgb);
+                    out.push(code(Code::Fmt(crate::fmt::Fmt::Color(r, gr, b))));
+                }
                 1 => {
                     let n = g.b(29) as usize;
-                    let (name, rsize) = self.ctx.font(n).unwrap_or_else(|| (format!("Font #{n}"), 1200));
+                    let desc = g.range(5, 24);
+                    let (name, rsize) = self.ctx.font(n).or_else(|| self.ctx.fonts6.iter().find(|f| f.0 == desc && !f.1.is_empty()).map(|f| (f.1.clone(), 0))).unwrap_or_else(|| (format!("Font #{n}"), 1200));
                     let size = if g.has(33) && g.w(32) != 0 { g.w(32) as u32 * 2 } else { rsize };
                     let size = if size == 0 { 1200 } else { size };
                     out.push(code(Code::Font(FontSpec { name, size_cpt: size })));
@@ -866,6 +956,15 @@ impl Parser<'_> {
                         out.push(code(Code::ParNumDef(par_num_def(g))));
                         return;
                     }
+                    3 | 4 if g.has(139) => {
+                        // (WordPerfect 6 writes one code for every option
+                        // that was changed, all in one place: the last counts)
+                        if matches!(out.last(), Some(El::Code(Code::Fmt(crate::fmt::Fmt::NoteOpt(o)))) if o.end == (s == 4)) {
+                            out.pop();
+                        }
+                        out.push(code(Code::Fmt(crate::fmt::Fmt::NoteOpt(Box::new(self.note_opts(s == 4, g))))));
+                        return;
+                    }
                     3 => "Ftn Opt".into(),
                     4 => "End Opt".into(),
                     5..=9 => {
@@ -904,7 +1003,9 @@ impl Parser<'_> {
                         out.push(code(Code::PageNumber(num)));
                     }
                 }
-                0x0C..=0x10 => out.push(code(Code::BoxNewNum(crate::gfx::BoxKind::from_idx((s - 0x0C) as usize), ((g.w(6) >> 5) as u32).max(1)))),
+                // the number of the note before: the next one has one more
+                2 | 3 => out.push(code(Code::Fmt(crate::fmt::Fmt::NoteNum { end: s == 3, n: g.w(6) as u32 + 1 }))),
+                0x0C..=0x10 => out.push(code(Code::BoxNewNum(crate::gfx::BoxKind::from_idx((s - 0x0C) as usize), (g.w(6) >> 5) as u32 + 1))),
                 _ => push_u!(set_group_name(s, g)),
             },
             0xD4 => {
@@ -939,10 +1040,24 @@ impl Parser<'_> {
                         // Numbering is automatic: drop the [Note Num] marker,
                         // and the superscript around it (5.1's standard
                         // style for the number in the note).
+                        // WordPerfect 6 writes the whole style for the
+                        // number into the note (`[SUPRSCPT]     [Note
+                        // Num][suprscpt]`, `[Note Num].`): that goes too.
                         if let Some(k) = els.iter().position(|e| matches!(e, El::Code(Code::Unknown { name, .. }) if name == "Note Num")) {
-                            els.remove(k);
-                            if k > 0 && els.get(k - 1) == Some(&code(Code::AttrOn(Attr::Superscript))) && els.get(k) == Some(&code(Code::AttrOff(Attr::Superscript))) {
-                                els.drain(k - 1..=k);
+                            let lead = els[..k].iter().all(|e| matches!(e, El::Ch(' ') | El::Code(Code::AttrOn(_) | Code::Tab)));
+                            if lead {
+                                let mut end = k + 1;
+                                if s == 1 && els.get(end) == Some(&El::Ch('.')) && matches!(els.get(end + 1), Some(El::Code(Code::AttrOff(_)))) {
+                                    end += 1;
+                                }
+                                while matches!(els.get(end), Some(El::Code(Code::AttrOff(a))) if els[..k].contains(&code(Code::AttrOn(*a)))) {
+                                    end += 1;
+                                }
+                                // attributes that go on into the text stay
+                                let keep: Vec<El> = els[..k].iter().filter(|e| matches!(e, El::Code(Code::AttrOn(a)) if !els[k..end].contains(&code(Code::AttrOff(*a))))).cloned().collect();
+                                els.splice(..end, keep);
+                            } else {
+                                els.remove(k);
                             }
                         }
                         let kind = if s == 0 { NoteKind::Foot } else { NoteKind::End };
@@ -983,12 +1098,14 @@ impl Parser<'_> {
                         Some(Mark::Index { heading, sub })
                     }
                     4 => {
-                        let d = g.from(5);
+                        // section (from 0; 0x20 = a short form only), a
+                        // byte, the short form, the full form
+                        let d = g.from(6);
                         let mut p = 0;
                         let short = next_cstr(d, &mut p);
                         let full = if p < d.len() { wpstr(&d[p..]) } else { String::new() };
                         let sec = g.b(4);
-                        Some(Mark::ToA { section: if sec == 0x20 { 0 } else { sec.max(1) }, short, full })
+                        Some(Mark::ToA { section: if sec & 0x20 != 0 { 0 } else { (sec & 0x1F) + 1 }, short, full })
                     }
                     7 => {
                         let d = g.from(5);
@@ -1001,6 +1118,10 @@ impl Parser<'_> {
                     9 => Some(Mark::Subdoc(wpstr(g.from(7)))),
                     10 => Some(Mark::SubdocStart(wpstr(g.from(7)))),
                     11 => Some(Mark::SubdocEnd(wpstr(g.from(7)))),
+                    5 => {
+                        out.push(code(Code::Fmt(crate::fmt::Fmt::EndPlace)));
+                        return;
+                    }
                     _ => None,
                 };
                 if let Some(m) = mark {
@@ -1065,21 +1186,35 @@ impl Parser<'_> {
                     out.push(code(Code::ParNum(if l & 0x80 != 0 { Some(((l & 0x7F) + 1).min(8)) } else { None })));
                 }
                 2 => {
-                    // Overstrike: show the characters (base + combining marks).
-                    let t = self.nested(g.from(6), depth);
-                    let mut first = true;
-                    for e in &t {
-                        if let El::Ch(ch) = e {
-                            out.push(El::Ch(if first { *ch } else { combining(*ch) }));
-                            first = false;
-                        }
+                    // Overstrike: the characters and the attribute codes between them
+                    use crate::ovrstk::Item;
+                    let items: Vec<Item> = self
+                        .nested(g.from(6), depth)
+                        .iter()
+                        .filter_map(|e| match e {
+                            El::Ch(ch) => Some(Item::Ch(*ch)),
+                            El::Code(Code::HardSpace) => Some(Item::Ch(' ')),
+                            El::Code(Code::HardHyphen) => Some(Item::Ch('-')),
+                            El::Code(Code::AttrOn(a)) => Some(Item::On(*a)),
+                            El::Code(Code::AttrOff(a)) => Some(Item::Off(*a)),
+                            _ => None,
+                        })
+                        .collect();
+                    if items.iter().any(|i| matches!(i, Item::Ch(_))) {
+                        out.push(code(Code::Fmt(crate::fmt::Fmt::Ovrstk(crate::ovrstk::build(&items)))));
                     }
                 }
                 3 => push_u!(format!("Insert Pg Num:{}", wpstr(g.from(4)))),
                 _ => push_u!("Unknown"),
             },
             0xD9 => match s {
-                0 => push_u!(format!("Ptr Cmnd:{}{}", if g.b(4) != 0 { "File=" } else { "" }, wpstr(g.from(5)))),
+                // a command holds the bytes themselves: control
+                // characters are shown as <27>
+                0 if g.b(4) == 0 => {
+                    let t: String = g.from(5).iter().map(|&b| if (0x20..0x7F).contains(&b) && b != b'<' { (b as char).to_string() } else { format!("<{b}>") }).collect();
+                    push_u!(format!("Ptr Cmnd:{t}"));
+                }
+                0 => push_u!(format!("Ptr Cmnd:File={}", wpstr(g.from(5)))),
                 1 => push_u!(format!("Cndl EOP:{}", g.b(4))),
                 2 => {
                     let t = self.nested(g.from(7), depth);
@@ -1126,6 +1261,56 @@ impl Parser<'_> {
 }
 
 impl Parser<'_> {
+    /// `[Ftn Opt]` / `[End Opt]`, D2/3 and D2/4.  The values in effect
+    /// before at +4, the new ones at +82: line spacing in notes (as in a
+    /// line spacing code), space between notes, amount to keep together,
+    /// flags, the number of numbering characters and the characters (5
+    /// words), then the style for the number in the text and in the
+    /// note (20 bytes each).  Flags: bits 0–1 numbers / characters /
+    /// letters, 4 start again on each page, 8 "continued" message, 0x10
+    /// at the bottom of the page, bits 5–6 no line / 2-inch / margin to
+    /// margin.
+    fn note_opts(&self, end: bool, g: &Grp) -> crate::notes::NoteOpts {
+        let mut o = crate::notes::NoteOpts::new(end);
+        let v = g.w(82) as u32;
+        o.within = ((v >> 8) * 100 + ((v & 0xFF) * 100 + 128) / 256).max(1);
+        o.between = g.w(84) as i32;
+        o.keep = g.w(86) as i32;
+        let f = g.b(88);
+        o.method = [0, 2, 1, 0][(f & 3) as usize];
+        o.per_page = f & 4 != 0;
+        o.continued = f & 8 != 0;
+        if !end {
+            o.bottom = f & 0x10 != 0;
+            o.line = (f >> 5 & 3).min(2);
+        }
+        let chars: String = (0..(g.b(89) as usize).min(5)).map(|k| g.w(90 + 2 * k)).map(|w| wp_to_string((w >> 8) as u8, w & 0xFF)).collect();
+        if !chars.is_empty() {
+            o.chars = chars;
+        }
+        let style = |k: usize| {
+            let b = g.range(k, 20);
+            let els = self.decode(&b[..cstr_len(b)], MAX_DEPTH - 1);
+            els.iter()
+                .map(|e| match e {
+                    El::Code(Code::Unknown { name, .. }) if name == "Note Num" => "[Note Num]".to_string(),
+                    El::Ch(c) => c.to_string(),
+                    El::Code(c) => crate::reveal::code_text(c),
+                })
+                .collect::<String>()
+        };
+        // (WordPerfect 6 leaves the style in the note empty and writes
+        // it into every note: ours stays)
+        let (t, n) = (style(100), style(120));
+        if t.contains("[Note Num]") {
+            o.text_style = t;
+        }
+        if n.contains("[Note Num]") {
+            o.note_style = n;
+        }
+        o
+    }
+
     /// DA 0–4 graphics box, DA 5/6 horizontal/vertical line (§6.11).
     fn box_code(&self, s: u8, g: &Grp, depth: u32) -> Code {
         use crate::gfx::*;
@@ -1143,6 +1328,7 @@ impl Parser<'_> {
                 length: len,
                 width: width.max(1),
                 gray: g.b(36).min(100),
+                ..GLine::new(vertical, 0)
             });
         }
         let mut b = GBox::new(BoxKind::from_idx(s as usize));
@@ -1315,8 +1501,6 @@ fn set_group_name(s: u8, g: &Grp) -> String {
             let p: Vec<&str> = [(1, "Spaces"), (2, "Tabs")].iter().filter(|(b, _)| v & b != 0).map(|(_, n)| *n).collect();
             format!("Undrln:{}", p.join(","))
         }
-        2 => format!("New Ftn Num:{}", g.w(6)),
-        3 => format!("New End Num:{}", g.w(6)),
         5 => format!("Ln Num:{}", if g.b(9) & 0x80 != 0 { "On" } else { "Off" }),
         6 => {
             let f = g.b(4);
@@ -1331,7 +1515,8 @@ fn set_group_name(s: u8, g: &Grp) -> String {
         }
         7 => format!("Force:{}", if g.b(6) != 0 { "Odd" } else { "Even" }),
         8 => format!("Bline:{}", if g.b(5) != 0 { "On" } else { "Off" }),
-        0x0A => format!("Wrd/Ltr Spacing:{}%,{}%", g.w(8), g.w(10)),
+        // +8 is the letter spacing, +10 the word spacing
+        0x0A => format!("Wrd/Ltr Spacing:{}%,{}%", g.w(10), g.w(8)),
         0x0B => format!("Just Lim:{},{}", g.w(8), g.w(10)),
         0x0C..=0x10 => {
             let v = g.w(6);
@@ -1422,7 +1607,7 @@ fn read_style_packets(bytes: &[u8], pk: &HashMap<u16, (usize, usize)>, ctx: &Ctx
             3 => EnterAction::OffOn,
             _ => EnterAction::HRt,
         };
-        out.push(StyleDef { name, kind, description: wpstr(&p[22..77]).trim().to_string(), on, off, enter });
+        out.push(StyleDef { name, kind, description: wpstr(&p[22..77]).trim().to_string(), on, off, enter, ..StyleDef::default() });
     }
     out
 }
@@ -1448,13 +1633,14 @@ fn style_name(b: &[u8]) -> String {
 
 fn paper_type(t: u8) -> &'static str {
     match t {
-        0 => "Standard",
-        1 => "Bond",
-        2 => "Letterhead",
-        3 => "Labels",
-        4 => "Envelope",
-        5 => "Transparency",
-        6 => "Cardstock",
+        // 5.1's own numbers (STANDARD.CRS: 1 with no name)
+        0 | 1 => "Standard",
+        2 => "Bond",
+        3 => "Letterhead",
+        4 => "Labels",
+        5 => "Envelope",
+        6 => "Transparency",
+        7 => "Cardstock",
         _ => "Other",
     }
 }
@@ -1470,37 +1656,20 @@ fn roman_num(mut n: u32) -> String {
     s
 }
 
-/// Spacing accent → combining mark (for overstrike).
-fn combining(c: char) -> char {
-    match c {
-        '´' | '\'' => '\u{301}',
-        '`' => '\u{300}',
-        '^' | 'ˆ' => '\u{302}',
-        '~' | '˜' => '\u{303}',
-        '¯' => '\u{304}',
-        '˘' => '\u{306}',
-        '˙' => '\u{307}',
-        '¨' | '"' => '\u{308}',
-        '˚' => '\u{30A}',
-        '˝' => '\u{30B}',
-        'ˇ' => '\u{30C}',
-        '¸' => '\u{327}',
-        '˛' => '\u{328}',
-        other => other,
-    }
-}
-
 // ------------------------------------------------------------------ entry
 
 // ------------------------------------------------- password protection
-// (wp5_document.md §2.2; not checked against a file from real 5.1)
+// (wp5_document.md §2.2; checked against files WordPerfect 6.2 saved in
+// 5.1 format with a password, and our files open there)
 
-/// The password as 5.1 uses it: upper case, one byte per character.
+/// The password as 5.1 uses it: upper case, one byte per character, and
+/// no more than the first 23 characters (WordPerfect takes no more).
 fn pw_bytes(pw: &str) -> Vec<u8> {
-    pw.chars().map(|c| c.to_ascii_uppercase()).map(|c| if (c as u32) < 256 { c as u8 } else { b'?' }).collect()
+    pw.chars().take(23).map(|c| c.to_ascii_uppercase()).map(|c| if (c as u32) < 256 { c as u8 } else { b'?' }).collect()
 }
 
-/// The check value of a password, kept at offset 12 of the header.
+/// The check value of a password.  The header keeps it at offset 12,
+/// HIGH byte first (see `pw_stored`).
 pub fn pw_key(pw: &str) -> u16 {
     pw_bytes(pw).iter().fold(0u16, |c, &p| c.rotate_right(1) ^ ((p as u16) << 8))
 }
@@ -1517,6 +1686,11 @@ pub fn pw_crypt(file: &mut [u8], pw: &str) {
     }
 }
 
+/// The two bytes of the check value as they stand in the header.
+pub fn pw_stored(pw: &str) -> [u8; 2] {
+    pw_key(pw).to_be_bytes()
+}
+
 /// A 5.x document saved with a password?
 pub fn is_protected(bytes: &[u8]) -> bool {
     bytes.len() >= 16 && bytes.starts_with(&[0xFF, b'W', b'P', b'C']) && bytes[8] == 1 && bytes[9] == 10 && bytes[10] == 0 && u16_at(bytes, 12) != 0
@@ -1524,11 +1698,25 @@ pub fn is_protected(bytes: &[u8]) -> bool {
 
 /// Read a password-protected document.
 pub fn read_protected(bytes: &[u8], pw: &str) -> Result<Document, String> {
-    if pw_key(pw) != u16_at(bytes, 12) {
+    if bytes.len() < 16 {
         return Err("Incorrect password".into());
     }
     let mut plain = bytes.to_vec();
-    pw_crypt(&mut plain, pw);
+    if pw_stored(pw) == bytes[12..14] {
+        pw_crypt(&mut plain, pw);
+    } else {
+        // Files protected by version 1.7.0 of this program: it stored the
+        // check value low byte first and used the whole password, however
+        // long.  They still open (and are saved the right way from then on).
+        let all: Vec<u8> = pw.chars().map(|c| c.to_ascii_uppercase()).map(|c| if (c as u32) < 256 { c as u8 } else { b'?' }).collect();
+        let key = all.iter().fold(0u16, |c, &p| c.rotate_right(1) ^ ((p as u16) << 8));
+        if all.is_empty() || key.to_le_bytes() != bytes[12..14] {
+            return Err("Incorrect password".into());
+        }
+        for (k, b) in plain.iter_mut().skip(16).enumerate() {
+            *b ^= all[k % all.len()] ^ ((all.len() + 1 + k) & 0xFF) as u8;
+        }
+    }
     plain[12] = 0;
     plain[13] = 0;
     let mut d = read(&plain)?;
@@ -1558,6 +1746,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
 
     let pk = read_prefix(bytes, docoff);
     let mut ctx = read_fonts(bytes, &pk);
+    ctx.v51 = bytes[11] >= 1;
     if let Some(&(o, l)) = pk.get(&8) {
         ctx.images = read_images(&bytes[o..o + l]);
     }
@@ -1779,7 +1968,12 @@ mod tests {
         assert_eq!(crate::tables::opt_at(&d.els, defs[k]).pos, TblPos::Center);
         let tb = tbls.iter().find(|t| t.rows.len() == 3).expect("3-row table");
         assert_eq!(tb.slots(&d.els)[0][0], crate::tables::Slot::Anchor { cols: 1, rows: 3 });
-        assert!(d.els.iter().any(|e| matches!(e, El::Code(Code::AttrOn(Attr::SmallCaps)))));
+        // (small caps: an attribute of table cells or of their column)
+        {
+            use crate::tables::tblx::{CellX, TblX};
+            let sc = Attr::SmallCaps.bit();
+            assert!(d.els.iter().any(|e| matches!(e, El::Code(Code::TblX(TblX::Cell(CellX { attrs: Some(a), .. }))) if a & sc != 0) || matches!(e, El::Code(Code::TblX(TblX::Col(c))) if c.attrs & sc != 0)), "{:?}", d.els.iter().filter(|e| matches!(e, El::Code(Code::TblX(_)))).collect::<Vec<_>>());
+        }
         let _ = &u;
         let fig = d.els.iter().find_map(|e| match e {
             El::Code(Code::GBox(b)) if b.kind == crate::gfx::BoxKind::Figure => Some(b.clone()),
@@ -1943,4 +2137,24 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn a_password_file_of_version_1_7_0_still_opens() {
+        // as 1.7.0 wrote it: check value low byte first, the whole password in the key stream
+        let mut d = Document::default();
+        d.els = "old secret".chars().map(El::Ch).collect();
+        for pw in ["Sesame1", "a-password-longer-than-23-characters"] {
+            let mut file = crate::wp5w::write(&d);
+            let all: Vec<u8> = pw.bytes().map(|b| b.to_ascii_uppercase()).collect();
+            let key = all.iter().fold(0u16, |c, &p| c.rotate_right(1) ^ ((p as u16) << 8));
+            file[12..14].copy_from_slice(&key.to_le_bytes());
+            for (k, b) in file.iter_mut().skip(16).enumerate() {
+                *b ^= all[k % all.len()] ^ ((all.len() + 1 + k) & 0xFF) as u8;
+            }
+            assert!(is_protected(&file));
+            let back = read_protected(&file, pw).unwrap();
+            assert_eq!(back.plain_text(0, 99), "old secret");
+            assert_eq!(read_protected(&file, "wrong").unwrap_err(), "Incorrect password");
+        }
+    }
+
 }

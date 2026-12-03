@@ -43,6 +43,14 @@ SCREEN
  Smaller letters: Ctrl+Shift+minus (or Ctrl + mouse wheel).  Larger again:
  Ctrl+=.  Ctrl+0 = normal.  Shift-F1 -> 2 Display -> 5 Screen Size.
 
+WORDPERFECT 6.2
+ Version 2 has nearly everything WordPerfect 6.2 for DOS had.  In the 5.1
+ menus these are extra choices on letters; Shift-F1 -> 2 -> X hides them.
+ Shift-F1 -> L "Work Like": choice 2 makes the program work like 6.2
+ (dialog boxes, 6.2 menu numbers, Ctrl-B/Ctrl-I/Ctrl-C/Ctrl-V, 6.x macro
+ recording); choice 1 brings everything back to 5.1.
+ The manual (wiki): "What Is New in Version 2", "For WordPerfect 6 Users".
+
 PRINT
  Shift-F7: 1 Full Document, 2 Page, 6 View Document, S Select Printer.
 

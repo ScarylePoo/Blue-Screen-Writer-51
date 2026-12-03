@@ -14,12 +14,17 @@ use crate::ui::{HitAction, Outcome, Screen, Wp};
 use std::cmp::Ordering;
 use std::path::PathBuf;
 
+#[path = "sort62.rs"]
+mod sort62;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecType {
     Line,
     Para,
     Merge,
     Table,
+    /// Parallel columns: a row of columns is a record, a column a field.
+    Columns,
 }
 
 impl RecType {
@@ -29,6 +34,7 @@ impl RecType {
             RecType::Para => "Sort by Paragraph",
             RecType::Merge => "Sort Secondary Merge File",
             RecType::Table => "Sort Table",
+            RecType::Columns => "Sort Parallel Columns",
         }
     }
     /// Column labels after "Key Typ" (field/line/word in screen order).
@@ -38,6 +44,7 @@ impl RecType {
             RecType::Para => &["Line", "Field", "Word"],
             RecType::Merge => &["Field", "Line", "Word"],
             RecType::Table => &["Cell ", "Line", "Word"],
+            RecType::Columns => &["Col.", "Line", "Word"],
         }
     }
     fn type_name(self) -> &'static str {
@@ -46,6 +53,7 @@ impl RecType {
             RecType::Para => "Paragraph sort",
             RecType::Merge => "Merge sort",
             RecType::Table => "Table sort",
+            RecType::Columns => "Column sort",
         }
     }
 }
@@ -58,18 +66,21 @@ pub struct Key {
     pub field: i32,
     pub line: i32,
     pub word: i32,
+    /// This key runs against the Order of the sort (the Sort box of
+    /// 6.x has an order in each key; 5.1 has one order for all).
+    pub against: bool,
 }
 
 impl Key {
     pub fn new() -> Key {
-        Key { numeric: false, field: 1, line: 1, word: 1 }
+        Key { numeric: false, field: 1, line: 1, word: 1, against: false }
     }
     /// Values in screen order for the record type.
     fn values(&self, t: RecType) -> Vec<i32> {
         match t {
             RecType::Line => vec![self.field, self.word],
             RecType::Para => vec![self.line, self.field, self.word],
-            RecType::Merge | RecType::Table => vec![self.field, self.line, self.word],
+            RecType::Merge | RecType::Table | RecType::Columns => vec![self.field, self.line, self.word],
         }
     }
     fn set_value(&mut self, t: RecType, k: usize, v: i32) {
@@ -93,11 +104,13 @@ pub struct SortDef {
     pub select: String,
     pub select_only: bool,
     pub descending: bool,
+    /// Letters that differ only in case: 0 lower case first, 1 upper case first, 2 ignore case.
+    pub case: u8,
 }
 
 impl SortDef {
     pub fn new(kind: RecType) -> SortDef {
-        SortDef { kind, keys: vec![Key::new()], select: String::new(), select_only: false, descending: false }
+        SortDef { kind, keys: vec![Key::new()], select: String::new(), select_only: false, descending: false, case: 0 }
     }
 }
 
@@ -135,13 +148,17 @@ pub fn fold(s: &str) -> String {
     o
 }
 
-/// Compare two texts the German way.
-pub fn collate(a: &str, b: &str) -> Ordering {
+/// [`collate`] with the case order of the Sort box (see [`SortDef::case`]).
+pub fn collate_case(a: &str, b: &str, case: u8) -> Ordering {
     fold(a).cmp(&fold(b)).then_with(|| {
-        // ties: unaccented before accented, lower case before upper case
+        // ties: unaccented before accented, then the case
         let la: String = a.to_lowercase();
         let lb: String = b.to_lowercase();
-        la.cmp(&lb).then_with(|| b.cmp(a))
+        la.cmp(&lb).then_with(|| match case {
+            1 => a.cmp(b),
+            2 => Ordering::Equal,
+            _ => b.cmp(a),
+        })
     })
 }
 
@@ -277,6 +294,11 @@ fn fields_of(kind: RecType, body: &[El]) -> Vec<Vec<&[El]>> {
             let cells = split_on(body, |e| matches!(e, El::Code(Code::Cell)));
             cells.into_iter().skip(1).map(|c| split_on(c, |e| matches!(e, El::Code(Code::HRt)))).collect()
         }
+        RecType::Columns => {
+            let b = body.strip_prefix(&[El::Code(Code::ColOn)][..]).unwrap_or(body);
+            let b = b.strip_suffix(&[El::Code(Code::ColOff)][..]).unwrap_or(b);
+            split_on(b, |e| matches!(e, El::Code(Code::HPg))).into_iter().map(|c| split_on(c, |e| matches!(e, El::Code(Code::HRt)))).collect()
+        }
     }
 }
 
@@ -294,12 +316,16 @@ pub fn key_text(kind: RecType, body: &[El], k: &Key) -> String {
 }
 
 fn cmp_key(a: &str, b: &str, numeric: bool) -> Ordering {
+    cmp_key_case(a, b, numeric, 0)
+}
+
+fn cmp_key_case(a: &str, b: &str, numeric: bool, case: u8) -> Ordering {
     if numeric {
         let x = parse_number(a).unwrap_or(f64::NEG_INFINITY);
         let y = parse_number(b).unwrap_or(f64::NEG_INFINITY);
         x.partial_cmp(&y).unwrap_or(Ordering::Equal)
     } else {
-        collate(a, b)
+        collate_case(a, b, case)
     }
 }
 
@@ -520,6 +546,33 @@ fn split_records(els: &[El], kind: RecType) -> (Vec<El>, Vec<Vec<El>>, Vec<Vec<E
                 }
             }
         }
+        RecType::Columns => {
+            // [Col On] … [Col Off] is a record, what stands between two of them its separator
+            let mut s = None;
+            for (k, e) in els.iter().enumerate() {
+                match e {
+                    El::Code(Code::ColOn) if s.is_none() => {
+                        if let Some(l) = seps.last_mut() {
+                            l.extend_from_slice(&els[i..k]);
+                        } else {
+                            prefix.extend_from_slice(&els[i..k]);
+                        }
+                        s = Some(k);
+                    }
+                    El::Code(Code::ColOff) if s.is_some() => {
+                        bodies.push(els[s.take().unwrap()..=k].to_vec());
+                        seps.push(vec![]);
+                        i = k + 1;
+                    }
+                    _ => {}
+                }
+            }
+            let rest = &els[s.unwrap_or(i).min(n)..];
+            match seps.last_mut() {
+                Some(l) => l.extend_from_slice(rest),
+                None => prefix.extend_from_slice(rest),
+            }
+        }
         RecType::Table => {
             let mut s = None;
             for (k, e) in els.iter().enumerate() {
@@ -559,7 +612,10 @@ pub fn sort_els(els: &[El], def: &SortDef) -> Result<Vec<El>, String> {
         recs.sort_by(|a, b| {
             let mut o = Ordering::Equal;
             for (k, key) in keys.iter().enumerate() {
-                o = o.then_with(|| cmp_key(&a.0[k], &b.0[k], key.numeric));
+                o = o.then_with(|| {
+                    let o = cmp_key_case(&a.0[k], &b.0[k], key.numeric, def.case);
+                    if key.against { o.reverse() } else { o }
+                });
             }
             if def.descending { o.reverse() } else { o }
         });
@@ -584,6 +640,9 @@ pub fn sort_els(els: &[El], def: &SortDef) -> Result<Vec<El>, String> {
 }
 
 // ================================================================ UI
+
+/// The choices of Case.
+const CASES: [&str; 3] = ["Lowercase First", "Uppercase First", "Ignore Case"];
 
 thread_local! {
     static LAST: std::cell::RefCell<Option<SortDef>> = const { std::cell::RefCell::new(None) };
@@ -634,18 +693,82 @@ fn make(wp: &Wp, src: Src, dst: Option<PathBuf>, range: Option<(usize, usize)>, 
     let mut def = LAST.with(|l| l.borrow().clone()).unwrap_or_else(|| SortDef::new(kind));
     if table {
         def.kind = RecType::Table;
-    } else if def.kind == RecType::Table || kind == RecType::Merge {
+    } else if matches!(def.kind, RecType::Table | RecType::Columns) || kind == RecType::Merge {
         def.kind = kind;
     }
     let sel_text = def.select.chars().collect();
     SortScreen { def, src, dst, range, mode: Mode::Menu, sel_text }
 }
 
+/// The Sort screen for the parallel columns `range` of the document.
+fn make_columns(wp: &Wp, range: (usize, usize)) -> SortScreen {
+    let mut s = make(wp, Src::Screen, None, Some(range), false);
+    s.def.kind = RecType::Columns;
+    s
+}
+
 /// Table rows range (first [Row] .. [Tbl Off]) at the cursor.
-fn table_rows(wp: &Wp) -> Option<(usize, usize)> {
+pub(crate) fn table_rows(wp: &Wp) -> Option<(usize, usize)> {
     let e = wp.ed_ref();
+    // a merge data table (6.x): its records, wherever the cursor is; the
+    // row of field names stays first
+    if e.doc.opts.merge_kind == 3 {
+        let def = e.doc.els.iter().position(|x| matches!(x, El::Code(Code::TblDef { .. })));
+        if let Some(t) = def.and_then(|d| crate::tables::parse(&e.doc.els, d)).filter(|t| t.row_codes.len() > 1) {
+            return Some((t.row_codes[1], t.off));
+        }
+    }
     let t = crate::tables::table_at(&e.doc.els, e.cursor)?;
     Some((*t.row_codes.first()?, t.off))
+}
+
+/// The run of parallel column groups the cursor is in: from its first
+/// [Col On] to after its last [Col Off].
+pub(crate) fn column_rows(els: &[El], cursor: usize) -> Option<(usize, usize)> {
+    let at = |i: usize| els.get(i).map(|e| match e {
+        El::Code(Code::ColOn) => 1,
+        El::Code(Code::ColOff) => 2,
+        El::Code(Code::ColDef { kind: ColKind::Parallel | ColKind::ParallelProtect, .. }) => 3,
+        El::Code(Code::ColDef { .. }) => 4,
+        _ => 0,
+    });
+    let cur = cursor.min(els.len());
+    let on = if at(cur) == Some(1) { cur } else { (0..cur).rev().find(|&i| at(i) != Some(0))? };
+    if at(on) != Some(1) || !(0..on).rev().map(at).find(|k| *k >= Some(3)).is_some_and(|k| k == Some(3)) {
+        return None;
+    }
+    let hrt = |i: usize| matches!(els.get(i), Some(El::Code(Code::HRt)));
+    // earlier groups: [Col Off] [HRt]… [Col On]
+    let mut a = on;
+    loop {
+        let mut j = a;
+        while j > 0 && hrt(j - 1) {
+            j -= 1;
+        }
+        if j == 0 || at(j - 1) != Some(2) {
+            break;
+        }
+        match (0..j - 1).rev().find(|&i| at(i) != Some(0)) {
+            Some(p) if at(p) == Some(1) => a = p,
+            _ => break,
+        }
+    }
+    // later groups
+    let mut b = on;
+    loop {
+        let Some(off) = (b + 1..els.len()).find(|&i| at(i) != Some(0)) else { return Some((a, els.len())) };
+        if at(off) != Some(2) {
+            return Some((a, off));
+        }
+        let mut j = off + 1;
+        while hrt(j) {
+            j += 1;
+        }
+        if at(j) != Some(1) {
+            return Some((a, off + 1));
+        }
+        b = j;
+    }
 }
 
 /// Block on + Ctrl-F9: sort the block (or the table the cursor is in).
@@ -653,6 +776,12 @@ pub fn open_block(wp: &mut Wp) {
     let range = wp.ed_ref().block_range();
     let trows = table_rows(wp);
     wp.ed().block_anchor = None;
+    if trows.is_none() {
+        if let Some(r) = column_rows(&wp.ed_ref().doc.els, wp.ed_ref().cursor) {
+            wp.push(Box::new(make_columns(wp, r)));
+            return;
+        }
+    }
     let (range, table) = match trows {
         Some(r) => (Some(r), true),
         None => (range, false),
@@ -663,29 +792,45 @@ pub fn open_block(wp: &mut Wp) {
 
 /// Ctrl-F9, 2: `Input file to sort: (Screen)` → `Output file for sort: (Screen)`.
 pub fn open_prompts(_wp: &mut Wp) -> Next {
+    // the 6.x interface asks for both in one box
+    if crate::dlg::on() {
+        return Some(Box::new(sort62::SrcDst::new()));
+    }
     Some(Prompt::new("Input file to sort:", "(Screen)", |_wp, s| {
         let input = s?;
-        Some(Prompt::new("Output file for sort:", "(Screen)", move |wp, s| {
-            let output = s?;
-            let screen = |x: &str| x.trim().is_empty() || x.trim().eq_ignore_ascii_case("(screen)");
-            let src = if screen(&input) { Src::Screen } else { Src::File(wp.resolve_path(&input)) };
-            if let Src::File(p) = &src {
-                if !p.exists() {
-                    wp.flash(&format!("ERROR: File not found — {}", p.display()));
-                    return None;
-                }
-            }
-            let dst = if screen(&output) { None } else { Some(wp.resolve_path(&output)) };
-            let (range, table) = match (&src, table_rows(wp)) {
-                (Src::Screen, Some(r)) => (Some(r), true),
-                _ => (None, false),
-            };
-            Some(Box::new(make(wp, src, dst, range, table)) as Box<dyn Screen>)
-        }) as Box<dyn Screen>)
+        Some(Prompt::new("Output file for sort:", "(Screen)", move |wp, s| start(wp, &input, &s?)) as Box<dyn Screen>)
     }))
 }
 
+/// The Sort screen for the files named (nothing or `(Screen)`: the document).
+fn start(wp: &mut Wp, input: &str, output: &str) -> Next {
+    let screen = |x: &str| x.trim().is_empty() || x.trim().eq_ignore_ascii_case("(screen)");
+    let src = if screen(input) { Src::Screen } else { Src::File(wp.resolve_path(input)) };
+    if let Src::File(p) = &src {
+        if !p.exists() {
+            wp.flash(&format!("ERROR: File not found — {}", p.display()));
+            return None;
+        }
+    }
+    let dst = if screen(output) { None } else { Some(wp.resolve_path(output)) };
+    let (range, table) = match (&src, table_rows(wp)) {
+        (Src::Screen, Some(r)) => (Some(r), true),
+        _ => (None, false),
+    };
+    if let (Src::Screen, false, Some(r)) = (&src, table, column_rows(&wp.ed_ref().doc.els, wp.ed_ref().cursor)) {
+        let mut s = make_columns(wp, r);
+        s.dst = dst;
+        return Some(Box::new(s) as Box<dyn Screen>);
+    }
+    Some(Box::new(make(wp, src, dst, range, table)) as Box<dyn Screen>)
+}
+
 impl SortScreen {
+    /// A table and parallel columns are sorted as what they are.
+    fn fixed_kind(&self) -> bool {
+        matches!(self.def.kind, RecType::Table | RecType::Columns)
+    }
+
     fn ncols(&self) -> usize {
         2 + self.def.kind.labels().len()
     }
@@ -765,6 +910,9 @@ impl SortScreen {
                     return mv(key - 1, ncols - 1);
                 }
             }
+            // (the keys stand three in a line; in the list of the 6.x interface one below the other)
+            Input::Func(Func::Up) if crate::dlg::on() && key >= 1 => return mv(key - 1, col),
+            Input::Func(Func::Down) if crate::dlg::on() && key + 1 < nkeys => return mv(key + 1, col),
             Input::Func(Func::Up) if key >= 3 => return mv(key - 3, col),
             Input::Func(Func::Down) if key + 3 < nkeys => return mv(key + 3, col),
             Input::Func(Func::Del) | Input::Func(Func::DelEol) if nkeys > 1 && key > 0 => {
@@ -774,6 +922,9 @@ impl SortScreen {
             Input::Char(c) if col == 1 => match c.to_ascii_lowercase() {
                 'a' => self.def.keys[key].numeric = false,
                 'n' => self.def.keys[key].numeric = true,
+                // (the Sort box of 6.x: an order for this key)
+                'd' | '-' if crate::dlg::on() => self.def.keys[key].against = !self.def.descending,
+                'u' | '+' if crate::dlg::on() => self.def.keys[key].against = self.def.descending,
                 _ => {}
             },
             Input::Char(c) if col >= 2 && (c.is_ascii_digit() || *c == '-') => {
@@ -795,6 +946,13 @@ impl SortScreen {
 }
 
 impl Screen for SortScreen {
+    fn mouse_select(&mut self, _wp: &mut Wp, n: usize, _double: bool) -> Outcome {
+        // (6.x interface) a click on a key of the list
+        if n < self.def.keys.len() {
+            self.mode = Mode::Keys { key: n, col: 1, fresh: true };
+        }
+        Outcome::Keep
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match self.mode {
             Mode::Keys { key, col, fresh } => {
@@ -837,9 +995,9 @@ impl Screen for SortScreen {
                 let k = match i {
                     Input::Char(c) => match (which, c.to_ascii_lowercase()) {
                         (_, d @ '1'..='3') => d as u8 - b'0',
-                        (5, 's') | (6, 'a') | (7, 'm') => 1,
-                        (5, 'o') | (6, 'd') | (7, 'l') => 2,
-                        (7, 'p') => 3,
+                        (5, 's') | (6, 'a') | (7, 'm') | (8, 'l') => 1,
+                        (5, 'o') | (6, 'd') | (7, 'l') | (8, 'u') => 2,
+                        (7, 'p') | (6, 'c') | (8, 'i') => 3,
                         _ => 0,
                     },
                     _ => 0,
@@ -849,8 +1007,14 @@ impl Screen for SortScreen {
                     (5, 2) => self.def.select_only = true,
                     (6, 1) => self.def.descending = false,
                     (6, 2) => self.def.descending = true,
-                    (7, 1..=3) if self.def.kind != RecType::Table => {
+                    (7, 1..=3) if !self.fixed_kind() => {
                         self.def.kind = [RecType::Merge, RecType::Line, RecType::Para][k as usize - 1];
+                    }
+                    (8, 1..=3) => self.def.case = k - 1,
+                    // (an extra of the 5.1 Order line: the case)
+                    (6, 3) if crate::dlg::extras() => {
+                        self.mode = Mode::Choice(8);
+                        return Outcome::Keep;
                     }
                     _ => {}
                 }
@@ -868,6 +1032,12 @@ impl Screen for SortScreen {
                 return Outcome::Keep;
             }
             Mode::Menu => {}
+        }
+        // the 6.x interface numbers the choices its own way
+        if crate::dlg::on() {
+            if let Some(out) = self.menu62(i) {
+                return out;
+            }
         }
         let c = match i {
             Input::Char(c) => c.to_ascii_lowercase(),
@@ -889,7 +1059,7 @@ impl Screen for SortScreen {
             }
             '6' | 'o' => self.mode = Mode::Choice(6),
             '7' | 't' => {
-                if self.def.kind != RecType::Table {
+                if !self.fixed_kind() {
                     self.mode = Mode::Choice(7);
                 }
             }
@@ -899,6 +1069,9 @@ impl Screen for SortScreen {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && g.rows >= 18 {
+            return self.draw62(wp, g);
+        }
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         let rows = g.rows;
@@ -973,6 +1146,9 @@ impl Screen for SortScreen {
         };
         g.text(1, base + 10, action, st);
         g.text(28, base + 10, if self.def.descending { "Descending" } else { "Ascending" }, st);
+        if self.def.case != 0 {
+            g.text(28, base + 11, CASES[self.def.case as usize], st);
+        }
         g.text(54, base + 10, self.def.kind.type_name(), st);
         // ---- bottom line
         let row = rows - 1;
@@ -991,7 +1167,9 @@ impl Screen for SortScreen {
             Mode::Choice(which) => {
                 let (pre, items): (&str, &[&str]) = match which {
                     5 => ("Action: ", &["~Select and Sort", "Select ~Only"]),
+                    6 if crate::dlg::extras() => ("Order: ", &["~Ascending", "~Descending", "~Case"]),
                     6 => ("Order: ", &["~Ascending", "~Descending"]),
+                    8 => ("Case: ", &["~Lowercase First", "~Uppercase First", "~Ignore Case"]),
                     _ => ("Type: ", &["~Merge", "~Line", "~Paragraph"]),
                 };
                 let mut c = g.text(0, row, pre, st);
@@ -1055,11 +1233,11 @@ mod tests {
     #[test]
     fn numeric_fields_words_select() {
         let mut d = SortDef::new(RecType::Line);
-        d.keys = vec![Key { numeric: true, field: 2, line: 1, word: 1 }];
+        d.keys = vec![Key { numeric: true, field: 2, line: 1, word: 1, against: false }];
         let s = sort_els(&lines("x\t100\ny\t9\nz\t-3\nw\t1.234,5\n"), &d).unwrap();
         assert_eq!(text(&s), "z\t-3\ny\t9\nx\t100\nw\t1.234,5\n");
         // last word of field 1 (surname), select
-        d.keys = vec![Key { numeric: false, field: 1, line: 1, word: -1 }];
+        d.keys = vec![Key { numeric: false, field: 1, line: 1, word: -1, against: false }];
         d.select = "key1<>Weber".into();
         let s = sort_els(&lines("Hans Weber\nAnna Zorn\nKarl Ähm\n"), &d).unwrap();
         assert_eq!(text(&s), "Karl Ähm\nAnna Zorn\n");
@@ -1092,7 +1270,7 @@ mod tests {
         let mut d = SortDef::new(RecType::Merge);
         let s = sort_els(&els, &d).unwrap();
         assert!(text(&s).starts_with("Bauer\n1\n"), "{:?}", text(&s));
-        d.keys = vec![Key { numeric: true, field: 2, line: 1, word: 1 }];
+        d.keys = vec![Key { numeric: true, field: 2, line: 1, word: 1, against: false }];
         d.descending = true;
         let s = sort_els(&els, &d).unwrap();
         assert!(text(&s).starts_with("Weiß"));
@@ -1110,9 +1288,72 @@ mod tests {
         }
         let tb = crate::tables::parse(&t, 0).unwrap();
         let rows = &t[tb.row_codes[0]..tb.off];
-        let d = SortDef { kind: RecType::Table, keys: vec![Key { numeric: true, field: 2, line: 1, word: 1 }], ..SortDef::new(RecType::Table) };
+        let d = SortDef { kind: RecType::Table, keys: vec![Key { numeric: true, field: 2, line: 1, word: 1, against: false }], ..SortDef::new(RecType::Table) };
         let s = sort_els(rows, &d).unwrap();
         let txt: String = s.iter().filter_map(|e| if let El::Ch(c) = e { Some(*c) } else { None }).collect();
         assert_eq!(txt, "a1b2c3");
+    }
+
+    #[test]
+    fn case_first() {
+        let mut d = SortDef::new(RecType::Line);
+        let l = lines("Banana\napple\nApple\nbanana\n");
+        assert_eq!(text(&sort_els(&l, &d).unwrap()), "apple\nApple\nbanana\nBanana\n");
+        d.case = 1;
+        assert_eq!(text(&sort_els(&l, &d).unwrap()), "Apple\napple\nBanana\nbanana\n");
+        // ignoring the case keeps the order of the text
+        d.case = 2;
+        assert_eq!(text(&sort_els(&l, &d).unwrap()), "apple\nApple\nBanana\nbanana\n");
+    }
+
+    /// Parallel columns: groups of a name and a number.
+    fn columns(rows: &[(&str, &str)]) -> Vec<El> {
+        let mut v = vec![El::Code(Code::ColDef { kind: ColKind::Parallel, cols: vec![(1200, 4200), (4800, 9000)] })];
+        for (k, (a, b)) in rows.iter().enumerate() {
+            if k > 0 {
+                v.push(El::Code(Code::HRt));
+            }
+            v.push(El::Code(Code::ColOn));
+            v.extend(lines(a));
+            v.push(El::Code(Code::HPg));
+            v.extend(lines(b));
+            v.push(El::Code(Code::ColOff));
+        }
+        v.extend(lines("\nafter"));
+        v
+    }
+
+    #[test]
+    fn parallel_columns_are_records() {
+        let els = columns(&[("Zorn", "2"), ("Adler\nKarl", "3"), ("Mann", "1")]);
+        // the cursor in any column of any group finds the whole run
+        let at = |s: &str| els.iter().position(|e| *e == El::Ch(s.chars().next().unwrap())).unwrap();
+        let (a, b) = column_rows(&els, at("M")).unwrap();
+        assert_eq!((a, b), (1, els.len() - 6));
+        assert_eq!(column_rows(&els, at("3")), Some((a, b)));
+        assert_eq!(column_rows(&els, 0), None);
+        assert_eq!(column_rows(&els, els.len() - 1), None);
+        let mut d = SortDef::new(RecType::Columns);
+        let out = |d: &SortDef| {
+            let mut all = els.clone();
+            let s = sort_els(&els[a..b], d).unwrap();
+            all.splice(a..b, s);
+            all
+        };
+        let text = |v: &[El]| text(v).replace('\u{c}', "|");
+        let s = out(&d);
+        assert_eq!(text(&s), "Adler\nKarl|3\nMann|1\nZorn|2\nafter");
+        assert_eq!(s.iter().filter(|e| **e == El::Code(Code::ColOn)).count(), 3);
+        assert_eq!(s.iter().filter(|e| **e == El::Code(Code::ColOff)).count(), 3);
+        // column 2, numbers; line 2 of column 1
+        d.keys = vec![Key { numeric: true, field: 2, line: 1, word: 1, against: false }];
+        assert_eq!(text(&out(&d)), "Mann|1\nZorn|2\nAdler\nKarl|3\nafter");
+        d.keys = vec![Key { numeric: false, field: 1, line: 2, word: 1, against: false }];
+        d.descending = true;
+        assert!(text(&out(&d)).starts_with("Adler"));
+        d.descending = false;
+        d.select = "key1=Karl".into();
+        d.select_only = true;
+        assert_eq!(text(&out(&d)), "Adler\nKarl|3\nafter");
     }
 }

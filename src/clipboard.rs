@@ -14,13 +14,64 @@ pub const CLIP_CUT: u16 = 0xC103;
 /// What was last copied from here: (plain text, exact elements).
 static LAST: std::sync::Mutex<Option<(String, Vec<El>)>> = std::sync::Mutex::new(None);
 
+/// How often the system's clipboard was opened (never in a headless run
+/// or a test: see `private`).
+pub static SYSTEM_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A headless run (`--keys`) and the tests leave the system's clipboard
+/// alone: they copy to and paste from a clipboard of their own.
+fn private() -> bool {
+    cfg!(test) || crate::links::HEADLESS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+type Mem = Option<(String, Option<String>)>;
+type Last = Option<(String, Vec<El>)>;
+thread_local! {
+    /// The private clipboard (one per thread: tests run side by side) and
+    /// what was last copied to it.
+    static PRIVATE: std::cell::RefCell<(Mem, Last)> = const { std::cell::RefCell::new((None, None)) };
+}
+
+fn set_last(l: (String, Vec<El>)) {
+    if private() {
+        PRIVATE.with(|p| p.borrow_mut().1 = Some(l));
+    } else {
+        *LAST.lock().unwrap() = Some(l);
+    }
+}
+
+fn last() -> Last {
+    if private() { PRIVATE.with(|p| p.borrow().1.clone()) } else { LAST.lock().unwrap().clone() }
+}
+
+/// The clipboard in use: the system's, or the private one.
+mod sys {
+    use super::{Clip, PRIVATE, private, real};
+    pub fn set(text: &str, rtf: Option<&str>, html: Option<&str>) -> Result<(), String> {
+        if private() {
+            PRIVATE.with(|p| p.borrow_mut().0 = Some((text.to_string(), rtf.map(|s| s.to_string()))));
+            return Ok(());
+        }
+        real::set(text, rtf, html)
+    }
+    pub fn get_all() -> Result<Clip, String> {
+        if private() {
+            return Ok(PRIVATE.with(|p| match &p.borrow().0 {
+                Some((t, r)) => Clip { text: Some(t.clone()), rtf: r.as_ref().map(|r| r.as_bytes().to_vec()) },
+                None => Clip { text: None, rtf: None },
+            }));
+        }
+        real::get_all()
+    }
+}
+
 pub struct Clip {
     pub text: Option<String>,
     pub rtf: Option<Vec<u8>>,
 }
 
-#[cfg(all(windows, not(test)))]
-mod sys {
+#[cfg(windows)]
+mod real {
     use super::Clip;
     const CF_UNICODETEXT: u32 = 13;
     const GMEM_MOVEABLE: u32 = 2;
@@ -51,6 +102,7 @@ mod sys {
     }
 
     fn open() -> Result<(), String> {
+        super::SYSTEM_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // another program may hold the clipboard for a moment
         for _ in 0..10 {
             // SAFETY: plain Win32 call.
@@ -146,9 +198,9 @@ mod sys {
     }
 }
 
-/// Without Windows (and in tests): a clipboard inside the program.
-#[cfg(any(not(windows), test))]
-mod sys {
+/// Without Windows: a clipboard inside the program.
+#[cfg(not(windows))]
+mod real {
     use super::Clip;
     static MEM: std::sync::Mutex<Option<(String, Option<String>)>> = std::sync::Mutex::new(None);
     pub fn set(text: &str, rtf: Option<&str>, _html: Option<&str>) -> Result<(), String> {
@@ -192,14 +244,14 @@ pub fn put_els(els: &[El], like: &Document) -> Result<(), String> {
     let rtf = crate::export::to_rtf(&d);
     let html = crate::export::to_html(&d);
     let frag = html.split_once("<body>\n").map(|(_, b)| b).and_then(|b| b.rsplit_once("</body>")).map(|(b, _)| b).unwrap_or(&html);
-    *LAST.lock().unwrap() = Some((text.clone(), els.to_vec()));
+    set_last((text.clone(), els.to_vec()));
     sys::set(&text, Some(&rtf), Some(&cf_html(frag)))
 }
 
 /// Elements to paste from the clipboard.
 pub fn get_els() -> Result<Option<Vec<El>>, String> {
     let c = sys::get_all()?;
-    if let (Some(t), Some((lt, els))) = (&c.text, &*LAST.lock().unwrap()) {
+    if let (Some(t), Some((lt, els))) = (&c.text, &last()) {
         if t.replace("\r\n", "\n") == lt.replace("\r\n", "\n") {
             return Ok(Some(els.clone()));
         }
@@ -309,6 +361,63 @@ mod tests {
         sys::set("Zeile1\r\nZeile2", None, None).unwrap();
         wp.input(Input::Func(Func::Other(CLIP_PASTE)));
         assert!(wp.ed_ref().doc.plain_text(0, 99).ends_with("fettZeile1\nZeile2"));
+    }
+
+    /// A test (and a headless run) never opens the system's clipboard, and
+    /// one thread's private clipboard is not another's.
+    #[test]
+    fn tests_leave_the_system_clipboard_alone() {
+        use std::sync::atomic::Ordering::Relaxed;
+        assert!(private());
+        let before = SYSTEM_CALLS.load(Relaxed);
+        let mut wp = Wp::new(80, 25);
+        for c in "eins zwei".chars() {
+            wp.ed().insert_char(c);
+        }
+        wp.ed().block_anchor = Some(0);
+        wp.input(Input::Func(Func::Other(CLIP_COPY)));
+        wp.input(Input::Func(Func::Other(CLIP_PASTE)));
+        set_text("Zahlen").unwrap();
+        assert_eq!(sys::get_all().unwrap().text.as_deref(), Some("Zahlen"));
+        // Block Move and Copy (Ctrl-F4) go the same way
+        wp.ed().block_anchor = Some(0);
+        export_block(&mut wp, &[El::Ch('x')]);
+        assert_eq!(sys::get_all().unwrap().text.as_deref(), Some("x"));
+        std::thread::spawn(|| assert!(sys::get_all().unwrap().text.is_none())).join().unwrap();
+        assert_eq!(SYSTEM_CALLS.load(Relaxed), before, "the system clipboard was opened");
+    }
+
+    /// The block moved or copied with Ctrl-F4 can be retrieved in another
+    /// document (Ctrl-F4, 4 Retrieve, 1 Block), as in 5.1.
+    #[test]
+    fn block_retrieve_crosses_documents() {
+        for copy in [true, false] {
+            let mut wp = Wp::new(80, 25);
+            for c in "alpha beta".chars() {
+                wp.ed().insert_char(c);
+            }
+            wp.ed().cursor = 0;
+            wp.ed().block_anchor = Some(0);
+            wp.ed().cursor = 6;
+            wp.input(Input::Func(Func::Move));
+            wp.input(Input::Char('1'));
+            wp.input(Input::Char(if copy { '2' } else { '1' }));
+            wp.input(Input::Func(Func::Cancel));
+            assert!(!wp.has_screens());
+            assert_eq!(wp.ed_ref().doc.plain_text(0, 99), if copy { "alpha beta" } else { "beta" });
+            wp.input(Input::Func(Func::Switch));
+            assert_eq!(wp.cur, 1);
+            wp.input(Input::Func(Func::Move));
+            wp.input(Input::Char('4'));
+            wp.input(Input::Char('1'));
+            assert_eq!(wp.ed_ref().doc.plain_text(0, 99), "alpha ", "copy {copy}");
+            // and back in the first document, again
+            wp.input(Input::Func(Func::Switch));
+            wp.input(Input::Func(Func::Move));
+            wp.input(Input::Char('4'));
+            wp.input(Input::Char('1'));
+            assert!(wp.ed_ref().doc.plain_text(0, 99).contains("alpha "), "copy {copy}");
+        }
     }
 
     #[test]

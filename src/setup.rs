@@ -28,6 +28,17 @@ fn with_label(mut it: Item, label: &'static str) -> Item {
     it
 }
 
+/// The shared style library of 6.x has a row of its own in the 6.x
+/// interface, and in the 5.1 interface when the extras are shown.
+fn shared_library_row() -> bool {
+    crate::dlg::on() || crate::dlg::extras()
+}
+
+fn style_files(it: Item) -> Item {
+    let it = with_label(it, "    Library Filename");
+    if shared_library_row() { with_label(it, "    Shared Library Filename") } else { it }
+}
+
 fn unit_name(c: char) -> String {
     match c {
         'c' => "c = centimeters".into(),
@@ -44,7 +55,7 @@ const UNIT_CH: [char; 5] = ['"', 'c', 'p', 'w', 'u'];
 
 pub fn setup_menu(wp: &mut Wp) {
     let items = vec![
-        item('1', "~Mouse", |_| vec!["(Windows mouse)".into()], Edit::None),
+        item('1', "~Mouse", |_| vec![], Edit::Sub(Rc::new(|_| crate::envx::mouse()))),
         item('2', "~Display", |_| vec![], Edit::Sub(Rc::new(|_| display()))),
         item('3', "~Environment", |_| vec![], Edit::Sub(Rc::new(|_| environment()))),
         item('4', "~Initial Settings", |_| vec![], Edit::Sub(Rc::new(|_| initial_settings()))),
@@ -74,6 +85,35 @@ pub fn setup_menu(wp: &mut Wp) {
             ),
         ),
     ];
+    // the Setup box of 6.x numbers them Mouse, Display, Environment,
+    // Keyboard Layout, Location of Files; what 6.x has elsewhere keeps a letter
+    let items = if crate::dlg::on() {
+        let mut v: Vec<Item> = items.into_iter().collect();
+        for (it, key) in v.iter_mut().zip(['1', '2', '3', 'I', '4', '5', 'W']) {
+            it.key = key;
+        }
+        let initial = v.remove(3);
+        v.insert(5, initial);
+        crate::menus::relabel(
+            v,
+            &[
+                ('1', "~Mouse..."),
+                ('2', "~Display..."),
+                ('3', "~Environment..."),
+                ('4', "~Keyboard Layout..."),
+                ('5', "~Location of Files..."),
+                ('I', "~Initial Settings..."),
+            ],
+        )
+    } else {
+        items
+    };
+    // not in 5.1 or 6.2: every difference between the two in one place
+    let mut items = items;
+    if crate::dlg::on() {
+        items.insert(5.min(items.len()), item('6', "~Color Printing Palette...", |wp| vec![crate::palette::name_shown(&wp.settings.font.palette)], Edit::Sub(Rc::new(|_| crate::palette::list()))));
+    }
+    items.push(item('L', "Work ~Like", |wp| vec![crate::compat::summary(&wp.settings).into()], Edit::Sub(Rc::new(|_| crate::compat::screen()))));
     wp.push(Form::new("Setup", items));
 }
 
@@ -85,8 +125,73 @@ fn keyboard_name(wp: &Wp) -> String {
     }
 }
 
-fn display() -> Box<dyn Screen> {
-    let items = vec![
+/// Of `items`, those named in `keys` (old key, new key, new label or ""),
+/// in that order: a box of the 6.x interface made of 5.1's choices.
+fn pick(items: Vec<Item>, keys: &[(char, char, &'static str)]) -> Vec<Item> {
+    let mut items: Vec<Option<Item>> = items.into_iter().map(Some).collect();
+    let mut out = Vec::new();
+    for &(old, new, label) in keys {
+        if let Some(mut it) = items.iter_mut().find(|it| it.as_ref().is_some_and(|it| it.key == old)).and_then(|it| it.take()) {
+            it.key = new;
+            if !label.is_empty() {
+                it.labels[0] = label;
+            }
+            out.push(it);
+        }
+    }
+    out
+}
+
+fn sub(key: char, label: &'static str, f: fn() -> Box<dyn Screen>) -> Item {
+    item(key, label, |_| vec![], Edit::Sub(Rc::new(move |_| f())))
+}
+
+pub(crate) fn display() -> Box<dyn Screen> {
+    // 6.x: Display holds the screen type and the colours; what else 5.1
+    // has here is in its Screen Setup (View menu; Ctrl-F3, Shift-F1)
+    if crate::dlg::on() {
+        let mut items = vec![sub('2', "~Text Mode Screen Type/Colors...", text_mode62), sub('S', "~Screen Setup...", screen_setup62)];
+        items.extend(pick(display_items(), &[('I', 'I', "")]));
+        return Form::new("Display", items);
+    }
+    Form::new("Setup: Display", display_items())
+}
+
+pub(crate) fn text_mode62() -> Box<dyn Screen> {
+    let mut items = pick(display_items(), &[('3', '1', "Screen ~Type"), ('2', 'F', "Screen ~Font Attributes")]);
+    items.insert(1, item('2', "~Color Schemes...", |wp| vec![crate::schemes::name_in_use(&wp.settings)], Edit::Sub(Rc::new(|_| crate::schemes::open_list()))));
+    Form::new("Text Mode Screen Type/Colors", items)
+}
+
+/// 6.x's Screen Setup: 1 Screen Options, 4 Window Options, 5 Reveal
+/// Codes, 6 Zoom (2 and 3 are things this program does not have).
+pub(crate) fn screen_setup62() -> Box<dyn Screen> {
+    let mut items = vec![
+        sub('1', "~Screen Options...", || {
+            // 1 and 2 as in 6.2; the bar off leaves Alt-= and the right mouse button
+            let mut items = vec![
+                item('1', "~Pull-Down Menus", |wp| vec![yn(wp.settings.pull_down62)], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.pull_down62 = y)))),
+                alt_menu_item('2', "~Alt Key Activates Menus"),
+            ];
+            items.extend(pick(display_items(), &[('N', 'R', "~Ribbon"), ('O', 'O', "~Outline Bar"), ('B', 'B', "~Button Bar")]));
+            items.push(item('8', "Select Button Bar...", |wp| vec![crate::bbar::name_shown(wp)], Edit::Sub(Rc::new(|_| crate::bbar::select_screen()))));
+            items.push(item('9', "Button Bar Options...", |_| vec![], Edit::Sub(Rc::new(|wp| crate::bbar::options_screen(wp)))));
+            // (for the 5.1 menus: the 6.x boxes do not use them)
+            items.push(sub('M', "5.1 ~Menu Options...", menu_options));
+            Form::new("Screen Options", items)
+        }),
+        sub('4', "~Window Options...", || {
+            let keys = [('W', '1', "Framed ~Window"), ('H', '3', "~Hor. Scroll Bar"), ('V', 'V', "~Vert. Scroll Bar"), ('U', 'R', "~Ruler"), ('8', 'C', "Display ~Comments"), ('7', 'F', "Status Line ~Filename")];
+            Form::new("Window Options", pick(display_items(), &keys))
+        }),
+    ];
+    items.insert(1, sub('2', "~Display Characters...", crate::envx::display_characters));
+    items.extend(pick(display_items(), &[('6', '5', "~Reveal Codes Window Size"), ('5', '6', "~Zoom"), ('M', 'M', "")]));
+    Form::new("Screen Setup", items)
+}
+
+fn display_items() -> Vec<Item> {
+    vec![
         item(
             '1',
             "~Colors/Fonts/Attributes",
@@ -95,14 +200,21 @@ fn display() -> Box<dyn Screen> {
                     "wp" => "Classic blue".into(),
                     "mono" => "Black & White".into(),
                     "custom" => "Custom".into(),
-                    _ => "Standard colours (default)".into(),
+                    "her" => "Standard colours (default)".into(),
+                    _ => crate::schemes::name_in_use(&wp.settings),
                 }]
             },
             Edit::Choice(
-                vec!["Standard colours (default)", "Classic blue", "Black & White", "Custom…"],
+                // (from 6.x: the list of colour schemes)
+                if crate::dlg::extras() {
+                    vec!["Standard colours (default)", "Classic blue", "Black & White", "Custom…", "Color Schemes…"]
+                } else {
+                    vec!["Standard colours (default)", "Classic blue", "Black & White", "Custom…"]
+                },
                 Rc::new(|wp, k| match k {
                     // the custom set is chosen and opens for editing
                     3 => crate::colors::open(wp),
+                    4 => wp.push(crate::schemes::open_list()),
                     _ => set(wp, |s| s.colors = ["her", "wp", "mono"][k].into()),
                 }),
             ),
@@ -126,6 +238,37 @@ fn display() -> Box<dyn Screen> {
             })),
         ),
         item('4', "~Menu Options", |_| vec![], Edit::Sub(Rc::new(|_| menu_options()))),
+        // 5.1 has the hard return character; 6.2 added the one for spaces
+        item('R', "Hard ~Return and Space Display Characters", |wp| vec![format!("{} {}", wp.settings.env.hard_return_char, wp.settings.env.space_char).trim().to_string()], Edit::Sub(Rc::new(|_| crate::envx::display_characters()))),
+        // from 6.x (View menu): a tab ruler on top, a scroll bar at the right
+        item('U', "R~uler on Top", |wp| vec![(if wp.settings.ruler { "Yes" } else { "No" }).into()], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.ruler = y)))),
+        item('B', "~Button Bar", |wp| vec![(if wp.settings.button_bar { "Yes" } else { "No" }).into()], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.button_bar = y)))),
+        item('T', "Bu~tton Bar Setup", |wp| vec![crate::bbar::name_shown(wp)], Edit::Sub(Rc::new(|_| crate::bbar::setup_menu51()))),
+        item('N', "Ribbo~n", |wp| vec![(if wp.settings.ribbon { "Yes" } else { "No" }).into()], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.ribbon = y)))),
+        item('V', "~Vertical Scroll Bar", |wp| vec![(if wp.settings.scroll_bar { "Yes" } else { "No" }).into()], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.scroll_bar = y)))),
+        item('H', "~Horizontal Scroll Bar", |wp| vec![yn(wp.settings.hscroll_bar)], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.hscroll_bar = y)))),
+        // (the current document in a frame, or maximized again)
+        item(
+            'W',
+            "Framed ~Window",
+            |wp| vec![yn(crate::frames::mode(wp, wp.cur) != crate::frames::Mode::Max)],
+            Edit::YesNo(Rc::new(|wp, y| if y { crate::frames::frame(wp) } else { crate::frames::maximize(wp) })),
+        ),
+        item('O', "~Outline Bar", |wp| vec![(if wp.settings.outline_bar { "Yes" } else { "No" }).into()], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.outline_bar = y)))),
+        // the 5.1 menus with or without the choices that come from 6.x
+        item(
+            'X',
+            "WordPerfect 6 E~xtras",
+            |wp| vec![(if wp.settings.show_extras { "Shown" } else { "Hidden" }).into()],
+            Edit::Choice(vec!["Shown", "Hidden"], Rc::new(|wp, k| set(wp, |s| s.show_extras = k == 0))),
+        ),
+        // not in 5.1: how the menus look
+        item(
+            'I',
+            "~Interface",
+            |wp| vec![(if wp.settings.interface == "62" { "6.2 dialog boxes" } else { "5.1 menus" }).into()],
+            Edit::Choice(vec!["5.1 menus", "6.2 dialog boxes"], Rc::new(|wp, k| set(wp, |s| s.interface = ["51", "62"][k].into()))),
+        ),
         item(
             '5',
             "Screen Si~ze",
@@ -187,14 +330,27 @@ fn display() -> Box<dyn Screen> {
             |wp| vec![yn(wp.settings.comments_display)],
             Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.comments_display = y))),
         ),
-    ];
-    Form::new("Setup: Display", items)
+        // not in 5.1 or 6.2: room between the text and the window's edge
+        item(
+            'M',
+            "Window ~Margin",
+            |wp| vec![margin_name(wp.settings.window_margin)],
+            Edit::Choice(MARGINS.iter().map(|m| m.0).collect(), Rc::new(|wp, k| set(wp, |s| s.window_margin = MARGINS[k].1))),
+        ),
+    ]
 }
 
-fn environment() -> Box<dyn Screen> {
+/// Window Margin: the names and the pixels (for letters 18 pixels high).
+const MARGINS: [(&str, u32); 4] = [("None", 0), ("Small", 4), ("Medium", 8), ("Large", 14)];
+
+fn margin_name(px: u32) -> String {
+    MARGINS.iter().find(|m| m.1 == px).map_or_else(|| format!("{px} pixels"), |m| m.0.to_string())
+}
+
+pub(crate) fn environment() -> Box<dyn Screen> {
     let items = vec![
         item('1', "~Backup Options", |_| vec![], Edit::Sub(Rc::new(|_| backup()))),
-        item('2', "B~eep Options", |_| vec!["(Windows sounds)".into()], Edit::None),
+        item('2', "B~eep Options", |_| vec![], Edit::Sub(Rc::new(|_| beep_options()))),
         item('T', "~Typing Aids (quotes, spelling, autocorrect)", |_| vec![], Edit::Sub(Rc::new(|_| crate::aids::setup_screen()))),
         item(
             '7',
@@ -203,6 +359,32 @@ fn environment() -> Box<dyn Screen> {
             Edit::Choice(crate::hyph::PROMPT_NAMES.to_vec(), Rc::new(|_, k| crate::hyph::set_prompt_setting(k as u8))),
         ),
         item('8', "~Units of Measure", |wp| vec![unit_name(wp.settings.unit_entry)], Edit::Sub(Rc::new(|_| units()))),
+        crate::envx::speed_item('3'),
+        // from 6.2: the language of new documents, the delimiters of text data files
+        crate::envx::language_item('G', "Lan~guage"),
+        sub('D', "~Delimited Text Options", crate::envx::delimited),
+        // 6.2's Environment box has it; in the 5.1 menus it is a row of Work Like only
+        item('A', "~Auto Code Placement", |wp| vec![yn(crate::compat::get(&wp.settings, "codes"))], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| crate::compat::set(s, "codes", y))))),
+        // from 6.2: two Block options (both off = as in 5.1)
+        item(
+            'L',
+            "~Leave Block On After Formatting",
+            |wp| vec![(if wp.settings.block_stays { "Yes" } else { "No" }).into()],
+            Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.block_stays = y))),
+        ),
+        item(
+            'R',
+            "Typing ~Replaces Blocked Text",
+            |wp| vec![(if wp.settings.typing_replaces_block { "Yes" } else { "No" }).into()],
+            Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.typing_replaces_block = y))),
+        ),
+        // a preference: 5.1 calculates a formula from left to right, 6.x as a spreadsheet does
+        item(
+            'O',
+            "Formula ~Order in Tables",
+            |wp| vec![(if wp.settings.formula_order == "62" { "Multiplication first (6.x)" } else { "Left to right (5.1)" }).into()],
+            Edit::Choice(vec!["Left to right (5.1): 1+2*2 = 6", "Multiplication first (6.x): 1+2*2 = 5"], Rc::new(|wp, k| set(wp, |s| s.formula_order = ["51", "62"][k].into()))),
+        ),
         // not in 5.1: the format of names typed without an extension
         item(
             'F',
@@ -220,11 +402,76 @@ fn environment() -> Box<dyn Screen> {
             edit: Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.alternate_keys = y))),
         },
     ];
+    // 6.x: 1 Backup Options, 2 Beep Options, 3 Units of Measure, 7 Prompt
+    // for Hyphenation, K the keyboard, V and Y the two Block options; its
+    // T and F are other things, so Typing Aids and the save format move
+    if crate::dlg::on() {
+        let keys = [
+            ('1', '1', "~Backup Options..."),
+            ('2', '2', "B~eep Options..."),
+            ('8', '3', "~Units of Measure..."),
+            ('G', '4', "~Language..."),
+            ('D', '5', "~Delimited Text Options..."),
+            ('3', '6', "~Cursor Speed"),
+            ('7', '7', ""),
+            ('9', 'K', "Alternate ~Keyboard"),
+            ('A', 'T', "Au~to Code Placement"),
+            ('L', 'V', "Lea~ve Block On After Block Operation"),
+            ('R', 'Y', "T~yping Replaces Blocked Text"),
+            ('T', 'Q', "Typing Aids (~quotes, spelling, autocorrect)..."),
+            ('F', 'S', "Default ~Save Format"),
+            ('O', 'O', ""),
+        ];
+        return Form::new("Environment", pick(items, &keys));
+    }
+    let items = items.into_iter().filter(|it| it.key != 'A').collect();
     Form::new("Setup: Environment", items)
 }
 
-fn backup() -> Box<dyn Screen> {
-    let items = vec![
+/// Beep Options: the system's sound on an error message, when the
+/// hyphenation prompt comes up, when a search finds nothing.
+fn beep_options() -> Box<dyn Screen> {
+    let row = |key, label, k: usize| item(key, label, move |wp| vec![yn(wp.settings.beep[k])], Edit::YesNo(Rc::new(move |wp, y| set(wp, |s| s.beep[k] = y))));
+    let items = vec![row('1', "Beep on ~Error", 0), row('2', "Beep on ~Hyphenation", 1), row('3', "Beep on ~Search Failure", 2)];
+    Form::new(if crate::dlg::on() { "Beep Options" } else { "Setup: Beep Options" }, items)
+}
+
+pub(crate) fn backup() -> Box<dyn Screen> {
+    // 6.x: 1 Timed Document Backup, 2 Minutes Between Backups, 3 Back Up
+    // Original Document; the directory is in Location of Files there
+    if crate::dlg::on() {
+        return backup62();
+    }
+    let mut f = Form::new("Setup: Backup", backup_items());
+    f.footer = "Timed backup files are kept in the Backup Directory. Selection: 0".into();
+    f
+}
+
+fn backup62() -> Box<dyn Screen> {
+    let mut items = vec![
+        item(
+            '1',
+            "~Timed Document Backup",
+            |wp| vec![yn(wp.settings.backup_minutes > 0)],
+            Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.backup_minutes = if !y { 0 } else if s.backup_minutes > 0 { s.backup_minutes } else { 10 }))),
+        ),
+        item(
+            '2',
+            "~Minutes Between Backups",
+            |wp| vec![wp.settings.backup_minutes.to_string()],
+            Edit::Fields(Rc::new(|wp, v| {
+                if let Ok(m) = v[0].trim().parse::<u32>() {
+                    set(wp, |s| s.backup_minutes = m);
+                }
+            })),
+        ),
+    ];
+    items.extend(pick(backup_items(), &[('2', '3', "Back Up ~Original Document (.BK!)"), ('4', 'A', ""), ('3', 'D', "")]));
+    Form::new("Backup", items)
+}
+
+fn backup_items() -> Vec<Item> {
+    vec![
         Item {
             key: '1',
             labels: vec!["~Timed Document Backup", "  Minutes Between Backups"],
@@ -237,8 +484,8 @@ fn backup() -> Box<dyn Screen> {
         },
         item(
             '4',
-            "~Autosave Word documents (minutes, 0 = off)",
-            |wp| vec![wp.settings.autosave_minutes.to_string()],
+            "~Autosave Word Documents (min.)",
+            |wp| vec![if wp.settings.autosave_minutes == 0 { "0 (off)".into() } else { wp.settings.autosave_minutes.to_string() }],
             Edit::Fields(Rc::new(|wp, v| {
                 if let Ok(n) = v[0].trim().parse::<u32>() {
                     set(wp, |s| s.autosave_minutes = n);
@@ -260,10 +507,7 @@ fn backup() -> Box<dyn Screen> {
                 set(wp, |s| s.backup_dir = if v[0].trim().is_empty() { None } else { Some(p) });
             })),
         ),
-    ];
-    let mut f = Form::new("Setup: Backup", items);
-    f.footer = "Timed backup files are kept in the Backup Directory. Selection: 0".into();
-    f
+    ]
 }
 
 fn units() -> Box<dyn Screen> {
@@ -281,8 +525,8 @@ fn units() -> Box<dyn Screen> {
             Edit::Choice(UNITS.to_vec(), Rc::new(|wp, k| set(wp, |s| s.unit_status = UNIT_CH[k]))),
         ),
     ];
-    let mut f = Form::new("Setup: Units of Measure", items);
-    f.footer = "Legend: \" = inches  i = inches  c = centimeters  p = points  w = 1200ths  u = 4.2 Units".into();
+    let mut f = Form::new(if crate::dlg::on() { "Units of Measure" } else { "Setup: Units of Measure" }, items);
+    f.footer = "Legend: \" i = inches  c = centimeters  p = points  w = 1200ths  u = 4.2 Units".into();
     f
 }
 
@@ -307,13 +551,7 @@ fn initial_settings() -> Box<dyn Screen> {
             '5',
             "~Initial Codes",
             |wp| vec![format!("{} code(s)", wp.settings.initial_code_els().len())],
-            Edit::Action(Rc::new(|wp| {
-                let els = wp.settings.initial_code_els();
-                crate::subedit::open(wp, "Initial Codes (all new documents)", els, true, |wp, els| {
-                    let codes: Vec<_> = els.into_iter().filter(|e| !e.is_char()).collect();
-                    set(wp, |s| s.set_initial_code_els(&codes));
-                });
-            })),
+            Edit::Action(Rc::new(edit_initial_codes)),
         ),
         item(
             '6',
@@ -325,13 +563,33 @@ fn initial_settings() -> Box<dyn Screen> {
                 }
             })),
         ),
+        // from 6.x (Font Setup): the initial font of all new documents
+        item(
+            'F',
+            "Initial ~Font (all new documents)",
+            |wp| {
+                let f = wp.settings.font.new_doc_font();
+                vec![format!("{} {}pt", f.name, f.size_cpt as f64 / 100.0)]
+            },
+            Edit::Sub(Rc::new(|wp| crate::fontsetup::all_new_list(wp))),
+        ),
     ];
-    let mut f = Form::new("Setup: Initial Settings", items);
-    f.footer = "Date: 1 Day  2 Month  3 Month name  4 Year  5 Year (2)  6 Weekday  7 Hour(24) 8 Hour(12) 9 Min 0 am/pm".into();
+    let mut f = Form::new(if crate::dlg::on() { "Initial Settings" } else { "Setup: Initial Settings" }, items);
+    f.footer = "Date: 1 Day  2 Month  3 Month name  4 Year  5 Year (2 digits)  6 Weekday\n      7 Hour (24)  8 Hour (12)  9 Minute  0 am/pm".into();
     f
 }
 
-fn locations() -> Box<dyn Screen> {
+/// The Initial Codes of all new documents (Setup, Initial Settings, 5;
+/// in 6.x: Format, Document, 2 Initial Codes Setup).
+pub fn edit_initial_codes(wp: &mut Wp) {
+    let els = wp.settings.initial_code_els();
+    crate::subedit::open(wp, "Initial Codes (all new documents)", els, true, |wp, els| {
+        let codes: Vec<_> = els.into_iter().filter(|e| !e.is_char()).collect();
+        set(wp, |s| s.set_initial_code_els(&codes));
+    });
+}
+
+pub(crate) fn locations() -> Box<dyn Screen> {
     let path_item = |key: char, label: &'static str, get: fn(&Wp) -> String, put: fn(&mut crate::settings::Settings, Option<PathBuf>)| {
         item(
             key,
@@ -363,14 +621,18 @@ fn locations() -> Box<dyn Screen> {
             |wp| wp.settings.macro_dirs.first().map(|p| p.display().to_string()).unwrap_or_default(),
             |s, p| s.macro_dirs = p.into_iter().collect(),
         ),
-        with_label(item(
+        style_files(item(
             '5',
             "~Style Files",
             |wp| {
                 vec![
                     wp.settings.style_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
                     wp.settings.style_library.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
+                    wp.settings.style_library_shared.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
                 ]
+                .into_iter()
+                .take(if shared_library_row() { 3 } else { 2 })
+                .collect()
             },
             Edit::Fields(Rc::new(|wp, v| {
                 let dir = v[0].trim();
@@ -383,17 +645,58 @@ fn locations() -> Box<dyn Screen> {
                 }
                 let lib = v.get(1).map(|s| s.trim().to_string()).unwrap_or_default();
                 let lib = if lib.is_empty() { None } else { Some(PathBuf::from(lib)) };
+                let shared = v.get(2).map(|s| s.trim().to_string());
                 set(wp, |s| {
                     s.style_dir = dir;
                     s.style_library = lib;
+                    if let Some(sh) = shared {
+                        s.style_library_shared = if sh.is_empty() { None } else { Some(PathBuf::from(sh)) };
+                    }
                 });
             })),
-        ), "    Library Filename"),
+        )),
         path_item(
             '7',
             "~Documents (home directory)",
             |wp| wp.settings.default_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
             |s, p| s.default_dir = p,
+        ),
+        path_item(
+            'T',
+            "~Template Files",
+            |wp| crate::templates::dir(wp).display().to_string(),
+            |s, p| s.template_dir = p,
+        ),
+        // not in 5.1: grammar checking uses a LanguageTool the user installed
+        with_label(
+            item(
+                'G',
+                "~Grammar Checker (LanguageTool)",
+                |wp| {
+                    let g = &wp.settings.grammar;
+                    vec![g.dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default(), g.port.to_string()]
+                },
+                Edit::Fields(Rc::new(|wp, v| {
+                    let dir = v[0].trim();
+                    let dir = if dir.is_empty() { None } else { Some(PathBuf::from(dir)) };
+                    if let Some(d) = &dir {
+                        if crate::grammar::find_jar(d).is_none() {
+                            wp.flash(&format!("ERROR: languagetool-server.jar not found in {}", d.display()));
+                            return;
+                        }
+                    }
+                    let port = v.get(1).map(|s| s.trim()).unwrap_or("");
+                    let Some(port) = (if port.is_empty() { Some(8081) } else { port.parse::<u16>().ok().filter(|&p| p > 0) }) else {
+                        wp.flash("ERROR: Port must be a number from 1 to 65535");
+                        return;
+                    };
+                    set(wp, |s| {
+                        s.grammar.dir = dir;
+                        s.grammar.port = port;
+                    });
+                })),
+            ),
+            "    Port",
         ),
         // not in 5.1: the folder with settings.txt, startup.txt, the
         // macros (WPM), revisions and recovery copies, opened in the
@@ -415,6 +718,20 @@ fn locations() -> Box<dyn Screen> {
             })),
         ),
     ];
+    // 6.x: 1 Backup Files, 2 Macros/Keyboards, 3 Writing Tools, 5 Style
+    // Files, 7 Documents, T Template Files
+    if crate::dlg::on() {
+        let keys = [
+            ('1', '1', ""),
+            ('2', '2', "~Macros/Keyboards"),
+            ('G', '3', "~Writing Tools: Grammar Checker (LanguageTool)"),
+            ('5', '5', ""),
+            ('7', '7', "~Documents"),
+            ('T', 'T', ""),
+            ('8', 'E', ""),
+        ];
+        return Form::new("Location of Files", pick(items, &keys));
+    }
     Form::new("Setup: Location of Files", items)
 }
 
@@ -435,6 +752,11 @@ pub fn change(wp: &mut Wp, f: impl FnOnce(&mut crate::settings::Settings)) {
 
 const LETTERS: [&str; 4] = ["bold", "underline", "reverse", "none"];
 
+/// Alt pressed and let go alone opens the menu bar (5.1: Menu Options, 4; 6.2: Screen Options, 2).
+fn alt_menu_item(key: char, label: &'static str) -> Item {
+    item(key, label, |wp| vec![yn(wp.settings.alt_menu)], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.alt_menu = y))))
+}
+
 fn menu_options() -> Box<dyn Screen> {
     let items = vec![
         item(
@@ -452,6 +774,7 @@ fn menu_options() -> Box<dyn Screen> {
             |wp| vec![yn(wp.settings.menu_bar_separator)],
             Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.menu_bar_separator = y))),
         ),
+        alt_menu_item('4', "~Alt Key Selects Pull-Down Menu"),
         item(
             '8',
             "Menu ~Bar Remains Visible",
@@ -459,7 +782,7 @@ fn menu_options() -> Box<dyn Screen> {
             Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.menu_bar_visible = y))),
         ),
     ];
-    let mut f = Form::new("Setup: Menu Options", items);
+    let mut f = Form::new(if crate::dlg::on() { "5.1 Menu Options" } else { "Setup: Menu Options" }, items);
     f.footer = "Alt-= or the right mouse button shows the menu bar.   Selection: 0".into();
     f
 }

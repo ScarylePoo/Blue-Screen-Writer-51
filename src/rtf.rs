@@ -9,6 +9,8 @@
 //! Written from the RTF 1.9.1 specification.
 
 use crate::doc::*;
+use crate::fmt::{Border, Fmt};
+use crate::notes::NoteOpts;
 use std::collections::HashMap;
 
 // ---------------------------------------------------------------------------
@@ -147,8 +149,59 @@ struct GState {
     fs: u32,
     uc: u32,
     just: Justify,
+    /// `\fi`, `\sa` and `\sl` of the paragraph (twips)
+    fi: i32,
+    sa: i32,
+    sl: i32,
     intbl: bool,
     dest: Dest,
+    /// `\cf`: entry of the colour table
+    cf: i32,
+    /// inside a field result (the colour of a link is not a print colour)
+    in_field: bool,
+    /// paragraph: border lines top, left, bottom, right; `\shading`
+    /// (1/100 %) and `\cbpat`; `\dropcapli` and `\dropcapt`
+    pb: [Option<LineStyle>; 4],
+    pshading: i32,
+    pcbpat: i32,
+    dropli: i32,
+    dropt: i32,
+    /// … of each side what a `LineStyle` does not say (linefill.rs)
+    pbx: [BrdrX; 4],
+}
+
+/// More of a border line: the entry of the colour table (`\brdrcf`, 0 =
+/// none), thin thick or thick thin (the pen style, 0 = neither), a shadow.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct BrdrX {
+    cf: i32,
+    style: u8,
+    shadow: bool,
+}
+
+impl BrdrX {
+    fn word(&mut self, word: &str, p: Option<i32>) {
+        match word {
+            "brdrcf" => self.cf = p.unwrap_or(0),
+            "brdrsh" => self.shadow = true,
+            w if w.starts_with("brdrtnth") => self.style = crate::linefill::THIN_THICK,
+            w if w.starts_with("brdrthtn") => self.style = crate::linefill::THICK_THIN,
+            "brdrw" => {}
+            _ => self.style = 0,
+        }
+    }
+}
+
+/// The border the lines of four sides (top, left, bottom, right) make,
+/// with the colours of `colors` and a fill.
+fn border_of(lines: [Option<LineStyle>; 4], x: [BrdrX; 4], colors: &[Option<(u8, u8, u8)>], fill: crate::linefill::Fill) -> Option<Border> {
+    let pen = |i: usize| {
+        lines[i].filter(|l| *l != LineStyle::None).map(|l| crate::linefill::Pen {
+            style: if x[i].style != 0 { x[i].style } else { l as u8 },
+            color: colors.get(x[i].cf.max(0) as usize).copied().flatten().filter(|c| x[i].cf > 0 && *c != (0, 0, 0)),
+        })
+    };
+    crate::borders::from_word_pens([pen(0), pen(1), pen(2), pen(3)], fill, (0..4).any(|i| x[i].shadow && lines[i].is_some_and(|l| l != LineStyle::None)))
 }
 
 impl GState {
@@ -175,14 +228,67 @@ impl GState {
             fs: 24,
             uc: 1,
             just: Justify::Left,
+            fi: 0,
+            sa: 0,
+            sl: 0,
             intbl: false,
             dest: Dest::Text,
+            cf: 0,
+            in_field: false,
+            pb: [None; 4],
+            pshading: 0,
+            pcbpat: 0,
+            dropli: 0,
+            dropt: 0,
+            pbx: [BrdrX::default(); 4],
         }
     }
     fn plain(&mut self) {
-        let keep = (self.uc, self.just, self.intbl, self.dest);
+        let keep = (self.uc, self.just, self.intbl, self.dest, self.in_field, self.pb, self.pshading, self.pcbpat, self.dropli, self.dropt);
+        let pbx = self.pbx;
         *self = GState::new();
-        (self.uc, self.just, self.intbl, self.dest) = keep;
+        (self.uc, self.just, self.intbl, self.dest, self.in_field, self.pb, self.pshading, self.pcbpat, self.dropli, self.dropt) = keep;
+        self.pbx = pbx;
+    }
+    /// `\pard`: the paragraph properties start again.
+    fn pard(&mut self) {
+        self.just = Justify::Left;
+        (self.fi, self.sa, self.sl) = (0, 0, 0);
+        self.intbl = false;
+        (self.pb, self.pshading, self.pcbpat, self.dropli, self.dropt) = ([None; 4], 0, 0, 0, 0);
+        self.pbx = [BrdrX::default(); 4];
+    }
+    /// The paragraph holds the letter of a drop cap.
+    fn drop_cap(&self) -> bool {
+        self.dropli >= 2 && self.dropt > 0
+    }
+}
+
+/// What the `\brdr…` words that follow describe.
+#[derive(Clone, Copy, PartialEq)]
+enum BrdrOf {
+    /// a table cell (`brdr_side`) or something we do not keep
+    Other,
+    /// side of the paragraph (4 = `\box`, all four)
+    Para(usize),
+    /// side of the page
+    Page(usize),
+}
+
+/// A line after one more `\brdr…` word.
+fn brdr_word(cur: LineStyle, word: &str, p: Option<i32>) -> LineStyle {
+    match word {
+        "brdrs" | "brdrhair" => LineStyle::Single,
+        "brdrth" => LineStyle::Thick,
+        "brdrdot" => LineStyle::Dotted,
+        "brdrnone" | "brdrnil" | "brdrtbl" => LineStyle::None,
+        // the width (twips) tells the solid lines apart
+        "brdrw" => match cur {
+            LineStyle::Single | LineStyle::Thick | LineStyle::ExtraThick if p.unwrap_or(0) > 0 => crate::fmt_build::solid_by_width(p.unwrap_or(0) as f64 / 20.0),
+            other => other,
+        },
+        w if w.starts_with("brdrdash") => LineStyle::Dashed,
+        _ => LineStyle::Double,
     }
 }
 
@@ -198,12 +304,24 @@ struct Target {
     attrs: AttrSet,
     font: FontSpec,
     just: Justify,
+    /// `[First Ln Ind]` and `[Para Spacing]` in effect
+    par: (i32, u32),
     para_started: bool,
     pending_tab: bool,
     depth: usize,
     kind: TKind,
     tbl: TableState,
     rev: Option<(bool, String, String)>,
+    /// print colour of the text so far (`[Color]`)
+    color: u32,
+    /// the `[Drop Cap]` code of a drop cap paragraph whose `\par` was
+    /// left out: the paragraph after it continues the line, and its
+    /// paragraph codes go in front of that code
+    drop_at: Option<usize>,
+    /// how many characters the drop caps hold as the last `[Drop Cap Def]` says
+    drop_len: u8,
+    /// where the codes of the current paragraph stand
+    para_at: usize,
 }
 
 fn sync_rev(t: &mut Target, want: Option<(bool, String, String)>) {
@@ -340,6 +458,13 @@ impl TableState {
         }
     }
 
+    /// The row that is about to end has a fixed height (WPU; before `row_end`).
+    pub fn row_height(&mut self, h: i32) {
+        if self.in_tbl {
+            self.info.rows.entry(self.rows_done).or_default().height = Some(h.max(60));
+        }
+    }
+
     /// The merge flags of the row that is about to end (before `row_end`).
     pub fn row_merge(&mut self, flags: &[u8]) {
         if self.in_tbl && flags.iter().any(|f| *f != 0) {
@@ -425,7 +550,7 @@ pub(crate) fn widths_from_bounds(bounds: &[i32], left: i32) -> Vec<i32> {
 
 impl Target {
     fn new(kind: TKind, depth: usize, font: FontSpec) -> Target {
-        Target { els: vec![], attrs: AttrSet::default(), font, just: Justify::Left, para_started: false, pending_tab: false, depth, kind, tbl: TableState::default(), rev: None }
+        Target { els: vec![], attrs: AttrSet::default(), font, just: Justify::Left, par: (0, 100), para_started: false, pending_tab: false, depth, kind, tbl: TableState::default(), rev: None, color: 0, drop_at: None, drop_len: 1, para_at: 0 }
     }
 }
 
@@ -466,12 +591,31 @@ struct Parser<'a> {
     /// row definition: `\trhdr`, `\trqc` / `\trqr`, 100 % wide,
     /// `\trgaph`, `\trpaddl` … `\trpaddb`
     tr_hdr: bool,
+    /// `\trrh`: negative = exactly so high
+    tr_rh: i32,
     tr_just: Option<TblPos>,
     tr_full: (i32, i32),
     tr_gaph: Option<i32>,
     tr_padd: [Option<i32>; 4],
     rev_authors: Vec<String>,
     rev_name: String,
+    /// written by this program: colour 1 is the red of redlined text
+    own: bool,
+    brdr_of: BrdrOf,
+    /// `[Para Border]` in effect in the main text
+    border: Option<Border>,
+    /// page border: lines top, left, bottom, right and `\pgbrdropt`
+    pgb: [Option<LineStyle>; 4],
+    pgbx: [BrdrX; 4],
+    pgb_opt: i32,
+    /// footnote / endnote numbering: method, restart on each page, first
+    /// number; footnotes below the text (`\ftntj`)
+    note_method: [u8; 2],
+    note_per_page: bool,
+    note_start: [u32; 2],
+    note_below: bool,
+    /// a `\sect` was read: what follows is not the first section
+    sect_seen: bool,
 }
 
 const SKIP_DESTS: &[&str] = &[
@@ -526,6 +670,8 @@ impl<'a> Parser<'a> {
         w.set(Attr::Subscript, s.sub);
         w.set(Attr::Outline, s.outl);
         w.set(Attr::Shadow, s.shad);
+        // \v: kept as hidden text (the document then starts with it not shown)
+        w.set(Attr::Hidden, s.hidden);
         w
     }
 
@@ -533,9 +679,7 @@ impl<'a> Parser<'a> {
     /// justification, attribute and font codes.
     fn prepare(&mut self, sync: bool) {
         let want = self.want_attrs();
-        let font = self.want_font();
-        let just = self.st.just;
-        let intbl = self.st.intbl;
+        let mut font = self.want_font();
         self.table_sync();
         let rev = self.want_rev();
         let t = self.target();
@@ -544,23 +688,102 @@ impl<'a> Parser<'a> {
             t.pending_tab = false;
             t.els.push(El::Code(Code::Tab));
         }
-        if !t.para_started {
-            t.para_started = true;
-            // (also inside tables: the next cell's paragraph switches back)
-            let _ = intbl;
-            if just != t.just {
-                t.els.push(El::Code(Code::Just(just)));
-                t.just = just;
-            }
-        }
+        self.para_begin(true);
         if !sync {
             return;
+        }
+        let color = self.want_color();
+        let drop = self.st.drop_cap();
+        let t = self.target();
+        // (the size of a drop cap comes from its [Drop Cap] code)
+        if drop {
+            font.size_cpt = t.font.size_cpt;
+        }
+        // print colour: a [Color] code wherever the colour of the text changes
+        if color != t.color {
+            let (r, g, b) = crate::pcolor::from_rgb(color);
+            t.els.push(El::Code(Code::Fmt(Fmt::Color(r, g, b))));
+            t.color = color;
         }
         sync_attrs(&mut t.els, &mut t.attrs, &mut t.font, want, font);
     }
 
+    /// The colour `\cf` asks for (0 = black / automatic).
+    fn want_color(&self) -> u32 {
+        if self.st.in_field || (self.own && self.st.cf == 1) {
+            return 0;
+        }
+        self.colors.get(self.st.cf.max(0) as usize).copied().flatten().map_or(0, |(r, g, b)| (r as u32) << 16 | (g as u32) << 8 | b as u32)
+    }
+
+    /// The paragraph border the paragraph properties describe.
+    fn want_border(&self) -> Option<Border> {
+        let s = &self.st;
+        // (each side its own line and colour, a shadow, a fill in colour: linefill.rs)
+        let fill = crate::linefill::rtf_parse_fill(s.pshading, None, None, self.colors.get(s.pcbpat.max(0) as usize).copied().flatten().filter(|_| s.pcbpat > 0));
+        border_of(s.pb, s.pbx, &self.colors, fill)
+    }
+
+    /// The codes at the start of a paragraph: justification (`just`: not
+    /// for a paragraph without text) and the drop cap.
+    fn para_begin(&mut self, just: bool) {
+        if self.target().para_started {
+            return;
+        }
+        let main = self.targets.len() == 1;
+        let (j, drop, intbl) = (self.st.just, self.st.drop_cap(), self.st.intbl);
+        // first line indent (a hanging one is a list's), and the room after
+        // the paragraph as paragraph spacing, of its line height
+        let first = if main && !intbl && self.st.fi > 0 { self.st.fi * 1200 / 1440 } else { 0 };
+        let line = (self.st.fs as i64 * 10).max(100) * if self.st.sl > 0 { self.st.sl as i64 } else { 240 } / 240;
+        let space = if main && !intbl && self.st.sa > 0 { (100 + self.st.sa as i64 * 100 / line).clamp(100, 2000) as u32 } else { 100 };
+        let t = self.targets.last_mut().unwrap();
+        t.para_started = true;
+        // the text behind a drop cap: its codes stand before the cap
+        let at = t.drop_at.take().filter(|at| *at <= t.els.len()).unwrap_or(t.els.len());
+        t.para_at = at;
+        // (also inside tables: the next cell's paragraph switches back)
+        if just && !drop && j != t.just {
+            t.els.insert(at, El::Code(Code::Just(j)));
+            t.just = j;
+        }
+        if just && main && !intbl {
+            if first != t.par.0 {
+                t.els.push(El::Code(Code::Fmt(Fmt::FirstIndent(first))));
+                t.par.0 = first;
+            }
+            if space.abs_diff(t.par.1) > 2 {
+                t.els.push(El::Code(Code::Fmt(Fmt::ParaSpacing(space))));
+                t.par.1 = space;
+            }
+        }
+        if drop && main && !intbl {
+            t.drop_at = Some(t.els.len());
+            t.els.push(El::Code(Code::Fmt(Fmt::DropCap { lines: self.st.dropli.clamp(2, 9) as u8, margin: self.st.dropt == 2 })));
+        }
+    }
+
+    /// The end of a paragraph of the main text outside tables: what its
+    /// properties say now is its border (`[Para Border]` at its start
+    /// where the border changes).
+    fn para_border(&mut self) {
+        if self.targets.len() != 1 || self.st.intbl || self.targets[0].tbl.in_tbl {
+            return;
+        }
+        let border = self.want_border();
+        if border != self.border {
+            self.border = border;
+            let t = &mut self.targets[0];
+            let mut at = t.para_at.min(t.els.len());
+            if matches!(t.els.get(at), Some(El::Code(Code::Just(_)))) {
+                at += 1;
+            }
+            t.els.insert(at, El::Code(Code::Fmt(Fmt::ParaBorder(border))));
+        }
+    }
+
     fn emit_char(&mut self, c: char) {
-        if self.st.dest != Dest::Text || self.st.hidden {
+        if self.st.dest != Dest::Text {
             return;
         }
         if (c as u32) < 0x20 && c != '\t' || c == '\u{200b}' || c == '\u{feff}' {
@@ -580,7 +803,7 @@ impl<'a> Parser<'a> {
     }
 
     fn emit_code(&mut self, code: Code, sync: bool) {
-        if self.st.dest != Dest::Text || self.st.hidden {
+        if self.st.dest != Dest::Text {
             return;
         }
         self.prepare(sync);
@@ -629,6 +852,24 @@ impl<'a> Parser<'a> {
             t.pending_tab = false;
             t.els.push(El::Code(Code::Tab));
         }
+        // the end of a drop cap paragraph: the text goes on in the same line
+        if t.drop_at.is_some() && code == Code::HRt && t.para_started {
+            // (several characters in it: a [Drop Cap Def] in front)
+            if let Some(at) = t.drop_at.filter(|at| *at < t.els.len()) {
+                let n = t.els[at + 1..].iter().filter(|e| matches!(e, El::Ch(_))).count().clamp(1, crate::fmt::DropOpt::MAX_CHARS as usize) as u8;
+                if n != t.drop_len {
+                    t.drop_len = n;
+                    t.els.insert(at, El::Code(Code::Fmt(Fmt::DropCapOpt(Box::new(crate::fmt::DropOpt { chars: n, ..Default::default() })))));
+                    t.drop_at = Some(at + 1);
+                }
+            }
+            t.para_started = false;
+            return;
+        }
+        self.para_begin(false);
+        self.para_border();
+        let t = self.target();
+        t.drop_at = None;
         sync_rev(t, rev);
         t.els.push(El::Code(code));
         t.para_started = false;
@@ -828,12 +1069,19 @@ impl<'a> Parser<'a> {
             "margr" => set_pos(&mut self.init.right, p),
             "margt" => set_pos(&mut self.init.top, p),
             "margb" => set_pos(&mut self.init.bottom, p),
+            // the margins of the first section are those of the text
+            // (LibreOffice: the page margins less header, footer, border)
+            "marglsxn" | "margrsxn" | "margtsxn" | "margbsxn" if self.targets.len() == 1 && self.last_sect_hpg.is_none() && !self.sect_seen => {
+                let i = &mut self.init;
+                let k = b"lrtb".iter().position(|c| *c == word.as_bytes()[4]).unwrap_or(0);
+                set_pos([&mut i.left, &mut i.right, &mut i.top, &mut i.bottom].into_iter().nth(k).unwrap(), p)
+            }
             // ---- destinations
             "footnote" => {
                 self.push_target(TKind::Note(NoteKind::Foot));
                 self.st.plain();
-                self.st.just = Justify::Left;
-                self.st.intbl = false;
+                self.st.pard();
+                self.st.in_field = false;
             }
             "ftnalt" => {
                 if let Some(t) = self.targets.last_mut() {
@@ -848,11 +1096,11 @@ impl<'a> Parser<'a> {
                     self.st.dest = Dest::Skip;
                 } else {
                     self.push_target(TKind::HeadFoot(which));
-                    self.st.just = Justify::Left;
-                    self.st.intbl = false;
+                    self.st.pard();
                 }
             }
-            "fldrslt" | "field" | "listtext" | "pntext" | "shptxt" => {}
+            "fldrslt" => self.st.in_field = true,
+            "field" | "listtext" | "pntext" | "shptxt" => {}
             _ if star => self.st.dest = Dest::Skip,
             w if SKIP_DESTS.contains(&w) => self.st.dest = Dest::Skip,
             // ---- character formatting
@@ -887,21 +1135,41 @@ impl<'a> Parser<'a> {
             }
             "f" => self.st.f = p,
             "fs" => self.st.fs = p.unwrap_or(24).clamp(2, 3200) as u32,
+            "cf" => self.st.cf = p.unwrap_or(0),
+            // ---- footnote and endnote numbering of the document
+            "ftnnar" | "ftnnrlc" | "ftnnruc" => self.note_method[0] = 0,
+            "ftnnalc" | "ftnnauc" => self.note_method[0] = 1,
+            "ftnnchi" => self.note_method[0] = 2,
+            "aftnnar" | "aftnnrlc" | "aftnnruc" => self.note_method[1] = 0,
+            "aftnnalc" | "aftnnauc" => self.note_method[1] = 1,
+            "aftnnchi" => self.note_method[1] = 2,
+            "ftnrstpg" => self.note_per_page = true,
+            "ftnrstcont" | "ftnrestart" => self.note_per_page = false,
+            "ftnstart" => self.note_start[0] = p.unwrap_or(1).clamp(1, 9999) as u32,
+            "aftnstart" => self.note_start[1] = p.unwrap_or(1).clamp(1, 9999) as u32,
+            "ftntj" => self.note_below = true,
+            "ftnbj" => self.note_below = false,
             // ---- paragraph formatting
-            "pard" => {
-                self.st.just = Justify::Left;
-                self.st.intbl = false;
-            }
+            "pard" => self.st.pard(),
+            "shading" => self.st.pshading = p.unwrap_or(0),
+            "cbpat" => self.st.pcbpat = p.unwrap_or(0),
+            "dropcapli" => self.st.dropli = p.unwrap_or(0),
+            "dropcapt" => self.st.dropt = p.unwrap_or(0),
             "ql" => self.st.just = Justify::Left,
             "qc" => self.st.just = Justify::Center,
             "qr" => self.st.just = Justify::Right,
-            "qj" | "qd" => self.st.just = Justify::Full,
+            "qj" => self.st.just = Justify::Full,
+            "qd" => self.st.just = Justify::FullAll,
+            "fi" => self.st.fi = p.unwrap_or(0),
+            "sa" => self.st.sa = p.unwrap_or(0),
+            "sl" => self.st.sl = p.unwrap_or(0),
             "intbl" => self.st.intbl = true,
             // ---- special characters
             "par" => self.para_end(Code::HRt),
             "line" => self.para_end(Code::HRt),
             "page" => self.para_end(Code::HPg),
             "sect" => {
+                self.sect_seen = true;
                 self.para_end(Code::HPg);
                 if self.targets.len() == 1 {
                     self.last_sect_hpg = Some(self.targets[0].els.len().saturating_sub(1));
@@ -924,9 +1192,11 @@ impl<'a> Parser<'a> {
                 self.cell_cur = Default::default();
                 (self.cell_shdng, self.cell_cbpat, self.brdr_side) = (0, 0, None);
                 (self.tr_hdr, self.tr_just, self.tr_full, self.tr_gaph, self.tr_padd) = (false, None, (0, 0), None, [None; 4]);
+                self.tr_rh = 0;
             }
             // ---- table lines, shading and options
             "trhdr" => self.tr_hdr = on,
+            "trrh" => self.tr_rh = p.unwrap_or(0),
             "trql" => self.tr_just = None,
             "trqc" => self.tr_just = Some(TblPos::Center),
             "trqr" => self.tr_just = Some(TblPos::Right),
@@ -940,28 +1210,55 @@ impl<'a> Parser<'a> {
             "clbrdrl" | "clbrdrr" | "clbrdrt" | "clbrdrb" => {
                 let k = ["clbrdrl", "clbrdrr", "clbrdrt", "clbrdrb"].iter().position(|w| *w == word).unwrap_or(0);
                 self.brdr_side = Some(k);
+                self.brdr_of = BrdrOf::Other;
                 self.cell_cur.lines[k] = Some(LineStyle::None);
             }
-            // borders of something else (paragraph, row, page)
-            "brdrt" | "brdrb" | "brdrl" | "brdrr" | "brdrbtw" | "brdrbar" | "box" | "chbrdr" | "trbrdrt" | "trbrdrb" | "trbrdrl" | "trbrdrr" | "trbrdrh"
-            | "trbrdrv" | "cldglu" | "cldgll" | "pgbrdrt" | "pgbrdrb" | "pgbrdrl" | "pgbrdrr" => self.brdr_side = None,
+            // the sides of a paragraph (`\box`: all four) and of the page
+            "brdrt" | "brdrl" | "brdrb" | "brdrr" | "box" => {
+                let k = ["brdrt", "brdrl", "brdrb", "brdrr", "box"].iter().position(|w| *w == word).unwrap_or(0);
+                (self.brdr_side, self.brdr_of) = (None, BrdrOf::Para(k));
+                for i in 0..4 {
+                    if k == i || k == 4 {
+                        self.st.pb[i] = Some(LineStyle::None);
+                        self.st.pbx[i] = BrdrX::default();
+                    }
+                }
+            }
+            "pgbrdrt" | "pgbrdrl" | "pgbrdrb" | "pgbrdrr" => {
+                let k = ["pgbrdrt", "pgbrdrl", "pgbrdrb", "pgbrdrr"].iter().position(|w| *w == word).unwrap_or(0);
+                (self.brdr_side, self.brdr_of) = (None, BrdrOf::Page(k));
+                self.pgb[k] = Some(LineStyle::None);
+                self.pgbx[k] = BrdrX::default();
+            }
+            "pgbrdropt" => self.pgb_opt = p.unwrap_or(0),
+            // borders of something else (row, characters …)
+            "brdrbtw" | "brdrbar" | "chbrdr" | "trbrdrt" | "trbrdrb" | "trbrdrl" | "trbrdrr" | "trbrdrh" | "trbrdrv" | "cldglu" | "cldgll" | "pgbrdrhead"
+            | "pgbrdrfoot" => (self.brdr_side, self.brdr_of) = (None, BrdrOf::Other),
             "brdrs" | "brdrth" | "brdrdb" | "brdrdot" | "brdrdash" | "brdrdashsm" | "brdrdashd" | "brdrdashdd" | "brdrhair" | "brdrnone" | "brdrnil"
-            | "brdrtbl" | "brdrtriple" | "brdrtnthsg" | "brdrthtnsg" | "brdrtnthtnsg" | "brdrw" => {
-                if let Some(k) = self.brdr_side {
+            | "brdrtbl" | "brdrtriple" | "brdrtnthsg" | "brdrthtnsg" | "brdrtnthtnsg" | "brdrw" | "brdrcf" | "brdrsh" => {
+                // colour, shadow and the two uneven doubles of a paragraph or page side
+                match (self.brdr_side, self.brdr_of) {
+                    (None, BrdrOf::Para(k)) => (0..4).filter(|i| k == *i || k == 4).for_each(|i| self.st.pbx[i].word(word, p)),
+                    (None, BrdrOf::Page(k)) => self.pgbx[k].word(word, p),
+                    _ => {}
+                }
+                if matches!(word, "brdrcf" | "brdrsh") {
+                    // (nothing of the line itself)
+                } else if let Some(k) = self.brdr_side {
                     let cur = self.cell_cur.lines[k].unwrap_or(LineStyle::None);
-                    self.cell_cur.lines[k] = Some(match word {
-                        "brdrs" | "brdrhair" => LineStyle::Single,
-                        "brdrth" => LineStyle::Thick,
-                        "brdrdot" => LineStyle::Dotted,
-                        "brdrnone" | "brdrnil" | "brdrtbl" => LineStyle::None,
-                        // the width (twips) tells the solid lines apart
-                        "brdrw" => match cur {
-                            LineStyle::Single | LineStyle::Thick | LineStyle::ExtraThick if p.unwrap_or(0) > 0 => crate::fmt_build::solid_by_width(p.unwrap_or(0) as f64 / 20.0),
-                            other => other,
-                        },
-                        w if w.starts_with("brdrdash") => LineStyle::Dashed,
-                        _ => LineStyle::Double,
-                    });
+                    self.cell_cur.lines[k] = Some(brdr_word(cur, word, p));
+                } else {
+                    match self.brdr_of {
+                        BrdrOf::Para(k) => {
+                            for i in 0..4 {
+                                if k == i || k == 4 {
+                                    self.st.pb[i] = Some(brdr_word(self.st.pb[i].unwrap_or(LineStyle::None), word, p));
+                                }
+                            }
+                        }
+                        BrdrOf::Page(k) => self.pgb[k] = Some(brdr_word(self.pgb[k].unwrap_or(LineStyle::None), word, p)),
+                        BrdrOf::Other => {}
+                    }
                 }
             }
             "clshdng" => self.cell_shdng = p.unwrap_or(0),
@@ -1026,8 +1323,12 @@ impl<'a> Parser<'a> {
                         }
                     }
                     let hdr = self.tr_hdr;
+                    let rh = self.tr_rh;
                     let t = self.target();
                     t.tbl.row_fmt(&cells, hdr, pos, pad);
+                    if rh < 0 {
+                        t.tbl.row_height(twip(-rh));
+                    }
                     t.tbl.row_merge(&mrg);
                     t.tbl.row_end(&mut t.els, &cols);
                     t.para_started = false;
@@ -1239,14 +1540,30 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         cell_cbpat: 0,
         brdr_side: None,
         tr_hdr: false,
+        tr_rh: 0,
         tr_just: None,
         tr_full: (0, 0),
         tr_gaph: None,
         tr_padd: [None; 4],
         rev_authors: vec![],
         rev_name: String::new(),
+        own: bytes.windows(OWN.len()).take(1 << 16).any(|w| w == OWN),
+        brdr_of: BrdrOf::Other,
+        border: None,
+        pgb: [None; 4],
+        pgbx: [BrdrX::default(); 4],
+        pgb_opt: 0,
+        note_method: [0; 2],
+        note_per_page: false,
+        note_start: [1; 2],
+        note_below: false,
+        sect_seen: false,
     };
     p.run();
+    // (a last paragraph without \par)
+    if p.targets[0].para_started {
+        p.para_border();
+    }
     let mut main = p.targets.swap_remove(0);
     sync_rev(&mut main, None);
     let tw = p.text_width();
@@ -1263,10 +1580,45 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         d.init.justify = j;
         els.remove(0);
     }
-    d.els = p.hf;
+    // the page border: for all pages, for the first one only or (behind
+    // the first hard page break) for all but the first
+    if let Some(b) = border_of(p.pgb, p.pgbx, &p.colors, Default::default()) {
+        let code = |b| El::Code(Code::Fmt(Fmt::PageBorder(b)));
+        let hpg = els.iter().position(|e| matches!(e, El::Code(Code::HPg)));
+        match (p.pgb_opt & 7, hpg) {
+            (2, Some(k)) => els.insert(k + 1, code(Some(b))),
+            (1, k) => {
+                if let Some(k) = k {
+                    els.insert(k + 1, code(None));
+                }
+                els.insert(0, code(Some(b)));
+            }
+            _ => els.insert(0, code(Some(b))),
+        }
+    }
+    // footnote and endnote numbering that differs from ours, at the top
+    for end in [false, true] {
+        let k = end as usize;
+        let mut o = NoteOpts { method: p.note_method[k], ..NoteOpts::new(end) };
+        if !end {
+            o.per_page = p.note_per_page;
+            o.bottom = !p.note_below;
+        }
+        if o != NoteOpts::new(end) {
+            d.els.push(El::Code(Code::Fmt(Fmt::NoteOpt(Box::new(o)))));
+        }
+        if p.note_start[k] > 1 {
+            d.els.push(El::Code(Code::Fmt(Fmt::NoteNum { end, n: p.note_start[k] })));
+        }
+    }
+    d.els.extend(p.hf);
     d.els.extend(els);
+    d.hide_foreign_hidden();
     Ok(d)
 }
+
+/// How this program signs its RTF files.
+const OWN: &[u8] = b"{\\*\\generator Blue Screen Writer 51";
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -1510,6 +1862,207 @@ pub(crate) mod tests {
             assert_eq!(d.init.page_width, 11906 * 1200 / 1440, "{f}");
             assert_eq!(d.init.left, 1417 * 1200 / 1440, "{f}");
         }
+    }
+
+    // ---- print colour, note numbering, borders, drop caps
+
+    fn chars(s: &str) -> Vec<El> {
+        s.chars().map(El::Ch).collect()
+    }
+
+    fn fmt(f: Fmt) -> El {
+        El::Code(Code::Fmt(f))
+    }
+
+    /// The `Fmt` codes of `els`, as Reveal Codes shows them.
+    fn fmts(els: &[El]) -> String {
+        els.iter().filter_map(|e| if let El::Code(Code::Fmt(f)) = e { Some(f.reveal()) } else { None }).collect()
+    }
+
+    fn rt(d: &Document) -> Document {
+        read(crate::export::to_rtf(d).as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn print_colour_roundtrip() {
+        let mut d = Document::new();
+        d.els = chars("a");
+        d.els.push(fmt(Fmt::Color(67, 0, 0)));
+        d.els.extend(chars("red"));
+        d.els.push(El::Code(Code::Note { kind: NoteKind::Foot, els: chars("note") }));
+        d.els.push(El::Code(Code::HRt));
+        d.els.push(El::Code(Code::AttrOn(Attr::Bold)));
+        d.els.extend(chars("still"));
+        d.els.push(fmt(Fmt::Color(10, 20, 30)));
+        d.els.push(El::Code(Code::AttrOff(Attr::Bold)));
+        d.els.extend(chars("mix"));
+        d.els.push(fmt(Fmt::Color(0, 0, 0)));
+        d.els.extend(chars("black"));
+        let r = crate::export::to_rtf(&d);
+        assert!(r.contains("{\\colortbl;\\red192\\green0\\blue0;\\red171\\green0\\blue0;\\red26\\green51\\blue77;}\n{\\*\\generator Blue Screen Writer 51;}"), "{r}");
+        // the note starts black, the text behind it is red again
+        assert!(r.contains("a\\cf2 red{\\super\\chftn}{\\footnote\\pard\\plain {\\super\\chftn} ") && r.contains("note}\\plain\\f0\\fs24\\cf2 \\par"), "{r}");
+        assert!(r.contains("still\\cf3 \\b0 mix\\cf0 black"), "{r}");
+        assert_eq!(rt(&d).els, d.els);
+        // a colour in the document's initial codes
+        let mut i = Document::from_text("all blue");
+        i.initial_codes.push(fmt(Fmt::Color(0, 0, 67)));
+        assert_eq!(fmts(&rt(&i).els), "[Color:Blue]");
+        // redlined text is written in its red (entry 1) and is no print
+        // colour; behind it the print colour is back
+        let mut x = Document::new();
+        x.els = vec![fmt(Fmt::Color(0, 0, 67)), El::Ch('a'), El::Code(Code::AttrOn(Attr::Redline))];
+        x.els.extend(chars("new"));
+        x.els.push(El::Code(Code::AttrOff(Attr::Redline)));
+        x.els.push(El::Ch('b'));
+        let r = crate::export::to_rtf(&x);
+        assert!(r.contains("\\cf2 a\\cf1 new\\cf2 b"), "{r}");
+        let back = read(r.as_bytes()).unwrap();
+        assert_eq!(fmts(&back.els), "[Color:Blue][Color:Black][Color:Blue]");
+        assert_eq!(text(&back), "anewb");
+    }
+
+    #[test]
+    fn foreign_colours() {
+        // automatic and black are no colour; the colour of a link is not
+        // kept; \plain ends a colour
+        let r = br#"{\rtf1{\colortbl;\red255\green0\blue0;\red0\green0\blue0;\red192\green0\blue0;}a{\cf1 red}{\cf2 black}{\field{\*\fldinst HYPERLINK "x"}{\fldrslt{\cf1\ul link}}}\cf3 z\plain q}"#;
+        let d = read(r).unwrap();
+        let mut want = chars("a");
+        want.push(fmt(Fmt::Color(100, 0, 0)));
+        want.extend(chars("red"));
+        want.push(fmt(Fmt::Color(0, 0, 0)));
+        want.extend(chars("black"));
+        want.push(El::Code(Code::AttrOn(Attr::Underline)));
+        want.extend(chars("link"));
+        want.push(fmt(Fmt::Color(75, 0, 0)));
+        want.push(El::Code(Code::AttrOff(Attr::Underline)));
+        want.push(El::Ch('z'));
+        want.push(fmt(Fmt::Color(0, 0, 0)));
+        want.push(El::Ch('q'));
+        assert_eq!(d.els, want);
+    }
+
+    #[test]
+    fn note_numbering_roundtrip() {
+        let mut d = Document::new();
+        let fo = NoteOpts { method: 1, per_page: true, bottom: false, ..NoteOpts::new(false) };
+        let eo = NoteOpts { method: 2, ..NoteOpts::new(true) };
+        d.els = vec![fmt(Fmt::NoteOpt(Box::new(fo))), fmt(Fmt::NoteNum { end: false, n: 3 }), fmt(Fmt::NoteOpt(Box::new(eo))), fmt(Fmt::NoteNum { end: true, n: 2 })];
+        d.els.extend(chars("a"));
+        d.els.push(El::Code(Code::Note { kind: NoteKind::Foot, els: chars("foot") }));
+        d.els.push(El::Code(Code::Note { kind: NoteKind::End, els: chars("end") }));
+        let r = crate::export::to_rtf(&d);
+        assert!(r.contains("\\facingp\\ftntj\\aenddoc\\ftnnalc\\aftnnchi\\ftnrstpg\\ftnstart3\\aftnstart2\n"), "{r}");
+        assert_eq!(rt(&d).els, d.els);
+        // nothing special: as before, and no codes when read
+        let mut p = Document::from_text("a");
+        p.els.push(El::Code(Code::Note { kind: NoteKind::End, els: chars("end") }));
+        let r = crate::export::to_rtf(&p);
+        assert!(r.contains("\\facingp\\ftnbj\\aenddoc\\ftnnar\\aftnnar\n"), "{r}");
+        assert_eq!(fmts(&rt(&p).els), "");
+        // another program's file: capital letters, roman endnotes (numbers
+        // for us), numbers from 5; words inside a note do not count
+        let w = br"{\rtf1\ftnbj\ftnnauc\ftnrstcont\aftnnrlc\ftnstart5\aftnstart1 x{\footnote\pard\plain n}}";
+        let d = read(w).unwrap();
+        assert_eq!(d.els[..2], [fmt(Fmt::NoteOpt(Box::new(NoteOpts { method: 1, ..NoteOpts::new(false) }))), fmt(Fmt::NoteNum { end: false, n: 5 })]);
+        assert_eq!(fmts(&d.els), "[Ftn Opt][New Ftn Num:5]");
+    }
+
+    #[test]
+    fn paragraph_and_page_border_roundtrip() {
+        let bd = |line, fill| Some(Border { line, fill, deco: None });
+        let mut d = Document::from_text("one\ntwo\nthree\nfour");
+        d.els.insert(14, fmt(Fmt::ParaBorder(bd(LineStyle::None, 20))));
+        d.els.insert(8, fmt(Fmt::ParaBorder(None)));
+        d.els.insert(4, fmt(Fmt::ParaBorder(bd(LineStyle::Double, 10))));
+        d.els.insert(0, fmt(Fmt::PageBorder(bd(LineStyle::Thick, 0))));
+        let r = crate::export::to_rtf(&d);
+        assert!(r.contains("\\pgbrdrt\\brdrs\\brdrw30\\brsp240\\pgbrdrl\\brdrs\\brdrw30\\brsp240\\pgbrdrb\\brdrs\\brdrw30\\brsp240\\pgbrdrr\\brdrs\\brdrw30\\brsp240\\pgbrdropt0\n"), "{r}");
+        assert!(r.contains("\\brdrr\\brdrdb\\brdrw10\\brsp80\\cbpat2\\tx720") && r.contains("\\slmult1\\cbpat3\\tx720"), "{r}");
+        assert!(r.contains("{\\colortbl;\\red192\\green0\\blue0;\\red229\\green229\\blue229;\\red204\\green204\\blue204;}"), "{r}");
+        assert_eq!(rt(&d).els, d.els);
+        // behind a hard page break: not on the first page
+        let mut p = Document::from_text("one\u{c}two");
+        p.els.insert(4, fmt(Fmt::PageBorder(bd(LineStyle::Dashed, 0))));
+        let r = crate::export::to_rtf(&p);
+        assert!(r.contains("\\pgbrdrr\\brdrdash\\brdrw10\\brsp240\\pgbrdropt2\n"), "{r}");
+        let back = rt(&p);
+        let hpg = back.els.iter().position(|e| *e == El::Code(Code::HPg)).unwrap();
+        assert_eq!(back.els[hpg + 1..], p.els[4..]);
+        assert_eq!(fmts(&back.els), "[Page Border:Dashed]");
+        // no border: no code, nothing written
+        let n = Document::from_text("x\ny");
+        assert!(!crate::export::to_rtf(&n).contains("brdr"));
+        assert_eq!(fmts(&rt(&n).els), "");
+    }
+
+    #[test]
+    fn foreign_borders() {
+        // \box and a pattern; a paragraph that keeps the properties (no
+        // \pard); a line below alone is a border with that one side; an empty paragraph between
+        // two bordered ones; a paragraph in a table; the page border on
+        // the first page only
+        let side = "\\brdrs\\brdrw15\\brsp20 ";
+        let r = format!(
+            "{{\\rtf1{{\\colortbl;\\red0\\green0\\blue0;\\red217\\green217\\blue217;}}\\pgbrdrt\\brdrth\\brdrw45\\pgbrdrl\\brdrth\\brdrw45\\pgbrdrb\\brdrth\\brdrw45\\pgbrdrr\\brdrth\\brdrw45\\pgbrdropt33 \
+             \\pard\\box\\brdrdb\\brdrw15\\shading1000 a\\par b\\par\\pard\\brdrb{side}c\\par\\pard\\brdrt{side}\\brdrl{side}\\brdrb{side}\\brdrr{side}\\cbpat2 d\\par\\par e\\par\
+             \\trowd\\cellx1440\\pard\\intbl\\box\\brdrs t\\cell\\row\\pard f\\page g}}"
+        );
+        let d = read(r.as_bytes()).unwrap();
+        assert_eq!(text(&d), "a\nb\nc\nd\n\ne\nt\nf\u{c}g");
+        assert_eq!(fmts(&d.els), "[Page Border:Extra Thick][Para Border:Double;Fill 10%][Para Border:L None,R None,T None,B Single][Para Border:Single;Fill 15%][Para Border:Off][Page Border:Off]");
+        let at = |f: Fmt| d.els.iter().position(|e| *e == fmt(f.clone())).unwrap();
+        assert_eq!(at(Fmt::PageBorder(Some(Border { line: LineStyle::ExtraThick, fill: 0, deco: None }))), 0);
+        assert_eq!(d.els[at(Fmt::ParaBorder(Some(Border { line: LineStyle::Double, fill: 10, deco: None }))) + 1], El::Ch('a'));
+        assert_eq!(d.els[at(Fmt::ParaBorder(Some(Border { line: LineStyle::Single, fill: 15, deco: None }))) + 1], El::Ch('d'));
+        // the last [Para Border:Off] stands before the table
+        let off = d.els.iter().rposition(|e| *e == fmt(Fmt::ParaBorder(None))).unwrap();
+        assert!(matches!(d.els[off + 1], El::Code(Code::TblDef { .. })) || d.els[off + 1] == El::Ch('f'), "{:?}", &d.els[off..]);
+        assert_eq!(d.els[at(Fmt::PageBorder(None)) + 1], El::Ch('g'));
+        // The border of a paragraph is what holds at its \par.  LibreOffice
+        // writes the border of the page as a \box inside the first group
+        // of the text: no paragraph border.  Its section margins are the
+        // margins of the text (those of a later section are not).
+        let lo = br"{\rtf1\paperw12240\margl1170\margr1170\margt720\margb1170\sectd\marglsxn1440\margrsxn1440\margtsxn1440\margbsxn1440\pard\plain\ql{\loch\box\brdrdb\brdrw10\brsp240\loch Plain }{\loch text}\par\pard\brdrb\brdrs x\par\sect\sectd\marglsxn720 y\par}";
+        let d = read(lo).unwrap();
+        // (the line below "x" is a border with that one side)
+        assert_eq!(fmts(&d.els), "[Para Border:L None,R None,T None,B Single]");
+        assert_eq!((d.init.left, d.init.right, d.init.top, d.init.bottom), (1200, 1200, 1200, 1200));
+    }
+
+    #[test]
+    fn drop_cap_roundtrip() {
+        let mut d = Document::from_text("Once upon a time\nnext");
+        d.els.insert(0, fmt(Fmt::DropCap { lines: 4, margin: false }));
+        let r = crate::export::to_rtf(&d);
+        assert!(r.contains("\\pard\\plain\\keepn\\dropcapli4\\dropcapt1\\pvpara\\phmrg\\posxl\\wraparound\\nowidctlpar\\sl-960\\slmult0\\f0\\fs126\\dn20 O\\par\n\\pard"), "{r}");
+        assert!(r.contains("\\plain\\f0\\fs24 nce upon a time\\par") && !r.contains("Once"), "{r}");
+        assert_eq!(rt(&d).els, d.els);
+        // in the margin, bold, in a paragraph with a border
+        let mut m = Document::from_text("x\nOnce");
+        m.els.insert(2, fmt(Fmt::DropCap { lines: 2, margin: true }));
+        m.els.insert(2, El::Code(Code::AttrOn(Attr::Bold)));
+        m.els.insert(2, fmt(Fmt::ParaBorder(Some(Border::default()))));
+        m.els.push(El::Code(Code::AttrOff(Attr::Bold)));
+        let r = crate::export::to_rtf(&m);
+        assert!(r.contains("\\dropcapli2\\dropcapt2\\pvpara\\phpg\\posxl"), "{r}");
+        let back = rt(&m);
+        assert_eq!(fmts(&back.els), "[Para Border:Single][Drop Cap:2,Margin]");
+        assert_eq!(text(&back).trim_end(), "x\nOnce");
+        // as Word writes it (the letter in a larger font, its paragraph in
+        // a group); no [HRt] between the cap and its text, no font change
+        let w = br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain\f0\fs24 A\par{\pard\plain\keepn\dropcapli3\dropcapt1\pvpara\phmrg\posxl\wraparound\sl-828\slmult0\f0\fs110\dn9 D\par}\pard\plain\qj\f0\fs24 rop\par\pard z}";
+        let d = read(w).unwrap();
+        let mut want = chars("A");
+        want.push(El::Code(Code::HRt));
+        want.push(El::Code(Code::Just(Justify::Full)));
+        want.push(fmt(Fmt::DropCap { lines: 3, margin: false }));
+        want.extend(chars("Drop"));
+        want.push(El::Code(Code::HRt));
+        want.push(El::Code(Code::Just(Justify::Left)));
+        want.push(El::Ch('z'));
+        assert_eq!(d.els, want);
     }
 
     #[test]

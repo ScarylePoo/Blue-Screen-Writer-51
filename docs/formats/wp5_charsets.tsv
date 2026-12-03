@@ -121,7 +121,7 @@ set	index	unicode	name
 1	21	U+0305	COMBINING OVERLINE; stand-alone/spacing form U+203E (use combining form only inside Overstrike or after a base letter)
 1	22	U+0306	COMBINING BREVE; stand-alone/spacing form U+02D8 (use combining form only inside Overstrike or after a base letter)
 1	23	U+00DF	LATIN SMALL LETTER SHARP S
-1	24	U+0138	LATIN SMALL LETTER KRA
+1	24	U+0131	LATIN SMALL LETTER DOTLESS I; corrected: WordPerfect 6.2 shows 1,24 as a dotless i and writes its 1,239 as 1,24 into 5.1 files (libwpd gives kra, which is 2,8)
 1	25	U+0237	LATIN SMALL LETTER DOTLESS J; corrected: WP dotless j (libwpd gives plain j)
 1	26	U+00C1	LATIN CAPITAL LETTER A WITH ACUTE
 1	27	U+00E1	LATIN SMALL LETTER A WITH ACUTE

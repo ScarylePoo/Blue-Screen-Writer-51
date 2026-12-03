@@ -87,6 +87,8 @@ pub fn keep_with_prev(doc: &Document, l: &Layout) -> Vec<bool> {
                         in_block = *on;
                     }
                     Code::Fmt(Fmt::CndlEop(n)) => new_cndl = Some(n.saturating_sub(1)),
+                    // the lines beside a drop cap stay on its page
+                    Code::Fmt(Fmt::DropCap { lines, .. }) => new_cndl = Some((*lines as u32).saturating_sub(1)),
                     Code::WidowOrphan(w) => {
                         wo = *w;
                         if para.is_empty() {

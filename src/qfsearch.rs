@@ -1,0 +1,1016 @@
+//! QuickFinder Search: a search straight over a directory, a subtree, a
+//! QuickList entry or a file pattern (no index needed), over one index or
+//! several at once (index groups), with a file date range and the part of
+//! the documents to look in.
+
+use crate::doc::Document;
+use crate::filelist::{civil_from_days, normalize, split_pattern, wild_match, FileList};
+use crate::grid::*;
+use crate::keys::{Func, Input};
+use crate::quickfinder::{self as qf, Def, FileRec, Found, Index};
+use crate::screens::*;
+use crate::ui::{HitAction, Outcome, Screen, ScreenKind, Wp};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+// ------------------------------------------------------------ what to search
+
+/// Search In.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum In {
+    Dir,
+    Tree,
+    Quick,
+    Index,
+}
+
+const IN_NAMES: [&str; 4] = ["Directory", "Subtree", "QuickList Entry", "Index"];
+const IN_MENU: [&str; 4] = ["~Directory", "~Subtree", "~QuickList Entry", "~Index"];
+
+/// The part of a document the words are looked for in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    Whole,
+    Text,
+    Summary,
+    FirstPage,
+}
+
+const PART_NAMES: [&str; 4] = ["Entire Document", "Text Only", "Summary Fields Only", "First Page Only"];
+const PART_MENU: [&str; 4] = ["~Entire Document", "~Text Only", "~Summary Fields Only", "~First Page Only"];
+/// (a first page without a page break in it: about this many letters)
+const FIRST_PAGE: usize = 3000;
+
+/// File Date Range, in days since 1970 (local time).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dates {
+    All,
+    On(i64),
+    Before(i64),
+    After(i64),
+    Between(i64, i64),
+}
+
+const DATE_MENU: [&str; 5] = ["All ~Dates", "~On", "~Before", "~After", "Be~tween"];
+
+fn day_number(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let (era, yoe) = (y.div_euclid(400), y.rem_euclid(400));
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+/// `12-31-2026`, `12/31/26` or `2026-12-31`; None: not a date.
+pub fn parse_date(s: &str) -> Option<i64> {
+    let n: Vec<i64> = s.trim().split(['-', '/', '.']).map(|p| p.trim().parse::<i64>().ok()).collect::<Option<_>>()?;
+    let [a, b, c] = n[..] else { return None };
+    let (y, m, d) = if a > 31 { (a, b, c) } else { (c, a, b) };
+    let y = if y < 80 { y + 2000 } else if y < 100 { y + 1900 } else { y };
+    let day = day_number(y, m, d);
+    ((1..=12).contains(&m) && d >= 1 && civil_from_days(day) == (y, m as u32, d as u32)).then_some(day)
+}
+
+pub fn fmt_date(day: i64) -> String {
+    let (y, m, d) = civil_from_days(day);
+    format!("{m:02}-{d:02}-{y}")
+}
+
+impl Dates {
+    /// Does a file written at this time (seconds since 1970) fit?
+    pub fn fits(&self, mtime: u64) -> bool {
+        let secs = mtime as i64;
+        let day = (secs + crate::sys::utc_offset_at(secs)).div_euclid(86400);
+        match *self {
+            Dates::All => true,
+            Dates::On(d) => day == d,
+            Dates::Before(d) => day < d,
+            Dates::After(d) => day > d,
+            Dates::Between(a, b) => day >= a.min(b) && day <= a.max(b),
+        }
+    }
+
+    pub fn text(&self) -> String {
+        match *self {
+            Dates::All => "All Dates".into(),
+            Dates::On(d) => format!("On {}", fmt_date(d)),
+            Dates::Before(d) => format!("Before {}", fmt_date(d)),
+            Dates::After(d) => format!("After {}", fmt_date(d)),
+            Dates::Between(a, b) => format!("Between {} and {}", fmt_date(a.min(b)), fmt_date(a.max(b))),
+        }
+    }
+}
+
+/// One search as the screen holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spec {
+    /// The words (the operators of an index search); empty: every file that fits.
+    pub text: String,
+    pub scope: In,
+    /// A directory (with or without a pattern), the name of a QuickList
+    /// entry, or names of indexes and index groups separated by `;`.
+    pub place: String,
+    /// File patterns separated by `;`.
+    pub pattern: String,
+    pub dates: Dates,
+    pub part: Part,
+}
+
+impl Default for Spec {
+    fn default() -> Spec {
+        Spec { text: String::new(), scope: In::Dir, place: String::new(), pattern: "*.*".into(), dates: Dates::All, part: Part::Whole }
+    }
+}
+
+/// How much a search without an index may read.
+#[derive(Clone, Debug)]
+pub struct Limits {
+    /// Directory entries looked at.
+    pub scan: usize,
+    /// Files read.
+    pub files: usize,
+    /// A file larger than this is left out.
+    pub file: u64,
+    /// All files read together.
+    pub bytes: u64,
+    pub time: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits { scan: 100_000, files: 5000, file: 16 << 20, bytes: 256 << 20, time: Duration::from_secs(20) }
+    }
+}
+
+/// What a search gave.
+#[derive(Debug, Default)]
+pub struct Res {
+    pub found: Vec<Found>,
+    /// Files read for it (none when the indexes answered).
+    pub read: usize,
+    /// Files left out: no document, too large, or not readable.
+    pub skipped: usize,
+    /// A limit was reached: the rest was not looked at.
+    pub stopped: bool,
+}
+
+// ------------------------------------------------------------ index groups
+
+fn groups_file() -> PathBuf {
+    qf::root().join("qfgroups.txt")
+}
+
+fn list(s: &str) -> Vec<String> {
+    s.split(';').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()
+}
+
+/// The index groups: a name, and the indexes searched together under it.
+pub fn load_groups() -> Vec<(String, Vec<String>)> {
+    let text = std::fs::read_to_string(groups_file()).unwrap_or_default();
+    text.lines().filter_map(|l| l.split_once('=')).map(|(a, b)| (a.trim().to_string(), list(b))).filter(|(a, b)| !a.is_empty() && !b.is_empty()).collect()
+}
+
+/// Make a group, change it, or (no members) delete it.
+pub fn set_group(name: &str, members: &[String]) {
+    let name = name.replace(['=', ';', '\n', '\r'], " ").trim().to_string();
+    if name.is_empty() {
+        return;
+    }
+    let mut v = load_groups();
+    v.retain(|g| !g.0.eq_ignore_ascii_case(&name));
+    if !members.is_empty() {
+        v.push((name, members.to_vec()));
+    }
+    v.sort_by_key(|g| g.0.to_lowercase());
+    let _ = std::fs::create_dir_all(qf::root());
+    let _ = std::fs::write(groups_file(), v.iter().map(|(a, b)| format!("{a}={}\n", b.join("; "))).collect::<String>());
+}
+
+/// The indexes a list of index and group names stands for.
+pub fn indexes_of(place: &str) -> Result<Vec<Def>, String> {
+    let (defs, groups) = (qf::load_defs().0, load_groups());
+    let mut out: Vec<Def> = Vec::new();
+    for name in list(place) {
+        let members = match groups.iter().find(|g| g.0.eq_ignore_ascii_case(&name)) {
+            Some(g) => g.1.clone(),
+            None => vec![name],
+        };
+        for m in members {
+            let d = defs.iter().find(|d| d.name.eq_ignore_ascii_case(&m)).ok_or_else(|| format!("There is no index or group named {m}"))?;
+            if d.built == 0 {
+                return Err(format!("The index {} has not been generated yet", d.name));
+            }
+            if !out.iter().any(|o| o.file == d.file) {
+                out.push(d.clone());
+            }
+        }
+    }
+    if out.is_empty() { Err("Name an index or an index group".into()) } else { Ok(out) }
+}
+
+// ------------------------------------------------------------ the search
+
+fn patterns(s: &str) -> Vec<String> {
+    let v = list(s);
+    if v.is_empty() { vec!["*.*".into()] } else { v }
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn rec_of(p: PathBuf, md: &std::fs::Metadata) -> FileRec {
+    let mtime = md.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    FileRec { path: p, size: md.len(), mtime, tokens: 0, ok: true }
+}
+
+/// The files of a directory (and of those below it) that fit the pattern.
+fn walk(dir: &Path, pat: &str, deep: bool, lim: &Limits, res: &mut Res) -> Result<Vec<FileRec>, String> {
+    if !dir.is_dir() {
+        return Err(format!("{} is not a directory", dir.display()));
+    }
+    let (mut out, mut dirs, mut seen) = (Vec::new(), vec![(dir.to_path_buf(), 0)], 0usize);
+    while let Some((d, depth)) = dirs.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let mut subs = Vec::new();
+        for de in rd.flatten() {
+            seen += 1;
+            if seen > lim.scan {
+                res.stopped = true;
+                break;
+            }
+            if crate::sys::is_hidden(&de) {
+                continue;
+            }
+            let Ok(md) = de.metadata() else { continue };
+            if md.is_dir() {
+                if deep && depth < 40 {
+                    subs.push(de.path());
+                }
+            } else if wild_match(pat, &de.file_name().to_string_lossy()) {
+                out.push(rec_of(de.path(), &md));
+            }
+        }
+        if res.stopped {
+            break;
+        }
+        subs.sort();
+        dirs.extend(subs.into_iter().rev().map(|s| (s, depth + 1)));
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+fn resolve(cwd: &Path, s: &str) -> PathBuf {
+    let s = s.trim().trim_matches('"');
+    normalize(&if Path::new(s).is_absolute() || s.starts_with("\\\\") { PathBuf::from(s) } else { cwd.join(s) })
+}
+
+/// The files a search without an index looks at.
+fn files_of(spec: &Spec, cwd: &Path, lim: &Limits, res: &mut Res) -> Result<Vec<FileRec>, String> {
+    let place = match spec.scope {
+        In::Quick => {
+            let name = spec.place.trim();
+            let ql = qf::load_quicklist();
+            ql.into_iter().find(|e| e.0.eq_ignore_ascii_case(name)).map(|e| e.1).ok_or_else(|| format!("There is no QuickList entry named {name}"))?
+        }
+        _ => spec.place.clone(),
+    };
+    let p = resolve(cwd, &place);
+    if !place.contains(['*', '?']) && p.is_file() {
+        let md = std::fs::metadata(&p).map_err(|e| e.to_string())?;
+        return Ok(vec![rec_of(p, &md)]);
+    }
+    let (dir, pat) = if p.is_dir() { (p, "*.*".to_string()) } else { split_pattern(&p) };
+    walk(&dir, &pat, spec.scope == In::Tree, lim, res)
+}
+
+/// No document: a program, a picture, an archive (by its name), or a file
+/// of bytes no loader knows.
+fn no_document(p: &Path) -> bool {
+    let name = file_name(p);
+    if qf::DEFAULT_EXCLUDE.split(';').any(|x| wild_match(x, &name)) {
+        return true;
+    }
+    use std::io::Read;
+    let mut head = [0u8; 512];
+    let n = match std::fs::File::open(p).and_then(|mut f| f.read(&mut head)) {
+        Ok(n) => n,
+        Err(_) => return true,
+    };
+    let h = &head[..n];
+    let known = [&b"\xFFWPC"[..], b"PK\x03\x04", b"{\\rtf", b"\xD0\xCF\x11\xE0", b"\xFF\xFE", b"\xFE\xFF"].iter().any(|m| h.starts_with(m));
+    !known && h.contains(&0)
+}
+
+/// The text of the part of a document the search looks in.
+pub fn part_text(d: &Document, part: Part) -> String {
+    let summary = || (0..8).map(|k| crate::summary62::field(&d.summary, k).trim()).filter(|f| !f.is_empty()).collect::<Vec<_>>().join("\n");
+    match part {
+        Part::Whole => qf::whole_text(d),
+        Part::Text => d.plain_text(0, d.len()),
+        Part::Summary => summary(),
+        Part::FirstPage => d.plain_text(0, d.len()).chars().take_while(|&c| c != '\u{c}').take(FIRST_PAGE).collect(),
+    }
+}
+
+/// Run a search.  The indexes answer a search of whole documents in
+/// them; everything else is read file by file, within the limits.
+pub fn run(spec: &Spec, cwd: &Path, lim: &Limits) -> Result<Res, String> {
+    let q = if spec.text.trim().is_empty() { None } else { Some(qf::parse_query(&spec.text)?) };
+    let mut res = Res::default();
+    let pats = patterns(&spec.pattern);
+    let fits = |r: &FileRec| spec.dates.fits(r.mtime) && pats.iter().any(|p| wild_match(p, &file_name(&r.path)));
+    let files: Vec<FileRec> = if spec.scope == In::Index {
+        let mut ixs = Vec::new();
+        for d in indexes_of(&spec.place)? {
+            ixs.push(Index::load(&qf::index_path(&d)).map_err(|e| format!("Can't read the index {} -- {e}", d.name))?);
+        }
+        if let (Some(q), Part::Whole) = (&q, spec.part) {
+            // (a file of two indexes counts once, with the better number)
+            let mut best: HashMap<PathBuf, u32> = HashMap::new();
+            for ix in &ixs {
+                let recs: HashMap<&PathBuf, &FileRec> = ix.files.iter().map(|r| (&r.path, r)).collect();
+                for f in qf::search(ix, q) {
+                    if recs.get(&f.path).is_some_and(|r| fits(r)) {
+                        let e = best.entry(f.path).or_insert(0);
+                        *e = (*e).max(f.hits);
+                    }
+                }
+            }
+            res.found = best.into_iter().map(|(path, hits)| Found { path, hits }).collect();
+            res.found.sort_by(|a, b| b.hits.cmp(&a.hits).then_with(|| a.path.cmp(&b.path)));
+            return Ok(res);
+        }
+        let mut seen = HashSet::new();
+        let mut v: Vec<FileRec> = ixs.into_iter().flat_map(|ix| ix.files).filter(|r| r.ok && seen.insert(r.path.clone())).collect();
+        v.sort_by(|a, b| a.path.cmp(&b.path));
+        v
+    } else {
+        files_of(spec, cwd, lim, &mut res)?
+    };
+    let files: Vec<FileRec> = files.into_iter().filter(|r| fits(r)).collect();
+    let Some(q) = q else {
+        // (no words: the files that fit the pattern and the dates)
+        res.found = files.into_iter().map(|r| Found { path: r.path, hits: 0 }).collect();
+        return Ok(res);
+    };
+    let (start, mut bytes, mut scored) = (Instant::now(), 0u64, Vec::new());
+    for rec in files {
+        if res.read >= lim.files || bytes >= lim.bytes || start.elapsed() > lim.time {
+            res.stopped = true;
+            break;
+        }
+        if rec.size > lim.file || no_document(&rec.path) {
+            res.skipped += 1;
+            continue;
+        }
+        let Ok(d) = crate::fileio::load(&rec.path) else {
+            res.skipped += 1;
+            continue;
+        };
+        res.read += 1;
+        bytes += rec.size;
+        let ix = qf::index_of(rec, &part_text(&d, spec.part));
+        if let Some(f) = qf::search(&ix, &q).pop() {
+            scored.push((f.hits as f32 / (ix.files[0].tokens as f32 + 50.0).sqrt(), f));
+        }
+    }
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.path.cmp(&b.1.path)));
+    res.found = scored.into_iter().map(|(_, f)| f).collect();
+    Ok(res)
+}
+
+// ------------------------------------------------------------ the screen
+
+thread_local! {
+    /// The search as it was left (the screen opens with it again).
+    static SPEC: RefCell<Spec> = RefCell::new(Spec::default());
+    static MSG: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+fn spec() -> Spec {
+    SPEC.with(|s| s.borrow().clone())
+}
+
+fn change(f: impl FnOnce(&mut Spec)) {
+    SPEC.with(|s| f(&mut s.borrow_mut()));
+}
+
+fn say(m: &str) {
+    MSG.with(|x| *x.borrow_mut() = m.to_string());
+}
+
+/// QuickFinder Search: a box in the 6.2 interface, a menu in the 5.1 one.
+pub struct Find {
+    back: Option<Box<dyn Screen>>,
+    ctx: PathBuf,
+}
+
+/// Open it for the directory on screen.
+pub fn open(back: Option<Box<dyn Screen>>, ctx: PathBuf) -> Box<dyn Screen> {
+    change(|s| {
+        if matches!(s.scope, In::Dir | In::Tree) {
+            s.place = ctx.display().to_string();
+        }
+    });
+    say("");
+    Box::new(Find { back, ctx })
+}
+
+fn group_text() -> String {
+    let g = load_groups();
+    if g.is_empty() { "(none)".into() } else { g.iter().map(|g| format!("{} ({})", g.0, g.1.join(", "))).collect::<Vec<_>>().join("; ") }
+}
+
+/// The lines of the screen: number, label, value.
+fn rows() -> [(char, &'static str, String); 6] {
+    let s = spec();
+    [
+        ('1', "Search ~For", s.text.clone()),
+        ('2', "Search ~In", format!("{}  {}", IN_NAMES[s.scope as usize], s.place)),
+        ('3', "File ~Pattern", s.pattern.clone()),
+        ('4', "File ~Date Range", s.dates.text()),
+        ('5', "Document ~Component", PART_NAMES[s.part as usize].to_string()),
+        ('6', "Index ~Groups", group_text()),
+    ]
+}
+
+fn place_prompt(scope: In, ctx: PathBuf) -> Box<dyn Screen> {
+    let old = spec();
+    let (label, initial) = match scope {
+        In::Dir | In::Tree => ("Directory:".to_string(), if matches!(old.scope, In::Dir | In::Tree) && !old.place.is_empty() { old.place } else { ctx.display().to_string() }),
+        In::Quick => {
+            let names: Vec<String> = qf::load_quicklist().into_iter().map(|e| e.0).take(4).collect();
+            (if names.is_empty() { "QuickList entry:".to_string() } else { format!("QuickList entry ({}):", names.join(", ")) }, if old.scope == In::Quick { old.place } else { String::new() })
+        }
+        In::Index => {
+            let last = qf::load_defs().1;
+            ("Indexes or groups (one; another):".to_string(), if old.scope == In::Index { old.place } else { last })
+        }
+    };
+    Prompt::new(&label, &initial, move |_wp, s| {
+        if let Some(s) = s.filter(|s| !s.trim().is_empty()) {
+            change(|sp| {
+                sp.scope = scope;
+                sp.place = s.trim().to_string();
+            });
+        }
+        None
+    })
+}
+
+fn date_prompt(k: usize) -> Box<dyn Screen> {
+    let bad = || say("ERROR: Not a date (month-day-year)");
+    Prompt::new(if k == 4 { "From (month-day-year):" } else { "Date (month-day-year):" }, "", move |_wp, s| {
+        let Some(a) = s.as_deref().and_then(parse_date) else {
+            if s.is_some_and(|s| !s.trim().is_empty()) {
+                bad();
+            }
+            return None;
+        };
+        match k {
+            1 => change(|sp| sp.dates = Dates::On(a)),
+            2 => change(|sp| sp.dates = Dates::Before(a)),
+            3 => change(|sp| sp.dates = Dates::After(a)),
+            _ => {
+                return Some(Prompt::new("To (month-day-year):", "", move |_wp, s| {
+                    match s.as_deref().and_then(parse_date) {
+                        Some(b) => change(|sp| sp.dates = Dates::Between(a, b)),
+                        None => bad(),
+                    }
+                    None
+                }) as Box<dyn Screen>)
+            }
+        }
+        None
+    })
+}
+
+fn group_prompt() -> Box<dyn Screen> {
+    Prompt::new("Name of the index group:", "", |_wp, s| {
+        let name = s.filter(|s| !s.trim().is_empty())?.trim().to_string();
+        let old = load_groups().into_iter().find(|g| g.0.eq_ignore_ascii_case(&name)).map(|g| g.1.join("; ")).unwrap_or_default();
+        Some(Prompt::new("Indexes of the group (one; another; none deletes it):", &old, move |_wp, s| {
+            let Some(s) = s else { return None };
+            let members = list(&s);
+            let defs = qf::load_defs().0;
+            match members.iter().find(|m| !defs.iter().any(|d| d.name.eq_ignore_ascii_case(m))) {
+                Some(m) => say(&format!("ERROR: There is no index named {m}")),
+                None => set_group(&name, &members),
+            }
+            None
+        }) as Box<dyn Screen>)
+    })
+}
+
+impl Find {
+    fn again(&mut self) -> Box<dyn Screen> {
+        Box::new(Find { back: self.back.take(), ctx: self.ctx.clone() })
+    }
+
+    /// (5.1 interface: the screen came from the list of indexes and goes back to it)
+    fn leave(&mut self) -> Outcome {
+        if !crate::dlg::on() {
+            return Outcome::Replace(qf::indexer(self.back.take(), self.ctx.clone()));
+        }
+        match self.back.take() {
+            Some(s) => Outcome::Replace(s),
+            None => Outcome::Close,
+        }
+    }
+
+    fn search(&mut self) -> Outcome {
+        let s = spec();
+        let res = match run(&s, &self.ctx, &Limits::default()) {
+            Ok(r) => r,
+            Err(e) => {
+                say(&format!("ERROR: {e}"));
+                return Outcome::Keep;
+            }
+        };
+        let stopped = if res.stopped { format!(" (stopped at the limit, {} files read)", res.read) } else { String::new() };
+        let what = if s.text.trim().is_empty() { s.dates.text() } else { s.text.trim().to_string() };
+        let title = format!("QuickFinder {}: {what}{stopped}", if s.scope == In::Dir || s.scope == In::Tree { IN_NAMES[s.scope as usize] } else { s.place.trim() });
+        match FileList::found(&title, res.found.into_iter().map(|f| (f.path, f.hits)).collect()) {
+            Some(l) => Outcome::Replace(Box::new(l)),
+            None => {
+                say(&format!("* Not found *{stopped}"));
+                Outcome::Keep
+            }
+        }
+    }
+}
+
+impl Screen for Find {
+    fn kind(&self) -> ScreenKind {
+        ScreenKind::Menu(0)
+    }
+
+    fn full_screen(&self) -> bool {
+        !crate::dlg::on()
+    }
+
+    fn input(&mut self, _wp: &mut Wp, i: &Input) -> Outcome {
+        say("");
+        let key = match i {
+            Input::Func(Func::Cancel | Func::Esc) | Input::Char('0') => return self.leave(),
+            Input::Func(Func::Enter | Func::Exit) => return self.search(),
+            Input::Func(Func::Indent) => 'x',
+            Input::Func(Func::Bold) => 'q',
+            Input::Char(c) => c.to_ascii_lowercase(),
+            _ => return Outcome::Keep,
+        };
+        let ctx = self.ctx.clone();
+        match key {
+            '1' | 'f' => Outcome::Push(Prompt::new("Search for (& and, | or, ! not, \"a phrase\", * ?):", &spec().text, |_wp, s| {
+                if let Some(s) = s {
+                    change(|sp| sp.text = s.trim().to_string());
+                }
+                None
+            })),
+            '2' | 'i' => Outcome::Push(MenuLine::new(&IN_MENU, move |_wp, k| Some(place_prompt([In::Dir, In::Tree, In::Quick, In::Index][k.min(3)], ctx))).prefix("Search In: ")),
+            '3' | 'p' => Outcome::Push(Prompt::new("File pattern (*.wpd; *.txt):", &spec().pattern, |_wp, s| {
+                if let Some(s) = s {
+                    change(|sp| sp.pattern = patterns(&s).join("; "));
+                }
+                None
+            })),
+            '4' | 'd' => Outcome::Push(
+                MenuLine::new(&DATE_MENU, |_wp, k| {
+                    if k == 0 {
+                        change(|sp| sp.dates = Dates::All);
+                        return None;
+                    }
+                    Some(date_prompt(k))
+                })
+                .prefix("File Date Range: "),
+            ),
+            '5' | 'c' => Outcome::Push(
+                MenuLine::new(&PART_MENU, |_wp, k| {
+                    change(|sp| sp.part = [Part::Whole, Part::Text, Part::Summary, Part::FirstPage][k.min(3)]);
+                    None
+                })
+                .prefix("Look in: "),
+            ),
+            '6' | 'g' => Outcome::Push(group_prompt()),
+            'l' => {
+                let place = ctx.display().to_string();
+                change(|sp| *sp = Spec { place, ..Spec::default() });
+                Outcome::Keep
+            }
+            // F4: the indexes; F6: the QuickList (Cancel there comes back here)
+            'x' if !crate::dlg::on() => self.leave(),
+            'x' => {
+                let me = self.again();
+                Outcome::Replace(qf::indexer(Some(me), ctx))
+            }
+            'q' => {
+                let me = self.again();
+                Outcome::Replace(qf::quicklist(Some(me), ctx))
+            }
+            _ => Outcome::Keep,
+        }
+    }
+
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        let msg = MSG.with(|m| m.borrow().clone());
+        let key = |c: char| HitAction::Input(Input::Char(c));
+        if !crate::dlg::on() {
+            let (st, hi) = (wp.theme.normal, wp.mnemonic_style());
+            g.clear(st);
+            g.text(1, 0, "QuickFinder: Find Files", st);
+            g.fill_row(1, 0, g.cols, '─', st);
+            for (k, (n, label, value)) in rows().iter().enumerate() {
+                let row = 3 + 2 * k;
+                g.text_mn(5, row, &format!("~{n} - {label}"), st, hi);
+                g.text(32, row, &value.chars().take(g.cols.saturating_sub(33)).collect::<String>(), st);
+                wp.hit(row, 5, g.cols, key(*n));
+            }
+            g.text(5, 16, "Without an index the files are read one by one; an index is faster.", st);
+            g.text(1, g.rows - 3, &msg.chars().take(g.cols - 2).collect::<String>(), st);
+            g.text(1, g.rows - 2, "Enter or F7 Search; F4 Indexes; F6 QuickList; L Clear; Cancel leaves", st);
+            let c = g.text(1, g.rows - 1, "Selection: ", st);
+            g.text(c, g.rows - 1, "0", st);
+            g.cursor = Some((c, g.rows - 1));
+            return;
+        }
+        use crate::dlg;
+        let (w, h) = (g.cols.saturating_sub(2).min(78), 19);
+        let (x, y) = dlg::place(g, w, h);
+        dlg::frame(g, x, y, w, h, "QuickFinder Search");
+        let r = rows();
+        let room = |from: usize| (x + w).saturating_sub(from + 3);
+        // Search For in a frame of its own, as in 6.2
+        g.text_mn(x + 5, y + 2, &format!("{}:", r[0].1), dlg::BOX, dlg::MN);
+        dlg::inner(g, x + 19, y + 1, w - 22, 3, "");
+        g.text(x + 21, y + 2, &r[0].2.chars().take(w - 26).collect::<String>(), dlg::BOX);
+        wp.hit(y + 2, x + 2, x + w - 2, key('1'));
+        let s = spec();
+        // the two pop-up choices with their values, then the plain lines
+        let c = g.text_mn(x + 5, y + 4, "Search ~In:", dlg::BOX, dlg::MN);
+        let c = g.text(c + 2, y + 4, &format!("[{:<15} ↕]", IN_NAMES[s.scope as usize]), dlg::BOX);
+        g.text(c + 2, y + 4, &s.place.chars().take(room(c + 2)).collect::<String>(), dlg::BOX);
+        let c = g.text_mn(x + 5, y + 6, "File ~Pattern:", dlg::BOX, dlg::MN);
+        g.text(c + 2, y + 6, &s.pattern.chars().take(room(c + 2)).collect::<String>(), dlg::BOX);
+        let c = g.text_mn(x + 5, y + 8, "File ~Date Range:", dlg::BOX, dlg::MN);
+        g.text(c + 2, y + 8, &format!("[{} ↕]", s.dates.text()), dlg::BOX);
+        let c = g.text_mn(x + 5, y + 10, "Document ~Component:", dlg::BOX, dlg::MN);
+        g.text(c + 2, y + 10, &format!("[{} ↕]", PART_NAMES[s.part as usize]), dlg::BOX);
+        let c = g.text_mn(x + 5, y + 12, "Index ~Groups:", dlg::BOX, dlg::MN);
+        g.text(c + 2, y + 12, &r[5].2.chars().take(room(c + 2)).collect::<String>(), dlg::BOX);
+        for (k, n) in ['2', '3', '4', '5', '6'].into_iter().enumerate() {
+            wp.hit(y + 4 + 2 * k, x + 2, x + w - 2, key(n));
+        }
+        g.text(x + 3, y + 14, &msg.chars().take(w - 6).collect::<String>(), dlg::BOX);
+        let mut c = x + 3;
+        for (label, k) in [("Indexer... F4", Input::Func(Func::Indent)), ("QuickList... F6", Input::Func(Func::Bold)), ("Clear L", Input::Char('l'))] {
+            c = dlg::button(wp, g, c, y + 16, label, false, k) + 2;
+        }
+        dlg::button(wp, g, x + w - 20, y + 16, "OK", true, Input::Func(Func::Exit));
+        dlg::button(wp, g, x + w - 12, y + 16, "Cancel", false, Input::Func(Func::Cancel));
+    }
+}
+
+// ================================================================= tests
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::doc::Summary;
+
+    /// A scratch folder for one test: documents in `docs`, lists in `cfg`.
+    fn scratch(name: &str) -> PathBuf {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        let dir = std::env::temp_dir().join(format!("bsw51-qfs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("docs/sub")).unwrap();
+        qf::set_test_root(dir.join("cfg"));
+        dir
+    }
+
+    fn write(p: &Path, text: &str) {
+        crate::fileio::save(p, &Document::from_text(text)).unwrap();
+    }
+
+    fn sample(dir: &Path) -> PathBuf {
+        let d = dir.join("docs");
+        write(&d.join("alps.txt"), "The mountain bike tour crosses the Alps.");
+        write(&d.join("city.docx"), "A bike in the city: no mountain anywhere, only the tram.");
+        write(&d.join("hills.rtf"), "Walking in the hills. The mountain hut is closed.");
+        write(&d.join("sub/notes.md"), "Mountainous country. Bike later, mountain first.");
+        std::fs::write(d.join("picture.png"), b"\x89PNG mountain bike").unwrap();
+        std::fs::write(d.join("data.dat"), b"mountain\x00\x01\x02bike\x00").unwrap();
+        d
+    }
+
+    fn names(r: &Res) -> Vec<String> {
+        let mut v: Vec<String> = r.found.iter().map(|f| file_name(&f.path)).collect();
+        v.sort();
+        v
+    }
+
+    fn find(spec: &Spec, cwd: &Path) -> Vec<String> {
+        names(&run(spec, cwd, &Limits::default()).unwrap())
+    }
+
+    fn set_day(p: &Path, date: &str) {
+        // (noon of that day, local time)
+        let secs = parse_date(date).unwrap() * 86400 + 12 * 3600;
+        let secs = secs - crate::sys::utc_offset_at(secs);
+        let f = std::fs::File::options().write(true).open(p).unwrap();
+        f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs as u64)).unwrap();
+    }
+
+    #[test]
+    fn a_directory_a_subtree_and_a_pattern_without_an_index() {
+        let dir = scratch("dir");
+        let d = sample(&dir);
+        let at = |scope, place: &str, pattern: &str, text: &str| Spec { text: text.into(), scope, place: place.into(), pattern: pattern.into(), ..Spec::default() };
+        let here = d.display().to_string();
+        // the directory alone; pictures and files of bytes are no documents
+        let r = run(&at(In::Dir, &here, "*.*", "mountain & bike"), &dir, &Limits::default()).unwrap();
+        assert_eq!(names(&r), ["alps.txt", "city.docx"]);
+        assert_eq!((r.read, r.skipped, r.stopped), (3, 2, false));
+        // the subtree; the operators of the index search
+        assert_eq!(find(&at(In::Tree, &here, "*.*", "mountain & bike"), &dir), ["alps.txt", "city.docx", "notes.md"]);
+        assert_eq!(find(&at(In::Tree, &here, "*.*", "mountain & !bike"), &dir), ["hills.rtf"]);
+        assert_eq!(find(&at(In::Tree, &here, "*.*", "\"mountain bike\""), &dir), ["alps.txt"]);
+        // a pattern in the place or in File Pattern (several with ;), a relative directory, one file
+        assert_eq!(find(&at(In::Tree, &d.join("*.txt").display().to_string(), "*.*", "mountain"), &dir), ["alps.txt"]);
+        assert_eq!(find(&at(In::Tree, "docs", "*.md; *.rtf", "mountain"), &dir), ["hills.rtf", "notes.md"]);
+        assert_eq!(find(&at(In::Dir, &d.join("city.docx").display().to_string(), "", "tram"), &dir), ["city.docx"]);
+        // no words: the files that fit
+        assert_eq!(find(&at(In::Dir, &here, "*.d*", ""), &dir), ["city.docx", "data.dat"]);
+        // a QuickList entry: a directory with a pattern
+        qf::set_quick("Trips", &d.join("sub").join("*.md").display().to_string());
+        assert_eq!(find(&at(In::Quick, "trips", "*.*", "bike"), &dir), ["notes.md"]);
+        // what can't be searched says so
+        assert!(run(&at(In::Quick, "nothing", "*.*", "bike"), &dir, &Limits::default()).unwrap_err().contains("QuickList"));
+        assert!(run(&at(In::Dir, "nowhere", "*.*", "bike"), &dir, &Limits::default()).unwrap_err().contains("not a directory"));
+        assert!(run(&at(In::Dir, &here, "*.*", "(bike"), &dir, &Limits::default()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_limits_stop_a_search_and_leave_large_files_out() {
+        let dir = scratch("limits");
+        let d = sample(&dir);
+        let spec = Spec { text: "mountain".into(), scope: In::Tree, place: d.display().to_string(), ..Spec::default() };
+        let r = run(&spec, &dir, &Limits { files: 2, ..Limits::default() }).unwrap();
+        assert!(r.stopped && r.read == 2 && r.found.len() <= 2, "{r:?}");
+        let r = run(&spec, &dir, &Limits { file: 45, ..Limits::default() }).unwrap();
+        assert_eq!(names(&r), ["alps.txt"], "only the file of 40 bytes is read: {r:?}");
+        assert!(r.skipped >= 3 && !r.stopped);
+        let r = run(&spec, &dir, &Limits { scan: 3, ..Limits::default() }).unwrap();
+        assert!(r.stopped);
+        let r = run(&spec, &dir, &Limits { bytes: 1, ..Limits::default() }).unwrap();
+        assert!(r.stopped && r.read == 1, "{r:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_file_date_range() {
+        assert_eq!(parse_date("1-1-1970"), Some(0));
+        assert_eq!(parse_date("12/31/26"), parse_date("2026-12-31"));
+        assert_eq!(parse_date("03.01.2024").map(fmt_date).as_deref(), Some("03-01-2024"));
+        assert_eq!((parse_date("2-30-2024"), parse_date("13-1-2024"), parse_date("soon"), parse_date("1-2")), (None, None, None, None));
+        assert_eq!(parse_date("2-29-2024").unwrap() + 1, parse_date("3-1-2024").unwrap());
+        let dir = scratch("dates");
+        let d = sample(&dir);
+        for (f, day) in [("alps.txt", "3-10-2024"), ("city.docx", "3-15-2024"), ("hills.rtf", "3-20-2024")] {
+            set_day(&d.join(f), day);
+        }
+        let day = |s: &str| parse_date(s).unwrap();
+        let with = |dates, text: &str| find(&Spec { text: text.into(), place: d.display().to_string(), pattern: "*.txt;*.docx;*.rtf".into(), dates, ..Spec::default() }, &dir);
+        assert_eq!(with(Dates::On(day("3-15-2024")), ""), ["city.docx"]);
+        assert_eq!(with(Dates::Before(day("3-15-2024")), ""), ["alps.txt"]);
+        assert_eq!(with(Dates::After(day("3-15-2024")), "mountain"), ["hills.rtf"]);
+        assert_eq!(with(Dates::Between(day("3-20-2024"), day("3-15-2024")), "mountain"), ["city.docx", "hills.rtf"]);
+        assert_eq!(with(Dates::All, "mountain").len(), 3);
+        assert_eq!(Dates::Between(day("3-20-2024"), day("3-15-2024")).text(), "Between 03-15-2024 and 03-20-2024");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_part_of_the_document() {
+        let dir = scratch("parts");
+        let d = dir.join("docs");
+        let mut a = Document::from_text("The first page tells of a river.\u{c}The second page tells of a harbour.");
+        a.summary = Summary { subject: "Shipping".into(), keywords: "boats, tide".into(), ..Summary::default() };
+        crate::fileio::save(&d.join("a.wpd"), &a).unwrap();
+        let mut b = Document::from_text("Boats lie in the harbour.");
+        b.summary = Summary { author: "River".into(), ..Summary::default() };
+        crate::fileio::save(&d.join("b.bsw"), &b).unwrap();
+        let back = crate::fileio::load(&d.join("a.wpd")).unwrap();
+        assert!(back.plain_text(0, back.len()).contains('\u{c}') && back.summary.subject == "Shipping", "the page break and the summary are kept");
+        let with = |part, text: &str| find(&Spec { text: text.into(), place: d.display().to_string(), part, ..Spec::default() }, &dir);
+        assert_eq!(with(Part::Whole, "boats"), ["a.wpd", "b.bsw"]);
+        assert_eq!(with(Part::Text, "boats"), ["b.bsw"]);
+        assert_eq!(with(Part::Summary, "boats"), ["a.wpd"]);
+        assert_eq!(with(Part::Summary, "river"), ["b.bsw"]);
+        assert_eq!(with(Part::Text, "harbour"), ["a.wpd", "b.bsw"]);
+        assert_eq!(with(Part::FirstPage, "harbour"), ["b.bsw"]);
+        assert_eq!(with(Part::FirstPage, "river"), ["a.wpd"]);
+        assert_eq!(with(Part::Whole, "shipping | river"), ["a.wpd", "b.bsw"]);
+        let long = Document::from_text(&format!("{} harbour", "word ".repeat(1000)));
+        assert!(!part_text(&long, Part::FirstPage).contains("harbour") && part_text(&long, Part::Text).contains("harbour"));
+        // an index holds whole documents (the summary too); another part reads its files again
+        let def = qf::store_def(Def { name: "Sea".into(), paths: vec![d.display().to_string()], exclude: qf::DEFAULT_EXCLUDE.into(), ..Def::default() });
+        qf::Job::new(def, true).run();
+        let ix = |part, text: &str| run(&Spec { text: text.into(), scope: In::Index, place: "sea".into(), part, ..Spec::default() }, &dir, &Limits::default()).unwrap();
+        let r = ix(Part::Whole, "boats");
+        assert_eq!((names(&r), r.read), (vec!["a.wpd".to_string(), "b.bsw".to_string()], 0));
+        let r = ix(Part::Summary, "boats");
+        assert_eq!((names(&r), r.read), (vec!["a.wpd".to_string()], 2));
+        assert_eq!(names(&ix(Part::FirstPage, "harbour")), ["b.bsw"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn several_indexes_at_once_and_index_groups() {
+        let dir = scratch("groups");
+        let d = sample(&dir);
+        // (an index takes every file its definition does not leave out)
+        std::fs::remove_file(d.join("data.dat")).unwrap();
+        let other = dir.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        write(&other.join("coast.txt"), "A bike along the coast, mountain far away, bike all day, bike.");
+        let make = |name: &str, p: &Path, subdirs| {
+            let def = qf::store_def(Def { name: name.into(), paths: vec![p.display().to_string()], subdirs, exclude: qf::DEFAULT_EXCLUDE.into(), ..Def::default() });
+            qf::Job::new(def, true).run();
+        };
+        make("Trips", &d, false);
+        make("Coast", &other, false);
+        make("All trips", &d, true);
+        qf::store_def(Def { name: "Empty".into(), paths: vec![d.display().to_string()], ..Def::default() });
+        let at = |place: &str, text: &str| Spec { text: text.into(), scope: In::Index, place: place.into(), ..Spec::default() };
+        assert_eq!(find(&at("Trips", "bike"), &dir), ["alps.txt", "city.docx"]);
+        // two indexes at once: the best first, a file of both counted once
+        let r = run(&at("trips; coast; All trips", "bike"), &dir, &Limits::default()).unwrap();
+        assert_eq!(file_name(&r.found[0].path), "coast.txt");
+        assert_eq!(names(&r), ["alps.txt", "city.docx", "coast.txt", "notes.md"]);
+        // a group; a group and an index; pattern and dates hold for indexes too
+        set_group("Everything", &["Trips".to_string(), "Coast".to_string()]);
+        set_group("Gone", &["Coast".to_string()]);
+        set_group("gone", &[]);
+        assert_eq!(load_groups(), [("Everything".to_string(), vec!["Trips".to_string(), "Coast".to_string()])]);
+        assert_eq!(find(&at("everything", "bike"), &dir), ["alps.txt", "city.docx", "coast.txt"]);
+        assert_eq!(find(&at("Everything; All trips", "mountain & bike"), &dir), ["alps.txt", "city.docx", "coast.txt", "notes.md"]);
+        assert_eq!(find(&Spec { pattern: "*.txt".into(), ..at("Everything", "bike") }, &dir), ["alps.txt", "coast.txt"]);
+        assert_eq!(find(&Spec { dates: Dates::Before(parse_date("1-1-1990").unwrap()), ..at("Everything", "bike") }, &dir), Vec::<String>::new());
+        assert_eq!(find(&at("Everything", ""), &dir).len(), 4, "no words: the files of the indexes");
+        // names that are not there, an index never generated
+        let err = |place: &str| run(&at(place, "bike"), &dir, &Limits::default()).unwrap_err();
+        assert!(err("Trips; Nothing").contains("Nothing") && err("").contains("Name an index") && err("Empty").contains("not been generated"), "{}", err("Empty"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn screen(wp: &Wp) -> String {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()).collect::<Vec<_>>().join("\n")
+    }
+
+    fn keys(wp: &mut Wp, s: &str) {
+        for c in s.chars() {
+            wp.input(if c == '\n' { Input::Func(Func::Enter) } else { Input::Char(c) });
+        }
+    }
+
+    fn func(wp: &mut Wp, f: Func) {
+        wp.input(Input::Func(f));
+    }
+
+    /// Type over what a prompt suggests (the first letter replaces it).
+    fn retype(wp: &mut Wp, s: &str) {
+        keys(wp, s);
+        func(wp, Func::Enter);
+    }
+
+    #[test]
+    fn the_search_screen_of_the_5_1_interface() {
+        let dir = scratch("ui51");
+        let d = sample(&dir);
+        crate::dlg::set(false);
+        let mut wp = Wp::new(80, 25);
+        wp.cwd = d.clone();
+        // F5, F4: the indexes; 7 the search screen, for the directory on screen
+        func(&mut wp, Func::List);
+        func(&mut wp, Func::Indent);
+        assert!(screen(&wp).contains("7 Find Files"), "{}", screen(&wp));
+        keys(&mut wp, "7");
+        let s = screen(&wp);
+        for want in ["QuickFinder: Find Files", "1 - Search For", "2 - Search In", "Directory", "3 - File Pattern", "*.*", "4 - File Date Range", "All Dates", "5 - Document Component", "Entire Document", "6 - Index Groups", "(none)", "Selection: 0"] {
+            assert!(s.contains(want), "no {want} in\n{s}");
+        }
+        assert_eq!(spec().place, d.display().to_string());
+        // the words, the subtree, a pattern, the part
+        keys(&mut wp, "1mountain & bike\n");
+        keys(&mut wp, "2s\n");
+        keys(&mut wp, "3");
+        retype(&mut wp, "*.md;*.txt");
+        keys(&mut wp, "5t");
+        let sp = spec();
+        assert_eq!((sp.text.as_str(), sp.scope, sp.pattern.as_str(), sp.part), ("mountain & bike", In::Tree, "*.md; *.txt", Part::Text));
+        let s = screen(&wp);
+        assert!(s.contains("Subtree") && s.contains("Text Only") && s.contains("*.md; *.txt"), "{s}");
+        // Enter searches: the found files in a list of files
+        func(&mut wp, Func::Enter);
+        let s = screen(&wp);
+        assert!(s.contains("QuickFinder Subtree: mountain & bike") && s.contains("alps.txt") && s.contains("notes.md") && !s.contains("city.docx"), "{s}");
+        func(&mut wp, Func::Cancel);
+        while wp.has_screens() {
+            func(&mut wp, Func::Cancel);
+        }
+        // the dates: a wrong one says so, Between asks twice
+        func(&mut wp, Func::List);
+        func(&mut wp, Func::Indent);
+        keys(&mut wp, "f");
+        assert!(screen(&wp).contains("mountain & bike"), "the search as it was left: {}", screen(&wp));
+        keys(&mut wp, "4osoon\n");
+        assert!(screen(&wp).contains("ERROR: Not a date"), "{}", screen(&wp));
+        keys(&mut wp, "4t1-1-1990\n12-31-1990\n");
+        assert_eq!(spec().dates, Dates::Between(parse_date("1-1-1990").unwrap(), parse_date("12-31-1990").unwrap()));
+        assert!(screen(&wp).contains("Between 01-01-1990 and 12-31-1990"), "{}", screen(&wp));
+        func(&mut wp, Func::Exit);
+        assert!(screen(&wp).contains("* Not found *"), "{}", screen(&wp));
+        keys(&mut wp, "4d");
+        assert_eq!(spec().dates, Dates::All);
+        // L clears; Cancel goes back to the indexes
+        keys(&mut wp, "l");
+        assert_eq!(spec(), Spec { place: d.display().to_string(), ..Spec::default() });
+        func(&mut wp, Func::Cancel);
+        assert!(screen(&wp).contains("QuickFinder: Indexes"), "{}", screen(&wp));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_search_box_of_the_6_2_interface_with_indexes_and_groups() {
+        let dir = scratch("ui62");
+        let d = sample(&dir);
+        for (name, p) in [("Trips", d.clone()), ("Sub", d.join("sub"))] {
+            let def = qf::store_def(Def { name: name.into(), paths: vec![p.display().to_string()], exclude: qf::DEFAULT_EXCLUDE.into(), ..Def::default() });
+            qf::Job::new(def, true).run();
+        }
+        qf::set_quick("Notes", &d.join("sub").display().to_string());
+        crate::dlg::set(true);
+        let mut wp = Wp::new(80, 25);
+        wp.settings.interface = "62".into();
+        wp.cwd = d.clone();
+        let mut g = Grid::new(80, 25, wp.theme.normal);
+        // straight to the box (as the macro command and F5, F4 open it)
+        wp.push(qf::finder(None, d.clone()));
+        let s = screen(&wp);
+        for want in ["╔", "QuickFinder Search", "Search For:", "Search In:", "[Directory", "File Pattern:", "File Date Range:", "[All Dates ↕]", "Document Component:", "[Entire Document ↕]", "Index Groups:", "Indexer... F4", "QuickList... F6", " OK ", " Cancel "] {
+            assert!(s.contains(want), "no {want} in\n{s}");
+        }
+        // F4: the indexes, without the 7 of the 5.1 interface; Cancel comes back
+        func(&mut wp, Func::Indent);
+        let s = screen(&wp);
+        assert!(s.contains("QuickFinder: Indexes") && s.contains("Trips") && !s.contains("Find Files"), "{s}");
+        func(&mut wp, Func::Cancel);
+        assert!(screen(&wp).contains("QuickFinder Search"), "{}", screen(&wp));
+        // F6: the QuickList, and back
+        func(&mut wp, Func::Bold);
+        assert!(screen(&wp).contains("Notes"), "{}", screen(&wp));
+        func(&mut wp, Func::Cancel);
+        // a group of the two indexes; a name that is no index is refused
+        keys(&mut wp, "gBoth\nTrips; Nothing\n");
+        assert!(screen(&wp).contains("ERROR: There is no index named Nothing") && load_groups().is_empty(), "{}", screen(&wp));
+        keys(&mut wp, "gBoth\nTrips; Sub\n");
+        assert!(screen(&wp).contains("Both (Trips, Sub)"), "{}", screen(&wp));
+        // Search In, Index: the group; the words; OK
+        keys(&mut wp, "ii");
+        retype(&mut wp, "both");
+        keys(&mut wp, "fbike\n");
+        let s = screen(&wp);
+        assert!(s.contains("[Index") && s.contains("both") && s.contains("bike"), "{s}");
+        func(&mut wp, Func::Exit);
+        let s = screen(&wp);
+        assert!(s.contains("alps.txt") && s.contains("city.docx") && s.contains("notes.md") && !s.contains("hills.rtf"), "{s}");
+        func(&mut wp, Func::Cancel);
+        while wp.has_screens() {
+            func(&mut wp, Func::Cancel);
+        }
+        // a QuickList entry, summary fields only: nothing; an index that is not there says so
+        wp.push(qf::finder(None, d.clone()));
+        keys(&mut wp, "iq");
+        retype(&mut wp, "Notes");
+        keys(&mut wp, "cs");
+        assert_eq!((spec().scope, spec().part), (In::Quick, Part::Summary));
+        func(&mut wp, Func::Enter);
+        assert!(screen(&wp).contains("* Not found *"), "{}", screen(&wp));
+        keys(&mut wp, "ii");
+        retype(&mut wp, "Nowhere");
+        func(&mut wp, Func::Enter);
+        assert!(screen(&wp).contains("ERROR: There is no index or group named Nowhere"), "{}", screen(&wp));
+        // the mouse: a line of the box is its key
+        wp.draw(&mut g);
+        func(&mut wp, Func::Cancel);
+        assert!(!wp.has_screens());
+        crate::dlg::set(false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

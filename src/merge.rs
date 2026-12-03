@@ -1,11 +1,17 @@
-//! Merge (WP 5.1 merge language): Shift-F9 Merge Codes, F9 End Field,
-//! Ctrl-F9 Merge/Sort, and the merge engine.
+//! Merge: the merge language of WP 5.1 (`{FIELD}name~`) and of 6.x
+//! (`FIELD(name)`), one engine for both.  Shift-F9 Merge Codes, F9 End
+//! Field, Ctrl-F9 Merge/Sort, and the merge engine; the boxes of the 6.x
+//! merge (Run Merge, file type, field names, record selection) are in
+//! `merge62.rs`.
 //!
-//! Merge commands are `Code::Merge(name)` in the stream; their parameters
-//! follow as ordinary text, each ending with `~` — exactly like WP 5.1,
-//! which shows `{FIELD}name~` on screen.  Secondary files are WP records
-//! (`…{END FIELD}[HRt]…{END RECORD}[HPg]`, optional `{FIELD NAMES}a~b~~`)
-//! or CSV/TSV/.xlsx tables whose first row holds the field names.
+//! Merge commands are `Code::Merge(name)` in the stream (the 5.1 name, or
+//! the 6.x name of a command 5.1 does not have); their parameters follow
+//! as ordinary text, each ending with `~` — exactly like WP 5.1, which
+//! shows `{FIELD}name~` on screen.  With "Merge Codes Written as 6.2"
+//! (`compat::is62("merge")`) the same codes are shown as `FIELD(name)`.
+//! Secondary (data) files are WP records
+//! (`…{END FIELD}[HRt]…{END RECORD}[HPg]`, optional `{FIELD NAMES}a~b~~`),
+//! a table whose first row holds the field names, or CSV/TSV/.xlsx tables.
 
 use crate::doc::*;
 use crate::grid::*;
@@ -16,12 +22,27 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+#[path = "merge62.rs"]
+pub mod merge62;
+
 /// Text shown on the editing screen for a text-like code.
 pub fn screen_text(c: &Code) -> String {
     match c {
-        Code::Merge(n) => format!("{{{n}}}"),
+        Code::Merge(n) => code_text(n, crate::compat::is62("merge")),
         Code::MathOp(c) => c.to_string(),
         _ => String::new(),
+    }
+}
+
+/// A merge command as it stands in the text: `{FIELD}` or `FIELD(`.
+pub fn code_text(n: &str, six: bool) -> String {
+    if !six {
+        return format!("{{{n}}}");
+    }
+    let (f, l) = spec(n);
+    match n {
+        "KEYBOARD" => "KEYBOARD()".into(),
+        _ => format!("{}{}", name62(n), if f > 0 || l { "(" } else { "" }),
     }
 }
 
@@ -99,19 +120,246 @@ pub const COMMANDS: &[CmdSpec] = &[
     ("WHILE", 1, false, &["Expression:"]),
 ];
 
-fn spec(name: &str) -> (u8, bool) {
-    COMMANDS.iter().find(|c| c.0 == name).map(|c| (c.1, c.2)).unwrap_or((0, false))
+/// The commands of 6.x that 5.1 does not have (under their 6.x names).
+pub const COMMANDS6: &[CmdSpec] = &[
+    ("CAPS", 1, false, &["Expression:"]),
+    ("CASEOF", 0, true, &["Expression:"]),
+    ("CODES", 1, false, &["Merge codes:"]),
+    ("CONTINUE", 0, false, &[]),
+    ("DEFAULT", 0, false, &[]),
+    ("DISPLAYSTOP", 0, false, &[]),
+    ("EMBEDMACRO", 1, false, &["Macro statements:"]),
+    ("ENDSWITCH", 0, false, &[]),
+    ("FIRSTCAP", 1, false, &["Expression:"]),
+    ("INSERT", 1, false, &["Text:"]),
+    ("MRGCMND", 1, false, &["Merge codes:"]),
+    ("POSTNET", 1, false, &["ZIP code:"]),
+    ("PROCESSOFF", 0, false, &[]),
+    ("PROCESSON", 0, false, &[]),
+    ("STOP", 0, false, &[]),
+    ("STRPOS", 2, false, &["Expression:", "Text to find:"]),
+    ("SUBSTR", 3, false, &["Expression:", "Start:", "Length:"]),
+    ("SWITCH", 1, false, &["Expression:"]),
+    ("TOLOWER", 1, false, &["Expression:"]),
+    ("TOUPPER", 1, false, &["Expression:"]),
+];
+
+/// 5.1 name and 6.x name where they differ by more than the blanks.
+const NAMES62: &[(&str, &str)] = &[
+    ("BELL", "BEEP"),
+    ("CHAIN PRIMARY", "CHAINFORM"),
+    ("CHAIN SECONDARY", "CHAINDATA"),
+    ("NEST PRIMARY", "NESTFORM"),
+    ("NEST SECONDARY", "NESTDATA"),
+    ("SUBST PRIMARY", "SUBSTFORM"),
+    ("SUBST SECONDARY", "SUBSTDATA"),
+    ("FOR", "FORNEXT"),
+    ("FOR EACH", "FOREACH"),
+    ("LOCAL", "ASSIGNLOCAL"),
+    ("LEN", "STRLEN"),
+    ("TEXT", "GETSTRING"),
+    ("INPUT", "KEYBOARD"),
+];
+
+/// The merge codes of a 6.x file (group `DE`): the commands without
+/// parameters from subgroup 0, the others in pairs from subgroup 0x30.
+const WP6_SINGLE: [&str; 30] = [
+    "BEEP", "BREAK", "CANCELOFF", "CANCELON", "CONTINUE", "DATE", "DEFAULT", "DISPLAYSTOP", "ELSE", "ENDSWITCH", "ENDFIELD", "ENDFOR", "ENDIF", "ENDRECORD", "ENDWHILE", "NEXT",
+    "NEXTRECORD", "PAGEOFF", "PAGEON", "PRINT", "QUIT", "PROCESSON", "RETURN", "RETURNCANCEL", "RETURNERROR", "REWRITE", "STEPOFF", "STEPON", "STOP", "PROCESSOFF",
+];
+const WP6_PAIR: [&str; 51] = [
+    "ASSIGN", "CALL", "CAPS", "SWITCH", "CASEOF", "CHAINMACRO", "CHAINDATA", "CHAINFORM", "CHAR", "CODES", "COMMENT", "CTON", "DOCUMENT", "EMBEDMACRO", "FIELD", "FIELDNAMES", "FIRSTCAP",
+    "FORNEXT", "FOREACH", "GETSTRING", "GO", "IF", "IFBLANK", "IFEXISTS", "IFNOTBLANK", "INSERT", "KEYBOARD", "LABEL", "ASSIGNLOCAL", "LOOK", "MRGCMND", "NESTDATA", "NESTFORM", "NESTMACRO",
+    "NTOC", "ONCANCEL", "ONERROR", "PROMPT", "STATUSPROMPT", "STRLEN", "STRPOS", "SUBSTDATA", "SUBSTFORM", "SUBSTR", "SYSTEM", "TOLOWER", "TOUPPER", "VARIABLE", "WAIT", "WHILE", "POSTNET",
+];
+
+/// The command of a `DE` subgroup of a 6.x file, and whether it is the end of a pair.
+pub fn wp6_code(sub: u8) -> Option<(&'static str, bool)> {
+    let n62 = if sub >= 0x30 { WP6_PAIR.get((sub as usize - 0x30) / 2) } else { WP6_SINGLE.get(sub as usize) }?;
+    Some((from62(n62)?, sub >= 0x30 && sub & 1 == 1))
 }
 
-/// The template shown in the command list, e.g. `{ASSIGN}var~expr~`.
-fn template(c: &CmdSpec) -> String {
-    let mut s = format!("{{{}}}", c.0);
-    for p in c.3.iter().take(c.1 as usize) {
-        s.push_str(&p.trim_end_matches(':').to_lowercase().replace(' ', ""));
-        s.push('~');
+/// The `DE` subgroup of a command in a 6.x file, and whether it has an end code.
+pub fn wp6_sub(name: &str) -> Option<(u8, bool)> {
+    // the 5.1 {KEYBOARD} has no parameter; 6.x writes it as KEYBOARD()
+    let n62 = name62(name);
+    if let Some(k) = WP6_PAIR.iter().position(|n| *n == n62) {
+        return Some((0x30 + 2 * k as u8, true));
     }
-    if c.2 {
-        s.push_str("…~~");
+    WP6_SINGLE.iter().position(|n| *n == n62).map(|k| (k as u8, false))
+}
+
+pub fn has_params(name: &str) -> bool {
+    spec(name) != (0, false)
+}
+
+fn find_cmd(name: &str) -> Option<&'static CmdSpec> {
+    COMMANDS.iter().chain(COMMANDS6).find(|c| c.0 == name)
+}
+
+fn spec(name: &str) -> (u8, bool) {
+    find_cmd(name).map(|c| (c.1, c.2)).unwrap_or((0, false))
+}
+
+/// The 6.x name of a command (`END FIELD` → `ENDFIELD`, `CHAIN PRIMARY` → `CHAINFORM`).
+pub fn name62(name: &str) -> String {
+    match NAMES62.iter().find(|p| p.0 == name) {
+        Some(p) => p.1.into(),
+        None => name.replace(' ', ""),
+    }
+}
+
+/// The command behind a 6.x name, as it stands in the stream.
+pub fn from62(n62: &str) -> Option<&'static str> {
+    if let Some(p) = NAMES62.iter().find(|p| p.1 == n62) {
+        return Some(p.0);
+    }
+    // the 6.x MRGCMND(codes) is not the 5.1 pair of {MRG CMND} marks
+    COMMANDS6.iter().chain(COMMANDS).find(|c| c.0.replace(' ', "") == n62).map(|c| c.0)
+}
+
+// ============================================================ display
+
+thread_local! {
+    /// Display of Merge Codes: 0 full, 1 as markers ("icons"), 2 hidden.
+    static DISPLAY: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+pub fn display() -> u8 {
+    DISPLAY.with(|d| d.get())
+}
+
+pub fn set_display(mode: u8) {
+    DISPLAY.with(|d| d.set(mode.min(2)));
+}
+
+/// What the screen shows for an element of a document with merge codes.
+pub mod role {
+    /// as it is
+    pub const TEXT: u8 = 0;
+    /// a `~` between two parameters: `;` in the 6.x way
+    pub const SEP: u8 = 1;
+    /// the `~` that ends a command: `)`
+    pub const CLOSE: u8 = 2;
+    /// nothing (hidden codes; the `~` before the one that ends a list)
+    pub const HIDE: u8 = 3;
+    /// a merge code shown as a marker
+    pub const ICON: u8 = 4;
+}
+
+/// The marker of a merge code ("Show Codes as Icons").
+pub const ICON: char = '♦';
+
+/// The role of every element, or `None` when all is shown as it is (no
+/// merge codes, or the 5.1 way with full codes).
+pub fn roles(els: &[El]) -> Option<Vec<u8>> {
+    let (six, mode) = (crate::compat::is62("merge"), display());
+    if (!six && mode == 0) || !els.iter().any(|e| matches!(e, El::Code(Code::Merge(_)))) {
+        return None;
+    }
+    let mut r = vec![role::TEXT; els.len()];
+    let mut i = 0;
+    while i < els.len() {
+        if matches!(els[i], El::Code(Code::Merge(_))) {
+            i = mark_roles(els, i, &mut r, six, mode, 0, &mut vec![]);
+        } else {
+            i += 1;
+        }
+    }
+    Some(r)
+}
+
+/// Marks the command at `at` and its parameters; returns the position behind it.
+/// `owners`: (the `~` that ends a command, the command) of every command marked.
+fn mark_roles(els: &[El], at: usize, r: &mut [u8], six: bool, mode: u8, depth: u32, owners: &mut Vec<(usize, usize)>) -> usize {
+    let El::Code(Code::Merge(n)) = &els[at] else { return at + 1 };
+    let (fixed, list) = spec(n);
+    // the ends of the parameters; a command whose parameters do not end is left alone
+    let mut ends = vec![];
+    let mut pos = at + 1;
+    let mut inner = vec![];
+    loop {
+        if ends.len() >= fixed as usize && !list {
+            break;
+        }
+        let start = pos;
+        while pos < els.len() && !matches!(els[pos], El::Ch('~')) {
+            if matches!(els[pos], El::Code(Code::Merge(_))) && depth < 16 {
+                inner.push(pos);
+                let (f, l) = match &els[pos] {
+                    El::Code(Code::Merge(m)) => spec(m),
+                    _ => (0, false),
+                };
+                pos = scan_params(els, pos + 1, f, l).1.max(pos + 1);
+            } else {
+                pos += 1;
+            }
+            if pos - at > 4000 {
+                return at + 1;
+            }
+        }
+        if pos >= els.len() {
+            return at + 1;
+        }
+        ends.push(pos);
+        pos += 1;
+        if ends.len() > fixed as usize && pos - 1 == start {
+            break; // the empty parameter that ends a list
+        }
+    }
+    if mode != 0 && depth == 0 {
+        for x in r[at..pos].iter_mut() {
+            *x = role::HIDE;
+        }
+        if mode == 1 {
+            r[at] = role::ICON;
+        }
+        return pos;
+    }
+    if six {
+        let last = ends.len().saturating_sub(1);
+        if let Some(&e) = ends.last() {
+            owners.push((e, at));
+        }
+        for (k, &e) in ends.iter().enumerate() {
+            r[e] = if k == last {
+                role::CLOSE
+            } else if list && k + 1 == last && ends.len() > fixed as usize + 1 {
+                role::HIDE
+            } else {
+                role::SEP
+            };
+        }
+        for &p in &inner {
+            mark_roles(els, p, r, six, mode, depth + 1, owners);
+        }
+    }
+    pos
+}
+
+/// A piece of the stream as the screen shows it in the 6.x way
+/// (`FIELD(name)`), for lists and tests.
+#[cfg(test)]
+pub fn text62(els: &[El]) -> String {
+    let mut r = vec![role::TEXT; els.len()];
+    let mut i = 0;
+    while i < els.len() {
+        i = if matches!(els[i], El::Code(Code::Merge(_))) { mark_roles(els, i, &mut r, true, 0, 0, &mut vec![]) } else { i + 1 };
+    }
+    let mut s = String::new();
+    for (e, x) in els.iter().zip(&r) {
+        match (e, *x) {
+            (_, role::HIDE) => {}
+            (_, role::SEP) => s.push(';'),
+            (_, role::CLOSE) => s.push(')'),
+            (El::Code(Code::Merge(n)), _) => s.push_str(&code_text(n, true)),
+            (El::Ch(c), _) => s.push(*c),
+            (El::Code(Code::HRt), _) => s.push('\n'),
+            (El::Code(Code::HPg), _) => s.push('\u{c}'),
+            (El::Code(Code::HardSpace), _) => s.push(' '),
+            (El::Code(Code::Tab), _) => s.push('\t'),
+            _ => {}
+        }
     }
     s
 }
@@ -149,7 +397,7 @@ pub fn end_field(wp: &mut Wp) {
 /// Ask for a command's parameters one by one, then insert it.
 fn ask_params(name: &'static str, got: Vec<String>) -> Box<dyn Screen> {
     let (fixed, list) = spec(name);
-    let prompts = COMMANDS.iter().find(|c| c.0 == name).map(|c| c.3).unwrap_or(&[]);
+    let prompts = find_cmd(name).map(|c| c.3).unwrap_or(&[]);
     let k = got.len();
     let label = if k < fixed as usize {
         prompts.get(k).copied().unwrap_or("Parameter:").to_string()
@@ -175,7 +423,7 @@ fn ask_params(name: &'static str, got: Vec<String>) -> Box<dyn Screen> {
     })
 }
 
-fn pick_command(wp: &mut Wp, name: &'static str) -> Next {
+pub(crate) fn pick_command(wp: &mut Wp, name: &'static str) -> Next {
     let (fixed, list) = spec(name);
     if fixed == 0 && !list {
         insert(wp, command_els(name, &[], false));
@@ -184,20 +432,132 @@ fn pick_command(wp: &mut Wp, name: &'static str) -> Next {
     Some(ask_params(name, vec![]))
 }
 
-/// Shift-F9 Merge Codes.
+/// Shift-F9 Merge Codes.  The 5.1 menu line (7 to 9 are from 6.x); in
+/// the 6.x interface the box of the document's kind (form, data, table).
 pub fn merge_codes_menu(wp: &mut Wp) {
-    wp.push(MenuLine::new(&["~Field", "~End Record", "~Input", "~Page Off", "~Next Record", "~More"], |wp, k| match k {
+    if crate::dlg::on() {
+        merge62::codes_box(wp);
+        return;
+    }
+    wp.push(MenuLine::new(&["~Field", "~End Record", "~Input", "~Page Off", "~Next Record", "~More", "Field N~ames", "Data ~Table", "~Display of Codes"], |wp, k| match k {
         0 => pick_command(wp, "FIELD"),
         1 => pick_command(wp, "END RECORD"),
         2 => pick_command(wp, "INPUT"),
         3 => pick_command(wp, "PAGE OFF"),
         4 => pick_command(wp, "NEXT RECORD"),
-        _ => Some(Box::new(CommandList { sel: 0, top: 0, search: String::new() }) as Box<dyn Screen>),
-    }));
+        5 => Some(CommandList::new()),
+        6 => Some(merge62::FieldNames::new(wp, false)),
+        7 => Some(merge62::FieldNames::new(wp, true)),
+        _ => Some(merge62::display_menu()),
+    })
+    .title62("Merge Codes"));
 }
 
-/// Shift-F9, 6 More: the list of all merge commands (name search by typing).
-struct CommandList {
+/// The commands of 6.x with their parameters as its list shows them, and
+/// what each does.
+pub const LIST62: &[(&str, &str)] = &[
+    ("ASSIGN(var;expr)", "Gives a variable a value"),
+    ("ASSIGNLOCAL(var;expr)", "Gives a variable of this file a value"),
+    ("BEEP", "Sounds the bell"),
+    ("BREAK", "Leaves the loop"),
+    ("CALL(label)", "Runs the part at a label, then comes back"),
+    ("CANCELOFF", "Cancel does not stop the merge"),
+    ("CANCELON", "Cancel stops the merge again"),
+    ("CAPS(expr)", "The first letter of every word as a capital"),
+    ("CASEOF(expr[;...;expr])", "One case of a SWITCH"),
+    ("CHAINDATA(filename)", "Goes on with another data file at the end"),
+    ("CHAINFORM(filename)", "Goes on with another form file at the end"),
+    ("CHAINMACRO(macroname)", "Starts a macro when the merge has ended"),
+    ("CHAR(var[;prompt][;title])", "Asks for one character"),
+    ("CODES(merge codes)", "Commands laid out freely; the text between them is left out"),
+    ("COMMENT(comment)", "A remark that is not merged"),
+    ("CONTINUE", "Goes on with the next case of a SWITCH"),
+    ("CTON(character)", "The number of a character"),
+    ("DATE", "The date of the merge"),
+    ("DEFAULT", "The case of a SWITCH for all other values"),
+    ("DISPLAYSTOP", "Ends the display of the text that follows"),
+    ("DOCUMENT(filename)", "Brings in a whole file"),
+    ("ELSE", "The other branch of an IF"),
+    ("EMBEDMACRO(macro statements)", "Macro commands inside the merge"),
+    ("ENDFIELD", "The end of a field in a data file"),
+    ("ENDFOR", "The end of a FORNEXT or FOREACH loop"),
+    ("ENDIF", "The end of an IF"),
+    ("ENDRECORD", "The end of a record in a data file"),
+    ("ENDSWITCH", "The end of a SWITCH"),
+    ("ENDWHILE", "The end of a WHILE loop"),
+    ("FIELD(field)", "The contents of a field of the record"),
+    ("FIELDNAMES(name1;...;nameN)", "Names the fields of a data file"),
+    ("FIRSTCAP(expr)", "The first letter as a capital"),
+    ("FOREACH(var;expr1;...;exprN)", "Repeats once for each value"),
+    ("FORNEXT(var;start;stop[;step])", "Repeats while a number counts"),
+    ("GETSTRING(var[;prompt][;title])", "Asks for text and keeps it in a variable"),
+    ("GO(label)", "Goes on at a label"),
+    ("IF(expr)", "What follows only when the expression is true"),
+    ("IFBLANK(field)", "What follows only when the field is empty"),
+    ("IFEXISTS(var)", "What follows only when the variable exists"),
+    ("IFNOTBLANK(field)", "What follows only when the field is filled"),
+    ("INSERT(text)", "Puts text into the merged document"),
+    ("KEYBOARD([prompt])", "Stops so that text can be typed"),
+    ("LABEL(label)", "A place GO and CALL can name"),
+    ("LOOK(var)", "Looks whether a key was pressed"),
+    ("MRGCMND(merge codes)", "Writes merge codes into the result unmerged"),
+    ("NESTDATA(filename)", "Uses another data file, then comes back"),
+    ("NESTFORM(filename)", "Uses another form file, then comes back"),
+    ("NESTMACRO(macroname)", "Runs a macro, then comes back"),
+    ("NEXT", "The next round of a loop"),
+    ("NEXTRECORD", "Moves on to the next record"),
+    ("NTOC(number)", "The character of a number"),
+    ("ONCANCEL(action)", "What to do when Cancel is pressed"),
+    ("ONERROR(action)", "What to do when an error happens"),
+    ("PAGEOFF", "No page break between the records"),
+    ("PAGEON", "A page break between the records again"),
+    ("POSTNET(string)", "The postal bar code of a ZIP code"),
+    ("PRINT", "Sends what is merged so far to the printer"),
+    ("PROCESSOFF", "Ends PROCESSON"),
+    ("PROCESSON", "Commands that are run even in a data file"),
+    ("PROMPT(message)", "Shows a message"),
+    ("QUIT", "Ends the merge; the rest of the form is still written"),
+    ("RETURN", "Back to where CALL was"),
+    ("RETURNCANCEL", "Back, as if Cancel had been pressed"),
+    ("RETURNERROR", "Back, as if an error had happened"),
+    ("REWRITE", "Redraws the screen"),
+    ("STATUSPROMPT(message)", "Shows a message that stays"),
+    ("STEPOFF", "Ends STEPON"),
+    ("STEPON", "Runs the merge step by step"),
+    ("STOP", "Ends the merge at once"),
+    ("STRLEN(expr)", "The number of characters"),
+    ("STRPOS(expr;subexpr)", "Where a piece of text starts in another"),
+    ("SUBSTDATA(filename)", "Changes to another data file"),
+    ("SUBSTFORM(filename)", "Changes to another form file"),
+    ("SUBSTR(expr;start;length)", "A piece of a text"),
+    ("SWITCH(expr)", "Chooses one of several cases"),
+    ("SYSTEM(sysvar)", "A value the program keeps (date, record...)"),
+    ("TOLOWER(expr)", "In small letters"),
+    ("TOUPPER(expr)", "In capital letters"),
+    ("VARIABLE(var)", "The value of a variable"),
+    ("WAIT(10ths second)", "Waits"),
+    ("WHILE(expr)", "Repeats while the expression is true"),
+];
+
+/// The template shown in the 5.1 command list, e.g. `{ASSIGN}var~expr~`.
+fn template(c: &CmdSpec) -> String {
+    let mut s = format!("{{{}}}", c.0);
+    for p in c.3.iter().take(c.1 as usize) {
+        s.push_str(&p.trim_end_matches(':').to_lowercase().replace(' ', ""));
+        s.push('~');
+    }
+    if c.2 {
+        s.push_str("…~~");
+    }
+    s
+}
+
+/// The list of all merge commands (5.1: Shift-F9, 6 More; 6.x: Shift-F9
+/// twice), name search by typing.  With merge codes written the 6.x way
+/// it is the list of 6.x.
+pub(crate) struct CommandList {
+    /// what the list shows, the command in the stream, what it does
+    entries: Vec<(String, &'static str, &'static str)>,
     sel: usize,
     top: usize,
     search: String,
@@ -205,6 +565,15 @@ struct CommandList {
 
 impl CommandList {
     const HEIGHT: usize = 16;
+    pub(crate) fn new() -> Box<dyn Screen> {
+        let entries: Vec<(String, &'static str, &'static str)> = if crate::compat::is62("merge") {
+            LIST62.iter().filter_map(|(t, d)| Some((t.to_string(), from62(t.split('(').next().unwrap_or(t))?, *d))).collect()
+        } else {
+            let six = if crate::dlg::extras() { COMMANDS6 } else { &[] };
+            COMMANDS.iter().chain(six).map(|c| (template(c), c.0, "")).collect()
+        };
+        Box::new(CommandList { entries, sel: 0, top: 0, search: String::new() })
+    }
     fn fix_top(&mut self) {
         if self.sel < self.top {
             self.top = self.sel;
@@ -216,7 +585,7 @@ impl CommandList {
 
 impl Screen for CommandList {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        let n = COMMANDS.len();
+        let n = self.entries.len();
         match i {
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
             Input::Func(Func::Down) => self.sel = (self.sel + 1).min(n - 1),
@@ -229,12 +598,13 @@ impl Screen for CommandList {
             }
             Input::Char(c) => {
                 self.search.push(c.to_ascii_uppercase());
-                if let Some(k) = COMMANDS.iter().position(|x| x.0.starts_with(&self.search)) {
+                let name = |e: &(String, &str, &str)| e.0.trim_start_matches('{').replace('}', "(");
+                if let Some(k) = self.entries.iter().position(|x| name(x).starts_with(&self.search)) {
                     self.sel = k;
                 }
             }
             Input::Func(Func::Enter) | Input::Func(Func::SearchFwd) => {
-                let name = COMMANDS[self.sel].0;
+                let name = self.entries[self.sel].1;
                 return match pick_command(wp, name) {
                     Some(s) => Outcome::Replace(s),
                     None => Outcome::Close,
@@ -248,7 +618,7 @@ impl Screen for CommandList {
     }
 
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
-        self.sel = n.min(COMMANDS.len() - 1);
+        self.sel = n.min(self.entries.len() - 1);
         if double {
             return self.input(wp, &Input::Func(Func::Enter));
         }
@@ -256,38 +626,90 @@ impl Screen for CommandList {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
-        let st = wp.theme.normal;
-        let (c0, w) = (g.cols.saturating_sub(42), 40usize);
+        let boxes = crate::dlg::on();
+        let st = if boxes { crate::dlg::BOX } else { wp.theme.normal };
+        let (w, h) = (48usize.min(g.cols), Self::HEIGHT);
+        let c0 = if boxes { 3.min(g.cols - w) } else { g.cols - w - 2 };
         let r0 = 1usize;
-        let h = Self::HEIGHT;
-        let line = |g: &mut Grid, r: usize, l: char, m: char, rr: char| {
-            g.put(c0, r, l, st);
-            for c in 1..w - 1 {
-                g.put(c0 + c, r, m, st);
+        if boxes {
+            crate::dlg::frame(g, c0, r0, w, h + 4, "All Merge Codes");
+        } else {
+            for r in r0..r0 + h + 4 {
+                g.fill_row(r, c0, c0 + w, ' ', st);
+                g.put(c0, r, '║', st);
+                g.put(c0 + w - 1, r, '║', st);
             }
-            g.put(c0 + w - 1, r, rr, st);
-        };
-        line(g, r0, '╔', '═', '╗');
+            for (r, l, rr) in [(r0, '╔', '╗'), (r0 + h + 3, '╚', '╝')] {
+                g.fill_row(r, c0, c0 + w, '═', st);
+                g.put(c0, r, l, st);
+                g.put(c0 + w - 1, r, rr, st);
+            }
+        }
         for k in 0..h {
             let r = r0 + 1 + k;
-            line(g, r, '║', ' ', '║');
-            if let Some(cmd) = COMMANDS.get(self.top + k) {
-                let t: String = template(cmd).chars().take(w - 4).collect();
-                let s = if self.top + k == self.sel { wp.theme.block } else { st };
+            if let Some(e) = self.entries.get(self.top + k) {
+                let t: String = e.0.chars().take(w - 4).collect();
+                let s = if self.top + k != self.sel {
+                    st
+                } else if boxes {
+                    crate::dlg::SEL
+                } else {
+                    wp.theme.block
+                };
                 g.fill_row(r, c0 + 1, c0 + w - 1, ' ', s);
                 g.text(c0 + 2, r, &t, s);
                 wp.hit(r, c0 + 1, c0 + w - 1, HitAction::Select(self.top + k));
             }
         }
-        line(g, r0 + h + 1, '╟', '─', '╢');
-        line(g, r0 + h + 2, '║', ' ', '║');
-        g.text(c0 + w - 16, r0 + h + 2, "(Name Search)", st);
-        line(g, r0 + h + 3, '╚', '═', '╝');
+        g.fill_row(r0 + h + 1, c0 + 1, c0 + w - 1, '─', st);
+        let what = self.entries.get(self.sel).map(|e| e.2).unwrap_or("");
+        if what.is_empty() {
+            g.text(c0 + w - 16, r0 + h + 2, "(Name Search)", st);
+        } else {
+            g.text(c0 + 2, r0 + h + 2, &what.chars().take(w - 4).collect::<String>(), st);
+        }
         let row = g.rows - 1;
+        let st = wp.theme.normal;
         g.fill_row(row, 0, g.cols, ' ', st);
         let c = g.text(0, row, "Select a merge command; Enter to insert: ", st);
         g.text(c, row, &self.search, st);
         g.cursor = Some((c + self.search.chars().count(), row));
+    }
+}
+
+/// Ctrl-F9, 3: old merge codes and merge commands typed as text become merge codes.
+fn convert_old(wp: &mut Wp) -> Next {
+    let e = wp.ed();
+    let merge = |els: &[El]| els.iter().filter(|e| matches!(e, El::Code(Code::Merge(_)))).count();
+    let els = parse62(&convert_codes(&e.doc.els), true);
+    let n = merge(&els) - merge(&e.doc.els);
+    if n > 0 {
+        e.set_els(els);
+    }
+    wp.after_edit();
+    wp.flash(&match n {
+        0 => "No old merge codes found".to_string(),
+        1 => "1 merge code converted".to_string(),
+        n => format!("{n} merge codes converted"),
+    });
+    None
+}
+
+/// The 5.1 line of Ctrl-F9 with one more key: R, the Run Merge screen of 6.x.
+struct MergeSortLine(Box<MenuLine>);
+
+impl Screen for MergeSortLine {
+    fn kind(&self) -> crate::ui::ScreenKind {
+        self.0.kind()
+    }
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        match i {
+            Input::Char('r' | 'R') | Input::Func(Func::MergeSort) => Outcome::Replace(merge62::run_box(wp)),
+            _ => self.0.input(wp, i),
+        }
+    }
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        self.0.draw(wp, g)
     }
 }
 
@@ -297,7 +719,10 @@ pub fn merge_sort_menu(wp: &mut Wp) {
         crate::sort::open_block(wp);
         return;
     }
-    wp.push(MenuLine::new(&["~Merge", "~Sort", "~Convert Old Merge Codes"], |wp, k| match k {
+    let boxes = crate::dlg::on();
+    let m = MenuLine::new(&["~Merge", "~Sort", "~Convert Old Merge Codes"], move |wp, k| match k {
+        // the 6.x interface: the Run Merge box
+        0 if boxes => Some(merge62::run_box(wp)),
         0 => Some(Prompt::new("Primary file:", "", |_wp, s| {
             let prim = s?;
             Some(Prompt::new("Secondary file:", "", move |wp, s| {
@@ -306,14 +731,15 @@ pub fn merge_sort_menu(wp: &mut Wp) {
             }) as Box<dyn Screen>)
         }) as Box<dyn Screen>),
         1 => crate::sort::open_prompts(wp),
-        _ => {
-            let e = wp.ed();
-            let els = convert_codes(&e.doc.els);
-            e.set_els(els);
-            wp.after_edit();
-            None
-        }
-    }));
+        _ => convert_old(wp),
+    })
+    .title62("Merge/Sort")
+    .keys62("12 ");
+    if boxes || !crate::dlg::extras() {
+        wp.push(m);
+    } else {
+        wp.push(Box::new(MergeSortLine(m.prefix("R Run Merge; "))));
+    }
 }
 
 // ============================================================ secondary data
@@ -348,6 +774,58 @@ impl Data {
             .collect();
         Data { names, records }
     }
+}
+
+impl Data {
+    /// A data table file (6.x): the first table of the document; its
+    /// first row holds the field names, every further row is a record.
+    pub fn from_table(els: &[El]) -> Option<Data> {
+        let def = els.iter().position(|e| matches!(e, El::Code(Code::TblDef { .. })))?;
+        let t = crate::tables::parse(els, def)?;
+        let cell = |r: usize, c: usize| {
+            let (a, b) = t.cell_range(els, r, c);
+            let mut v: Vec<El> = els[a..b].iter().filter(|e| !matches!(e, El::Code(Code::CellFmt(_)))).cloned().collect();
+            while matches!(v.last(), Some(El::Code(Code::HRt))) {
+                v.pop();
+            }
+            v
+        };
+        let mut d = Data::default();
+        for r in 0..t.rows.len() {
+            let row: Vec<Vec<El>> = (0..t.rows[r].len()).map(|c| cell(r, c)).collect();
+            if r == 0 {
+                d.names = row.iter().map(|c| plain(c).trim().to_string()).collect();
+            } else if row.iter().any(|c| !plain(c).trim().is_empty()) {
+                d.records.push(row);
+            }
+        }
+        Some(d)
+    }
+
+    /// The field names, or `1`, `2`, … for a file without names.
+    pub fn field_list(&self) -> Vec<String> {
+        if !self.names.is_empty() {
+            return self.names.clone();
+        }
+        let n = self.records.iter().map(|r| r.len()).max().unwrap_or(0);
+        (1..=n).map(|k| k.to_string()).collect()
+    }
+
+    /// A field of a record as plain text.
+    pub fn text(&self, rec: usize, name: &str) -> String {
+        self.field(rec, name).map(plain).unwrap_or_default()
+    }
+}
+
+/// Merge data of a document: records with END FIELD / END RECORD, or a data table.
+pub fn data_of(els: &[El]) -> Data {
+    let els = parse62(&convert_codes(els), false);
+    if !els.iter().any(|e| is_cmd(e, "END FIELD") || is_cmd(e, "END RECORD")) {
+        if let Some(d) = Data::from_table(&els) {
+            return d;
+        }
+    }
+    parse_secondary(&els)
 }
 
 fn is_cmd(e: &El, name: &str) -> bool {
@@ -403,7 +881,8 @@ pub fn parse_secondary(els: &[El]) -> Data {
         field.push(els[i].clone());
         i += 1;
     }
-    if !rec.is_empty() || field.iter().any(|e| !matches!(e, El::Code(Code::HRt) | El::Ch(' '))) {
+    // (format codes behind the last record are no record)
+    if !rec.is_empty() || field.iter().any(|e| matches!(e, El::Ch(c) if !c.is_whitespace())) {
         if !field.is_empty() {
             rec.push(field);
         }
@@ -415,6 +894,10 @@ pub fn parse_secondary(els: &[El]) -> Data {
 /// CSV / TSV text → rows.  Delimiter: tab if the first line has one, else
 /// `;` (German Excel) if it has more `;` than `,`, else `,`.
 pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
+    // Setup, Environment, Delimited Text Options
+    if let Some(rows) = crate::envx::rows(text) {
+        return rows;
+    }
     let text = text.trim_start_matches('\u{feff}');
     let first = text.lines().next().unwrap_or("");
     let delim = if first.contains('\t') {
@@ -470,13 +953,15 @@ pub fn load_data(p: &Path) -> Result<Data, String> {
             Ok(Data::from_rows(parse_csv(&crate::fileio::decode_text(&b))))
         }
         "xlsx" | "xlsm" => Ok(Data::from_rows(crate::sheet::read_range(p, "")?)),
+        // Lotus 1-2-3, Quattro Pro, Excel .xls, DIF, SYLK
+        _ if std::fs::read(p).is_ok_and(|b| crate::sheetbook::probe(&b)) => Ok(Data::from_rows(crate::sheet::read_range(p, "")?)),
         _ => {
             let d = crate::fileio::load(p).map_err(|e| e.to_string())?;
             let els = convert_codes(&d.els);
-            if !els.iter().any(|e| is_cmd(e, "END FIELD") || is_cmd(e, "END RECORD")) && ext == "txt" {
+            if !els.iter().any(|e| is_cmd(e, "END FIELD") || is_cmd(e, "END RECORD")) && ext == "txt" && !d.plain_text(0, d.len()).contains("ENDFIELD") {
                 return Ok(Data::from_rows(parse_csv(&d.plain_text(0, d.len()))));
             }
-            Ok(parse_secondary(&els))
+            Ok(data_of(&els))
         }
     }
 }
@@ -555,7 +1040,236 @@ pub fn convert_codes(els: &[El]) -> Vec<El> {
     out
 }
 
+/// Commands of 6.x typed as text become merge codes: `FIELD(name)`,
+/// `IFNOTBLANK(city)…ENDIF`, `ENDFIELD`.  A name must be in capitals and
+/// stand alone; a command with parameters needs its parentheses.  Words
+/// that are also plain English (DATE, ELSE, PRINT…) count only in a text
+/// that has another, unmistakable command.  `always` = the user asked
+/// for the conversion; otherwise only a text with `FIELD(` or the codes
+/// of a data file is touched.
+pub fn parse62(els: &[El], always: bool) -> Vec<El> {
+    const PLAIN: [&str; 14] = ["DATE", "ELSE", "PRINT", "QUIT", "STOP", "NEXT", "BREAK", "RETURN", "DEFAULT", "CONTINUE", "BEEP", "REWRITE", "INSERT", "CODES"];
+    // a command name at `i`: capitals that are, or start with, a 6.x name
+    // (`ENDIFPAGEOFF` is two commands, `smithENDFIELD` ends a field); the
+    // capitals as a whole must be made of command names
+    let word_at = |i: usize| -> Option<(String, usize)> {
+        let mut start = i;
+        while start > 0 && matches!(els[start - 1], El::Ch(c) if c.is_ascii_uppercase()) {
+            start -= 1;
+        }
+        let mut run = String::new();
+        let mut j = start;
+        while let Some(El::Ch(c)) = els.get(j) {
+            if !c.is_ascii_uppercase() || run.len() > 60 {
+                break;
+            }
+            run.push(*c);
+            j += 1;
+        }
+        // capitals among digits are part numbers and the like (`A4STOP7`),
+        // not commands; but a field often ends in a digit (`84601ENDFIELD`)
+        let ends = matches!(run.as_str(), "ENDFIELD" | "ENDRECORD" | "ENDFIELDENDRECORD");
+        if matches!(els.get(j), Some(El::Ch(c)) if c.is_ascii_digit()) || (!ends && start > 0 && matches!(els[start - 1], El::Ch(c) if c.is_ascii_digit())) {
+            return None;
+        }
+        // split the run into names, the longest first; `i` must start one
+        fn split(run: &str, at: usize, want: usize, last_paren: bool) -> Option<usize> {
+            if at == run.len() {
+                return None;
+            }
+            let mut lens: Vec<usize> = (2..=run.len() - at).filter(|l| from62(&run[at..at + l]).is_some()).collect();
+            lens.reverse();
+            for l in lens {
+                let end = at + l;
+                let whole = end == run.len() || rest_ok(run, end);
+                if !whole {
+                    continue;
+                }
+                // a command with parameters can only be the last of the run (its parenthesis follows)
+                let c = from62(&run[at..end]).unwrap();
+                if spec(c) != (0, false) && !(end == run.len() && last_paren) {
+                    continue;
+                }
+                if at == want {
+                    return Some(l);
+                }
+                if at < want {
+                    if let Some(x) = split(run, end, want, last_paren) {
+                        return Some(x);
+                    }
+                }
+            }
+            None
+        }
+        fn rest_ok(run: &str, at: usize) -> bool {
+            at == run.len() || (2..=run.len() - at).any(|l| from62(&run[at..at + l]).is_some() && rest_ok(run, at + l))
+        }
+        let paren = matches!(els.get(j), Some(El::Ch('(')));
+        let l = split(&run, 0, i - start, paren).or_else(|| {
+            // `ELSENo city`: the last capital starts a word of the text
+            let word = matches!(els.get(j), Some(El::Ch(c)) if c.is_lowercase()) && run.len() > 2 && i - start < run.len() - 1;
+            word.then(|| split(&run[..run.len() - 1], 0, i - start, false)).flatten()
+        })?;
+        Some((run[i - start..i - start + l].to_string(), i + l))
+    };
+    // is there an unmistakable command at all?
+    let sure = (0..els.len()).any(|i| {
+        word_at(i).is_some_and(|(n, j)| match n.as_str() {
+            "FIELD" | "FIELDNAMES" => matches!(els.get(j), Some(El::Ch('('))),
+            "ENDFIELD" | "ENDRECORD" => true,
+            _ => always && !PLAIN.contains(&n.as_str()) && from62(&n).is_some_and(|c| spec(c) == (0, false) || matches!(els.get(j), Some(El::Ch('(')))),
+        })
+    });
+    if !sure {
+        return els.to_vec();
+    }
+    fn conv(els: &[El], word_at: &dyn Fn(usize) -> Option<(String, usize)>, from: usize, close: bool, out: &mut Vec<El>, cmd: Option<(u8, bool)>) -> usize {
+        // inside the parentheses of a command: `;` ends a parameter, `)` the command
+        let mut i = from;
+        let mut seps = 0u8;
+        let mut depth = 0;
+        let mut quote = false;
+        while i < els.len() {
+            if close {
+                match els[i] {
+                    El::Ch('"') => quote = !quote,
+                    El::Ch('(') if !quote => depth += 1,
+                    El::Ch(')') if !quote && depth > 0 => depth -= 1,
+                    El::Ch(')') if !quote => {
+                        let (fixed, list) = cmd.unwrap_or((1, false));
+                        out.push(El::Ch('~'));
+                        for _ in seps + 1..fixed {
+                            out.push(El::Ch('~'));
+                        }
+                        if list {
+                            out.push(El::Ch('~'));
+                        }
+                        return i + 1;
+                    }
+                    El::Ch(';') if !quote && depth == 0 => {
+                        let (fixed, list) = cmd.unwrap_or((1, false));
+                        if list || seps + 1 < fixed {
+                            seps += 1;
+                            out.push(El::Ch('~'));
+                            i += 1;
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some((n, j)) = word_at(i) {
+                if let Some(c) = from62(&n) {
+                    let sp = spec(c);
+                    let paren = matches!(els.get(j), Some(El::Ch('(')));
+                    if sp == (0, false) && !(c == "KEYBOARD" && paren) {
+                        out.push(El::Code(Code::Merge(c.into())));
+                        i = j;
+                        continue;
+                    }
+                    if paren {
+                        out.push(El::Code(Code::Merge(c.into())));
+                        i = conv(els, word_at, j + 1, true, out, Some(sp));
+                        continue;
+                    }
+                }
+                out.extend_from_slice(&els[i..j]);
+                i = j;
+                continue;
+            }
+            out.push(els[i].clone());
+            i += 1;
+        }
+        i
+    }
+    let mut out = Vec::with_capacity(els.len());
+    conv(els, &word_at, 0, false, &mut out, None);
+    out
+}
+
+/// What a 6.x file holds becomes the stream's form.  The reader gives a
+/// command with parameters as `Merge(name)` … `Merge("\u{1}")` (its end)
+/// with `;` between the parameters.
+pub fn from_pairs(els: Vec<El>) -> Vec<El> {
+    if !els.iter().any(|e| matches!(e, El::Code(Code::Merge(n)) if n.starts_with('\u{1}'))) {
+        return els;
+    }
+    let mut out = Vec::with_capacity(els.len());
+    // open commands: (fixed, list, separators seen)
+    let mut open: Vec<(u8, bool, u8)> = vec![];
+    for e in els {
+        match &e {
+            El::Code(Code::Merge(n)) if n.starts_with('\u{1}') => {
+                if let Some((fixed, list, seps)) = open.pop() {
+                    out.push(El::Ch('~'));
+                    for _ in seps + 1..fixed {
+                        out.push(El::Ch('~'));
+                    }
+                    if list {
+                        out.push(El::Ch('~'));
+                    }
+                }
+            }
+            El::Code(Code::Merge(n)) => {
+                let (f, l) = spec(n);
+                if f > 0 || l {
+                    open.push((f, l, 0));
+                }
+                out.push(e);
+            }
+            El::Ch(';') => match open.last_mut() {
+                Some((fixed, list, seps)) if *list || *seps + 1 < *fixed => {
+                    *seps += 1;
+                    out.push(El::Ch('~'));
+                }
+                _ => out.push(e),
+            },
+            _ => out.push(e),
+        }
+    }
+    out
+}
+
+/// The stream's form as a 6.x file holds it (the reverse of
+/// `from_pairs`): `Merge(name)`, the parameters with `;` between them,
+/// `Merge("\u{1}name")` for the end, `Merge("\u{2}")` for a command
+/// that is not complete.  `None`: no merge codes.
+pub fn to_pairs(els: &[El]) -> Option<Vec<El>> {
+    if !els.iter().any(|e| matches!(e, El::Code(Code::Merge(_)))) {
+        return None;
+    }
+    let mut r = vec![role::TEXT; els.len()];
+    let mut owners = vec![];
+    let mut i = 0;
+    while i < els.len() {
+        i = if matches!(els[i], El::Code(Code::Merge(_))) { mark_roles(els, i, &mut r, true, 0, 0, &mut owners) } else { i + 1 };
+    }
+    let owner: HashMap<usize, usize> = owners.into_iter().collect();
+    let closed: std::collections::HashSet<usize> = owner.values().copied().collect();
+    let mut out = Vec::with_capacity(els.len());
+    for (k, e) in els.iter().enumerate() {
+        match r[k] {
+            role::HIDE => {}
+            role::SEP => out.push(El::Ch(';')),
+            role::CLOSE => {
+                if let Some(El::Code(Code::Merge(n))) = owner.get(&k).map(|c| &els[*c]) {
+                    out.push(El::Code(Code::Merge(format!("\u{1}{n}"))));
+                }
+            }
+            // a command whose parameters do not end cannot be written: `\u{2}`
+            _ if matches!(e, El::Code(Code::Merge(n)) if has_params(n)) && !closed.contains(&k) => out.push(El::Code(Code::Merge("\u{2}".into()))),
+            _ => out.push(e.clone()),
+        }
+    }
+    Some(out)
+}
+
 // ============================================================ engine
+
+/// A form as the engine runs it: old codes and commands typed as text are merge codes.
+pub fn prep(els: &[El]) -> Vec<El> {
+    parse62(&convert_codes(els), false)
+}
 
 fn plain(els: &[El]) -> String {
     let mut s = String::new();
@@ -680,7 +1394,14 @@ fn lex(s: &str) -> Vec<Tok> {
                 v.push(cs[i]);
                 i += 1;
             }
-            t.push(Tok::V(Val::S(v)));
+            t.push(match v.as_str() {
+                // the word operators of 6.x
+                "AND" => Tok::Op("&"),
+                "OR" => Tok::Op("|"),
+                "NOT" => Tok::Op("NOT"),
+                "XOR" => Tok::Op("^"),
+                _ => Tok::V(Val::S(v)),
+            });
         }
     }
     t
@@ -703,19 +1424,26 @@ impl Ex {
     }
     fn or(&mut self) -> Val {
         let mut a = self.and();
-        while self.take(&["|"]).is_some() {
+        while let Some(op) = self.take(&["|", "^"]) {
             let b = self.and();
-            a = Val::N(a.num() | b.num());
+            a = Val::N(if op == "|" { a.num() | b.num() } else { a.num() ^ b.num() });
         }
         a
     }
     fn and(&mut self) -> Val {
-        let mut a = self.cmp();
+        let mut a = self.not();
         while self.take(&["&"]).is_some() {
-            let b = self.cmp();
+            let b = self.not();
             a = Val::N(a.num() & b.num());
         }
         a
+    }
+    /// The word NOT of 6.x: of the whole comparison that follows.
+    fn not(&mut self) -> Val {
+        if self.take(&["NOT"]).is_some() {
+            return Val::N(if self.not().truthy() { 0 } else { -1 });
+        }
+        self.cmp()
     }
     fn cmp(&mut self) -> Val {
         let mut a = self.add();
@@ -798,6 +1526,192 @@ pub fn eval(s: &str) -> Val {
     if e.i < e.t.len() { Val::S(s.trim().to_string()) } else { v }
 }
 
+/// The choices of the Run Merge box that change what the engine writes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opts {
+    /// a page break between the merged records (PAGE OFF takes it away for one record)
+    pub page_break: bool,
+    /// a line that holds only an empty field is left out (as `{FIELD}name?~` does)
+    pub remove_blank: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Opts { page_break: true, remove_blank: false }
+    }
+}
+
+/// Which records of the data file are merged (Data Record Selection).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub enum Select {
+    #[default]
+    All,
+    /// one flag per record
+    Marked(Vec<bool>),
+    /// first and last record, counted from 1; 0 = from the start / to the end
+    Range(usize, usize),
+}
+
+/// Define Conditions: up to three fields (the columns) and four
+/// conditions (the rows).  A record is taken when it meets every filled
+/// cell of one row.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Conds {
+    pub fields: [String; 3],
+    pub rows: [[String; 3]; 4],
+}
+
+impl Conds {
+    pub fn is_empty(&self) -> bool {
+        self.rows.iter().all(|r| r.iter().zip(&self.fields).all(|(c, f)| c.trim().is_empty() || f.trim().is_empty()))
+    }
+
+    pub fn takes(&self, d: &Data, rec: usize) -> bool {
+        if self.is_empty() {
+            return true;
+        }
+        self.rows.iter().any(|row| {
+            let mut any = false;
+            let all = row.iter().zip(&self.fields).all(|(c, f)| {
+                if c.trim().is_empty() || f.trim().is_empty() {
+                    return true;
+                }
+                any = true;
+                cond_matches(c, d.text(rec, f).trim())
+            });
+            any && all
+        })
+    }
+}
+
+/// One cell of Define Conditions against a value: `value`, a list
+/// `a;b`, a range `a-b` (an open end: `a-`, `-b`, `*-b`), `>`, `>=`, `<`,
+/// `<=`, the wildcards `*` and `?`, `!` in front for "not", `"…"` for a
+/// value taken as it is.  Numbers compare as numbers, text without case.
+pub fn cond_matches(cond: &str, value: &str) -> bool {
+    let c = cond.trim();
+    let (not, c) = match c.strip_prefix('!') {
+        Some(r) => (true, r),
+        None => (false, c),
+    };
+    // the items of the list (a `;` inside quotes does not split)
+    let mut items = vec![String::new()];
+    let mut q = false;
+    for ch in c.chars() {
+        match ch {
+            '"' => {
+                q = !q;
+                items.last_mut().unwrap().push(ch);
+            }
+            ';' if !q => items.push(String::new()),
+            _ => items.last_mut().unwrap().push(ch),
+        }
+    }
+    let hit = items.iter().map(|i| i.trim()).filter(|i| !i.is_empty()).any(|i| item_matches(i, value));
+    hit != not
+}
+
+fn cmp_vals(a: &str, b: &str) -> std::cmp::Ordering {
+    match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
+        (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+        _ => a.trim().to_lowercase().cmp(&b.trim().to_lowercase()),
+    }
+}
+
+fn wild(pat: &[char], v: &[char]) -> bool {
+    match pat.split_first() {
+        None => v.is_empty(),
+        Some(('*', rest)) => (0..=v.len()).any(|k| wild(rest, &v[k..])),
+        Some(('?', rest)) => !v.is_empty() && wild(rest, &v[1..]),
+        Some((c, rest)) => v.first().is_some_and(|x| x.to_lowercase().eq(c.to_lowercase())) && wild(rest, &v[1..]),
+    }
+}
+
+fn item_matches(item: &str, value: &str) -> bool {
+    use std::cmp::Ordering::*;
+    if item.len() >= 2 && item.starts_with('"') && item.ends_with('"') {
+        return item[1..item.len() - 1].eq_ignore_ascii_case(value);
+    }
+    for (op, f) in [(">=", [Greater, Equal]), ("<=", [Less, Equal]), (">", [Greater, Greater]), ("<", [Less, Less]), ("=", [Equal, Equal])] {
+        if let Some(r) = item.strip_prefix(op) {
+            return f.contains(&cmp_vals(value, r));
+        }
+    }
+    // a range: the `-` that is not the first character
+    if let Some(k) = item.char_indices().skip(1).find(|(_, c)| *c == '-').map(|(k, _)| k) {
+        let (lo, hi) = (item[..k].trim(), item[k + 1..].trim());
+        let lo_ok = lo.is_empty() || lo == "*" || cmp_vals(value, lo.trim_end_matches('*')) != Less;
+        let hi_ok = hi.is_empty() || hi == "*" || {
+            let h = hi.trim_end_matches('*');
+            // `D*` as the upper end: everything that starts with D is still in
+            let v: String = if hi.ends_with('*') { value.chars().take(h.chars().count()).collect() } else { value.to_string() };
+            cmp_vals(&v, h) != Greater
+        };
+        return lo_ok && hi_ok;
+    }
+    let (p, v): (Vec<char>, Vec<char>) = (item.chars().collect(), value.chars().collect());
+    if p.contains(&'*') || p.contains(&'?') {
+        return wild(&p, &v);
+    }
+    cmp_vals(value, item) == Equal
+}
+
+/// The records that are merged: the selection, the conditions, and each
+/// record `repeat` times.
+pub fn select_records(d: &mut Data, sel: &Select, conds: &Conds, repeat: usize) {
+    let old = std::mem::take(&mut d.records);
+    let probe = Data { names: d.names.clone(), records: old };
+    let mut out = vec![];
+    for (k, r) in probe.records.iter().enumerate() {
+        let in_sel = match sel {
+            Select::All => true,
+            Select::Marked(m) => m.get(k).copied().unwrap_or(false),
+            Select::Range(a, b) => k + 1 >= *a && (*b == 0 || k < *b),
+        };
+        if in_sel && conds.takes(&probe, k) {
+            for _ in 0..repeat.max(1) {
+                out.push(r.clone());
+            }
+        }
+    }
+    d.records = out;
+}
+
+/// The bars of a POSTNET code as text: `|` a tall bar, `.` a short one
+/// (frame bar, five bars per digit, check digit, frame bar).
+pub fn postnet(zip: &str) -> String {
+    const BARS: [&str; 10] = ["||...", "...||", "..|.|", "..||.", ".|..|", ".|.|.", ".||..", "|...|", "|..|.", "|.|.."];
+    let digits: Vec<usize> = zip.chars().filter_map(|c| c.to_digit(10)).map(|d| d as usize).collect();
+    if !matches!(digits.len(), 5 | 9 | 11) {
+        return String::new();
+    }
+    let check = (10 - digits.iter().sum::<usize>() % 10) % 10;
+    let mut s = String::from("|");
+    for d in digits.iter().chain([&check]) {
+        s.push_str(BARS[*d]);
+    }
+    s.push('|');
+    s
+}
+
+/// The first letter of the text (`all`: of every word) as a capital.
+fn caps(s: &str, all: bool) -> String {
+    let mut out = String::new();
+    let mut start = true;
+    for c in s.chars() {
+        if start && c.is_alphabetic() {
+            out.extend(c.to_uppercase());
+            start = false;
+        } else {
+            out.push(c);
+            if all && c.is_whitespace() {
+                start = true;
+            }
+        }
+    }
+    out
+}
+
 /// What the engine needs from the user.
 #[derive(Debug, PartialEq)]
 pub enum Step {
@@ -829,6 +1743,11 @@ pub struct Engine {
     pub messages: Vec<String>,
     steps: u64,
     quit: bool,
+    pub opts: Opts,
+    /// STOP: nothing more is written, not even the rest of the form
+    pub stopped: bool,
+    /// PRINT was met: how many times (the merged text so far went to the printer)
+    pub prints: Vec<Vec<El>>,
 }
 
 impl Engine {
@@ -851,6 +1770,9 @@ impl Engine {
             messages: vec![],
             steps: 0,
             quit: false,
+            opts: Opts::default(),
+            stopped: false,
+            prints: vec![],
         }
     }
 
@@ -885,6 +1807,23 @@ impl Engine {
             "VARIABLE" => txt(self.vars.get(arg(0).trim()).cloned().unwrap_or_default()),
             "DATE" => txt(self.date.clone()),
             "LEN" => txt(arg(0).chars().count().to_string()),
+            "CAPS" => txt(caps(&arg(0), true)),
+            "FIRSTCAP" => txt(caps(&arg(0), false)),
+            "TOLOWER" => txt(arg(0).to_lowercase()),
+            "TOUPPER" => txt(arg(0).to_uppercase()),
+            "STRPOS" => {
+                let (a, b) = (arg(0), arg(1));
+                txt(a.find(&b).filter(|_| !b.is_empty()).map_or(0, |k| a[..k].chars().count() + 1).to_string())
+            }
+            "SUBSTR" => {
+                // counted from 1
+                let s: Vec<char> = arg(0).chars().collect();
+                let from = eval(&arg(1)).num().max(1) as usize - 1;
+                let cnt = eval(&arg(2)).num().max(0) as usize;
+                txt(s.iter().skip(from).take(cnt).collect())
+            }
+            "POSTNET" => txt(postnet(&arg(0))),
+            "INSERT" => txt(arg(0)),
             "MID" => {
                 let s: Vec<char> = arg(0).chars().collect();
                 let off = eval(&arg(1)).num().max(0) as usize;
@@ -896,6 +1835,8 @@ impl Engine {
             "SYSTEM" => txt(match arg(0).trim().to_lowercase().as_str() {
                 "record" => (self.rec + 1).to_string(),
                 "date" => self.date.clone(),
+                "page" => (1 + self.out.iter().filter(|e| matches!(e, El::Code(Code::HPg))).count()).to_string(),
+                "name" | "path" => self.base.display().to_string(),
                 _ => String::new(),
             }),
             _ => None,
@@ -972,6 +1913,35 @@ impl Engine {
 
     pub fn stop(&mut self) {
         self.quit = true;
+        self.stopped = true;
+    }
+
+    /// At a keyboard stop: leave this record and start the form again
+    /// with the next one (after the last one the merge ends).
+    pub fn next_record(&mut self) {
+        let n = self.data.as_ref().map(|d| d.records.len()).unwrap_or(0);
+        if self.rec + 1 >= n {
+            self.quit = true;
+        } else {
+            self.rec += 1;
+            if !self.page_off && self.opts.page_break {
+                self.out.push(El::Code(Code::HPg));
+            }
+            self.page_off = false;
+            self.code = self.primary.clone();
+            self.pc = 0;
+            self.calls.clear();
+            self.loops.clear();
+        }
+    }
+
+    /// QUIT (and Quit at a keyboard stop): the merge ends; the rest of
+    /// the form is still written, as it is, its commands unmerged (so
+    /// does the real 6.2).
+    pub fn quit_rest(&mut self) {
+        let rest: Vec<El> = self.code[self.pc.min(self.code.len())..].to_vec();
+        self.out.extend(rest);
+        self.quit = true;
     }
 
     /// Run until the merge ends or needs keyboard input.
@@ -1001,7 +1971,7 @@ impl Engine {
                     return Step::Done;
                 }
                 self.rec += 1;
-                if !self.page_off {
+                if !self.page_off && self.opts.page_break {
                     self.out.push(El::Code(Code::HPg));
                 }
                 self.page_off = false;
@@ -1053,7 +2023,7 @@ impl Engine {
                     let name = arg(self, 0);
                     let v = self.field(name.trim_end_matches('?')).unwrap_or_default();
                     let blank = v.iter().all(|e| matches!(e, El::Ch(' ') | El::Code(Code::HRt)));
-                    if name.ends_with('?') && blank {
+                    if (name.ends_with('?') || self.opts.remove_blank) && blank {
                         // empty field with `?`: no blank line
                         let line_start = self.out.iter().rposition(|e| matches!(e, El::Code(Code::HRt | Code::HPg))).map(|k| k + 1).unwrap_or(0);
                         let rest_blank = self.out[line_start..].iter().all(|e| matches!(e, El::Ch(' ') | El::Code(Code::Tab)));
@@ -1065,7 +2035,7 @@ impl Engine {
                         self.out.extend(v);
                     }
                 }
-                "VARIABLE" | "DATE" | "LEN" | "MID" | "NTOC" | "CTON" | "SYSTEM" => {
+                "VARIABLE" | "DATE" | "LEN" | "MID" | "NTOC" | "CTON" | "SYSTEM" | "CAPS" | "FIRSTCAP" | "TOLOWER" | "TOUPPER" | "STRPOS" | "SUBSTR" | "POSTNET" | "INSERT" => {
                     if let Some(v) = self.value(&cmd, &ps) {
                         self.out.extend(v);
                     }
@@ -1164,6 +2134,12 @@ impl Engine {
                     },
                     _ => {}
                 },
+                "BREAK" if self.loops.is_empty() => {
+                    // not in a loop: the rest of the form is left out for
+                    // this record (so does the real 6.2; a case of a
+                    // SWITCH ends at the next CASEOF by itself)
+                    self.pc = self.code.len();
+                }
                 "BREAK" => match self.loops.pop() {
                     Some(Loop::While { .. }) => {
                         self.skip(&["WHILE"], "END WHILE", None);
@@ -1210,8 +2186,100 @@ impl Engine {
                         self.pc = p;
                     }
                 }
-                "QUIT" => {
-                    self.quit = true;
+                "QUIT" => self.quit_rest(),
+                "STOP" => self.stop(),
+                "PRINT" => {
+                    // what is merged so far goes to the printer and leaves the result
+                    let page = std::mem::take(&mut self.out);
+                    if !page.is_empty() {
+                        self.prints.push(page);
+                    }
+                }
+                "MRGCMND" => {
+                    // the codes themselves, unmerged
+                    if let Some(p) = ps.first() {
+                        self.out.extend(p.iter().cloned());
+                    }
+                }
+                "CODES" => {
+                    // commands laid out with blanks, tabs and returns: only the commands count
+                    if let Some(p) = ps.first() {
+                        let mut body = vec![];
+                        let mut i = 0;
+                        while i < p.len() {
+                            match &p[i] {
+                                El::Code(Code::Merge(n)) => {
+                                    let (f, l) = spec(n);
+                                    let next = scan_params(p, i + 1, f, l).1.max(i + 1);
+                                    body.extend_from_slice(&p[i..next]);
+                                    i = next;
+                                }
+                                _ => i += 1,
+                            }
+                        }
+                        self.calls.push((self.code.clone(), self.pc));
+                        self.code = Rc::new(body);
+                        self.pc = 0;
+                    }
+                }
+                "SWITCH" => {
+                    // on to the CASEOF that names the value, or to DEFAULT
+                    let v = eval(&arg(self, 0));
+                    let code = self.code.clone();
+                    let (mut i, mut depth, mut found) = (self.pc, 0, None);
+                    while i < code.len() {
+                        if let El::Code(Code::Merge(n)) = &code[i] {
+                            let (f, l) = spec(n);
+                            let (cps, next) = scan_params(&code, i + 1, f, l);
+                            match n.as_str() {
+                                "SWITCH" => depth += 1,
+                                "ENDSWITCH" if depth > 0 => depth -= 1,
+                                "ENDSWITCH" => {
+                                    found = Some(next.max(i + 1));
+                                    break;
+                                }
+                                "CASEOF" if depth == 0 => {
+                                    let hit = cps.iter().any(|p| {
+                                        let c = eval(&self.expand(p));
+                                        match (&v, &c) {
+                                            (Val::N(a), Val::N(b)) => a == b,
+                                            _ => v.text().trim().eq_ignore_ascii_case(c.text().trim()),
+                                        }
+                                    });
+                                    if hit {
+                                        found = Some(next.max(i + 1));
+                                        break;
+                                    }
+                                }
+                                "DEFAULT" if depth == 0 => {
+                                    found = Some(i + 1);
+                                    break;
+                                }
+                                _ => {}
+                            }
+                            i = next.max(i + 1);
+                        } else {
+                            i += 1;
+                        }
+                    }
+                    self.pc = found.unwrap_or(code.len());
+                }
+                // the end of a case: on behind the SWITCH (CONTINUE: into the next case)
+                "CASEOF" | "DEFAULT" => {
+                    self.skip(&["SWITCH"], "ENDSWITCH", None);
+                }
+                "CONTINUE" => {
+                    let code = self.code.clone();
+                    let mut i = self.pc;
+                    while i < code.len() && matches!(code[i], El::Ch(' ') | El::Code(Code::HRt | Code::Tab)) {
+                        i += 1;
+                    }
+                    if let Some(El::Code(Code::Merge(n))) = code.get(i) {
+                        if n == "CASEOF" || n == "DEFAULT" {
+                            let (f, l) = spec(n);
+                            self.pc = scan_params(&code, i + 1, f, l).1.max(i + 1);
+                        }
+                    }
                 }
                 "NEXT RECORD" => {
                     let n = self.data.as_ref().map(|d| d.records.len()).unwrap_or(0);
@@ -1241,7 +2309,7 @@ impl Engine {
                 }
                 "NEST PRIMARY" | "SUBST PRIMARY" | "CHAIN PRIMARY" => {
                     if let Some(els) = self.load_els(&arg(self, 0)) {
-                        let r = Rc::new(convert_codes(&els));
+                        let r = Rc::new(prep(&els));
                         match cmd.as_str() {
                             "NEST PRIMARY" => {
                                 self.calls.push((self.code.clone(), self.pc));
@@ -1279,7 +2347,7 @@ impl Engine {
 /// Merge without user interaction.
 #[cfg(test)]
 pub fn merge_all(primary: &[El], data: Option<Data>) -> Vec<El> {
-    let mut e = Engine::new(convert_codes(primary), data, "", Path::new("."));
+    let mut e = Engine::new(prep(primary), data, "", Path::new("."));
     while let Step::Input { var, .. } = e.run() {
         e.resume(var.as_deref(), "");
     }
@@ -1289,7 +2357,7 @@ pub fn merge_all(primary: &[El], data: Option<Data>) -> Vec<El> {
 // ================================================================== UI
 
 /// Ctrl-F9, 1 Merge: primary (empty = this document) + secondary (may be empty).
-fn start_merge(wp: &mut Wp, prim: &str, sec: &str) -> Next {
+pub(crate) fn start_merge(wp: &mut Wp, prim: &str, sec: &str) -> Next {
     let (els, replace) = if prim.is_empty() {
         (wp.ed_ref().doc.els.clone(), true)
     } else {
@@ -1314,7 +2382,7 @@ fn start_merge(wp: &mut Wp, prim: &str, sec: &str) -> Next {
     };
     let date = crate::menus::format_date(&wp.date_format(), wp.german_dates());
     let base = wp.cwd.clone();
-    let eng = Engine::new(convert_codes(&els), data, &date, &base);
+    let eng = Engine::new(prep(&els), data, &date, &base);
     wp.flash("* Merging *");
     continue_merge(wp, eng, replace)
 }
@@ -1338,16 +2406,78 @@ fn continue_merge(wp: &mut Wp, mut eng: Engine, replace: bool) -> Next {
             None
         }
         Step::Input { prompt, var } => {
-            let label = if prompt.is_empty() { "Merge input (Enter to continue):".to_string() } else { prompt };
-            Some(Prompt::new(&label, "", move |wp, s| {
+            let label = if prompt.is_empty() { "Merge input (Enter to continue; Shift-F9 to stop):".to_string() } else { prompt };
+            let eng = Rc::new(std::cell::RefCell::new(Some(eng)));
+            let (e2, v2) = (eng.clone(), var.clone());
+            let p = Prompt::new(&label, "", move |wp, s| {
+                let mut eng = e2.borrow_mut().take()?;
                 match s {
-                    Some(s) => eng.resume(var.as_deref(), &s),
+                    Some(s) => eng.resume(v2.as_deref(), &s),
                     None => eng.stop(),
                 }
                 continue_merge(wp, eng, replace)
-            }))
+            });
+            Some(Box::new(MergeStop { p, eng, var, replace }))
         }
     }
+}
+
+/// The stop of a merge at {KEYBOARD}, {INPUT} and the like: the prompt;
+/// F9 goes on as Enter does, Shift-F9 offers Stop, Quit (the rest of the
+/// form is still written) and Next Record.
+struct MergeStop {
+    p: Box<Prompt>,
+    eng: Rc<std::cell::RefCell<Option<Engine>>>,
+    var: Option<String>,
+    replace: bool,
+}
+
+impl Screen for MergeStop {
+    fn kind(&self) -> crate::ui::ScreenKind {
+        crate::ui::ScreenKind::Prompt
+    }
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        match i {
+            Input::Func(Func::EndField) => self.p.input(wp, &Input::Func(Func::Enter)),
+            Input::Func(Func::MergeCodes) => {
+                // what is typed so far stays; then the choice
+                let Some(mut eng) = self.eng.borrow_mut().take() else { return Outcome::Close };
+                eng.resume(self.var.as_deref(), &self.p.text.iter().collect::<String>());
+                let (eng, replace) = (Rc::new(std::cell::RefCell::new(Some(eng))), self.replace);
+                let e2 = eng.clone();
+                let mut m = MenuLine::new(&["~Stop", "~Quit", "~Next Record"], move |wp, k| {
+                    let mut eng = eng.borrow_mut().take()?;
+                    match k {
+                        0 => eng.stop(),
+                        1 => eng.quit_rest(),
+                        _ => eng.next_record(),
+                    }
+                    continue_merge(wp, eng, replace)
+                })
+                .title62("Merge Running");
+                m.on_cancel = Some(Box::new(move |wp| continue_merge(wp, e2.borrow_mut().take()?, replace)));
+                Outcome::Replace(m)
+            }
+            _ => self.p.input(wp, i),
+        }
+    }
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        self.p.draw(wp, g);
+    }
+}
+
+/// Test documents: "{X}" = the merge code X, "\n" = HRt, "\x0c" = HPg.
+#[cfg(test)]
+pub(crate) fn tests_els(parts: &[&str]) -> Vec<El> {
+    let mut v = vec![];
+    for p in parts {
+        if let Some(n) = p.strip_prefix('{').and_then(|x| x.strip_suffix('}')) {
+            v.push(El::Code(Code::Merge(n.into())));
+        } else {
+            v.extend(Document::from_text(p).els);
+        }
+    }
+    v
 }
 
 #[cfg(test)]
@@ -1430,6 +2560,50 @@ mod tests {
         let back = crate::docx::parse_document_xml(&x, None);
         let conv = convert_codes(&back.els);
         assert_eq!(conv[..7], d.els[..7]);
+    }
+
+    /// Ctrl-F9, 1 with a form that stops for typing: F9 ends the entry and
+    /// goes on, Shift-F9 offers Stop, Quit and Next Record.
+    #[test]
+    fn a_5_1_merge_stops_for_typing() {
+        let screen = |wp: &Wp| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()).collect::<Vec<_>>().join("\n")
+        };
+        let start = || {
+            let mut wp = Wp::new(80, 25);
+            wp.ed().insert_els(&els(&["To: ", "{KEYBOARD}", "\nRe: ", "{KEYBOARD}", "\nend"]));
+            for i in [Input::Func(Func::MergeSort), Input::Char('1'), Input::Func(Func::Enter), Input::Func(Func::Enter)] {
+                wp.input(i);
+            }
+            assert!(screen(&wp).contains("Merge input (Enter to continue; Shift-F9 to stop):"), "{}", screen(&wp));
+            for c in "Ada".chars() {
+                wp.input(Input::Char(c));
+            }
+            wp
+        };
+        // F9 goes on to the next stop, Enter ends the last one
+        let mut wp = start();
+        wp.input(Input::Func(Func::EndField));
+        assert!(wp.has_screens());
+        wp.input(Input::Char('x'));
+        wp.input(Input::Func(Func::Enter));
+        assert_eq!(text(&wp.ed_ref().doc.els), "To: Ada\nRe: x\nend");
+        // Shift-F9: 1 Stop, 2 Quit (the rest as it is), Cancel back to the merge
+        for (key, want) in [(Input::Char('1'), "To: Ada"), (Input::Char('2'), "To: Ada\nRe: \nend"), (Input::Func(Func::Cancel), "To: Ada\nRe: y\nend")] {
+            let mut wp = start();
+            wp.input(Input::Func(Func::MergeCodes));
+            assert!(screen(&wp).contains("1 Stop; 2 Quit; 3 Next Record"), "{}", screen(&wp));
+            let back = key == Input::Func(Func::Cancel);
+            wp.input(key);
+            if back {
+                wp.input(Input::Char('y'));
+                wp.input(Input::Func(Func::EndField));
+            }
+            assert!(!wp.has_screens());
+            assert!(text(&wp.ed_ref().doc.els).starts_with(want), "{:?} not {want:?}", text(&wp.ed_ref().doc.els));
+        }
     }
 
     #[test]

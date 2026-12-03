@@ -230,7 +230,7 @@ jobs:
         run: |
           v="${VERSION#v}"
           ls -l out
-          notes="Downloads: **Windows** (zip: unzip and double-click bsw51.exe), **Linux** x64 (tar.gz: unpack and run ./bsw51), **macOS** Apple Silicon and Intel (zip with the app; the first time right-click it and choose Open). Each package has a READ ME. New to the extras? Open *Guide - What Is New.docx*. Full manual: https://github.com/${GH_REPO}/wiki"
+          notes="Downloads: **Windows** (zip: unzip and double-click bsw51.exe), **Linux** x64 (tar.gz: unpack and run ./bsw51), **macOS** Apple Silicon and Intel (zip with the app; it is not signed, so after the first refused start use System Settings > Privacy & Security > Open Anyway, see the READ ME). Each package has a READ ME. New to the extras? Open *Guide - What Is New.docx*. Full manual: https://github.com/${GH_REPO}/wiki"
           # a release made on the website already exists (that created the tag):
           # just attach the files to it; otherwise create the release
           if gh release view "v$v" >/dev/null 2>&1; then

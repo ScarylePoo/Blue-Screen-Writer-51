@@ -28,10 +28,13 @@ pub enum Attr {
     Large,
     VeryLarge,
     ExtraLarge,
+    /// Hidden text: shown and printed only while the document's "show
+    /// hidden text" switch is on (Word's w:vanish).
+    Hidden,
 }
 
 impl Attr {
-    pub const ALL: [Attr; 16] = [
+    pub const ALL: [Attr; 17] = [
         Attr::Bold,
         Attr::Underline,
         Attr::DblUnderline,
@@ -48,10 +51,11 @@ impl Attr {
         Attr::Large,
         Attr::VeryLarge,
         Attr::ExtraLarge,
+        Attr::Hidden,
     ];
 
-    pub fn bit(self) -> u16 {
-        1 << (self as u16)
+    pub fn bit(self) -> u32 {
+        1 << (self as u32)
     }
 
     /// Reveal Codes mnemonic for the "on" code, e.g. `BOLD`.  The "off"
@@ -74,6 +78,7 @@ impl Attr {
             Attr::Large => "LARGE",
             Attr::VeryLarge => "VRY LARGE",
             Attr::ExtraLarge => "EXT LARGE",
+            Attr::Hidden => "HIDDEN",
         }
     }
 
@@ -84,7 +89,7 @@ impl Attr {
 
 /// A set of attributes as a bitmask.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct AttrSet(pub u16);
+pub struct AttrSet(pub u32);
 
 impl AttrSet {
     pub fn has(self, a: Attr) -> bool {
@@ -138,15 +143,35 @@ impl Occurrence {
     }
 }
 
+/// The kinds of `Code::HeadFoot`: Header A/B, Footer A/B, Watermark A/B.
+pub const HF_KINDS: usize = 6;
+/// First watermark kind: `which >= HF_WATERMARK` is text behind the body.
+pub const HF_WATERMARK: u8 = 4;
+
+/// Name of a `Code::HeadFoot` kind, as Reveal Codes shows it.
+pub fn hf_name(which: u8) -> &'static str {
+    ["Header A", "Header B", "Footer A", "Footer B", "Watermark A", "Watermark B"][(which as usize).min(HF_KINDS - 1)]
+}
+
 /// Text column type (Alt-F7, 1 Columns, 3 Define, 1 Type).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColKind {
     /// Text snakes down one column and continues at the top of the next.
     Newspaper,
+    /// Newspaper, and where the columns end (`[Col Off]`, the end of the
+    /// text) they are made equally long (a 6.x type).
+    Balanced,
     /// Side-by-side groups; Ctrl-Enter moves to the next column.
     Parallel,
     /// Parallel, and a group is never split by a page break.
     ParallelProtect,
+}
+
+impl ColKind {
+    /// Newspaper or balanced newspaper: the text flows from column to column.
+    pub fn newspaper(self) -> bool {
+        matches!(self, ColKind::Newspaper | ColKind::Balanced)
+    }
 }
 
 /// A table line (Table Edit, 3 Lines).
@@ -229,12 +254,114 @@ impl TblOpt {
     }
 }
 
+/// How the numbers of a table cell are shown (Table Edit, 2 Format,
+/// Number Type).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum NumKind {
+    #[default]
+    General,
+    Integer,
+    Fixed,
+    Percent,
+    Currency,
+    Accounting,
+    Commas,
+    Scientific,
+    Date,
+    Text,
+}
+
+impl NumKind {
+    pub const ALL: [NumKind; 10] = [NumKind::General, NumKind::Integer, NumKind::Fixed, NumKind::Percent, NumKind::Currency, NumKind::Accounting, NumKind::Commas, NumKind::Scientific, NumKind::Date, NumKind::Text];
+    pub fn name(self) -> &'static str {
+        ["General", "Integer", "Fixed", "Percent", "Currency", "Accounting", "Commas", "Scientific", "Date", "Text"][self as usize]
+    }
+}
+
+/// How a negative number is marked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum NegStyle {
+    #[default]
+    Minus,
+    Paren,
+    /// `DR` behind a negative number, `CR` behind the others.
+    CrDr,
+}
+
+/// A number type with its options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct CellNum {
+    pub kind: NumKind,
+    /// Digits behind the decimal point (0 to 15).
+    pub digits: u8,
+    /// Thousands separators.
+    pub commas: bool,
+    /// Formulas that use this cell get the number as it is shown.
+    pub round: bool,
+    pub neg: NegStyle,
+    /// The currency symbol is shown …
+    pub cur_on: bool,
+    /// … at the left edge of the cell instead of beside the number.
+    pub cur_align: bool,
+    /// Which symbol: index into `math::CURRENCIES`.
+    pub currency: u8,
+    /// Which date format: index into `math::DATE_FORMATS`.
+    pub date: u8,
+}
+
+impl CellNum {
+    /// A number type with the options it starts with.
+    pub fn of(kind: NumKind) -> CellNum {
+        let money = matches!(kind, NumKind::Currency | NumKind::Accounting);
+        CellNum {
+            kind,
+            digits: if matches!(kind, NumKind::General | NumKind::Integer | NumKind::Date | NumKind::Text) { 0 } else { 2 },
+            commas: money || kind == NumKind::Commas,
+            neg: if money || kind == NumKind::Commas { NegStyle::Paren } else { NegStyle::Minus },
+            cur_on: money,
+            cur_align: kind == NumKind::Accounting,
+            ..Default::default()
+        }
+    }
+}
+
+/// What a `[Num Type]` code at the start of a cell is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumScope {
+    Cell,
+    /// Every cell of this cell's column that has no number type of its own.
+    Column,
+    /// Every cell of the table whose column has none either.
+    Table,
+}
+
+/// Where the text of a cell stands in a row that is higher than it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum VAlign {
+    #[default]
+    Top,
+    Center,
+    Bottom,
+}
+
+/// The further settings of one cell (Table Edit, 2 Format, Cell).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct CellOpt {
+    /// The text of the cell cannot be changed in the document.
+    pub lock: bool,
+    /// Formulas pass over this cell.
+    pub ignore: bool,
+    pub valign: VAlign,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Justify {
     Left,
     Center,
     Right,
     Full,
+    /// Full, All Lines: the last line of a paragraph is stretched too.
+    FullAll,
 }
 
 impl Justify {
@@ -244,6 +371,7 @@ impl Justify {
             Justify::Center => "Center",
             Justify::Right => "Right",
             Justify::Full => "Full",
+            Justify::FullAll => "Full, All Lines",
         }
     }
 }
@@ -357,7 +485,8 @@ pub enum Code {
     /// inside the code, exactly like WP.  Numbers are automatic.
     Note { kind: NoteKind, els: Vec<El> },
     /// `[Header A:Every page;…]`, `[Footer B:…]`.
-    /// which: 0 Header A, 1 Header B, 2 Footer A, 3 Footer B.
+    /// which: 0 Header A, 1 Header B, 2 Footer A, 3 Footer B,
+    /// 4 Watermark A, 5 Watermark B (text printed behind the body text).
     HeadFoot { which: u8, occ: Occurrence, els: Vec<El> },
     /// `[Tbl Def:I;3,2",2",2"]` — start of a table; column widths in WPU.
     TblDef { cols: Vec<i32> },
@@ -377,6 +506,25 @@ pub enum Code {
     /// `[Join]`, if any): the lines of this cell that were set in Table
     /// Edit, 3 Lines, and its shading.  Only there when something is set.
     CellFmt(CellFmt),
+    /// `[Num Type:Currency]`, `[Col Num Type:…]`, `[Tbl Num Type:…]` — at
+    /// the start of a cell: the number type of this cell, of its column,
+    /// or of the whole table (Table Edit, 2 Format and 6 Options).  A
+    /// cell's own type goes before its column's, that before the table's.
+    NumType { scope: NumScope, fmt: CellNum },
+    /// `[Cell Opt:Lock;Ignore;Center]` — at the start of a cell: locked,
+    /// ignored when calculating, vertical alignment.  Only there when
+    /// something is set.
+    CellOpt(CellOpt),
+    /// `[Cell Attr:Bold]`, `[Col Fmt:…]`, `[Row Fmt:Hgt 0.5"]`, `[Cell Look:…]`
+    /// — at the start of a cell: text attributes and decimal alignment of
+    /// the cell or its column, fixed column width, row height and margins,
+    /// lines and fills with colours (see `tblx.rs`).
+    TblX(crate::tables::tblx::TblX),
+    /// `[Value:1234.567]` — at the start of a cell with a number type:
+    /// the number that was typed, as exact as it was typed.  The text of
+    /// the cell shows it in the cell's number type (`shown`: that text;
+    /// when the cell reads differently, something else was typed since).
+    NumVal { val: String, shown: String },
     /// `[Tbl Off]` — end of the table.
     TblOff,
     /// `[Col Def:Newspaper;2;1",4";4.5",7.5"]` — text column definition
@@ -406,6 +554,16 @@ pub enum Code {
     /// `=`, `*`.  Sits at the start of the cell; the computed value
     /// follows as ordinary text.
     Formula(String),
+    /// `[Name:Wage]` — at the start of a table cell: a name for this cell
+    /// (`cols` × `rows` = 1 × 1), for the block of cells that starts here,
+    /// for its column (1 × 0), its row (0 × 1) or the whole table (0 × 0),
+    /// to be used in formulas (Table Edit, Math, Names).
+    TblName { name: String, cols: u16, rows: u16 },
+    /// `[Flt Cell Begin:formula]` — a floating cell: a formula in ordinary
+    /// text; its result stands between this code and `[Flt Cell End]`.
+    FltCell(String),
+    /// `[Flt Cell End]`.
+    FltCellEnd,
     /// `[Link:file;range]` — start of a spreadsheet link (Ctrl-F5, 5).
     SsLink { file: String, range: String, table: bool },
     /// `[Link End]`.
@@ -494,7 +652,7 @@ pub enum Mark {
 impl Mark {
     /// The reference kind's short name as WP shows it in `[Ref(..):Pg 2]`.
     pub fn ref_kind_name(kind: u8) -> &'static str {
-        ["Pg", "Par", "Ftn", "End", "Fig", "Tbl", "Txt Box", "Usr Box", "Equ Box"].get(kind as usize).copied().unwrap_or("Pg")
+        ["Pg", "Par", "Ftn", "End", "Fig", "Tbl", "Txt Box", "Usr Box", "Equ Box", "Sec Pg", "Chap", "Vol"].get(kind as usize).copied().unwrap_or("Pg")
     }
 }
 
@@ -551,19 +709,41 @@ impl El {
 /// Style type (Alt-F8, Edit, 2 Type).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum StyleKind {
+    /// 5.1's paired style: on and off codes around any text.  6.x calls
+    /// it a character style.
     #[default]
     Paired,
     Open,
     Outline,
+    /// 6.x: a paired style that always covers whole paragraphs.
+    Paragraph,
+    /// 6.x: a paired style around characters (as `Paired`, made in the
+    /// 6.x boxes).
+    Character,
 }
 
 impl StyleKind {
+    /// As the 5.1 screens name it.
     pub fn name(self) -> &'static str {
         match self {
-            StyleKind::Paired => "Paired",
+            StyleKind::Paired | StyleKind::Character => "Paired",
             StyleKind::Open => "Open",
             StyleKind::Outline => "Outline",
+            StyleKind::Paragraph => "Paragraph",
         }
+    }
+    /// As the 6.x boxes name it.
+    pub fn name62(self) -> &'static str {
+        match self {
+            StyleKind::Paired | StyleKind::Character => "Character",
+            StyleKind::Open => "Open",
+            StyleKind::Outline => "Outline",
+            StyleKind::Paragraph => "Paragraph",
+        }
+    }
+    /// Has `[Style On]` and `[Style Off]` (everything but an open style).
+    pub fn paired(self) -> bool {
+        self != StyleKind::Open
     }
 }
 
@@ -597,6 +777,12 @@ pub struct StyleDef {
     /// Codes applied at `[Style Off]` (paired styles only).
     pub off: Vec<El>,
     pub enter: EnterAction,
+    /// Based On: the style whose codes come before this style's own
+    /// (empty: none).  See `styles::on_els`.
+    pub based: String,
+    /// Enter Key Action "off and link to": the style that Enter turns on
+    /// after turning this one off (empty: none).
+    pub link: String,
 }
 
 /// Number style of one paragraph-numbering level.
@@ -673,6 +859,10 @@ pub struct Summary {
     pub author: String,
     pub typist: String,
     pub comments: String,
+    /// Descriptive type, account and keywords (the summary of 5.1 and 6.x).
+    pub doc_type: String,
+    pub account: String,
+    pub keywords: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -692,8 +882,25 @@ pub struct Document {
     pub password: Option<String>,
     /// The document's style list (Alt-F8).
     pub styles: Vec<StyleDef>,
+    /// The document's own line styles (Graphics, Line Styles): a `Pen`
+    /// of style `linefill::USER + n` is the n-th of them.
+    pub line_defs: Vec<crate::linefill::LineDef>,
+    /// The document's own border styles and fill styles: a name and what
+    /// it is (linefill.rs).  A border or fill that is one of them holds
+    /// its value, not its name.
+    pub deco_defs: Vec<(String, crate::linefill::Deco)>,
+    pub fill_defs: Vec<(String, crate::linefill::Fill)>,
+    /// The document's own graphics box styles (gbox.rs); a box names
+    /// the style it is based on.
+    pub box_styles: Vec<crate::gbox::BoxStyle>,
     /// Format: Document settings (redline method, display pitch).
     pub opts: crate::fmt::DocOpts,
+    /// The Speller's dictionary of this document (6.2: document dictionary).
+    pub sup_words: Vec<crate::suppdict::Entry>,
+    /// The full name of the file the document was opened from or last
+    /// saved to (empty: never saved); what `[Filename]` shows.  Kept by
+    /// the editor, never written into a file.
+    pub file_path: String,
 }
 
 /// A new random-enough 128-bit id as 32 hex digits.
@@ -761,6 +968,14 @@ impl Document {
             }
         }
         s
+    }
+
+    /// A file from another program that holds hidden text: that program
+    /// did not show it, so it starts out not shown here either.
+    pub fn hide_foreign_hidden(&mut self) {
+        if self.els.iter().any(|e| matches!(e, El::Code(Code::AttrOn(Attr::Hidden)))) {
+            self.opts.hide_hidden = true;
+        }
     }
 
     /// Attribute state in effect *before* element `idx`.

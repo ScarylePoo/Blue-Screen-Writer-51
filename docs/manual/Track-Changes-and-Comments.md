@@ -2,22 +2,31 @@
 
 Blue Screen Writer 51 can mark your corrections the way Microsoft Word does ("track changes"), and it can hold comments. Both are exchanged with Word in both directions: what a client marks in Word appears here, and what you mark here appears in Word.
 
+The keys on this page are those of the 5.1 interface. Where the 6.2 interface differs, its keys are given as *6.2 interface: …*; the complete list is in [The 6.2 Interface](The-6.2-Interface).
+
+Neither WordPerfect 5.1 nor WordPerfect 6.2 has Track Changes; it is an addition of this program for working with Word users. Comments are as in 5.1.
+
 ## Track Changes (Alt-F5, 7)
 
 When a client sends a Word document with tracked changes, or wants to see your corrections, use Track Changes.
 
-Press **Alt-F5** (Mark Text), then **7** (Track Changes). The menu shows:
+Press **Alt-F5** (Mark Text), then **7** (Track Changes). The menu shows whether tracking is on, how many changes the document holds, and seven choices:
 
 ```
-1 Track On/Off; 2 Next Change; 3 Accept; 4 Reject; 5 Accept All; 6 Reject All (Undo); 7 Compare with Disk Document
+Track (off, 0 changes): 1 Track On/Off; 2 Next Change; 3 Accept; 4 Reject;
+5 Accept All; 6 Reject All (Undo); 7 Compare with Disk Document: 0
 ```
+
+*6.2 interface: **Alt-F5**, **C** Track Changes, or **Tools**, **Mark Text**, **Track Changes...** on the menu bar. The box has the same seven numbers.*
+
+With Block on, Alt-F5 shows the marking menu of 5.1 with two more choices: `Mark for: 1 ToC; 2 List; 3 Index; 4 ToA; 5 Track Changes; 6 Bookmark/Link`. Press **5** for this menu; the Block stays on. (The two choices are hidden when **Shift-F1**, **2**, **X**, WordPerfect 6 Extras, is set to **2** Hidden.)
 
 ### 1 Track On/Off
 
-Switches change tracking on or off for this document. While it is on:
+Switches change tracking on or off for this document. The status line says `Track changes ON — insertions and deletions are marked` or `Track changes off`. While it is on:
 
 - everything you type is marked as **inserted**;
-- everything you delete is marked as **deleted** instead of disappearing (it stays visible, struck through);
+- everything you delete is marked as **deleted** instead of disappearing (it stays visible, struck through). Only text you inserted yourself while tracking is removed at once when you delete it;
 - pasting from the clipboard is marked as inserted too;
 - the status line shows **[Track]**.
 
@@ -27,7 +36,7 @@ Inserted text is shown underlined in colour; deleted text is shown struck throug
 [INS:Name 2026-11-12]new words[ins]   [DEL:Name 2026-11-12]old words[del]
 ```
 
-The name is your Windows user name; the date is the date of the change.
+The name is your user name on the computer; the date is the date of the change.
 
 Whether tracking is on is saved with the document.
 
@@ -42,13 +51,19 @@ Decides the change at the cursor:
 - **Accept** an insertion: the text stays, the marking goes. Accept a deletion: the text is removed.
 - **Reject** an insertion: the text is removed. Reject a deletion: the text comes back as normal text.
 
-**With a Block on**, Accept and Reject decide all changes inside the Block at once.
+If the cursor is not in a change, the status line says `* No change at the cursor *`. Use **2 Next Change** first.
 
 After accepting or rejecting, the cursor moves to the next change, so you can go through a document by pressing **Alt-F5**, **7**, **3** (or **4**) repeatedly.
 
+**All changes of one passage:** mark the passage as a Block, then press **Alt-F5**, **5** (Track Changes), **3** (Accept) or **4** (Reject). Every change that lies in the Block or reaches into it is decided, and the Block is switched off. The same in the 6.2 interface.
+
 ### 5 Accept All and 6 Reject All
 
-Decide all changes in the document at once, after asking `Accept all changes?` or `Reject all changes?`. The status line tells you how many were decided. **Ctrl-Z** undoes this.
+Decide all changes in the document at once, after asking `Accept all changes? No (Yes)` or `Reject all changes? No (Yes)`. The status line tells you how many were decided, for example `3 change(s) accepted`.
+
+### Undoing a decision
+
+**Ctrl-Z** (Undo) after Accept, Reject, Accept All or Reject All brings the marks back, and nothing else: each decision is one Undo step of its own. **Ctrl-Y** (Redo) decides them again. (With the Ctrl-letter keys of 6.2, Redo is **Edit**, **Redo** on the menu bar; see [Safety: Undo, Recovery and Revisions](Safety-Undo-Recovery-and-Revisions#undo-and-redo).)
 
 ### 7 Compare with Disk Document
 
@@ -60,14 +75,19 @@ Compares the text on the screen with a document on disk and marks the difference
 
 You can also compare with any saved version of the same document through **Ctrl-F5**, **6** Revisions, **3** Compare with current. See [Safety: Undo, Recovery and Revisions](Safety-Undo-Recovery-and-Revisions).
 
+
 ### Track changes and Word
 
 - Changes made in Word with "Track Changes" on appear here as [INS] and [DEL] codes, with the author's name and date.
 - Your changes appear in Word as ordinary Word tracked changes, which your client can accept or reject there.
 
+WordPerfect files have no tracked changes. When you save as WordPerfect 5.1 (.wp5) or WordPerfect 6 (.wpd), inserted text is written as redline and deleted text as strikeout; see [Files and Formats](Files-and-Formats).
+
 ### Redline and strikeout (the classic way)
 
-The older WordPerfect 5.1 way of marking changes still works too: **Ctrl-F8**, **2** Appearance, **8** Redline and **9** Strikeout, and **Alt-F5**, **6** Generate, **1** Remove Redline Markings and Strikeout Text, or **2** Compare Screen and Disk Documents and Add Redline and Strikeout. See [Mark Text](Mark-Text).
+The older WordPerfect 5.1 way of marking changes still works too: **Ctrl-F8**, **2** Appearance, **8** Redln and **9** Stkout, and **Alt-F5**, **6** Generate, **1** Remove Redline Markings and Strikeout Text, or **2** Compare Screen and Disk Documents and Add Redline and Strikeout. See [Mark Text](Mark-Text).
+
+*6.2 interface: Redline and Strikeout are in the Font box (**Ctrl-F8**, **3** Appearance) and on the **Font** menu; **Alt-F5**, **8** Add Markings compares with a document on disk, **Alt-F5**, **9** Remove Markings removes redline and strikeout.*
 
 ## Comments (Ctrl-F5, 4)
 
@@ -79,6 +99,8 @@ Press **Ctrl-F5**, **4** (Comment):
 Comment: 1 Create; 2 Edit; 3 Convert to Text: 0
 ```
 
+*6.2 interface: **Ctrl-F7** (Notes), **2** Comment, then the same three choices; or **Layout**, **Comment** on the menu bar. **Ctrl-F5**, **4** works too.*
+
 ### 1 Create
 
 1. Put the cursor where the comment belongs.
@@ -88,7 +110,9 @@ Comment: 1 Create; 2 Edit; 3 Convert to Text: 0
 
 ### 2 Edit
 
-Edits the nearest comment before the cursor (or, if there is none before it, the next one after it). Change the text and press **F7**.
+Edits the nearest comment before the cursor (or, if there is none before it, the next one after it). Change the text and press **F7**. If the document has no comment: `* Not found *`.
+
+With the mouse: open Reveal Codes and double-click the [Comment] code (see [Reveal Codes](Reveal-Codes)).
 
 ### 3 Convert to Text
 
@@ -105,6 +129,8 @@ The blocked text is removed from the document and becomes a comment.
 ### Hiding comments
 
 To hide the comment boxes on the screen, press **Shift-F1** (Setup), **2** (Display), **8** (Comments Display), **N**. The comments are still in the document; set it back to **Y** to see them again.
+
+*6.2 interface: **Shift-F1**, **2** Display, **S** Screen Setup, **4** Window Options, **C** Display Comments.*
 
 ### Comments and Word
 

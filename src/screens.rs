@@ -9,6 +9,9 @@ pub type Next = Option<Box<dyn Screen>>;
 
 // ----------------------------------------------------------------- prompt
 
+/// What names the extra keys at a search prompt of the 5.1 interface.
+pub const SEARCH_HINT: &str = "(Shift-F1 Options; F5 Codes; Shift-F5 Specific)";
+
 pub struct Prompt {
     pub label: String,
     pub text: Vec<char>,
@@ -104,6 +107,8 @@ impl Screen for Prompt {
                 return self.finish(wp, true);
             }
             Input::Func(Func::SearchFwd | Func::SearchBack | Func::Esc) if self.codes => return self.finish(wp, true),
+            // (from 6.x: F5 the list of codes, Shift-F5 codes with a value, Shift-F1 the options)
+            Input::Func(f) if self.codes && crate::search62::prompt_key(*f) => return crate::search62::from_prompt(self, *f, first),
             Input::Func(f) if self.codes && self.code_for(*f).is_some() => {
                 if first && self.replace_on_type {
                     self.text.clear();
@@ -169,6 +174,21 @@ impl Screen for Prompt {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() {
+            // a box with the label as its title and one text field
+            let field = (g.cols.saturating_sub(8)).min(60).max(20);
+            let w = field + 6;
+            let (x, y) = crate::dlg::place(g, w, 5);
+            crate::dlg::frame(g, x, y, w, 5, &self.label);
+            let st = crate::dlg::BTN;
+            g.fill_row(y + 2, x + 3, x + 3 + field, ' ', st);
+            let avail = field - 1;
+            let start = if self.pos > avail { self.pos - avail } else { 0 };
+            let s: String = self.text[start..].iter().take(avail).collect();
+            g.text(x + 3, y + 2, &s, st);
+            g.cursor = Some((x + 3 + self.pos - start, y + 2));
+            return;
+        }
         let row = g.rows - 1;
         let st = wp.theme.normal;
         g.fill_row(row, 0, g.cols, ' ', st);
@@ -179,6 +199,10 @@ impl Screen for Prompt {
         let start = if self.pos > avail { self.pos - avail } else { 0 };
         let s: String = self.text[start..].iter().take(avail).collect();
         g.text(c, row, &s, st);
+        // the extra keys of a search prompt are named while there is room (not part of 5.1)
+        if self.codes && crate::dlg::extras() && c + s.chars().count() + 2 + SEARCH_HINT.len() <= g.cols {
+            g.text(g.cols - SEARCH_HINT.len(), row, SEARCH_HINT, st);
+        }
         g.cursor = Some((c + self.pos - start, row));
     }
 }
@@ -241,6 +265,24 @@ impl Screen for YesNo {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() {
+            // the question in a box, with a Yes and a No button; the one Enter chooses is marked
+            let q: Vec<char> = self.question.chars().collect();
+            let inner = q.len().clamp(21, g.cols.saturating_sub(8).max(21));
+            let lines: Vec<String> = q.chunks(inner).map(|c| c.iter().collect()).collect();
+            let (w, h) = (inner + 6, lines.len() + 5);
+            let (x, y) = crate::dlg::place(g, w, h);
+            crate::dlg::frame(g, x, y, w, h, "");
+            for (k, l) in lines.iter().enumerate() {
+                g.text(x + 3 + (inner - l.chars().count()) / 2, y + 2 + k, l, crate::dlg::BOX);
+            }
+            let by = y + h - 2;
+            let bx = x + (w - 16) / 2;
+            let e = crate::dlg::button(wp, g, bx, by, "Yes", self.default_yes, Input::Char('y'));
+            crate::dlg::button(wp, g, e + 5, by, "No", !self.default_yes, Input::Char('n'));
+            g.cursor = Some((if self.default_yes { bx + 1 } else { e + 6 }, by));
+            return;
+        }
         let row = g.rows - 1;
         let st = wp.theme.normal;
         g.fill_row(row, 0, g.cols, ' ', st);
@@ -269,6 +311,11 @@ pub struct MenuLine {
     pub on_cancel: Option<Box<dyn FnOnce(&mut Wp) -> Next>>,
     /// Pressing this function key chooses item n (Ctrl-F3 twice = Rewrite).
     pub func_pick: Option<(Func, usize)>,
+    /// The 6.x interface only: the title of the box, and the key of each
+    /// item there (a digit as in 6.x, or a letter for what 6.x has
+    /// elsewhere); empty = 1, 2, 3… as on the menu line.
+    pub title62: String,
+    pub keys62: Vec<char>,
 }
 
 impl MenuLine {
@@ -278,6 +325,33 @@ impl MenuLine {
     }
 
     pub fn new(items: &[&str], f: impl FnOnce(&mut Wp, usize) -> Next + 'static) -> Box<MenuLine> {
+        // Setup, Display, "Extras Hidden": a 5.1 menu ends with its last
+        // 5.1 choice.
+        // The rules: how many choices 5.1 has, the last one, and the first
+        // one behind it (so that only that very menu is cut).
+        const LAST_OF_51: [(usize, &str, &str); 13] = [
+            (4, "~Calculate", "Floating Ce~ll"),        // Alt-F7, Math: 5 Floating Cell
+            (5, "Print ~Color", "~Other"),              // Ctrl-F8: 6 Other
+            (2, "~Appearance", "~Hidden Text"),         // Ctrl-F8 with Block: 3 Hidden Text
+            (7, "~Track Changes", "~Bookmark/Link"),    // Alt-F5: 8 Bookmark/Link
+            (6, "~Equation", "B~orders"),               // Alt-F9: 7 Borders
+            (3, "~Rewrite", "~Page Mode"),              // Ctrl-F3: 4 Page Mode (the way back, Text Mode, stays)
+            (6, "*", "F~unctions"),                     // Table Edit, Math: 7 Functions, 8 Names, 9 Fill
+            (4, "~Full", "~Number Type"),               // Table Edit, Format: 5 Number Type and the cell options
+            (6, "~More", "Field N~ames"),               // Shift-F9: 7 Field Names, 8 Data Table, 9 Display of Codes
+            (2, "~Columns", "~Join with Next Table"),   // Table Edit, Size: 3 Join, 4 Split (whole tables)
+            (7, "~Extra Thick", "~More..."),            // Table Edit, Lines: 8 More (every style, colours)
+            (2, "O~ff", "~Fill Style..."),              // Table Edit, Lines, Shade: 3 Fill Style
+            (4, "~Reset", "~Decimal Align"),            // Table Edit, Format, Cell, Attributes: 5 Decimal Align
+        ];
+        let mut items = items;
+        if !crate::dlg::extras() {
+            for (n, last, next) in LAST_OF_51 {
+                if items.len() > n && items[n - 1] == last && items[n] == next {
+                    items = &items[..n];
+                }
+            }
+        }
         Box::new(MenuLine {
             prefix: String::new(),
             items: items.iter().map(|s| s.to_string()).collect(),
@@ -285,7 +359,40 @@ impl MenuLine {
             on_pick: Some(Box::new(f)),
             on_cancel: None,
             func_pick: None,
+            title62: String::new(),
+            keys62: Vec::new(),
         })
+    }
+    /// The box of the 6.x interface: its title.
+    pub fn title62(mut self: Box<Self>, t: &str) -> Box<Self> {
+        self.title62 = t.into();
+        self
+    }
+    /// The box of the 6.x interface: one key per item, in the order of
+    /// the items (`"1 3"`: a blank = the item's mnemonic letter).
+    pub fn keys62(mut self: Box<Self>, keys: &str) -> Box<Self> {
+        self.keys62 = keys.chars().collect();
+        self
+    }
+
+    /// The key of item `k`: 1, 2, 3…, or what `keys62` says in the 6.x interface.
+    fn key_of(&self, k: usize) -> char {
+        if crate::dlg::on() && !self.keys62.is_empty() {
+            return match self.keys62.get(k) {
+                Some(&c) if c != ' ' => c,
+                _ => Self::mnemonic(&self.items[k]).map_or('?', |c| c.to_ascii_uppercase()),
+            };
+        }
+        char::from_digit((k + 1) as u32 % 10, 10).unwrap_or('0')
+    }
+
+    /// The items in the order of the box: the numbers first, then the letters.
+    fn order62(&self) -> Vec<usize> {
+        let mut v: Vec<usize> = (0..self.items.len()).collect();
+        if !self.keys62.is_empty() {
+            v.sort_by_key(|&k| (!self.key_of(k).is_ascii_digit(), if self.key_of(k).is_ascii_digit() { self.key_of(k) } else { ' ' }));
+        }
+        v
     }
     pub fn prefix(mut self: Box<Self>, p: &str) -> Box<Self> {
         self.prefix = p.into();
@@ -314,6 +421,16 @@ impl Screen for MenuLine {
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let pick = match i {
+            Input::Char(c) if crate::dlg::on() && !self.keys62.is_empty() => {
+                let lc = c.to_ascii_lowercase();
+                if lc == '0' {
+                    Some(usize::MAX)
+                } else {
+                    (0..self.items.len())
+                        .find(|&k| self.key_of(k).to_ascii_lowercase() == lc)
+                        .or_else(|| if lc.is_ascii_digit() { None } else { self.items.iter().position(|it| Self::mnemonic(it) == Some(lc)) })
+                }
+            }
             Input::Char(c) => {
                 if let Some(d) = c.to_digit(10) {
                     if d >= 1 && (d as usize) <= self.items.len() {
@@ -356,6 +473,24 @@ impl Screen for MenuLine {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() {
+            // the choices one below the other in a box, numbered as on the menu line
+            let title = if self.title62.is_empty() { self.prefix.trim().trim_end_matches(':') } else { self.title62.as_str() };
+            let inner = self.items.iter().map(|it| crate::dlg::width(it) + 3).max().unwrap_or(0).max(crate::dlg::width(title) + 2).max(16);
+            let (w, h) = (inner + 6, self.items.len() + 5);
+            let (x, y) = crate::dlg::place(g, w, h);
+            crate::dlg::frame(g, x, y, w, h, title);
+            for (row, k) in self.order62().into_iter().enumerate() {
+                let (key, it) = (self.key_of(k), &self.items[k]);
+                let c = g.text(x + 3, y + 1 + row, &format!("{key}. "), crate::dlg::MN);
+                g.text_mn(c, y + 1 + row, it, crate::dlg::BOX, crate::dlg::MN);
+                wp.hit(y + 1 + row, x + 1, x + w - 1, crate::ui::HitAction::Input(Input::Char(key)));
+            }
+            let by = y + h - 2;
+            crate::dlg::button(wp, g, x + w - 11, by, "Cancel", true, Input::Func(crate::keys::Func::Cancel));
+            g.cursor = Some((x + w - 10, by));
+            return;
+        }
         // a menu longer than the screen is wide continues on a second line
         let len = |it: &String| it.chars().filter(|&c| c != '~').count() + 4;
         let total = self.prefix.chars().count() + self.items.iter().map(len).sum::<usize>() + 3;

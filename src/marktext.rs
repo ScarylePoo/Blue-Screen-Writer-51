@@ -291,6 +291,11 @@ fn ref_value(doc: &Document, lay: &Layout, pages: &[i64], c: &Collected, name: &
     let els = &doc.els;
     match kind {
         0 => Some(pages[t].to_string()),
+        // (6.x) the secondary page, chapter or volume number at the target
+        9..=11 => {
+            let page_of = |k: usize| lay.lines[lay.line_of(k)].page;
+            Some(crate::fmt::NumState::at(doc, t, page_of).text(kind - 8, page_of(t)))
+        }
         1 => {
             let n = els[..t].iter().filter(|e| matches!(e, El::Code(Code::Unknown { name, .. }) if name.starts_with("Par Num"))).count();
             (n > 0).then(|| n.to_string())
@@ -497,7 +502,7 @@ pub fn condense_master(els: &[El], save: &mut dyn FnMut(&str, &[El])) -> (Vec<El
 
 // ==================================================================== UI
 
-fn path_for(wp: &Wp, name: &str) -> std::path::PathBuf {
+pub(crate) fn path_for(wp: &Wp, name: &str) -> std::path::PathBuf {
     let p = std::path::Path::new(name.trim());
     if p.is_relative() {
         if let Some(dir) = wp.ed_ref().path.as_ref().and_then(|p| p.parent()) {
@@ -520,7 +525,7 @@ fn ins(wp: &mut Wp, m: Mark) {
 }
 
 /// The word at (or just before) the cursor — default index heading.
-fn word_at_cursor(wp: &Wp) -> String {
+pub(crate) fn word_at_cursor(wp: &Wp) -> String {
     let e = wp.ed_ref();
     let els = &e.doc.els;
     let isw = |k: usize| matches!(els.get(k), Some(El::Ch(c)) if c.is_alphanumeric() || *c == '-' || *c == '\'');
@@ -543,7 +548,7 @@ fn word_at_cursor(wp: &Wp) -> String {
 }
 
 /// Insert a paired mark around the block.
-fn mark_block(wp: &mut Wp, list: bool, n: u8) {
+pub(crate) fn mark_block(wp: &mut Wp, list: bool, n: u8) {
     let e = wp.ed();
     let Some((s, t)) = e.block_range() else { return };
     e.block_anchor = None;
@@ -599,10 +604,19 @@ fn short_form_prompt(default: String, at: usize, section: u8, full: String) -> B
     })
 }
 
-/// Alt-F5 with Block on: `Mark for: 1 ToC; 2 List; 3 Index; 4 ToA`.
+/// Alt-F5 with Block on: `Mark for: 1 ToC; 2 List; 3 Index; 4 ToA`, as in
+/// 5.1.  What this program adds to the key works on a Block too (Accept
+/// and Reject inside it, a link made of it): unless the extras are hidden,
+/// two more choices lead there, with the Block kept.
 fn block_menu(wp: &mut Wp) {
+    let items: &[&str] = if crate::dlg::extras() { &["To~C", "~List", "~Index", "To~A", "~Track Changes", "~Bookmark/Link"] } else { &["To~C", "~List", "~Index", "To~A"] };
     wp.push(
-        MenuLine::new(&["To~C", "~List", "~Index", "To~A"], |wp, k| match k {
+        MenuLine::new(items, |wp, k| match k {
+            4 => {
+                crate::track::menu(wp);
+                None
+            }
+            5 => Some(crate::docinfo::link_menu()),
             0 => Some(Prompt::new("ToC Level:", "", |wp, s| {
                 let n: u8 = s?.trim().parse().ok().filter(|n| (1..=5).contains(n))?;
                 mark_block(wp, false, n);
@@ -655,9 +669,64 @@ pub fn menu(wp: &mut Wp) {
         block_menu(wp);
         return;
     }
+    if crate::dlg::on() {
+        wp.push(menu62());
+        return;
+    }
     wp.push(MenuLine::new(
-        &["Cross-~Ref", "~Subdoc", "~Index", "To~A Short Form", "~Define", "~Generate", "~Track Changes"],
+        &["Cross-~Ref", "~Subdoc", "~Index", "To~A Short Form", "~Define", "~Generate", "~Track Changes", "~Bookmark/Link"],
+        mark_pick,
+    ));
+}
+
+/// The Mark box of 6.x: 1 Mark Text, 2 Define, 3 Master Document,
+/// 4 Generate, 5 Bookmark, 6 Hypertext, 7 Hidden Text, Compare Documents:
+/// 8 Add Markings, 9 Remove Markings.  Track Changes is not in 6.x: a letter.
+fn menu62() -> Box<dyn Screen> {
+    MenuLine::new(
+        &[
+            "Mark ~Text...",
+            "~Define...",
+            "~Master Document...",
+            "~Generate...",
+            "~Bookmark...",
+            "~Hypertext...",
+            "H~idden Text...",
+            "~Add Markings...",
+            "~Remove Markings...",
+            "Track ~Changes...",
+        ],
         |wp, k| match k {
+            0 => Some(MenuLine::new(&["~Index...", "ToA ~Short Form...", "Cross-~Reference..."], |wp, k| mark_pick(wp, [2, 3, 0][k])).title62("Mark Text") as Box<dyn Screen>),
+            1 => mark_pick(wp, 4),
+            2 => Some(MenuLine::new(&["~Expand", "~Condense", "~Subdocument..."], |wp, k| match k {
+                0 => generate_pick(wp, 2),
+                1 => generate_pick(wp, 3),
+                _ => mark_pick(wp, 1),
+            })
+            .title62("Master Document") as Box<dyn Screen>),
+            3 => generate_pick(wp, 4),
+            4 => Some(crate::bookmarks::screen()),
+            5 => Some(crate::hyper62::menu()),
+            6 => {
+                crate::extras::hidden_text(wp);
+                None
+            }
+            7 => generate_pick(wp, 1),
+            8 => generate_pick(wp, 0),
+            _ => mark_pick(wp, 6),
+        },
+    )
+    .title62("Mark")
+    .keys62("123456789C")
+}
+
+/// Alt-F5, choice `k` of 5.1's menu line.
+pub(crate) fn mark_pick(wp: &mut Wp, k: usize) -> Next {
+    {
+        match k {
+            // as in 6.x, where Bookmark and Hypertext are on this key (also Ctrl-F5, 8)
+            7 => Some(crate::docinfo::link_menu()),
             0 => Some(cross_ref_screen()),
             1 => Some(Prompt::new("Subdoc Filename:", "", |wp, s| {
                 let s = s?;
@@ -678,8 +747,8 @@ pub fn menu(wp: &mut Wp) {
                 crate::track::menu(wp);
                 None
             }
-        },
-    ));
+        }
+    }
 }
 
 // ------------------------------------------------- full-screen choices
@@ -706,7 +775,7 @@ fn mnemonic(item: &str) -> Option<char> {
 
 impl Screen for ChoiceScreen {
     fn full_screen(&self) -> bool {
-        true
+        !crate::dlg::on()
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let pick = match i {
@@ -733,6 +802,24 @@ impl Screen for ChoiceScreen {
         }
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() {
+            // the same choices in a box over the document
+            use crate::dlg;
+            let title = self.title.trim_start_matches("Mark Text: ");
+            let w = (self.items.iter().map(|it| dlg::width(it)).max().unwrap_or(0) + 9).max(dlg::width(title) + 8).min(g.cols);
+            let h = self.items.len() + 5;
+            let (x, y) = dlg::place(g, w, h);
+            dlg::frame(g, x, y, w, h, title);
+            for (k, it) in self.items.iter().enumerate() {
+                let key = char::from_digit((k + 1) as u32 % 10, 10).unwrap_or('0');
+                let c = g.text(x + 3, y + 1 + k, &format!("{key}. "), dlg::MN);
+                g.text_mn(c, y + 1 + k, it, dlg::BOX, dlg::MN);
+                wp.hit(y + 1 + k, x + 1, x + w - 1, HitAction::Input(Input::Char(key)));
+            }
+            dlg::button(wp, g, x + w - 11, y + h - 2, "Cancel", true, Input::Func(Func::Cancel));
+            g.cursor = Some((x + w - 10, y + h - 2));
+            return;
+        }
         let st = wp.theme.normal;
         g.clear(st);
         g.text(0, 0, &self.title, st);
@@ -789,7 +876,7 @@ fn define_screen() -> Box<dyn Screen> {
 }
 
 /// Define → 5: edit the full form of the nearest preceding ToA mark.
-fn edit_full_form(wp: &mut Wp) {
+pub(crate) fn edit_full_form(wp: &mut Wp) {
     let e = wp.ed_ref();
     let cur = e.cursor.min(e.doc.els.len());
     let found = e.doc.els[..cur].iter().rposition(|x| matches!(x, El::Code(Code::Mark(Mark::ToA { section, .. })) if *section > 0));
@@ -960,16 +1047,24 @@ const TIE_ITEMS: [&str; 5] = ["~Page Number", "Paragraph/~Outline Number", "~Foo
 
 /// Choose the reference type, then `then(kind)`.
 fn tie_screen(then: impl FnOnce(&mut Wp, u8) -> Next + 'static) -> Box<dyn Screen> {
-    ChoiceScreen::new("Tie Reference to:", &TIE_ITEMS, move |_wp, k| {
+    // from 6.x: the secondary page, chapter and volume number
+    let mut items = TIE_ITEMS.to_vec();
+    if crate::dlg::extras() {
+        items.extend(["~Secondary Page Number", "~Chapter Number", "~Volume Number"]);
+    }
+    ChoiceScreen::new("Tie Reference to:", &items, move |_wp, k| {
         if k < 4 {
             return then(_wp, k as u8);
+        }
+        if k > 4 {
+            return then(_wp, 4 + k as u8);
         }
         Some(MenuLine::new(&["~Figure", "~Table Box", "Text ~Box", "~User Box", "~Equation"], move |wp, b| then(wp, 4 + b as u8)) as Box<dyn Screen>)
     })
 }
 
 fn kind_target_name(kind: u8) -> &'static str {
-    ["target", "paragraph number", "footnote", "endnote", "figure", "table box", "text box", "user box", "equation"].get(kind as usize).copied().unwrap_or("target")
+    ["target", "paragraph number", "footnote", "endnote", "figure", "table box", "text box", "user box", "equation", "target", "target", "target"].get(kind as usize).copied().unwrap_or("target")
 }
 
 fn cross_ref_screen() -> Box<dyn Screen> {
@@ -1075,7 +1170,7 @@ impl Screen for MoveToTarget {
 }
 
 /// Update just the [Ref] values (no tables) — after Mark Both.
-fn generate_refs_only(wp: &mut Wp) {
+pub(crate) fn generate_refs_only(wp: &mut Wp) {
     let e = wp.ed();
     e.relayout();
     let pages = printed_pages(&e.doc, &e.layout);
@@ -1107,7 +1202,14 @@ fn generate_screen() -> Box<dyn Screen> {
             "C~ondense Master Document",
             "~Generate Tables, Indexes, Automatic References, etc.",
         ],
-        |wp, k| match k {
+        generate_pick,
+    )
+}
+
+/// Choice `k` of Mark Text: Generate.
+pub(crate) fn generate_pick(wp: &mut Wp, k: usize) -> Next {
+    {
+        match k {
             0 => Some(YesNo::new("Delete redline markings and strikeout text?", false, |wp, y| {
                 if y {
                     let e = wp.ed();
@@ -1146,8 +1248,8 @@ fn generate_screen() -> Box<dyn Screen> {
                 }
                 None
             }) as Box<dyn Screen>),
-        },
-    )
+        }
+    }
 }
 
 fn load_sub(wp: &Wp, name: &str) -> Option<Document> {

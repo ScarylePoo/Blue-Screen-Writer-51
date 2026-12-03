@@ -35,7 +35,16 @@ fn tables() -> &'static Tables {
             }
             let mut it = s.chars();
             if let (Some(c), None) = (it.next(), it.next()) {
-                from_uni.entry(c).or_insert((set, idx));
+                // several WP characters can be the same Unicode character:
+                // the first one counts, but not an accent of the
+                // multinational sets (1,0–22 and set 2: a real
+                // WordPerfect shows ‘ ’ ° · from the typographic and
+                // math sets, 4,29 4,28 6,36 6,32)
+                let accent = |x: &(u8, u16)| (x.0 == 1 && x.1 < 23) || x.0 == 2;
+                let e = from_uni.entry(c).or_insert((set, idx));
+                if accent(e) && !accent(&(set, idx)) {
+                    *e = (set, idx);
+                }
             } else {
                 from_multi.entry(s.clone()).or_insert((set, idx));
             }

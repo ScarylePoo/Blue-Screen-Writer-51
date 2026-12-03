@@ -25,6 +25,7 @@ struct App {
     renderer: Renderer,
     grid: Grid,
     mods: ModifiersState,
+    alt_tap: crate::viewbars::AltTap,
     blink_on: bool,
     next_blink: Instant,
     last_alt_f4: Option<Instant>,
@@ -118,6 +119,7 @@ impl App {
         }
         // grid size: classic 80×25(+) or "fit" (grows with the window)
         let (cols, rows) = self.grid_size(wd, ht);
+        self.renderer.margin = self.margin(wd, ht);
         if self.window.is_none() || self.surface.is_none() {
             return;
         }
@@ -144,6 +146,7 @@ impl App {
         self.renderer.typographic = self.wp.settings.typographic;
         self.renderer.palette = self.wp.palette();
         self.renderer.fit(wd, ht, self.grid.cols, self.grid.rows);
+        crate::help_topics::set_window(wd, ht, self.renderer.cell_w, self.renderer.cell_h);
         self.wp.draw(&mut self.grid);
         self.draw_preedit();
         if self.buf.len() != wd * ht {
@@ -152,7 +155,11 @@ impl App {
         let bg = self.wp.theme.screen_bg;
         self.renderer.render(&self.grid, &mut self.buf, wd, ht, self.blink_on, bg);
         let ch = self.renderer.cell_h;
-        self.wp.draw_pixels(&mut self.buf, wd, ht, ch);
+        if !self.wp.draw_pixels(&mut self.buf, wd, ht, ch) {
+            // Page Mode: the pages over the document window's cells
+            let r = &self.renderer;
+            crate::pagemode::paint(&self.wp, &self.grid, &mut self.buf, wd, ht, (r.off_x, r.off_y, r.cell_w, r.cell_h), self.blink_on);
+        }
         let (Some(w), Some(surface)) = (self.window.as_ref(), self.surface.as_mut()) else { return };
         surface.present(&self.buf, wd, ht);
         let title = crate::window_title(&self.wp);
@@ -201,9 +208,25 @@ impl App {
         let scale = (mh / (ch * rows as f32)).min(mw / (cw * cols as f32)).min(1.0);
         cw *= scale;
         ch *= scale;
-        let want = winit::dpi::PhysicalSize::new((cw * cols as f32).round().max(320.0) as u32, (ch * rows as f32).round().max(200.0) as u32);
+        // (and the margin around)
+        let m = 2.0 * crate::render::margin_px(self.wp.settings.window_margin, ch) as f32;
+        let want = winit::dpi::PhysicalSize::new((cw * cols as f32 + m).round().max(320.0) as u32, (ch * rows as f32 + m).round().max(200.0) as u32);
         let _ = w.request_inner_size(want);
         w.request_redraw();
+    }
+
+    /// The margin at the edges of a window `w`×`h` (pixels).
+    fn margin(&self, w: usize, h: usize) -> usize {
+        let s = &self.wp.settings;
+        if s.window_margin == 0 {
+            return 0;
+        }
+        let ch = match self.wp.screen_size {
+            Some((rows, _)) => h as f32 / rows as f32,
+            None if s.screen_mode == "classic" => h as f32 / s.rows.max(25) as f32,
+            None => self.cell_h(w, h),
+        };
+        crate::render::margin_px(s.window_margin, ch).min(w / 8).min(h / 8)
     }
 
     fn grid_size(&self, w: usize, h: usize) -> (usize, usize) {
@@ -214,6 +237,20 @@ impl App {
         if s.screen_mode == "classic" {
             return (80, s.rows.max(25));
         }
+        // the window less the margin
+        let m = 2 * self.margin(w, h);
+        let (w, h) = (w.saturating_sub(m).max(1), h.saturating_sub(m).max(1));
+        let aspect = self.renderer.cell_aspect().max(0.3);
+        let cell_h = self.cell_h(w, h);
+        let cell_w = (cell_h * aspect).max(4.0);
+        let cols = ((w as f32 / cell_w) as usize).max(80).min(400);
+        let rows = ((h as f32 / cell_h) as usize).max(25).min(200);
+        (cols, rows)
+    }
+
+    /// The height of a cell in "fit" mode for a window `w`×`h`.
+    fn cell_h(&self, w: usize, h: usize) -> f32 {
+        let s = &self.wp.settings;
         let aspect = self.renderer.cell_aspect().max(0.3);
         let cell_h = if s.zoom_px > 0 {
             s.zoom_px as f32
@@ -235,15 +272,18 @@ impl App {
             let by_height = h as f32 / 25.0;
             by_width.min(by_height)
         };
-        let cell_h = cell_h.max(8.0);
-        let cell_w = (cell_h * aspect).max(4.0);
-        let cols = ((w as f32 / cell_w) as usize).max(80).min(400);
-        let rows = ((h as f32 / cell_h) as usize).max(25).min(200);
-        (cols, rows)
+        cell_h.max(8.0)
     }
 
     /// Zoom in/out (Ctrl+wheel, Ctrl+=, Ctrl+0 = automatic).
     fn zoom(&mut self, delta: i32) {
+        if crate::pagemode::active(&self.wp) {
+            crate::pagemode::zoom(&mut self.wp, delta);
+            if let Some(w) = &self.window {
+                w.request_redraw();
+            }
+            return;
+        }
         let cur = if self.wp.settings.zoom_px > 0 { self.wp.settings.zoom_px as i32 } else { self.renderer.cell_h as i32 };
         let nz = if delta == 0 { 0 } else { (cur + delta * 2).clamp(10, 80) as u32 };
         let mut s = self.wp.settings.clone();
@@ -265,19 +305,14 @@ impl App {
 
     /// Pixel position → text cell.
     fn cell_at(&self, x: f64, y: f64) -> Option<(usize, usize)> {
-        let r = &self.renderer;
-        let cx = (x - r.off_x as f64) / r.cell_w as f64;
-        let cy = (y - r.off_y as f64) / r.cell_h as f64;
-        if cx < 0.0 || cy < 0.0 {
-            return None;
-        }
-        let (c, row) = (cx as usize, cy as usize);
-        if c < self.grid.cols && row < self.grid.rows { Some((c, row)) } else { None }
+        self.renderer.cell_at(x, y, self.grid.cols, self.grid.rows)
     }
 
     fn mouse(&mut self, kind: crate::ui::MouseKind, col: usize, row: usize) {
         self.blink_on = true;
         self.next_blink = Instant::now() + BLINK;
+        crate::pagemode::pointer(self.mouse_px.0, self.mouse_px.1);
+        self.alt_tap.other();
         self.wp.mouse(kind, col, row);
         crate::pump(&mut self.wp);
         if let Some(w) = &self.window {
@@ -340,7 +375,11 @@ impl ApplicationHandler for App {
                     w.request_redraw();
                 }
             }
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.mods = m.state();
+                crate::dragblock::set_ctrl(self.mods.control_key());
+                crate::gfxmouse::set_shift(self.mods.shift_key());
+            }
             WindowEvent::Ime(ime) => {
                 match ime {
                     Ime::Preedit(text, _) => self.ime_preedit = text,
@@ -361,6 +400,16 @@ impl ApplicationHandler for App {
                 // while the input method composes, keys belong to it
                 if !self.ime_preedit.is_empty() {
                     return;
+                }
+                // Alt alone, pressed and let go: the menu bar (when Setup says so)
+                let is_alt = matches!(event.logical_key, winit::keyboard::Key::Named(winit::keyboard::NamedKey::Alt));
+                if event.state == ElementState::Pressed {
+                    self.alt_tap.down(is_alt, event.repeat);
+                } else if is_alt && self.alt_tap.up(&self.wp) {
+                    self.wp.input(crate::keys::Input::Func(crate::keys::Func::MenuBar));
+                    if let Some(w) = &self.window {
+                        w.request_redraw();
+                    }
                 }
                 if event.state == ElementState::Pressed {
                     if let Some(ki) = convert(&event, self.mods) {
@@ -389,7 +438,10 @@ impl ApplicationHandler for App {
                             }
                             self.last_alt_f4 = Some(Instant::now());
                         }
-                        self.handle_key(ki);
+                        // Cursor Speed: a repeat of a held cursor key counts several times
+                        for _ in 0..crate::envx::steps(&self.wp, &ki, event.repeat) {
+                            self.handle_key(ki);
+                        }
                         if self.wp.quit {
                             el.exit();
                             return;
@@ -410,7 +462,8 @@ impl ApplicationHandler for App {
                 self.mouse_px = (position.x, position.y);
                 if self.mouse_down {
                     if let Some((c, r)) = self.cell_at(position.x, position.y) {
-                        if (c, r) != self.last_cell {
+                        // (Page Mode: the pointer counts, not the cell under it)
+                        if (c, r) != self.last_cell || crate::pagemode::active(&self.wp) {
                             self.last_cell = (c, r);
                             self.mouse(crate::ui::MouseKind::Drag, c, r);
                         }
@@ -423,11 +476,11 @@ impl ApplicationHandler for App {
                     (MouseButton::Left, ElementState::Pressed) => {
                         self.mouse_down = true;
                         self.last_cell = (c, r);
-                        let double = self.last_click.is_some_and(|(t, lc, lr)| t.elapsed() < Duration::from_millis(450) && lc == c && lr == r);
+                        let double = self.last_click.is_some_and(|(t, lc, lr)| t.elapsed() < Duration::from_millis(self.wp.settings.env.double_click as u64 * 10) && lc == c && lr == r);
                         if double {
                             self.last_click = None;
                             self.mouse(crate::ui::MouseKind::Double, c, r);
-                        } else if self.mods.control_key() && crate::links::ctrl_click(&mut self.wp, c, r) {
+                        } else if (self.mods.control_key() || crate::hyper62::active()) && crate::links::ctrl_click(&mut self.wp, c, r) {
                             // Ctrl-click on a hyperlink: opened
                             self.mouse_down = false;
                         } else {
@@ -496,7 +549,7 @@ impl ApplicationHandler for App {
             el.exit();
         }
         // a macro sleeping in {WAIT} wakes the loop exactly when it is due
-        let wake = match crate::wpm::next_deadline(&self.wp) {
+        let wake = match crate::wpm::next_deadline(&self.wp).or_else(|| crate::mac6_vm::next_deadline(&self.wp)) {
             Some(t) if t < self.next_blink => t,
             _ => self.next_blink,
         };
@@ -515,6 +568,7 @@ pub fn run(wp: Wp) {
         renderer: Renderer::new(),
         grid,
         mods: ModifiersState::empty(),
+        alt_tap: Default::default(),
         blink_on: true,
         next_blink: Instant::now() + BLINK,
         last_alt_f4: None,

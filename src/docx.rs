@@ -58,11 +58,13 @@ struct RunProps {
     link: bool,
     /// character style (a paired style used inside a paragraph)
     rstyle: Option<String>,
+    /// print colour `0xRRGGBB` (0 = none)
+    color: u32,
 }
 
 static REV_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
-fn rpr_xml(rp: &RunProps, base: &FontSpec) -> String {
+fn rpr_xml(rp: &RunProps, base: &FontSpec, gray: bool) -> String {
     let a = rp.attrs;
     let mut s = String::new();
     if rp.link {
@@ -93,8 +95,16 @@ fn rpr_xml(rp: &RunProps, base: &FontSpec) -> String {
     if a.has(Attr::Shadow) {
         s.push_str("<w:shadow/>");
     }
+    if a.has(Attr::Hidden) {
+        s.push_str("<w:vanish/>");
+    }
     if a.has(Attr::Redline) {
         s.push_str("<w:color w:val=\"C00000\"/>");
+    } else if rp.color != 0 {
+        s.push_str(&format!("<w:color w:val=\"{}\"/>", crate::pcolor::hex(rp.color)));
+    } else if gray {
+        let g = crate::page::WATERMARK_GRAY;
+        s.push_str(&format!("<w:color w:val=\"{g:02X}{g:02X}{g:02X}\"/>"));
     }
     let pct = if a.has(Attr::ExtraLarge) {
         200
@@ -126,12 +136,58 @@ fn rpr_xml(rp: &RunProps, base: &FontSpec) -> String {
     if s.is_empty() { s } else { format!("<w:rPr>{s}</w:rPr>") }
 }
 
+/// A paragraph that starts with `[Drop Cap]` and a letter (only codes
+/// that take no room in between): the indices of the code and the letter.
+pub(crate) fn drop_cap_at(els: &[El]) -> Option<(usize, usize)> {
+    let mut code = None;
+    for (k, e) in els.iter().enumerate() {
+        match e {
+            El::Code(Code::Fmt(crate::fmt::Fmt::DropCap { lines, .. })) if *lines > 1 => code = Some(k),
+            El::Ch(c) if *c != ' ' => return code.map(|c| (c, k)),
+            e if crate::editor::is_invisible(e) => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Word's drop cap: a paragraph that holds only the letter, in a frame
+/// `lines` lines high which the following paragraph flows around.
+fn drop_cap_xml(text: &str, lines: u8, margin: bool, opt: &crate::fmt::DropOpt, rp: &RunProps, spacing: u32, base: &FontSpec) -> String {
+    let size = rp.font.size_cpt;
+    let line_h = (size as i64 * 12 / 72 * spacing as i64 / 100) as i32;
+    let big = crate::layout::drop_cap_size(size, lines, line_h);
+    let mut rp = rp.clone();
+    rp.font.size_cpt = big;
+    // [Drop Cap Def]: the cap's own font and attributes; Word has the cap
+    // in the text or in the margin, nothing between (half or more of it
+    // out: in the margin), and no text through it but `through`
+    if !opt.font.is_empty() {
+        rp.font.name = opt.font.clone();
+    }
+    rp.attrs.0 |= opt.attrs.0;
+    let margin = margin || opt.pct >= 50;
+    let wrap = if opt.wrap { "around" } else { "through" };
+    // the enlarged letter hangs lower in its line: lift it onto the base line
+    let lower = ((big as i64 - size as i64) * 4 / 1000).max(0);
+    let rpr = rpr_xml(&rp, base, false).replacen("<w:sz ", &format!("<w:position w:val=\"-{lower}\"/><w:sz "), 1);
+    let line = 240 * spacing as i64 / 100 * lines as i64;
+    let (kind, anchor) = if margin { ("margin", "page") } else { ("drop", "text") };
+    format!(
+        "<w:p><w:pPr><w:keepNext/><w:framePr w:dropCap=\"{kind}\" w:lines=\"{lines}\" w:wrap=\"{wrap}\" w:vAnchor=\"text\" w:hAnchor=\"{anchor}\"/><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"{line}\" w:lineRule=\"exact\"/><w:textAlignment w:val=\"baseline\"/></w:pPr><w:r>{rpr}<w:t>{}</w:t></w:r></w:p>",
+        xml_esc(text)
+    )
+}
+
 struct ParaFmt {
     just: Justify,
     left: i32,
     right: i32,
     spacing: u32,
     tabs: TabSet,
+    /// paragraph margins: left and right adjustment, first line indent
+    /// (WPU), paragraph spacing (hundredths of a line)
+    par: (i32, i32, i32, u32),
 }
 
 /// Build word/document.xml from the code stream.
@@ -142,6 +198,11 @@ pub struct Parts {
     pub end: Vec<String>,
     /// (which 0..3, occurrence, paragraphs xml)
     pub hf: Vec<(u8, Occurrence, String)>,
+    /// Watermarks (which 4..5, occurrence, the text box as a run); they
+    /// go into the header parts when the body is done.
+    pub wm: Vec<(u8, Occurrence, String)>,
+    /// Writing watermark text: the runs are gray.
+    pub gray: bool,
     /// Comment texts (word/comments.xml), id = index.
     pub comments: Vec<String>,
     /// Bookmarks written so far (ids for cross-reference targets).
@@ -150,6 +211,8 @@ pub struct Parts {
     pub sections: usize,
     /// Newspaper columns still on at the end of the document.
     pub final_cols: Option<Vec<(i32, i32)>>,
+    /// The newspaper columns being written have a line between them.
+    pub col_sep: &'static str,
     /// External hyperlink targets (relationship rIdL{index}).
     pub links: Vec<String>,
     /// > 0 while writing notes/headers (parts without their own hyperlink
@@ -174,20 +237,31 @@ fn bookmark_name(name: &str) -> String {
 /// Placeholder for the header/footer references in section breaks.
 const SECT_REFS: &str = "\u{1}SECTREFS\u{1}";
 
+/// Word makes the columns in front of a continuous section break equally
+/// long.  A document with newspaper columns that are not balanced says
+/// so in its settings (one setting for the whole document: with both
+/// kinds in it, the balanced ones win).
+fn no_balance_xml(doc: &Document) -> &'static str {
+    let has = |k: ColKind| doc.els.iter().any(|e| matches!(e, El::Code(Code::ColDef { kind, .. }) if *kind == k));
+    if has(ColKind::Newspaper) && !has(ColKind::Balanced) { "<w:compat><w:noColumnBalance/></w:compat>" } else { "" }
+}
+
 /// `<w:sectPr>` with page size and margins (and newspaper columns).
-fn sect_pr(doc: &Document, refs: &str, continuous: bool, cols: Option<&[(i32, i32)]>) -> String {
+fn sect_pr(doc: &Document, refs: &str, continuous: bool, cols: Option<&[(i32, i32)]>, sep: &str) -> String {
     let init = &doc.init;
     let (pw, ph, orient) = crate::fmtdocx::page_size(doc);
-    let lnnum = crate::fmtdocx::ln_num_xml(doc);
+    let lnnum = crate::fmtdocx::ln_num_xml(doc) + &crate::fmtdocx::pg_num_xml(doc);
+    let pgb = crate::borders::pg_borders_xml(doc);
     let ty = if continuous { "<w:type w:val=\"continuous\"/>" } else { "" };
+    let gutter = twips(crate::pagex::binding(doc));
     let mut c = String::new();
     if let Some(cols) = cols.filter(|c| c.len() > 1) {
         let w: Vec<i32> = cols.iter().map(|(a, b)| b - a).collect();
         let gaps: Vec<i32> = cols.windows(2).map(|p| p[1].0 - p[0].1).collect();
         if w.iter().all(|x| *x == w[0]) && gaps.iter().all(|g| *g == gaps[0]) {
-            c = format!("<w:cols w:num=\"{}\" w:space=\"{}\"/>", cols.len(), twips(gaps[0]));
+            c = format!("<w:cols w:num=\"{}\"{sep} w:space=\"{}\"/>", cols.len(), twips(gaps[0]));
         } else {
-            c = format!("<w:cols w:num=\"{}\" w:space=\"{}\" w:equalWidth=\"0\">", cols.len(), twips(gaps[0]));
+            c = format!("<w:cols w:num=\"{}\"{sep} w:space=\"{}\" w:equalWidth=\"0\">", cols.len(), twips(gaps[0]));
             for (k, wd) in w.iter().enumerate() {
                 c.push_str(&format!("<w:col w:w=\"{}\" w:space=\"{}\"/>", twips(*wd), twips(gaps.get(k).copied().unwrap_or(0))));
             }
@@ -195,7 +269,7 @@ fn sect_pr(doc: &Document, refs: &str, continuous: bool, cols: Option<&[(i32, i3
         }
     }
     format!(
-        "<w:sectPr>{refs}{ty}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"0\"/>{c}{lnnum}</w:sectPr>",
+        "<w:sectPr>{refs}{ty}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"{gutter}\"/>{pgb}{c}{lnnum}</w:sectPr>",
         pw,
         ph,
         twips(init.top),
@@ -210,7 +284,7 @@ fn sect_pr(doc: &Document, refs: &str, continuous: bool, cols: Option<&[(i32, i3
 /// A continuous section break ending the section before it (text columns
 /// on/off).  Word keeps it in the last paragraph of the section.
 fn section_break(body: &mut String, doc: &Document, parts: &mut Parts, cols: Option<&[(i32, i32)]>) {
-    let sect = sect_pr(doc, SECT_REFS, parts.sections > 0, cols);
+    let sect = sect_pr(doc, SECT_REFS, parts.sections > 0, cols, parts.col_sep);
     parts.sections += 1;
     if body.ends_with("</w:p>") {
         if let Some(p) = body.rfind("<w:p><w:pPr>") {
@@ -281,16 +355,57 @@ fn hyperlink_open(url: &str, parts: &mut Parts) -> String {
 
 const NOTE_REF_RPR: &str = "<w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr>";
 
+/// Put each watermark into the headers of the pages it is on: what a
+/// header holds behind the text is what Word prints as a watermark.
+fn place_watermarks(parts: &mut Parts) {
+    let wm = std::mem::take(&mut parts.wm);
+    if wm.is_empty() {
+        return;
+    }
+    let even = |o: Occurrence| o == Occurrence::Even;
+    // odd and even pages differ: Word then shows a header or footer for
+    // all pages on odd pages only, so it gets a twin for the even pages
+    let split = wm.iter().any(|x| x.1 != Occurrence::Every) || parts.hf.iter().any(|x| even(x.1));
+    if split {
+        for base in [0u8, 2] {
+            let kind = |w: u8| (w < 2) == (base < 2);
+            if !parts.hf.iter().any(|x| kind(x.0) && even(x.1)) {
+                let twin = parts.hf.iter().find(|x| kind(x.0) && x.1 == Occurrence::Every).map(|x| x.2.clone());
+                if twin.is_some() || base == 0 {
+                    parts.hf.push((base + 1, Occurrence::Even, twin.unwrap_or_default()));
+                }
+            }
+        }
+    }
+    if !parts.hf.iter().any(|x| x.0 < 2 && !even(x.1)) {
+        parts.hf.push((0, if split { Occurrence::Odd } else { Occurrence::Every }, String::new()));
+    }
+    for (_, occ, run) in wm {
+        for (_, o, body) in parts.hf.iter_mut().filter(|x| x.0 < 2) {
+            if occ == Occurrence::Every || even(occ) == even(*o) {
+                // in the last paragraph of the header, so that it grows no taller
+                match body.strip_suffix("</w:p>") {
+                    Some(b) => *body = format!("{b}{run}</w:p>"),
+                    None => body.push_str(&format!("<w:p>{run}</w:p>")),
+                }
+            }
+        }
+    }
+}
+
 pub fn document_xml(doc: &Document, parts: &mut Parts) -> String {
     let els = crate::styles::docx_stream(doc);
+    // (attributes of table cells and columns: as run properties)
+    let els = crate::tables::tblx::baked(&els).unwrap_or(els);
     let body = body_xml(doc, &els, parts);
+    place_watermarks(parts);
     let mut refs = String::new();
     for (k, (which, occ, _)) in parts.hf.iter().enumerate() {
         let tag = if *which < 2 { "headerReference" } else { "footerReference" };
         let ty = if *occ == Occurrence::Even { "even" } else { "default" };
         refs.push_str(&format!("<w:{tag} w:type=\"{ty}\" r:id=\"rIdHF{k}\"/>"));
     }
-    let sect = sect_pr(doc, &refs, parts.sections > 0, parts.final_cols.as_deref());
+    let sect = sect_pr(doc, &refs, parts.sections > 0, parts.final_cols.as_deref(), parts.col_sep);
     let body = body.replace(SECT_REFS, &refs);
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document xmlns:w=\"{W_NS}\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" {}><w:body>{body}{sect}</w:body></w:document>",
@@ -306,7 +421,16 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
     let mut rev: Option<(bool, String, String)> = None;
     let mut link: Option<String> = None;
     let mut attrs = AttrSet::default();
-    let mut pf = ParaFmt { just: init.justify, left: init.left, right: init.right, spacing: init.line_spacing, tabs: init.tabs.clone() };
+    // print colour ([Color]); nested text starts black
+    let mut color = 0u32;
+    if parts.nested == 0 {
+        for e in &doc.initial_codes {
+            if let El::Code(Code::Fmt(crate::fmt::Fmt::Color(r, g, b))) = e {
+                color = crate::pcolor::rgb(*r, *g, *b);
+            }
+        }
+    }
+    let mut pf = ParaFmt { just: init.justify, left: init.left, right: init.right, spacing: init.line_spacing, tabs: init.tabs.clone(), par: (0, 0, 0, 100) };
     for e in &doc.initial_codes {
         if let El::Code(c) = e {
             apply_para(&mut pf, &mut st_font, c);
@@ -314,6 +438,8 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
     }
     let base_font = st_font.clone();
     let els = els_in;
+    // what the counters show here (counters.rs)
+    let counted = if crate::counters::any(els) { crate::counters::shown(doc, els) } else { Default::default() };
     // styles / paragraph numbering state
     let mut para_style: Option<String> = None;
     let mut cstyle: Option<String> = None;
@@ -327,6 +453,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
     let top = parts.nested == 0;
     let mut coldef: Option<(ColKind, Vec<(i32, i32)>)> = None;
     let mut news_cols: Option<Vec<(i32, i32)>> = None;
+    let mut news_balanced = false;
     // Paragraph-at-a-time
     loop {
         // [Col Def] / [Col On] / [Col Off]: newspaper columns become a
@@ -336,13 +463,16 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
             match &els[i] {
                 El::Code(Code::ColDef { kind, cols }) => coldef = Some((*kind, cols.clone())),
                 El::Code(Code::ColOn) if top => match coldef.clone() {
-                    Some((ColKind::Newspaper, cols)) if cols.len() > 1 => {
+                    Some((kind, cols)) if kind.newspaper() && cols.len() > 1 => {
                         if !body.is_empty() {
                             section_break(&mut body, doc, parts, news_cols.as_deref());
                         }
                         news_cols = Some(cols);
+                        news_balanced = kind == ColKind::Balanced;
+                        // (a line between the columns: w:sep)
+                        parts.col_sep = crate::borders::word_sep(crate::borders::col_border_at(doc, els, i + 1));
                     }
-                    Some((kind, cols)) if kind != ColKind::Newspaper && !cols.is_empty() => {
+                    Some((kind, cols)) if !kind.newspaper() && !cols.is_empty() => {
                         if let Some(c) = news_cols.take() {
                             section_break(&mut body, doc, parts, Some(&c));
                         }
@@ -358,6 +488,8 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                     }
                 }
                 El::Code(Code::ColOn | Code::ColOff) => {}
+                // (a column border in front of its columns: w:sep, no paragraph)
+                El::Code(Code::Fmt(crate::fmt::Fmt::ColBorder(_))) if top && matches!(els.get(i + 1), Some(El::Code(Code::ColDef { .. } | Code::ColOn))) => {}
                 _ => handled = false,
             }
             if handled {
@@ -401,8 +533,10 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
         while lead < j {
             let El::Code(c) = &els[lead] else { break };
             match c {
-                Code::StyleOn(s) if style_kind(s).is_some_and(|k| k != StyleKind::Open) => para_style = Some(s.clone()),
+                Code::StyleOn(s) if style_kind(s).is_some_and(|k| k != StyleKind::Open && k != StyleKind::Character) => para_style = Some(s.clone()),
                 Code::StyleOff(s) if para_style.as_ref() == Some(s) => para_style = None,
+                // (a character style at the start of a paragraph belongs to its runs)
+                Code::StyleOn(s) if style_kind(s) == Some(StyleKind::Character) => break,
                 Code::ParNumDef(d) => {
                     parts.nums.push(d.clone());
                     cur_num = Some(parts.nums.len() - 1);
@@ -444,6 +578,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
             Justify::Center => "center",
             Justify::Right => "right",
             Justify::Full => "both",
+            Justify::FullAll => "distribute",
         };
         let mut ppr = String::new();
         if let Some(s) = &para_style {
@@ -496,7 +631,9 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
         }
         let line = 240 * pf.spacing / 100;
         ppr.push_str(&ppr_mid);
-        ppr.push_str(&format!("<w:spacing w:before=\"0\" w:after=\"0\" w:line=\"{line}\" w:lineRule=\"auto\"/>"));
+        // [Para Spacing]: the room after the paragraph, of its line height
+        let after = (st_font.size_cpt as i64 / 5 * pf.spacing as i64 / 100 * (pf.par.3 as i64 - 100).max(0) / 100) as i32;
+        ppr.push_str(&format!("<w:spacing w:before=\"0\" w:after=\"{after}\" w:line=\"{line}\" w:lineRule=\"auto\"/>"));
         // Indent: margins differing from the section margins, plus a
         // leading [->Indent] / [->Indent<-]
         let mut ind_left = pf.left - init.left;
@@ -542,8 +679,20 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
             ind_right = pf.right - init.right;
             hanging = 0;
         }
-        if ind_left != 0 || ind_right != 0 || hanging != 0 {
-            let h = if hanging > 0 { format!(" w:hanging=\"{}\"", twips(hanging)) } else { String::new() };
+        // paragraph margins and first line indent
+        ind_left += pf.par.0;
+        ind_right += pf.par.1;
+        let first = if hanging == 0 && !numbered { pf.par.2 } else { 0 };
+        if ind_left != 0 || ind_right != 0 || hanging != 0 || first != 0 {
+            let h = if hanging > 0 {
+                format!(" w:hanging=\"{}\"", twips(hanging))
+            } else if first > 0 {
+                format!(" w:firstLine=\"{}\"", twips(first))
+            } else if first < 0 {
+                format!(" w:hanging=\"{}\"", twips(-first))
+            } else {
+                String::new()
+            };
             ppr.push_str(&format!("<w:ind w:left=\"{}\" w:right=\"{}\"{h}/>", twips(ind_left), twips(ind_right)));
         }
         // right-to-left paragraph (first strong letter Arabic/Hebrew): Word
@@ -556,6 +705,20 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
         }
         if !(rtl_par && jc == "left") {
             ppr.push_str(&format!("<w:jc w:val=\"{jc}\"/>"));
+        }
+        // [Drop Cap] before the paragraph's first letter: Word keeps that
+        // letter in a framed paragraph of its own in front of the text
+        let drop_at = drop_cap_at(&els[i..j]).map(|(c, k)| (i + c, i + k));
+        // (the dropped characters: one, or what a [Drop Cap Def] says)
+        let mut drop_n = 1;
+        if let Some((dc, dk)) = drop_at {
+            if let El::Code(Code::Fmt(crate::fmt::Fmt::DropCap { lines, margin })) = &els[dc] {
+                let opt = crate::fmt::DropOpt::before(els, dc);
+                drop_n = opt.span(&els[..j], dk);
+                let text: String = els[dk..dk + drop_n].iter().filter_map(|e| if let El::Ch(c) = e { Some(*c) } else { None }).collect();
+                let rp = RunProps { attrs, font: st_font.clone(), rev: None, link: false, rstyle: None, color };
+                body.push_str(&drop_cap_xml(&text, *lines, *margin, &opt, &rp, pf.spacing, &base_font));
+            }
         }
         body.push_str("<w:p><w:pPr>");
         body.push_str(&ppr);
@@ -570,14 +733,15 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
 
         // runs
         let mut text = String::new();
-        let mut cur = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone() };
+        let mut cur = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone(), color };
         let mut indent_skipping = true;
         // runs of Arabic/Hebrew carry <w:rtl/>; neutral characters (spaces,
         // punctuation) stay with the run they are in
         let mut cur_rtl = false;
+        let gray = parts.gray;
         let flush = |body: &mut String, text: &mut String, cur: &RunProps, rtl: bool| {
             if !text.is_empty() {
-                let mut rpr = rpr_xml(cur, &base_font);
+                let mut rpr = rpr_xml(cur, &base_font, gray);
                 if rtl {
                     rpr = if rpr.is_empty() { "<w:rPr><w:rtl/></w:rPr>".to_string() } else { rpr.replace("</w:rPr>", "<w:rtl/></w:rPr>") };
                 }
@@ -597,9 +761,11 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
         let mut k = i;
         while k < j {
             match &els[k] {
+                // (the drop cap went into its frame)
+                El::Ch(_) if drop_at.is_some_and(|d| (d.1..d.1 + drop_n).contains(&k)) => indent_skipping = false,
                 El::Ch(c) => {
                     indent_skipping = false;
-                    let rp = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone() };
+                    let rp = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone(), color };
                     let rtl = if crate::bidi::is_rtl_char(*c) && c.is_alphabetic() {
                         true
                     } else if c.is_alphanumeric() {
@@ -634,12 +800,12 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                     }
                 }
                 El::Code(c) => {
-                    let rp_now = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone() };
+                    let rp_now = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone(), color };
                     match c {
                         Code::Tab | Code::Indent | Code::DblIndent | Code::MarRel if numbered && k < lead => {}
                         Code::StyleOn(_) | Code::StyleOff(_) | Code::ParNumDef(_) | Code::ParNum(_) if k < lead => {}
                         Code::StyleOn(s) => {
-                            if style_kind(s).is_some_and(|k| k != StyleKind::Open) {
+                            if style_kind(s).is_some_and(|k| k != StyleKind::Open && k != StyleKind::Paragraph) {
                                 cstyle = Some(s.clone());
                             }
                         }
@@ -718,6 +884,67 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                             indent_skipping = false;
                             text.push_str(&format!("<w:t xml:space=\"preserve\">{}</w:t>", xml_esc(&format!("{{{name}}}"))));
                         }
+                        // [Filename]: Word's FILENAME field, the name as its result
+                        Code::Fmt(crate::fmt::Fmt::FileName { path }) => {
+                            flush(&mut body, &mut text, &cur, cur_rtl);
+                            indent_skipping = false;
+                            let s = xml_esc(&crate::counters::file_text(doc, *path));
+                            let r = |x: &str| format!("<w:r>{x}</w:r>");
+                            body.push_str(&r("<w:fldChar w:fldCharType=\"begin\"/>"));
+                            body.push_str(&r(&format!("<w:instrText xml:space=\"preserve\"> FILENAME {}</w:instrText>", if *path { "\\p " } else { "" })));
+                            body.push_str(&r("<w:fldChar w:fldCharType=\"separate\"/>"));
+                            body.push_str(&r(&format!("<w:t xml:space=\"preserve\">{s}</w:t>")));
+                            body.push_str(&r("<w:fldChar w:fldCharType=\"end\"/>"));
+                        }
+                        // a counter shows its number as text (Word's SEQ starts at 0
+                        // and cannot count down); the other counter codes are only
+                        // in the private stream
+                        Code::Fmt(crate::fmt::Fmt::Counter { .. }) => {
+                            if let Some(v) = crate::counters::code_text(doc, &counted, k, c) {
+                                indent_skipping = false;
+                                if rp_now != cur {
+                                    flush(&mut body, &mut text, &cur, cur_rtl);
+                                    cur = rp_now;
+                                }
+                                text.push_str(&format!("<w:t xml:space=\"preserve\">{}</w:t>", xml_esc(&v)));
+                            }
+                        }
+                        // [Ovrstk]: a letter with marks as the character Unicode has
+                        // for it, any other as Word's EQ \o field (its pieces of
+                        // field code in the attributes of the characters)
+                        Code::Fmt(crate::fmt::Fmt::Ovrstk(s)) => {
+                            indent_skipping = false;
+                            match crate::ovrstk::composed(s) {
+                                Some(t) => {
+                                    if rp_now != cur {
+                                        flush(&mut body, &mut text, &cur, cur_rtl);
+                                        cur = rp_now;
+                                    }
+                                    text.push_str(&format!("<w:t xml:space=\"preserve\">{}</w:t>", xml_esc(&t)));
+                                }
+                                None => {
+                                    flush(&mut body, &mut text, &cur, cur_rtl);
+                                    let r = |a: AttrSet, x: &str| format!("<w:r>{}{x}</w:r>", rpr_xml(&RunProps { attrs: a, ..rp_now.clone() }, &base_font, gray));
+                                    body.push_str(&r(attrs, "<w:fldChar w:fldCharType=\"begin\"/>"));
+                                    for (t, a) in crate::ovrstk::eq_field(s, attrs) {
+                                        body.push_str(&r(a, &format!("<w:instrText xml:space=\"preserve\">{}</w:instrText>", xml_esc(&t))));
+                                    }
+                                    body.push_str(&r(attrs, "<w:fldChar w:fldCharType=\"end\"/>"));
+                                }
+                            }
+                        }
+                        // [Bar Code]: Word's POSTNET field, the digits as its result
+                        Code::Fmt(crate::fmt::Fmt::BarCode(d)) => {
+                            flush(&mut body, &mut text, &cur, cur_rtl);
+                            indent_skipping = false;
+                            let s = crate::barcode::shown(d);
+                            let r = |x: &str| format!("<w:r>{x}</w:r>");
+                            body.push_str(&r("<w:fldChar w:fldCharType=\"begin\"/>"));
+                            body.push_str(&r(&format!("<w:instrText xml:space=\"preserve\"> BARCODE \"{s}\" \\u </w:instrText>")));
+                            body.push_str(&r("<w:fldChar w:fldCharType=\"separate\"/>"));
+                            body.push_str(&r(&format!("<w:t>{s}</w:t>")));
+                            body.push_str(&r("<w:fldChar w:fldCharType=\"end\"/>"));
+                        }
                         Code::Link(u) => {
                             flush(&mut body, &mut text, &cur, cur_rtl);
                             if link_open {
@@ -762,6 +989,16 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                             let id = list.len();
                             body.push_str(&format!("<w:r>{NOTE_REF_RPR}<w:{tag} w:id=\"{id}\"/></w:r>"));
                         }
+                        Code::HeadFoot { which, occ, els: hels } if *which >= HF_WATERMARK => {
+                            if *occ != Occurrence::Discontinue && !parts.wm.iter().any(|(w, ..)| w == which) {
+                                parts.nested += 1;
+                                let was = std::mem::replace(&mut parts.gray, true);
+                                let x = body_xml(doc, hels, parts);
+                                parts.gray = was;
+                                parts.nested -= 1;
+                                parts.wm.push((*which, *occ, crate::gfxdocx::watermark_xml(doc, *which, &x)));
+                            }
+                        }
                         Code::HeadFoot { which, occ, els: hels } => {
                             if *occ != Occurrence::Discontinue && !parts.hf.iter().any(|(w, o, _)| *w == *which || (*w < 2) == (*which < 2) && *o == *occ) {
                                 parts.nested += 1;
@@ -786,6 +1023,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                         Code::RevOff { .. } => rev = None,
                         Code::AttrOn(a) => attrs.set(*a, true),
                         Code::AttrOff(a) => attrs.set(*a, false),
+                        Code::Fmt(crate::fmt::Fmt::Color(r, g, b)) => color = crate::pcolor::rgb(*r, *g, *b),
                         other => apply_para(&mut pf, &mut st_font, other),
                     }
                 }
@@ -814,6 +1052,14 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
         }
     }
     if top {
+        // Word makes columns equally long in front of a continuous
+        // section break only: balanced columns that run to the end of the
+        // text get one
+        if news_balanced && news_cols.is_some() {
+            section_break(&mut body, doc, parts, news_cols.as_deref());
+            news_cols = None;
+            body.push_str("<w:p/>");
+        }
         parts.final_cols = news_cols;
     }
     body
@@ -880,7 +1126,7 @@ fn border_xml(side: &str, l: LineStyle) -> String {
 }
 
 /// A `w:val` / `w:sz` (eighths of a point) border as one of our lines.
-fn border_style(val: &str, sz: i32) -> LineStyle {
+pub(crate) fn border_style(val: &str, sz: i32) -> LineStyle {
     let v = val.to_ascii_lowercase();
     if v == "nil" || v == "none" {
         LineStyle::None
@@ -906,6 +1152,9 @@ fn table_xml(doc: &Document, els: &[El], t: &crate::tables::Table, parts: &mut P
     let opt = crate::tables::opt_at(els, t.def);
     let look = crate::fmt_build::table_look(els, t);
     let fill = crate::fmt_build::gray_hex(opt.gray);
+    let fx = crate::tables::tblx::Info::of(els, t);
+    // lines with colours and styles of 6.x, fills with colours and patterns
+    let pens = if fx.plain { vec![] } else { crate::tables::tblx::resolved(els, t, &fx) };
     let mut cols = t.cols.clone();
     let mut pr = String::from("<w:tblW w:w=\"0\" w:type=\"auto\"/>");
     match opt.pos {
@@ -936,7 +1185,13 @@ fn table_xml(doc: &Document, els: &[El], t: &crate::tables::Table, parts: &mut P
     use crate::tables::Slot;
     let slots = t.slots(els);
     for (r, row) in t.rows.iter().enumerate() {
-        x.push_str(if r < opt.header_rows as usize { "<w:tr><w:trPr><w:tblHeader/></w:trPr>" } else { "<w:tr>" });
+        // a row of fixed height: `w:trHeight` with `w:hRule="exact"`
+        let rx = fx.row(r);
+        let mut trpr = rx.height.map_or(String::new(), |h| format!("<w:trHeight w:val=\"{}\" w:hRule=\"exact\"/>", twips(h)));
+        if r < opt.header_rows as usize {
+            trpr.push_str("<w:tblHeader/>");
+        }
+        x.push_str(&if trpr.is_empty() { "<w:tr>".to_string() } else { format!("<w:tr><w:trPr>{trpr}</w:trPr>") });
         for (c, _) in row.iter().enumerate() {
             let (a, b) = t.cell_range(els, r, c);
             let (span, merge) = match slots[r][c] {
@@ -957,12 +1212,35 @@ fn table_xml(doc: &Document, els: &[El], t: &crate::tables::Table, parts: &mut P
             // every piece of a cell joined downwards carries its own lines
             let (cell, plain) = (look.area(r, c, span, 1), look.plain_area(r, c, span, 1));
             let mut fmt = String::new();
-            if cell.lines != plain.lines {
-                let [l, rt, tp, bt] = cell.lines;
-                fmt = format!("<w:tcBorders>{}{}{}{}</w:tcBorders>", border_xml("top", tp), border_xml("left", l), border_xml("bottom", bt), border_xml("right", rt));
+            let px = pens.get(r).and_then(|row| row.get(c)).copied().unwrap_or_default();
+            let px_right = pens.get(r).and_then(|row| row.get((c + span).saturating_sub(1))).map_or(None, |x| x.pens[1]);
+            let side_pens = [px.pens[0], px_right, px.pens[2], px.pens[3]];
+            if cell.lines != plain.lines || side_pens.iter().any(|p| p.is_some()) {
+                // (a side with a pen of its own: its style and `w:color`)
+                let side = |name: &str, k: usize| match side_pens[k] {
+                    Some(p) => crate::linefill_io::docx_side(name, &doc.line_defs, p, 0, false),
+                    None => border_xml(name, cell.lines[k]),
+                };
+                fmt = format!("<w:tcBorders>{}{}{}{}</w:tcBorders>", side("top", 2), side("left", 0), side("bottom", 3), side("right", 1));
             }
-            if cell.shade {
-                fmt.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{fill}\"/>"));
+            match px.fill.filter(|f| !f.is_none()) {
+                Some(f) => fmt.push_str(&crate::linefill_io::docx_shd(f)),
+                None if cell.shade => fmt.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{fill}\"/>")),
+                None => {}
+            }
+            // a row of one line of text: its cells do not wrap; margins
+            // of the row: the margins of its cells
+            if rx.single {
+                fmt.push_str("<w:noWrap/>");
+            }
+            if let Some(m) = rx.mar {
+                fmt.push_str(&format!("<w:tcMar><w:top w:w=\"{}\" w:type=\"dxa\"/><w:bottom w:w=\"{}\" w:type=\"dxa\"/></w:tcMar>", twips(m[0]), twips(m[1])));
+            }
+            // vertical alignment of the cell (Table Edit, 2 Format, 1 Cell)
+            match crate::math::cell_opt(els, t, r, c).valign {
+                VAlign::Top => {}
+                VAlign::Center => fmt.push_str("<w:vAlign w:val=\"center\"/>"),
+                VAlign::Bottom => fmt.push_str("<w:vAlign w:val=\"bottom\"/>"),
             }
             x.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{}\" w:type=\"dxa\"/>{grid}{merge}{fmt}</w:tcPr>", twips(w)));
             if merge == "<w:vMerge/>" {
@@ -1010,6 +1288,10 @@ fn apply_para(pf: &mut ParaFmt, font: &mut FontSpec, c: &Code) {
         Code::LineSpacing(s) => pf.spacing = *s,
         Code::TabSet(t) => pf.tabs = t.clone(),
         Code::Font(f) => *font = f.clone(),
+        Code::Fmt(crate::fmt::Fmt::ParaLeft(v)) => pf.par.0 = *v,
+        Code::Fmt(crate::fmt::Fmt::ParaRight(v)) => pf.par.1 = *v,
+        Code::Fmt(crate::fmt::Fmt::FirstIndent(v)) => pf.par.2 = *v,
+        Code::Fmt(crate::fmt::Fmt::ParaSpacing(v)) => pf.par.3 = *v,
         _ => {}
     }
 }
@@ -1120,9 +1402,10 @@ pub fn write_docx(doc: &Document) -> std::io::Result<Vec<u8>> {
             }
         }
         let settings = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings {ns}>{}<w:defaultTabStop w:val=\"720\"/>{}<w:footnotePr><w:numFmt w:val=\"decimal\"/></w:footnotePr><w:endnotePr><w:numFmt w:val=\"decimal\"/></w:endnotePr></w:settings>",
-            format!("{}{}", if even_odd { "<w:evenAndOddHeaders/>" } else { "" }, if doc.track { "<w:trackRevisions/>" } else { "" }),
-            crate::fmtdocx::settings_xml(doc)
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:settings {ns}>{}<w:defaultTabStop w:val=\"720\"/>{}{}</w:settings>",
+            format!("{}{}{}", crate::pagex::settings_xml(doc).0, if even_odd { "<w:evenAndOddHeaders/>" } else { "" }, if doc.track { "<w:trackRevisions/>" } else { "" }),
+            format!("{}{}", crate::fmtdocx::settings_xml(doc), crate::pagex::settings_xml(doc).1),
+            crate::notes::settings_xml(doc) + no_balance_xml(doc)
         );
         let mut all: Vec<(String, String)> = vec![
             (
@@ -1232,9 +1515,22 @@ pub fn read_parts_with_media(read_part: &mut dyn FnMut(&str) -> Option<String>, 
     let body_xml_conv = crate::gfxdocx::convert_drawings(&docxml, &rels0, media, styles.as_deref());
     let mut d = parse_document_xml_full(&body_xml_conv, styles.as_deref(), numbering.as_deref(), &notes, &comments, true);
     crate::fmtdocx::after_read(&mut d, &docxml, read_part("word/settings.xml").as_deref(), styles.as_deref());
+    // (the document says that Word does not balance its columns)
+    if read_part("word/settings.xml").is_some_and(|x| x.contains("<w:noColumnBalance")) {
+        for e in d.els.iter_mut() {
+            if let El::Code(Code::ColDef { kind, .. }) = e {
+                if *kind == ColKind::Balanced {
+                    *kind = ColKind::Newspaper;
+                }
+            }
+        }
+    }
+    crate::notes::after_read(&mut d, read_part("word/settings.xml").as_deref());
+    d.hide_foreign_hidden();
     // headers / footers referenced from the (last) section
     let rels = read_part("word/_rels/document.xml.rels").unwrap_or_default();
     let mut hf: Vec<El> = vec![];
+    let mut wms: Vec<(u8, Occurrence, Vec<El>)> = vec![];
     let has_even = docxml.contains("w:type=\"even\"");
     for (tag, base) in [("headerReference", 0u8), ("footerReference", 2u8)] {
         for t in tags(&docxml, tag) {
@@ -1251,6 +1547,14 @@ pub fn read_parts_with_media(read_part: &mut dyn FnMut(&str) -> Option<String>, 
             };
             let path = format!("word/{}", target.trim_start_matches('/').trim_start_matches("word/"));
             if let Some(x) = read_part(&path) {
+                let (x, marks) = crate::gfxdocx::take_watermarks(&x);
+                for (which, inner) in marks {
+                    let mut els = parse_document_xml(&wrap_body(&inner), styles.as_deref()).els;
+                    while matches!(els.last(), Some(El::Code(Code::HRt))) {
+                        els.pop();
+                    }
+                    wms.push((which, occ, els));
+                }
                 let hd = parse_document_xml(&wrap_body(&x), styles.as_deref());
                 let mut els = hd.els;
                 resolve_links(&mut els, "");
@@ -1267,6 +1571,14 @@ pub fn read_parts_with_media(read_part: &mut dyn FnMut(&str) -> Option<String>, 
             }
         }
     }
+    // a watermark in the odd and in the even header is one for every page
+    for which in HF_WATERMARK..HF_KINDS as u8 {
+        let mut mine = wms.iter().filter(|x| x.0 == which);
+        if let Some((_, occ, els)) = mine.next() {
+            let occ = if mine.any(|x| x.1 != *occ) { Occurrence::Every } else { *occ };
+            hf.push(El::Code(Code::HeadFoot { which, occ, els: els.clone() }));
+        }
+    }
     resolve_links(&mut d.els, &rels);
     if !hf.is_empty() {
         let tail = std::mem::take(&mut d.els);
@@ -1278,6 +1590,59 @@ pub fn read_parts_with_media(read_part: &mut dyn FnMut(&str) -> Option<String>, 
         d.track = true;
     }
     Ok(d)
+}
+
+/// The attributes a run's properties say (not the sizes).
+fn rstate_attrs(rs: &RState) -> AttrSet {
+    let mut a = AttrSet::default();
+    a.set(Attr::Bold, rs.b);
+    a.set(Attr::Italic, rs.i);
+    a.set(Attr::Underline, rs.u == Some(false));
+    a.set(Attr::DblUnderline, rs.u == Some(true));
+    a.set(Attr::Strikeout, rs.strike);
+    a.set(Attr::SmallCaps, rs.smallcaps);
+    a.set(Attr::Superscript, rs.sup);
+    a.set(Attr::Subscript, rs.sub);
+    a
+}
+
+/// A field there is a code for, its instruction as pieces of text with
+/// their attributes (`base`: those of the run that ends the field): an
+/// overstrike (`EQ \o(a,b)`), else what `field_fmt` knows.
+fn field_code(instr: &str, pieces: &[(String, AttrSet)], base: AttrSet) -> Option<crate::fmt::Fmt> {
+    crate::ovrstk::from_eq_field(pieces, base).map(crate::fmt::Fmt::Ovrstk).or_else(|| field_fmt(instr))
+}
+
+/// A field there is a code for: `BARCODE`, `FILENAME` (`\p`: with the
+/// folder), `EQ \o(a,b)` (an overstrike); its result is not read as text.
+fn field_fmt(instr: &str) -> Option<crate::fmt::Fmt> {
+    if let Some(o) = crate::ovrstk::from_eq_field(&[(instr.to_string(), AttrSet::default())], AttrSet::default()) {
+        return Some(crate::fmt::Fmt::Ovrstk(o));
+    }
+    let t = instr.trim();
+    if t.get(..8).is_some_and(|h| h.eq_ignore_ascii_case("FILENAME")) {
+        return Some(crate::fmt::Fmt::FileName { path: t[8..].to_ascii_lowercase().contains("\\p") });
+    }
+    barcode_instr(instr).map(crate::fmt::Fmt::BarCode)
+}
+
+/// The digits of a POSTNET `BARCODE "12345-6789" \u` field instruction
+/// (with `\u` the text may be a whole address: its ZIP code counts).
+fn barcode_instr(instr: &str) -> Option<String> {
+    let t = instr.trim();
+    if !t.get(..7).is_some_and(|h| h.eq_ignore_ascii_case("BARCODE")) {
+        return None;
+    }
+    let rest = t[7..].trim();
+    // another kind of bar code (\t), or one that names a bookmark (\b)
+    if rest.contains("\\t") || rest.contains("\\T") || rest.contains("\\b") || rest.contains("\\B") {
+        return None;
+    }
+    let data = match rest.strip_prefix('"') {
+        Some(r) => r.split('"').next().unwrap_or(""),
+        None => rest.split_whitespace().next().unwrap_or(""),
+    };
+    crate::barcode::digits(data).or_else(|| crate::barcode::digits(&crate::barcode::find_zip(&format!(" {}", data.replace("\\n", "\n")))))
 }
 
 /// The target of a `HYPERLINK "url" \\l "anchor"` field instruction.
@@ -1436,6 +1801,9 @@ struct RState {
     font: Option<String>,
     sz: Option<u32>, // half points
     rstyle: Option<String>,
+    vanish: bool,
+    /// `w:color` (None: automatic)
+    color: Option<u32>,
 }
 
 fn attr_of(name: &[u8]) -> Option<&'static str> {
@@ -1448,6 +1816,8 @@ fn attr_of(name: &[u8]) -> Option<&'static str> {
         b"vertAlign" => "vertAlign",
         b"rFonts" => "rFonts",
         b"sz" => "sz",
+        b"vanish" => "vanish",
+        b"color" => "color",
         _ => return None,
     })
 }
@@ -1489,6 +1859,13 @@ struct SectCols {
     margins: Option<(Option<i32>, Option<i32>)>,
     /// the section ended with the paragraph being read
     ended: Option<bool>,
+    /// `w:sep`: a line between the columns (and what the text has now)
+    sep: bool,
+    sep_on: bool,
+    /// this section begins without a page break (`w:type` continuous)
+    continuous: bool,
+    /// where the `[Col Def]` of the section before this one is
+    prev_def: Option<usize>,
 }
 
 impl SectCols {
@@ -1498,6 +1875,8 @@ impl SectCols {
         self.space = 600;
         self.widths.clear();
         self.margins = None;
+        self.sep = false;
+        self.continuous = false;
     }
     fn cols(&mut self, num: Option<String>, space: Option<String>) {
         self.num = num.and_then(|v| v.parse().ok()).unwrap_or(1);
@@ -1534,13 +1913,24 @@ impl SectCols {
             cols = crate::columns::even_columns(self.num, self.space, left, right);
         }
         let on = cols.len() >= 2;
+        // the columns before a section that begins on the same page are
+        // made equally long by Word
+        if let Some(El::Code(Code::ColDef { kind, .. })) = self.prev_def.take().filter(|_| self.continuous).and_then(|i| d.els.get_mut(i)) {
+            *kind = ColKind::Balanced;
+        }
         if on {
             let mut at = self.start.min(d.els.len());
             // the document's first justification code stays first
             if at == 0 && matches!(d.els.first(), Some(El::Code(Code::Just(_)))) {
                 at = 1;
             }
+            if self.sep != self.sep_on {
+                self.sep_on = self.sep;
+                d.els.insert(at, El::Code(Code::Fmt(crate::fmt::Fmt::ColBorder(self.sep.then(Default::default)))));
+                at += 1;
+            }
             d.els.splice(at..at, [El::Code(Code::ColDef { kind: ColKind::Newspaper, cols }), El::Code(Code::ColOn)]);
+            self.prev_def = Some(at);
         }
         if in_para {
             self.ended = Some(on);
@@ -1637,6 +2027,12 @@ pub fn parse_document_xml_full(
     let mut cur_attrs = AttrSet::default();
     let mut cur_font = base_font.clone();
     let mut para_jc: Option<Justify> = None;
+    // where the paragraph begins; its `w:ind w:firstLine`, `w:spacing
+    // w:after` and `w:line` (twips); `[First Ln Ind]` and `[Para Spacing]`
+    // in effect
+    let mut par_at = 0usize;
+    let mut par_want = (0i32, 0i32, 240i32);
+    let mut par_cur = (0i32, 100u32);
     // tab stops of the current paragraph (<w:tabs> in its pPr), and the
     // set in effect in the text so far (empty = the document's default)
     let mut para_tabs: Vec<TabStop> = Vec::new();
@@ -1648,6 +2044,17 @@ pub fn parse_document_xml_full(
     let mut in_body_para = false;
     // w:keepLines → [Block Pro:On] … [Block Pro:Off] around the paragraph
     let mut para_keep = false;
+    // w:pBdr / w:shd of the paragraphs: [Para Border] codes
+    let mut wpb = crate::borders::WordPara::default();
+    // inside the frame paragraph of a drop cap; the paragraph after it
+    // continues the same line
+    let mut drop_para = false;
+    // the [Drop Cap] of the drop cap paragraph being read (where it is,
+    // attributes and font before it, text through it), and the
+    // [Drop Cap Def] in effect
+    let mut drop_state: Option<(usize, AttrSet, FontSpec, bool)> = None;
+    let mut drop_opt_cur = crate::fmt::DropOpt::default();
+    let mut drop_join = false;
     let mut depth_tbl = 0;
     let mut cell_count = 0;
     // A cell merged across columns (w:gridSpan) is followed by empty cells,
@@ -1672,7 +2079,11 @@ pub fn parse_document_xml_full(
     // per open field, whether it produced a [Link]
     let mut in_instr = false;
     let mut instr = String::new();
+    // (… as pieces with the attributes of their runs: an overstrike)
+    let mut instr_runs: Vec<(String, AttrSet)> = vec![];
     let mut fld_links: Vec<bool> = vec![];
+    // per open field, whether it is a POSTNET bar code (its result text is skipped)
+    let mut fld_bars: Vec<bool> = vec![];
 
     // our style name for a Word style id (registering the definition)
     let use_style = |d: &mut Document, id: &str, character: bool, base: &FontSpec| -> Option<String> {
@@ -1689,7 +2100,34 @@ pub fn parse_document_xml_full(
         }
         let name = def.name.clone();
         if !d.styles.iter().any(|s| s.name == name) {
-            d.styles.push(def);
+            // Based On: the chain of Word styles it stands on comes along
+            let mut chain = vec![(ws, def)];
+            while let Some(b) = chain.last().and_then(|(w, _)| w.base.as_ref()).and_then(|b| wstyles.get(b)) {
+                let bd = crate::docx_styles::style_def(b, base);
+                let bn = bd.name.strip_suffix(" Char").filter(|_| character).unwrap_or(&bd.name).to_string();
+                if chain.len() > 32 || chain.iter().any(|(_, x)| x.name == bn) {
+                    break;
+                }
+                chain.last_mut().unwrap().1.based = bn.clone();
+                chain.push((b, StyleDef { name: bn, ..bd }));
+            }
+            // w:next of a paragraph style: what Enter goes on with
+            if let Some(nx) = ws.next_id().and_then(|n| wstyles.get(n)).filter(|n| !n.character) {
+                let nn = crate::docx_styles::style_name(nx);
+                let first = &mut chain[0].1;
+                if first.kind == StyleKind::Paragraph {
+                    if nn == first.name {
+                        first.enter = EnterAction::OffOn;
+                    } else if d.styles.iter().any(|s| s.name == nn) {
+                        first.link = nn;
+                    }
+                }
+            }
+            for (_, x) in chain {
+                if !d.styles.iter().any(|s| s.name == x.name) {
+                    d.styles.push(x);
+                }
+            }
         }
         Some(name)
     };
@@ -1704,7 +2142,15 @@ pub fn parse_document_xml_full(
             }
         }
     };
+    // print colour: a [Color] code wherever the runs' w:color changes
+    let cur_color = std::cell::Cell::new(0u32);
     let set_run_attrs = |d: &mut Document, cur: &mut AttrSet, cur_font: &mut FontSpec, rs: &RState, base: &FontSpec| {
+        let color = rs.color.unwrap_or(0);
+        if color != cur_color.get() {
+            let (r, g, b) = crate::pcolor::from_rgb(color);
+            d.els.push(El::Code(Code::Fmt(crate::fmt::Fmt::Color(r, g, b))));
+            cur_color.set(color);
+        }
         let mut want = AttrSet::default();
         want.set(Attr::Bold, rs.b);
         want.set(Attr::Italic, rs.i);
@@ -1714,6 +2160,7 @@ pub fn parse_document_xml_full(
         want.set(Attr::SmallCaps, rs.smallcaps);
         want.set(Attr::Superscript, rs.sup);
         want.set(Attr::Subscript, rs.sub);
+        want.set(Attr::Hidden, rs.vanish);
         let font = FontSpec {
             name: rs.font.clone().unwrap_or_else(|| base.name.clone()),
             size_cpt: rs.sz.map(|s| s * 50).unwrap_or(base.size_cpt),
@@ -1745,13 +2192,16 @@ pub fn parse_document_xml_full(
                 let name = local(e.name().as_ref()).to_vec();
                 match name.as_slice() {
                     b"p" => {
-                        if !first_para {
+                        // (a drop cap's frame paragraph belongs to the next one)
+                        if !first_para && !std::mem::take(&mut drop_join) {
                             // close attributes at paragraph end like WP would carry? keep running
                             d.els.push(El::Code(Code::HRt));
                         }
                         sect.next_section(&mut d);
                         first_para = false;
                         para_jc = None;
+                        par_at = d.els.len();
+                        par_want = (0, 0, 240);
                         para_tabs.clear();
                         p_style = None;
                         style_jc = None;
@@ -1759,11 +2209,39 @@ pub fn parse_document_xml_full(
                         num_ilvl = 0;
                         pending_ppr_done = false;
                         in_body_para = !is_empty;
+                        wpb.start();
+                        if is_empty && depth_tbl == 0 {
+                            wpb.close(&mut d);
+                        }
                         if is_empty {
                             // empty paragraph
                         }
                     }
                     b"pPr" if !is_empty => in_ppr = true,
+                    b"pBdr" if in_ppr && depth_tbl == 0 && !is_empty => wpb.in_bdr = true,
+                    b"top" | b"left" | b"bottom" | b"right" if wpb.in_bdr => {
+                        let sz = get_attr(e, b"sz").and_then(|v| v.parse().ok()).unwrap_or(4);
+                        let shadow = get_attr(e, b"shadow").is_some_and(|v| v != "0" && v != "false");
+                        wpb.side_pen(&name, crate::linefill::docx_pen(&get_attr(e, b"val").unwrap_or_default(), sz, &get_attr(e, b"color").unwrap_or_default()), shadow);
+                    }
+                    b"rPr" if in_ppr && !is_empty => wpb.in_mark = true,
+                    b"shd" if in_ppr && depth_tbl == 0 && !wpb.in_mark => {
+                        let val = get_attr(e, b"val").unwrap_or_default();
+                        let fill = get_attr(e, b"fill").and_then(|f| if f == "auto" { None } else { crate::fmt_build::gray_of_hex(&f) });
+                        let _ = fill;
+                        // (linefill.rs: shades, colours and Word's patterns)
+                        wpb.shade_fill(crate::linefill::docx_shd_fill(&val, &get_attr(e, b"color").unwrap_or_default(), &get_attr(e, b"fill").unwrap_or_default()));
+                    }
+                    b"framePr" if in_ppr && depth_tbl == 0 => {
+                        // Word's drop cap: a framed paragraph holding the letter
+                        if let Some(kind) = get_attr(e, b"dropCap").filter(|k| k == "drop" || k == "margin") {
+                            let lines = get_attr(e, b"lines").and_then(|v| v.parse::<u8>().ok()).unwrap_or(3).clamp(2, 9);
+                            drop_state = Some((d.els.len(), cur_attrs, cur_font.clone(), get_attr(e, b"wrap").is_some_and(|w| w == "through" || w == "none")));
+                            d.els.push(El::Code(Code::Fmt(crate::fmt::Fmt::DropCap { lines, margin: kind == "margin" })));
+                            drop_para = true;
+                            pending_ppr_done = true;
+                        }
+                    }
                     b"pStyle" if in_ppr => p_style = get_attr(e, b"val"),
                     b"numId" if in_ppr => num_id = get_attr(e, b"val"),
                     b"ilvl" if in_ppr => num_ilvl = get_attr(e, b"val").and_then(|v| v.parse().ok()).unwrap_or(0),
@@ -1835,6 +2313,13 @@ pub fn parse_document_xml_full(
                             tin.pos = Some(TblPos::Set((left_margin.unwrap_or(d.init.left) + ind).max(0)));
                         }
                     }
+                    b"trHeight" if depth_tbl == 1 && trows > 0 => {
+                        // (only an exact height is a fixed one)
+                        if let (Some("exact"), Some(h)) = (get_attr(e, b"hRule").as_deref(), get_attr(e, b"val").and_then(|v| v.parse::<i32>().ok())) {
+                            tin.rows.entry(trows - 1).or_default().height = Some(wpu_from_twips(h).max(60));
+                        }
+                    }
+                    b"noWrap" if tctx == TblCtx::TcPr && trows > 0 && toggle_on(e) => tin.rows.entry(trows - 1).or_default().single = true,
                     b"tblHeader" if depth_tbl == 1 && trows > 0 && toggle_on(e) => {
                         // only rows at the top of the table can be header rows
                         if tin.header_rows == trows - 1 {
@@ -1845,9 +2330,19 @@ pub fn parse_document_xml_full(
                         para_jc = match get_attr(e, b"val").as_deref() {
                             Some("center") => Some(Justify::Center),
                             Some("right") | Some("end") => Some(Justify::Right),
-                            Some("both") | Some("distribute") => Some(Justify::Full),
+                            Some("both") => Some(Justify::Full),
+                            Some("distribute") => Some(Justify::FullAll),
                             _ => Some(Justify::Left),
                         };
+                    }
+                    b"ind" if in_ppr && depth_tbl == 0 && !wpb.in_mark => {
+                        par_want.0 = get_attr(e, b"firstLine").and_then(|v| v.parse::<i32>().ok()).map(wpu_from_twips).unwrap_or(0);
+                    }
+                    b"spacing" if in_ppr && depth_tbl == 0 && !wpb.in_mark => {
+                        par_want.1 = get_attr(e, b"after").and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                        if get_attr(e, b"lineRule").as_deref().unwrap_or("auto") == "auto" {
+                            par_want.2 = get_attr(e, b"line").and_then(|v| v.parse::<i32>().ok()).filter(|l| *l > 0).unwrap_or(240);
+                        }
                     }
                     b"r" if !is_empty => {
                         run = RState::default();
@@ -1900,7 +2395,13 @@ pub fn parse_document_xml_full(
                             _ => {}
                         },
                         "rFonts" => run.font = get_attr(e, b"ascii").or_else(|| get_attr(e, b"hAnsi")),
-                        "sz" => run.sz = get_attr(e, b"val").and_then(|v| v.parse().ok()),
+                        // (the size of a drop cap comes from its [Drop Cap] code)
+                        "sz" if !drop_para => run.sz = get_attr(e, b"val").and_then(|v| v.parse().ok()),
+                        "vanish" => run.vanish = toggle_on(e),
+                        // (not the gray our own watermark text is written in)
+                        "color" => {
+                            run.color = get_attr(e, b"val").and_then(|v| u32::from_str_radix(&v, 16).ok().filter(|_| v.len() == 6)).filter(|c| *c != crate::page::WATERMARK_GRAY as u32 * 0x010101)
+                        }
                         _ => {}
                     },
                     b"t" if !is_empty => {
@@ -1931,7 +2432,11 @@ pub fn parse_document_xml_full(
                         d.els.push(El::Code(Code::Tab));
                     }
                     b"sectPr" if !is_empty => sect.open(),
-                    b"cols" if sect.inside => sect.cols(get_attr(e, b"num"), get_attr(e, b"space")),
+                    b"cols" if sect.inside => {
+                        sect.sep = get_attr(e, b"sep").is_some_and(|v| v == "1" || v == "true" || v == "on");
+                        sect.cols(get_attr(e, b"num"), get_attr(e, b"space"))
+                    }
+                    b"type" if sect.inside => sect.continuous = get_attr(e, b"val").as_deref() == Some("continuous"),
                     b"col" if sect.inside => sect.col(get_attr(e, b"w"), get_attr(e, b"space")),
                     b"pgMar" if sect.inside && sect_seen => sect.margins(get_attr(e, b"left"), get_attr(e, b"right")),
                     b"br" => {
@@ -2045,12 +2550,19 @@ pub fn parse_document_xml_full(
                         if let Some(u) = url {
                             d.els.push(El::Code(Code::Link(u)));
                         }
+                        let bar = get_attr(e, b"instr").as_deref().and_then(field_fmt);
+                        fld_bars.push(bar.is_some());
+                        if let Some(b) = bar {
+                            d.els.push(El::Code(Code::Fmt(b)));
+                        }
                     }
                     b"instrText" if !is_empty => in_instr = true,
                     b"fldChar" => match get_attr(e, b"fldCharType").as_deref() {
                         Some("begin") => {
                             instr.clear();
+                            instr_runs.clear();
                             fld_links.push(false);
+                            fld_bars.push(false);
                         }
                         Some("separate") => {
                             if let Some(u) = hyperlink_instr(&instr) {
@@ -2059,11 +2571,31 @@ pub fn parse_document_xml_full(
                                     d.els.push(El::Code(Code::Link(u)));
                                 }
                             }
+                            if let (Some(b), Some(top)) = (field_code(&instr, &instr_runs, rstate_attrs(&run)), fld_bars.last_mut()) {
+                                *top = true;
+                                if matches!(b, crate::fmt::Fmt::Ovrstk(_)) {
+                                    set_run_attrs(&mut d, &mut cur_attrs, &mut cur_font, &run, &base_font);
+                                }
+                                d.els.push(El::Code(Code::Fmt(b)));
+                            }
                             instr.clear();
+                            instr_runs.clear();
                         }
                         Some("end") => {
                             if fld_links.pop() == Some(true) {
                                 d.els.push(El::Code(Code::LinkEnd));
+                            }
+                            // (a bar code field without a result)
+                            if fld_bars.pop() == Some(false) {
+                                if let Some(b) = field_code(&instr, &instr_runs, rstate_attrs(&run)) {
+                                    if matches!(b, crate::fmt::Fmt::Ovrstk(_)) {
+                                        set_run_attrs(&mut d, &mut cur_attrs, &mut cur_font, &run, &base_font);
+                                    }
+                                    d.els.push(El::Code(Code::Fmt(b)));
+                                }
+                                // (a field inside another one's instruction is not looked at twice)
+                                instr.clear();
+                                instr_runs.clear();
                             }
                         }
                         _ => {}
@@ -2216,8 +2748,12 @@ pub fn parse_document_xml_full(
                 b"tblPr" | b"tcPr" if depth_tbl == 1 => tctx = TblCtx::None,
                 b"tblBorders" | b"tblCellMar" if matches!(tctx, TblCtx::TblBorders | TblCtx::TblCellMar) => tctx = TblCtx::TblPr,
                 b"tcBorders" if tctx == TblCtx::TcBorders => tctx = TblCtx::TcPr,
+                b"pBdr" => wpb.in_bdr = false,
                 b"pPr" if in_ppr => {
                     in_ppr = false;
+                    if depth_tbl == 0 {
+                        wpb.close(&mut d);
+                    }
                     if let Some(id) = p_style.take() {
                         if let Some(name) = use_style(&mut d, &id, false, &base_font) {
                             style_jc = wstyles.get(&id).and_then(|w| w.jc);
@@ -2231,7 +2767,10 @@ pub fn parse_document_xml_full(
                     }
                 }
                 b"pPr" => in_ppr = false,
-                b"rPr" => in_rpr = false,
+                b"rPr" => {
+                    in_rpr = false;
+                    wpb.in_mark = false;
+                }
                 b"t" | b"delText" => in_t = false,
                 b"instrText" => in_instr = false,
                 b"hyperlink" => d.els.push(El::Code(Code::LinkEnd)),
@@ -2239,11 +2778,66 @@ pub fn parse_document_xml_full(
                     if fld_links.pop() == Some(true) {
                         d.els.push(El::Code(Code::LinkEnd));
                     }
+                    fld_bars.pop();
                 }
                 b"ins" if !in_rpr && !in_ppr => d.els.push(El::Code(Code::RevOff { del: false })),
                 b"del" if !in_rpr && !in_ppr => d.els.push(El::Code(Code::RevOff { del: true })),
                 b"p" => {
                     in_body_para = false;
+                    if depth_tbl == 0 {
+                        wpb.close(&mut d);
+                    }
+                    // first line indent, and the room after the paragraph
+                    // as paragraph spacing (of its line height)
+                    if depth_tbl == 0 && num_id.is_none() && par_at <= d.els.len() {
+                        let first = par_want.0.max(0);
+                        let space = if par_want.1 > 0 { (100 + par_want.1 as i64 * 100 / par_want.2.max(120) as i64).clamp(100, 2000) as u32 } else { 100 };
+                        if space.abs_diff(par_cur.1) > 2 {
+                            d.els.insert(par_at, El::Code(Code::Fmt(crate::fmt::Fmt::ParaSpacing(space))));
+                            par_cur.1 = space;
+                        }
+                        if first != par_cur.0 {
+                            d.els.insert(par_at, El::Code(Code::Fmt(crate::fmt::Fmt::FirstIndent(first))));
+                            par_cur.0 = first;
+                        }
+                    }
+                    // the drop cap paragraph is read: how many characters
+                    // it holds, their font and attributes → [Drop Cap Def]
+                    if let Some((at, attrs0, font0, through)) = drop_state.take().filter(|s| drop_para && s.0 < d.els.len()) {
+                        let n = d.els[at + 1..].iter().filter(|e| matches!(e, El::Ch(_))).count();
+                        let opt = crate::fmt::DropOpt {
+                            chars: n.clamp(1, crate::fmt::DropOpt::MAX_CHARS as usize) as u8,
+                            font: if cur_font.name != font0.name { cur_font.name.clone() } else { String::new() },
+                            attrs: AttrSet(cur_attrs.0 & !attrs0.0 & (Attr::Bold.bit() | Attr::Underline.bit() | Attr::Italic.bit() | Attr::Outline.bit() | Attr::Shadow.bit() | Attr::SmallCaps.bit())),
+                            pct: 0,
+                            wrap: !through,
+                        };
+                        if !opt.font.is_empty() || !opt.attrs.is_empty() {
+                            // (they are in the definition, not codes of the text)
+                            let mut k = at + 1;
+                            while k < d.els.len() {
+                                let own = match &d.els[k] {
+                                    El::Code(Code::Font(_)) => !opt.font.is_empty(),
+                                    El::Code(Code::AttrOn(a) | Code::AttrOff(a)) => opt.attrs.has(*a),
+                                    _ => false,
+                                };
+                                if own {
+                                    d.els.remove(k);
+                                } else {
+                                    k += 1;
+                                }
+                            }
+                            if !opt.font.is_empty() {
+                                cur_font = font0;
+                            }
+                            cur_attrs.0 &= !opt.attrs.0;
+                        }
+                        if opt != drop_opt_cur {
+                            drop_opt_cur = opt.clone();
+                            d.els.insert(at, El::Code(Code::Fmt(crate::fmt::Fmt::DropCapOpt(Box::new(opt)))));
+                        }
+                    }
+                    drop_join = std::mem::take(&mut drop_para);
                     sync_cstyle(&mut d, &mut cstyle_open, None);
                     if let Some(n) = para_open.take() {
                         d.els.push(El::Code(Code::StyleOff(n)));
@@ -2286,8 +2880,11 @@ pub fn parse_document_xml_full(
             Ok(Event::Text(t)) if in_instr => {
                 if let Ok(s) = t.unescape() {
                     instr.push_str(&s);
+                    instr_runs.push((s.to_string(), rstate_attrs(&run)));
                 }
             }
+            // (the digits shown as the result of a bar code field)
+            Ok(Event::Text(_)) if in_t && fld_bars.iter().any(|b| *b) => {}
             Ok(Event::Text(t)) if in_t => {
                 if let Ok(s) = t.unescape() {
                     for c in s.chars() {
@@ -2329,7 +2926,7 @@ pub fn parse_document_xml_full(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn sample() -> Document {
@@ -2544,7 +3141,73 @@ mod tests {
         assert_eq!(crate::tables::opt_at(&d.els, 0).pos, TblPos::Full);
     }
 
+    #[test]
+    fn watermarks() {
+        let chars = |s: &str| s.chars().map(El::Ch).collect::<Vec<El>>();
+        let wm = |which, occ, s: &str| El::Code(Code::HeadFoot { which, occ, els: chars(s) });
+        let mut d = sample();
+        d.els.insert(0, wm(4, Occurrence::Every, "DRAFT"));
+        d.els.insert(1, El::Code(Code::HeadFoot { which: 0, occ: Occurrence::Every, els: chars("Kopf") }));
+        // our own file: the same codes again
+        assert_eq!(read_docx(&write_docx(&d).unwrap()).unwrap().els, d.els);
+        // for Word: a gray text box behind the text, in the header; nothing in the body
+        let mut parts = Parts::default();
+        let body = document_xml(&d, &mut parts);
+        assert!(!body.contains("DRAFT") && body.matches("headerReference").count() == 1, "{body}");
+        let h = &parts.hf[0].2;
+        assert!(h.contains("behindDoc=\"1\"") && h.contains("<w:color w:val=\"BFBFBF\"/>") && h.matches("<w:p>").count() == 2, "{h}");
+        // without the private part: still a watermark, and the header as it was
+        let x = via_xml(&d);
+        assert_eq!(x.els[..2], [El::Code(Code::HeadFoot { which: 0, occ: Occurrence::Every, els: chars("Kopf") }), wm(4, Occurrence::Every, "DRAFT")]);
+        assert!(!x.plain_text(0, x.len()).contains("DRAFT"));
+        // odd pages only: Word needs an (empty) header for the even pages
+        let mut d = sample();
+        d.els.insert(0, wm(5, Occurrence::Odd, "Odd"));
+        let x = via_xml(&d);
+        assert_eq!(x.els[0], wm(5, Occurrence::Odd, "Odd"));
+        assert!(!x.els[1..].iter().any(|e| matches!(e, El::Code(Code::HeadFoot { .. }))));
+        // even pages, with a footer for every page: the footer stays on all pages
+        let mut d = sample();
+        d.els.insert(0, wm(4, Occurrence::Even, "Even"));
+        d.els.insert(1, El::Code(Code::HeadFoot { which: 2, occ: Occurrence::Every, els: chars("Fuss") }));
+        let mut parts = Parts::default();
+        document_xml(&d, &mut parts);
+        let kinds: Vec<(bool, Occurrence, bool)> = parts.hf.iter().map(|(w, o, x)| (*w < 2, *o, x.contains("behindDoc"))).collect();
+        assert_eq!(kinds, [(false, Occurrence::Every, false), (true, Occurrence::Even, true), (false, Occurrence::Even, false), (true, Occurrence::Odd, false)]);
+        assert!(parts.hf[2].2.contains("Fuss"));
+        // the text watermark Word makes itself
+        let word = "<w:p><w:r><w:pict><v:shape id=\"PowerPlusWaterMarkObject1\" type=\"#_x0000_t136\"><v:textpath style=\"font-size:1pt\" string=\"TOP &amp; SECRET\"/></v:shape></w:pict></w:r></w:p>";
+        let (rest, found) = crate::gfxdocx::take_watermarks(word);
+        assert_eq!(rest, "<w:p><w:r></w:r></w:p>");
+        assert!(found.len() == 1 && found[0].0 == 4 && found[0].1.contains(">TOP &amp; SECRET<"), "{found:?}");
+    }
+
     /// Write, then read back through document.xml only (no private stream).
+    /// For the tests of other modules: the document as another program
+    /// gets it — the text of all its XML parts, and what reads back from
+    /// them alone (without our private stream).
+    pub(crate) fn as_foreign(doc: &Document) -> (String, Document) {
+        let bytes = write_docx(doc).unwrap();
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+        let mut xml = String::new();
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for i in 0..z.len() {
+            let mut f = z.by_index(i).unwrap();
+            let name = f.name().to_string();
+            if name.starts_with("wp51/") {
+                continue;
+            }
+            let mut buf = vec![];
+            std::io::Read::read_to_end(&mut f, &mut buf).unwrap();
+            if name.starts_with("word/") && name.ends_with(".xml") {
+                xml.push_str(&String::from_utf8_lossy(&buf));
+            }
+            out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut out, &buf).unwrap();
+        }
+        (xml, read_docx(&out.finish().unwrap().into_inner()).unwrap())
+    }
+
     fn via_xml(d: &Document) -> Document {
         let bytes = write_docx(d).unwrap();
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
@@ -2611,12 +3274,38 @@ mod tests {
         assert!(xml.contains("<w:br w:type=\"column\"/>"));
         assert_eq!(xml.matches("<w:sectPr>").count(), 3, "{xml}");
         assert_eq!(xml.matches("<w:type w:val=\"continuous\"/>").count(), 2);
-        let d2 = parse_document_xml(&xml, None);
+        // (the document's settings say that the columns are not balanced)
+        let d2 = via_xml(&d);
         let strip = |v: &[El]| v.iter().filter(|e| !matches!(e, El::Code(Code::Just(_)))).cloned().collect::<Vec<_>>();
         assert_eq!(strip(&d2.els), strip(&d.els), "{:?}", d2.els);
         // and the native round trip keeps everything
         let d3 = read_docx(&write_docx(&d).unwrap()).unwrap();
         assert_eq!(d3.els, d.els);
+    }
+
+    #[test]
+    fn balanced_columns_and_the_line_between_via_xml() {
+        use crate::fmt::{ColBorder, Fmt};
+        let mut d = columns_doc(ColKind::Balanced);
+        let at = d.els.iter().position(|e| matches!(e, El::Code(Code::ColDef { .. }))).unwrap();
+        d.els.insert(at, El::Code(Code::Fmt(Fmt::ColBorder(Some(ColBorder::default())))));
+        let xml = document_xml(&d, &mut Parts::default());
+        assert!(xml.contains("<w:cols w:num=\"2\" w:sep=\"1\" w:space=\"720\"/>"), "{xml}");
+        // Word balances columns in front of a continuous section break
+        let d2 = via_xml(&d);
+        let strip = |v: &[El]| v.iter().filter(|e| !matches!(e, El::Code(Code::Just(_)))).cloned().collect::<Vec<_>>();
+        assert_eq!(strip(&d2.els), strip(&d.els), "{:?}", d2.els);
+        // balanced columns up to the end of the text: a section break behind them
+        let mut e = Document::from_text("Intro\n");
+        let cols = crate::columns::even_columns(3, 600, e.init.left, e.init.page_width - e.init.right);
+        e.els.extend([El::Code(Code::ColDef { kind: ColKind::Balanced, cols: cols.clone() }), El::Code(Code::ColOn)]);
+        e.els.extend("abc".chars().map(El::Ch));
+        let e2 = via_xml(&e);
+        assert!(e2.els.iter().any(|x| *x == El::Code(Code::ColDef { kind: ColKind::Balanced, cols: cols.clone() })), "{:?}", e2.els);
+        // plain newspaper columns say so in the settings; with both kinds
+        // in one document the balanced ones win
+        assert!(no_balance_xml(&columns_doc(ColKind::Newspaper)).contains("noColumnBalance"));
+        assert_eq!(no_balance_xml(&d), "");
     }
 
     #[test]

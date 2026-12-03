@@ -35,11 +35,11 @@ fn our_name(word: &str) -> String {
     }
 }
 
-fn props_xml(s: &StyleDef, base: &FontSpec) -> (String, String) {
+fn props_xml(on: &[El], base: &FontSpec) -> (String, String) {
     let mut a = AttrSet::default();
     let mut font: Option<FontSpec> = None;
     let mut jc: Option<Justify> = None;
-    for e in &s.on {
+    for e in on {
         if let El::Code(c) = e {
             match c {
                 Code::AttrOn(x) => a.set(*x, true),
@@ -97,37 +97,79 @@ fn props_xml(s: &StyleDef, base: &FontSpec) -> (String, String) {
             Justify::Center => "center",
             Justify::Right => "right",
             Justify::Full => "both",
+            Justify::FullAll => "distribute",
         };
         p.push_str(&format!("<w:jc w:val=\"{v}\"/>"));
     }
     (p, r)
 }
 
+/// Has the style a paragraph style / a character style in Word?  A
+/// paired style of 5.1 has both, linked; a paragraph style and a
+/// character style of 6.x have the one.
+fn word_types(k: StyleKind) -> (bool, bool) {
+    match k {
+        StyleKind::Open => (false, false),
+        StyleKind::Paragraph => (true, false),
+        StyleKind::Character => (false, true),
+        StyleKind::Paired | StyleKind::Outline => (true, true),
+    }
+}
+
 /// `<w:style>` elements for the document's styles: a paragraph style and
-/// a character style ("…Char") for every paired style.
+/// a character style ("…Char") for every paired style, the one or the
+/// other for the paragraph and character styles of 6.x.  Based On is
+/// `w:basedOn` where Word can follow it (the base has a style of the
+/// same type); else the base's codes are written into the style.
 pub fn styles_xml(doc: &Document) -> String {
     let base = &doc.init.font;
     let mut x = String::new();
     for s in &doc.styles {
-        if s.kind == StyleKind::Open {
+        let (as_para, as_char) = word_types(s.kind);
+        if !as_para && !as_char {
             continue;
         }
         let id = style_id(&s.name);
         let name = xml_esc(&word_name(&s.name));
-        let (ppr, rpr) = props_xml(s, base);
+        // the style it is based on, when Word has it in every type this one has
+        let parent = doc.styles.iter().find(|b| !s.based.is_empty() && b.name == s.based && b.name != s.name).filter(|b| {
+            let (bp, bc) = word_types(b.kind);
+            (!as_para || bp) && (!as_char || bc) && !crate::styles_sys::cycle(&doc.styles, &s.name, &b.name)
+        });
+        let (ppr, rpr) = match parent {
+            Some(_) => props_xml(&s.on, base),
+            None => props_xml(&crate::styles_sys::on_els(&doc.styles, s), base),
+        };
+        let pid = parent.map(|b| style_id(&b.name));
+        let based_p = pid.clone().unwrap_or_else(|| "Normal".into());
+        let based_c = pid.map(|p| format!("<w:basedOn w:val=\"{p}Char\"/>")).unwrap_or_default();
+        if !as_para {
+            x.push_str(&format!("<w:style w:type=\"character\" w:customStyle=\"1\" w:styleId=\"{id}Char\"><w:name w:val=\"{}\"/>{based_c}<w:qFormat/>{}</w:style>", xml_esc(&s.name), if rpr.is_empty() { String::new() } else { format!("<w:rPr>{rpr}</w:rPr>") }));
+            continue;
+        }
+        let link_p = if as_char { format!("<w:link w:val=\"{id}Char\"/>") } else { String::new() };
+        let next = if s.kind == StyleKind::Paragraph && !s.link.is_empty() && doc.styles.iter().any(|b| b.name == s.link && word_types(b.kind).0) {
+            style_id(&s.link)
+        } else if s.kind == StyleKind::Paragraph && s.enter != EnterAction::Off {
+            id.clone()
+        } else {
+            "Normal".into()
+        };
         let outline = heading_level(&s.name).map(|l| format!("<w:outlineLvl w:val=\"{}\"/>", l - 1)).unwrap_or_default();
         let keep = if heading_level(&s.name).is_some() { "<w:keepNext/>" } else { "" };
         let ppr = format!("{keep}{ppr}{outline}");
         let ppr = if ppr.is_empty() { String::new() } else { format!("<w:pPr>{ppr}</w:pPr>") };
         let rpr = if rpr.is_empty() { String::new() } else { format!("<w:rPr>{rpr}</w:rPr>") };
         x.push_str(&format!(
-            "<w:style w:type=\"paragraph\" w:customStyle=\"{}\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:basedOn w:val=\"Normal\"/><w:next w:val=\"Normal\"/><w:link w:val=\"{id}Char\"/><w:qFormat/>{ppr}{rpr}</w:style>",
+            "<w:style w:type=\"paragraph\" w:customStyle=\"{}\" w:styleId=\"{id}\"><w:name w:val=\"{name}\"/><w:basedOn w:val=\"{based_p}\"/><w:next w:val=\"{next}\"/>{link_p}<w:qFormat/>{ppr}{rpr}</w:style>",
             if heading_level(&s.name).is_some() { 0 } else { 1 }
         ));
-        x.push_str(&format!(
-            "<w:style w:type=\"character\" w:customStyle=\"1\" w:styleId=\"{id}Char\"><w:name w:val=\"{} Char\"/><w:link w:val=\"{id}\"/>{rpr}</w:style>",
-            xml_esc(&s.name)
-        ));
+        if as_char {
+            x.push_str(&format!(
+                "<w:style w:type=\"character\" w:customStyle=\"1\" w:styleId=\"{id}Char\"><w:name w:val=\"{} Char\"/>{based_c}<w:link w:val=\"{id}\"/>{rpr}</w:style>",
+                xml_esc(&s.name)
+            ));
+        }
     }
     x
 }
@@ -180,6 +222,15 @@ pub struct WStyle {
     size: Option<u32>,
     pub jc: Option<Justify>,
     based_on: Option<String>,
+    /// `w:link`: the id of the style of the other type that goes with it.
+    link: Option<String>,
+    /// `w:next`: the id of the style of the paragraph after.
+    next: Option<String>,
+    /// The id of the style it is based on, when that becomes a style of
+    /// ours too (not Normal, not the default); then `own` is what this
+    /// style adds to it.
+    pub base: Option<String>,
+    own: Option<Box<WStyle>>,
 }
 
 /// All styles defined in word/styles.xml, by style id.
@@ -216,6 +267,16 @@ pub fn read_word_styles(xml: &str) -> HashMap<String, WStyle> {
                             s.based_on = get_attr(e, b"val");
                         }
                     }
+                    b"link" => {
+                        if let Some((_, s)) = cur.as_mut() {
+                            s.link = get_attr(e, b"val");
+                        }
+                    }
+                    b"next" => {
+                        if let Some((_, s)) = cur.as_mut() {
+                            s.next = get_attr(e, b"val");
+                        }
+                    }
                     b"rPr" if !empty => in_rpr = true,
                     b"pPr" if !empty => in_ppr = true,
                     n => {
@@ -244,7 +305,8 @@ pub fn read_word_styles(xml: &str) -> HashMap<String, WStyle> {
                                 s.jc = match get_attr(e, b"val").as_deref() {
                                     Some("center") => Some(Justify::Center),
                                     Some("right") | Some("end") => Some(Justify::Right),
-                                    Some("both") | Some("distribute") => Some(Justify::Full),
+                                    Some("both") => Some(Justify::Full),
+                                    Some("distribute") => Some(Justify::FullAll),
                                     _ => Some(Justify::Left),
                                 };
                             }
@@ -268,10 +330,16 @@ pub fn read_word_styles(xml: &str) -> HashMap<String, WStyle> {
     }
     // one level of inheritance (Heading 2 based on Heading 1 …), not Normal
     let snapshot = out.clone();
-    for s in out.values_mut() {
-        if let Some(b) = s.based_on.as_ref().and_then(|b| snapshot.get(b)) {
+    for (id, s) in out.iter_mut() {
+        if let Some((bid, b)) = s.based_on.as_ref().and_then(|b| snapshot.get(b).map(|x| (b, x))) {
             if b.default || b.name.eq_ignore_ascii_case("normal") {
                 continue;
+            }
+            // a base that becomes a style of ours is named, and this
+            // style keeps what it adds (unless the chain comes round)
+            if importable(bid, b) && b.character == s.character && !comes_round(&snapshot, id) {
+                s.own = Some(Box::new(s.clone()));
+                s.base = Some(bid.clone());
             }
             s.attrs.0 |= b.attrs.0;
             s.font = s.font.clone().or(b.font.clone());
@@ -282,6 +350,18 @@ pub fn read_word_styles(xml: &str) -> HashMap<String, WStyle> {
     out
 }
 
+fn comes_round(all: &HashMap<String, WStyle>, id: &str) -> bool {
+    let mut cur = id;
+    for _ in 0..=all.len() {
+        match all.get(cur).and_then(|s| s.based_on.as_deref()) {
+            Some(b) if b == id => return true,
+            Some(b) => cur = b,
+            None => return false,
+        }
+    }
+    true
+}
+
 /// Should a Word style become one of our styles?
 pub fn importable(id: &str, s: &WStyle) -> bool {
     !(s.default
@@ -290,7 +370,16 @@ pub fn importable(id: &str, s: &WStyle) -> bool {
 }
 
 /// Our style definition for a Word style.
-pub fn style_def(s: &WStyle, base: &FontSpec) -> StyleDef {
+pub fn style_def(ws: &WStyle, base: &FontSpec) -> StyleDef {
+    // (with a base of ours: only what the style adds to it)
+    let s = ws.own.as_deref().unwrap_or(ws);
+    // a style with a linked partner of the other type is a paired style
+    // of 5.1; alone it is a paragraph or a character style of 6.x
+    let kind = match (ws.link.is_some(), ws.character) {
+        (true, _) => StyleKind::Paired,
+        (false, true) => StyleKind::Character,
+        (false, false) => StyleKind::Paragraph,
+    };
     let mut on = vec![];
     let mut off = vec![];
     if s.font.is_some() || s.size.is_some() {
@@ -310,7 +399,25 @@ pub fn style_def(s: &WStyle, base: &FontSpec) -> StyleDef {
     for a in Attr::ALL.iter().rev().filter(|a| s.attrs.has(**a)) {
         off.insert(0, El::Code(Code::AttrOff(*a)));
     }
-    StyleDef { name: our_name(&s.name), kind: StyleKind::Paired, description: String::new(), on, off, enter: EnterAction::HRt }
+    StyleDef { name: style_name(ws), kind, description: String::new(), on, off, enter: if kind == StyleKind::Paragraph { EnterAction::Off } else { EnterAction::HRt }, ..StyleDef::default() }
+}
+
+/// Our name for a Word style; a linked character style ("Heading 1
+/// Char") is the same style as its paragraph style.
+pub fn style_name(ws: &WStyle) -> String {
+    let n = our_name(&ws.name);
+    match n.strip_suffix(" Char") {
+        Some(b) if ws.character && ws.link.is_some() => b.to_string(),
+        _ => n,
+    }
+}
+
+impl WStyle {
+    /// `w:next`, when it is another style or this one (for a paragraph
+    /// style: what Enter goes on with).
+    pub fn next_id(&self) -> Option<&str> {
+        self.next.as_deref()
+    }
 }
 
 /// word/numbering.xml: numId → its 8 levels.
@@ -467,6 +574,7 @@ mod tests {
             on: vec![El::Code(Code::Font(FontSpec { name: "Courier New".into(), size_cpt: 1600 })), El::Code(Code::AttrOn(Attr::Bold))],
             off: vec![El::Code(Code::AttrOff(Attr::Bold)), El::Code(Code::Font(FontSpec::default_font()))],
             enter: EnterAction::HRt,
+            ..Default::default()
         });
         d.els.push(El::Code(Code::StyleOn("Heading 1".into())));
         d.els.extend("Titel".chars().map(El::Ch));
@@ -514,6 +622,76 @@ mod tests {
         assert_eq!(lines[0], "Titel");
         assert_eq!(lines[1], "\u{2022}eins");
         assert_eq!(lines[2], "ozwei");
+    }
+
+    #[test]
+    fn style_types_and_based_on_round_trip() {
+        let on = |a: Attr| vec![El::Code(Code::AttrOn(a))];
+        let off = |a: Attr| vec![El::Code(Code::AttrOff(a))];
+        let st = |n: &str, kind, a: Attr, based: &str| StyleDef { name: n.into(), kind, on: on(a), off: off(a), based: based.into(), ..Default::default() };
+        let mut d = Document::new();
+        d.styles = vec![
+            st("Base", StyleKind::Paragraph, Attr::Italic, ""),
+            StyleDef { enter: EnterAction::OffOn, ..st("Quote", StyleKind::Paragraph, Attr::Bold, "Base") },
+            st("Mark", StyleKind::Character, Attr::Underline, ""),
+            st("Strong Mark", StyleKind::Character, Attr::Bold, "Mark"),
+            st("Old", StyleKind::Paired, Attr::SmallCaps, ""),
+            // based on an open style: Word cannot follow that, the codes are written into the style
+            st("Mixed", StyleKind::Paragraph, Attr::Bold, "Open"),
+            st("Open", StyleKind::Open, Attr::Italic, ""),
+        ];
+        let c = |x| El::Code(x);
+        let t = |s: &str| s.chars().map(El::Ch).collect::<Vec<El>>();
+        d.els = [vec![c(Code::StyleOn("Quote".into()))], t("para"), vec![c(Code::StyleOff("Quote".into())), c(Code::HRt), c(Code::StyleOn("Strong Mark".into()))], t("chr"), vec![c(Code::StyleOff("Strong Mark".into()))], t(" rest"), vec![c(Code::HRt), c(Code::StyleOn("Mixed".into()))], t("m"), vec![c(Code::StyleOff("Mixed".into()))]].concat();
+        let sx = styles_xml(&d);
+        // a paragraph style has no character twin, a character style no paragraph twin
+        assert!(sx.contains("<w:style w:type=\"paragraph\" w:customStyle=\"1\" w:styleId=\"Quote\"><w:name w:val=\"Quote\"/><w:basedOn w:val=\"Base\"/><w:next w:val=\"Quote\"/><w:qFormat/>"), "{sx}");
+        assert!(!sx.contains("QuoteChar") && !sx.contains("w:styleId=\"Mark\""), "{sx}");
+        assert!(sx.contains("<w:style w:type=\"character\" w:customStyle=\"1\" w:styleId=\"StrongMarkChar\"><w:name w:val=\"Strong Mark\"/><w:basedOn w:val=\"MarkChar\"/>"), "{sx}");
+        assert!(sx.contains("w:styleId=\"Old\"") && sx.contains("w:styleId=\"OldChar\"") && sx.contains("<w:link w:val=\"OldChar\"/>"), "{sx}");
+        // only its own codes when the base is named: Quote is bold, the italic comes from Base
+        let quote = &sx[sx.find("w:styleId=\"Quote\"").unwrap()..];
+        let quote = &quote[..quote.find("</w:style>").unwrap()];
+        assert!(quote.contains("<w:b/>") && !quote.contains("<w:i/>"), "{quote}");
+        let mixed = &sx[sx.find("w:styleId=\"Mixed\"").unwrap()..];
+        let mixed = &mixed[..mixed.find("</w:style>").unwrap()];
+        assert!(mixed.contains("<w:basedOn w:val=\"Normal\"/>") && mixed.contains("<w:b/>") && mixed.contains("<w:i/>"), "{mixed}");
+        let mut parts = Parts::default();
+        let xml = document_xml(&d, &mut parts);
+        assert!(xml.contains("<w:pStyle w:val=\"Quote\"/>") && xml.contains("<w:rStyle w:val=\"StrongMarkChar\"/>"), "{xml}");
+        assert!(!xml.contains("<w:pStyle w:val=\"StrongMark\"/>"), "{xml}");
+
+        // and back
+        let styles = format!("<w:styles>{sx}</w:styles>");
+        let d2 = parse_document_xml_full(&xml, Some(&styles), None, &Default::default(), &Default::default(), true);
+        let get = |n: &str| d2.styles.iter().find(|s| s.name == n).unwrap_or_else(|| panic!("{n}: {:?}", d2.styles));
+        assert_eq!((get("Quote").kind, get("Quote").based.as_str(), get("Quote").enter), (StyleKind::Paragraph, "Base", EnterAction::OffOn));
+        assert_eq!((get("Base").kind, get("Base").based.as_str()), (StyleKind::Paragraph, ""));
+        assert_eq!(get("Quote").on, on(Attr::Bold), "what the style adds to its base");
+        assert_eq!(get("Base").on, on(Attr::Italic));
+        assert_eq!((get("Strong Mark").kind, get("Strong Mark").based.as_str()), (StyleKind::Character, "Mark"));
+        assert_eq!(get("Mark").kind, StyleKind::Character);
+        assert!(d2.els.contains(&El::Code(Code::StyleOn("Quote".into()))) && d2.els.contains(&El::Code(Code::StyleOn("Strong Mark".into()))));
+        // the layout of both is the same: bold and italic in the first paragraph
+        let l = crate::layout::layout(&d2, &crate::layout::MonoMetrics);
+        let a = l.lines[0].cells[0].attrs;
+        assert!(a.has(Attr::Bold) && a.has(Attr::Italic));
+        let b = l.lines[1].cells[0].attrs;
+        assert!(b.has(Attr::Bold) && b.has(Attr::Underline) && !b.has(Attr::Italic));
+
+        // a paired style of 5.1 comes back as one
+        let mut d = Document::new();
+        d.styles = vec![st("Old", StyleKind::Paired, Attr::SmallCaps, "")];
+        d.els = [vec![c(Code::StyleOn("Old".into()))], t("x"), vec![c(Code::StyleOff("Old".into()))]].concat();
+        let sx = format!("<w:styles>{}</w:styles>", styles_xml(&d));
+        let xml = document_xml(&d, &mut Parts::default());
+        let d2 = parse_document_xml_full(&xml, Some(&sx), None, &Default::default(), &Default::default(), true);
+        assert_eq!((d2.styles.len(), d2.styles[0].kind), (1, StyleKind::Paired));
+
+        // Word styles based on each other in a ring are read without hanging
+        let ring = "<w:styles><w:style w:type=\"paragraph\" w:styleId=\"A\"><w:name w:val=\"A\"/><w:basedOn w:val=\"B\"/></w:style><w:style w:type=\"paragraph\" w:styleId=\"B\"><w:name w:val=\"B\"/><w:basedOn w:val=\"A\"/></w:style></w:styles>";
+        let ws = read_word_styles(ring);
+        assert!(ws["A"].base.is_none() && ws["B"].base.is_none());
     }
 
     #[test]

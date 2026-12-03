@@ -6,6 +6,9 @@ use crate::keys::{Func, Input};
 use crate::layout::COL_WPU;
 use crate::ui::{Outcome, Screen, Wp};
 
+#[path = "tabset62.rs"]
+mod tabset62;
+
 pub struct TabRuler {
     tabs: TabSet,
     left_margin: i32,
@@ -13,13 +16,18 @@ pub struct TabRuler {
     pos: i32,
     typed: String,
     changed: bool,
+    /// 6.x interface: the kind of tab and the dot leader chosen last, and
+    /// whether the typed number is for Repeat Every
+    kind: TabKind,
+    dot: bool,
+    repeat: bool,
 }
 
 impl TabRuler {
     pub fn new(wp: &Wp) -> TabRuler {
         let e = wp.ed_ref();
         let f = e.format_state_at(e.cursor);
-        TabRuler { tabs: f.tabs, left_margin: f.left, pos: 0, typed: String::new(), changed: false }
+        TabRuler { tabs: f.tabs, left_margin: f.left, pos: 0, typed: String::new(), changed: false, kind: TabKind::Left, dot: false, repeat: false }
     }
 
     fn base(&self) -> i32 {
@@ -38,8 +46,17 @@ impl Screen for TabRuler {
     fn full_screen(&self) -> bool {
         false
     }
+    fn mouse_select(&mut self, _wp: &mut Wp, n: usize, _double: bool) -> Outcome {
+        // (6.x interface) a click on the ruler
+        self.pos = n as i32 * COL_WPU - self.base();
+        Outcome::Keep
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if crate::dlg::on() && self.key62(i) {
+            return Outcome::Keep;
+        }
         match i {
+            Input::Func(Func::Enter) if crate::dlg::on() && self.typed.is_empty() => return self.input(wp, &Input::Func(Func::Exit)),
             Input::Func(Func::Left) => self.pos -= COL_WPU,
             Input::Func(Func::Right) => self.pos += COL_WPU,
             Input::Func(Func::Up) => {
@@ -63,7 +80,9 @@ impl Screen for TabRuler {
                 self.tabs.stops.retain(|t| t.pos < p);
                 self.changed = true;
             }
-            Input::Char(c) if c.is_ascii_digit() || *c == '.' || *c == ',' || *c == '-' || *c == '"' => self.typed.push(*c),
+            // (5.1: a period on a tab makes it a dot-leader tab; a period
+            // inside a number being typed is the decimal point)
+            Input::Char(c) if (c.is_ascii_digit() || *c == '.' || *c == ',' || *c == '-' || *c == '"') && !(*c == '.' && self.typed.is_empty() && !crate::dlg::on()) => self.typed.push(*c),
             Input::Char(c) => {
                 let pos = self.pos;
                 match c.to_ascii_lowercase() {
@@ -125,6 +144,9 @@ impl Screen for TabRuler {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && g.rows >= 16 {
+            return self.draw62(wp, g);
+        }
         let st = wp.theme.normal;
         let rows = g.rows;
         // clear the lower part, show ruler and help
@@ -162,5 +184,39 @@ impl Screen for TabRuler {
         let ty = if self.tabs.relative { "Relative to Margin" } else { "Absolute" };
         g.text(0, rows - 1, &format!("Type: {ty}   {}", self.typed), st);
         let _ = fmt_inches(self.pos);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 5.1: a period on a tab toggles its dot leader; in a number it is the
+    /// decimal point.
+    #[test]
+    fn period_sets_a_dot_leader() {
+        let mut wp = Wp::new(80, 25);
+        let mut t = TabRuler::new(&wp);
+        let key = |t: &mut TabRuler, wp: &mut Wp, i: Input| {
+            t.input(wp, &i);
+        };
+        for c in "2.5".chars() {
+            key(&mut t, &mut wp, Input::Char(c));
+        }
+        key(&mut t, &mut wp, Input::Func(Func::Enter));
+        let at = |t: &TabRuler| t.tabs.stops.iter().find(|s| s.pos == t.pos).cloned();
+        let stop = at(&t).expect("a tab at 2.5\"");
+        assert_eq!(stop.pos, 3000);
+        assert!(!stop.dot_leader && stop.kind == TabKind::Left);
+        key(&mut t, &mut wp, Input::Char('.'));
+        assert!(at(&t).unwrap().dot_leader && t.typed.is_empty());
+        key(&mut t, &mut wp, Input::Char('.'));
+        assert!(!at(&t).unwrap().dot_leader);
+        // a decimal tab with a dot leader, kept in the code
+        key(&mut t, &mut wp, Input::Char('d'));
+        key(&mut t, &mut wp, Input::Char('.'));
+        key(&mut t, &mut wp, Input::Func(Func::Exit));
+        let found = wp.ed_ref().doc.els.iter().any(|e| matches!(e, El::Code(Code::TabSet(ts)) if ts.stops.iter().any(|s| s.kind == TabKind::Decimal && s.dot_leader)));
+        assert!(found, "{:?}", wp.ed_ref().doc.els);
     }
 }

@@ -333,7 +333,24 @@ fn is_style_code(e: &El) -> bool {
 }
 
 pub fn needs_virtual(doc: &Document) -> bool {
-    doc.els.iter().any(is_style_code)
+    doc.els.iter().any(is_style_code) || places(doc)
+}
+
+/// Has the document a system style for headers, notes or captions
+/// (styles_sys.rs), and something it acts on?
+fn places(doc: &Document) -> bool {
+    !doc.styles.is_empty() && crate::styles_sys::has_places(doc) && doc.els.iter().any(|e| matches!(e, El::Code(Code::HeadFoot { .. } | Code::Note { .. } | Code::GBox(_))))
+}
+
+/// The codes of a style at its `[Style On]`, those of the styles it is
+/// based on first (styles_sys.rs).
+pub fn on_els(doc: &Document, s: &StyleDef) -> Vec<El> {
+    crate::styles_sys::on_els(&doc.styles, s)
+}
+
+/// The codes of a style at its `[Style Off]`.
+pub fn off_els(doc: &Document, s: &StyleDef) -> Vec<El> {
+    crate::styles_sys::off_els(&doc.styles, s)
 }
 
 /// The document with style codes expanded and paragraph numbers as text.
@@ -347,13 +364,6 @@ pub struct Virtual {
     pub rv: Vec<usize>,
 }
 
-fn outline_style_els<'a>(doc: &'a Document, def: &ParNumDef, level: u8) -> Option<&'a [El]> {
-    if def.outline_style.is_empty() {
-        return None;
-    }
-    let want = format!("{} {}", def.outline_style, level);
-    doc.styles.iter().find(|s| s.name == want).map(|s| s.on.as_slice())
-}
 
 pub fn virtual_stream(doc: &Document) -> Option<Virtual> {
     if !needs_virtual(doc) {
@@ -361,6 +371,7 @@ pub fn virtual_stream(doc: &Document) -> Option<Virtual> {
     }
     let mut v = Virtual { doc: Document::new(), src: vec![], real: vec![], rv: Vec::with_capacity(doc.els.len()) };
     v.doc.init = doc.init.clone();
+    v.doc.opts = doc.opts.clone();
     v.doc.initial_codes = doc.initial_codes.clone();
     let mut num = Numberer::default();
     for e in &doc.initial_codes {
@@ -371,15 +382,19 @@ pub fn virtual_stream(doc: &Document) -> Option<Virtual> {
     let mut out: Vec<El> = Vec::with_capacity(doc.els.len() + 64);
     let mut src = Vec::with_capacity(doc.els.len() + 64);
     let mut real = Vec::with_capacity(doc.els.len() + 64);
-    fn push_num(out: &mut Vec<El>, src: &mut Vec<usize>, real: &mut Vec<bool>, k: usize, num: &mut Numberer, lvl: u8, doc: &Document) {
-        if let Some(st) = outline_style_els(doc, &num.def.clone(), lvl) {
-            for e in st {
-                if !matches!(e, El::Code(Code::ParNum(_))) {
-                    out.push(e.clone());
+    let has_places = places(doc);
+    // the off codes of an outline level's style, due at the end of its paragraph
+    let mut level_off: Vec<El> = vec![];
+    fn push_num(out: &mut Vec<El>, src: &mut Vec<usize>, real: &mut Vec<bool>, k: usize, num: &mut Numberer, lvl: u8, doc: &Document, level_off: &mut Vec<El>) {
+        if let Some((on, off)) = crate::styles_sys::level_style(doc, &num.def.outline_style, lvl) {
+            for e in on {
+                if !matches!(e, El::Code(Code::ParNum(_) | Code::ParNumDef(_))) {
+                    out.push(e);
                     src.push(k);
                     real.push(false);
                 }
             }
+            level_off.extend(off);
         }
         for c in num.next(lvl).chars() {
             out.push(El::Ch(c));
@@ -388,27 +403,38 @@ pub fn virtual_stream(doc: &Document) -> Option<Virtual> {
         }
     }
     for (k, e) in doc.els.iter().enumerate() {
+        if !level_off.is_empty() && k > 0 && matches!(e, El::Code(Code::HRt | Code::HPg)) {
+            // (they belong to the element before the return)
+            for x in level_off.drain(..) {
+                out.push(x);
+                src.push(k - 1);
+                real.push(false);
+            }
+        }
         v.rv.push(out.len());
-        out.push(e.clone());
+        match e {
+            El::Code(c) if has_places => out.push(crate::styles_sys::with_place(doc, c).map(El::Code).unwrap_or_else(|| e.clone())),
+            _ => out.push(e.clone()),
+        }
         src.push(k);
         real.push(true);
         let El::Code(c) = e else { continue };
-        let exp: Option<&[El]> = match c {
-            Code::StyleOn(n) | Code::OpenStyle(n) => find_style(doc, n).map(|s| s.on.as_slice()),
-            Code::StyleOff(n) => find_style(doc, n).filter(|s| s.kind != StyleKind::Open).map(|s| s.off.as_slice()),
+        let exp: Option<Vec<El>> = match c {
+            Code::StyleOn(n) | Code::OpenStyle(n) => find_style(doc, n).map(|s| on_els(doc, s)),
+            Code::StyleOff(n) => find_style(doc, n).filter(|s| s.kind != StyleKind::Open).map(|s| off_els(doc, s)),
             Code::ParNumDef(d) => {
                 num.set_def(d);
                 None
             }
             Code::ParNum(_) => {
                 let lvl = par_num_level(&out, out.len() - 1);
-                push_num(&mut out, &mut src, &mut real, k, &mut num, lvl, doc);
+                push_num(&mut out, &mut src, &mut real, k, &mut num, lvl, doc, &mut level_off);
                 None
             }
             _ => None,
         };
         if let Some(exp) = exp {
-            for x in exp {
+            for x in &exp {
                 match x {
                     El::Code(Code::StyleOn(_) | Code::StyleOff(_) | Code::OpenStyle(_) | Code::Note { .. } | Code::HeadFoot { .. }) => {}
                     El::Code(Code::ParNum(_)) => {
@@ -416,7 +442,7 @@ pub fn virtual_stream(doc: &Document) -> Option<Virtual> {
                         src.push(k);
                         real.push(false);
                         let lvl = par_num_level(&out, out.len() - 1);
-                        push_num(&mut out, &mut src, &mut real, k, &mut num, lvl, doc);
+                        push_num(&mut out, &mut src, &mut real, k, &mut num, lvl, doc, &mut level_off);
                     }
                     El::Code(Code::ParNumDef(d)) => {
                         num.set_def(d);
@@ -497,7 +523,7 @@ pub fn remap_layout(l: &mut Layout, v: &Virtual) {
 /// the style's own codes only what shapes the text (returns, tabs, text)
 /// is added; open styles are expanded completely.
 pub fn docx_stream(doc: &Document) -> Vec<El> {
-    if !needs_virtual(doc) {
+    if !doc.els.iter().any(is_style_code) {
         return doc.els.clone();
     }
     let structural = |e: &El| matches!(e, El::Ch(_) | El::Code(Code::HRt | Code::HPg | Code::Tab | Code::Indent | Code::DblIndent | Code::MarRel | Code::HardSpace | Code::ParNum(_)));
@@ -507,17 +533,17 @@ pub fn docx_stream(doc: &Document) -> Vec<El> {
         match e {
             El::Code(Code::StyleOn(n)) => {
                 if let Some(s) = find_style(doc, n) {
-                    out.extend(s.on.iter().filter(|x| structural(x)).cloned());
+                    out.extend(on_els(doc, s).into_iter().filter(|x| structural(x)));
                 }
             }
             El::Code(Code::StyleOff(n)) => {
                 if let Some(s) = find_style(doc, n) {
-                    out.extend(s.off.iter().filter(|x| structural(x)).cloned());
+                    out.extend(off_els(doc, s).into_iter().filter(|x| structural(x)));
                 }
             }
             El::Code(Code::OpenStyle(n)) => {
                 if let Some(s) = find_style(doc, n) {
-                    out.extend(s.on.iter().filter(|x| !matches!(x, El::Code(Code::StyleOn(_) | Code::StyleOff(_) | Code::OpenStyle(_)))).cloned());
+                    out.extend(on_els(doc, s).into_iter().filter(|x| !matches!(x, El::Code(Code::StyleOn(_) | Code::StyleOff(_) | Code::OpenStyle(_)))));
                 }
             }
             _ => {}
@@ -709,6 +735,7 @@ mod tests {
             on: vec![El::Code(Code::AttrOn(Attr::Bold)), El::Ch('>')],
             off: vec![El::Code(Code::AttrOff(Attr::Bold)), El::Code(Code::HRt)],
             enter: EnterAction::Off,
+            ..Default::default()
         });
         d.els.push(El::Code(Code::StyleOn("Head".into())));
         d.els.extend(text("Title"));
@@ -738,6 +765,54 @@ mod tests {
         // printing sees the same
         let f = flat_document(&d).unwrap();
         assert_eq!(f.plain_text(0, f.len()), ">Title\nBody");
+    }
+
+    #[test]
+    fn based_on_places_and_heading_levels_in_layout() {
+        // a style based on another: the base's codes act too, on screen and in print
+        let mut d = styled_doc();
+        d.styles[0].on = vec![El::Ch('>')];
+        d.styles[0].off = vec![El::Code(Code::HRt)];
+        d.styles[0].based = "Strong".into();
+        d.styles.push(StyleDef { name: "Strong".into(), on: vec![El::Code(Code::AttrOn(Attr::Bold))], off: vec![El::Code(Code::AttrOff(Attr::Bold))], based: "Slanted".into(), ..Default::default() });
+        d.styles.push(StyleDef { name: "Slanted".into(), on: vec![El::Code(Code::AttrOn(Attr::Italic))], off: vec![El::Code(Code::AttrOff(Attr::Italic))], ..Default::default() });
+        let l = layout(&d, &MonoMetrics);
+        let a = l.lines[0].cells[1].attrs;
+        assert!(a.has(Attr::Bold) && a.has(Attr::Italic));
+        let b = l.lines[1].cells[0].attrs;
+        assert!(!b.has(Attr::Bold) && !b.has(Attr::Italic));
+        let f = flat_document(&d).unwrap();
+        assert_eq!(f.els.iter().filter(|e| matches!(e, El::Code(Code::AttrOn(_)))).count(), 2);
+        assert_eq!(f.els.iter().filter(|e| matches!(e, El::Code(Code::AttrOff(_)))).count(), 2);
+        // a chain that comes round in a file does not hang
+        d.styles[2].based = "Head".into();
+        assert_eq!(layout(&d, &MonoMetrics).lines.len(), 2);
+
+        // the system style of a place: its codes stand in front of every header A
+        let mut d = Document::new();
+        d.els.push(El::Code(Code::HeadFoot { which: 0, occ: Occurrence::Every, els: text("top") }));
+        d.els.extend(text("body"));
+        assert!(virtual_stream(&d).is_none());
+        d.styles.push(StyleDef { name: "HeaderA".into(), kind: StyleKind::Open, on: vec![El::Code(Code::AttrOn(Attr::Italic))], ..Default::default() });
+        let f = flat_document(&d).unwrap();
+        assert!(matches!(&f.els[0], El::Code(Code::HeadFoot { els, .. }) if els[0] == El::Code(Code::AttrOn(Attr::Italic)) && els.len() == 4));
+        assert_eq!(d.els.len(), f.els.len());
+        let l = layout(&d, &MonoMetrics);
+        assert_eq!(l.lines[0].cells.iter().map(|c| c.ch).collect::<String>(), "body");
+
+        // the Headings outline style: no number, the paragraph in the style of its level
+        let mut d = Document::new();
+        d.els.push(El::Code(Code::ParNumDef(crate::styles_sys::outline_def("Headings").unwrap())));
+        d.els.push(El::Code(Code::ParNum(Some(1))));
+        d.els.extend(text("Chapter"));
+        d.els.push(El::Code(Code::HRt));
+        d.els.extend(text("plain"));
+        let l = layout(&d, &MonoMetrics);
+        assert_eq!(l.lines[0].cells.iter().map(|c| c.ch).collect::<String>(), "Chapter");
+        assert!(l.lines[0].cells[0].attrs.has(Attr::Bold) && l.lines[0].cells[0].attrs.has(Attr::VeryLarge));
+        assert!(!l.lines[1].cells[0].attrs.has(Attr::Bold));
+        assert_eq!(l.lines[1].start, 10);
+        assert_eq!(l.lines[0].caret.len(), l.lines[0].end - l.lines[0].start + 1);
     }
 
     #[test]

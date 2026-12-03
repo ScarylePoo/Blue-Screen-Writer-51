@@ -85,6 +85,11 @@ pub struct TableGeom {
     pub gray: u8,
     /// Rows repeated at the top of every page the table continues on.
     pub header_rows: usize,
+    /// Attributes of cells and columns, row heights and margins (`tblx.rs`).
+    pub fx: crate::tables::tblx::Info,
+    /// The line above the first row, per column, where it has a colour
+    /// or a style of 6.x.
+    pub top_pen: Vec<Option<crate::linefill::Pen>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -96,6 +101,12 @@ pub struct RowGeom {
     pub below: Vec<LineStyle>,
     /// Column c of this row is (part of) a shaded cell.
     pub shade: Vec<bool>,
+    /// Lines that have a colour or a style of 6.x (`tblx::LookX`): beside
+    /// this row at boundary k, below column c; `None`: as `open` / `below`.
+    pub open_pen: Vec<Option<crate::linefill::Pen>>,
+    pub below_pen: Vec<Option<crate::linefill::Pen>>,
+    /// The fill of column c of this row when it is not the grey shading.
+    pub fill: Vec<Option<crate::linefill::Fill>>,
 }
 
 impl TableGeom {
@@ -125,19 +136,39 @@ impl TableGeom {
             _ => self.style_h(row - 1, c),
         }
     }
+    /// The pen of the line at boundary `k` beside row `r`, where one is set.
+    pub fn pen_v(&self, r: usize, k: usize) -> Option<crate::linefill::Pen> {
+        self.rows.get(r).and_then(|g| g.open_pen.get(k).copied()).flatten()
+    }
+    /// The pen of the border in front of row `row` at column `c`, where one is set.
+    pub fn pen_above(&self, row: usize, c: usize) -> Option<crate::linefill::Pen> {
+        match row {
+            0 => self.top_pen.get(c).copied().flatten(),
+            _ => self.rows.get(row - 1).and_then(|g| g.below_pen.get(c).copied()).flatten(),
+        }
+    }
+    /// The fill of column `c` of row `r` when it is not the grey shading.
+    pub fn fill_of(&self, r: usize, c: usize) -> Option<crate::linefill::Fill> {
+        self.rows.get(r).and_then(|g| g.fill.get(c).copied()).flatten()
+    }
     /// Is column `c` of row `r` shaded?
     pub fn shaded(&self, r: usize, c: usize) -> bool {
         self.rows.get(r).and_then(|g| g.shade.get(c).copied()).unwrap_or(false)
     }
     /// Height a border row takes on paper: the line itself, the bottom
     /// spacing of the row above it and the top spacing of the row below.
-    pub fn border_height(&self, kind: BorderKind) -> i32 {
-        BORDER_H + if kind != BorderKind::Top { self.pad[3] } else { 0 } + if kind != BorderKind::Bottom { self.pad[2] } else { 0 }
+    pub fn border_height(&self, kind: BorderKind, row: usize) -> i32 {
+        BORDER_H + if kind != BorderKind::Top { self.row_pad(row.saturating_sub(1))[1] } else { 0 } + if kind != BorderKind::Bottom { self.row_pad(row)[0] } else { 0 }
+    }
+    /// The margins above and below the text of row `r`: its own (Row
+    /// Format) or those of the table.
+    pub fn row_pad(&self, r: usize) -> [i32; 2] {
+        self.fx.row(r).mar.unwrap_or([self.pad[2], self.pad[3]])
     }
     /// Where the line is inside its border row (its middle, from the top
     /// of the row).
-    pub fn rule_offset(&self, kind: BorderKind) -> i32 {
-        BORDER_H / 2 + if kind != BorderKind::Top { self.pad[3] } else { 0 }
+    pub fn rule_offset(&self, kind: BorderKind, row: usize) -> i32 {
+        BORDER_H / 2 + if kind != BorderKind::Top { self.row_pad(row.saturating_sub(1))[1] } else { 0 }
     }
 }
 
@@ -169,9 +200,14 @@ pub struct TblRepeat {
 /// (Table Edit always writes a line where rule 1 looks and clears the
 /// other side, so there the setting made last counts.)  A joined cell
 /// counts as one cell: its own `[Cell Lines]`, no lines inside.
-fn table_rules(els: &[El], def: usize, ncols: usize) -> (Vec<RowGeom>, Vec<LineStyle>, Vec<Vec<usize>>) {
+fn table_rules(els: &[El], def: usize, ncols: usize) -> (Vec<RowGeom>, Vec<LineStyle>, Vec<Vec<usize>>, Vec<Option<crate::linefill::Pen>>) {
     use crate::tables::Slot;
-    let Some(t) = crate::tables::parse(els, def) else { return (vec![], vec![], vec![]) };
+    let Some(t) = crate::tables::parse(els, def) else { return (vec![], vec![], vec![], vec![]) };
+    let fx = crate::tables::tblx::Info::of(els, &t);
+    let look = |(r, c): (usize, usize)| fx.look(r, c);
+    // default line, border and fill of the whole table (tbllook.rs)
+    let tx = fx.table;
+    let side_v = |k: usize| if k == 0 { Some(0) } else if k == ncols { Some(1) } else { None };
     let slots = t.slots(els);
     let owner = |r: usize, c: usize| match slots.get(r).and_then(|row| row.get(c)) {
         Some(Slot::Covered { r, c }) => (*r, *c),
@@ -191,7 +227,7 @@ fn table_rules(els: &[El], def: usize, ncols: usize) -> (Vec<RowGeom>, Vec<LineS
                     return LineStyle::None;
                 }
                 let outer = if k == 0 || k == ncols { LineStyle::Double } else { LineStyle::Single };
-                right.and_then(|o| fmt(o).lines[0]).or(left.and_then(|o| fmt(o).lines[1])).unwrap_or(outer)
+                right.and_then(|o| fmt(o).lines[0]).or(left.and_then(|o| fmt(o).lines[1])).unwrap_or(tx.style(side_v(k)).unwrap_or(outer))
             })
             .collect();
         let below = (0..ncols)
@@ -202,11 +238,37 @@ fn table_rules(els: &[El], def: usize, ncols: usize) -> (Vec<RowGeom>, Vec<LineS
                     return LineStyle::None;
                 }
                 let outer = if down.is_none() { LineStyle::Double } else { LineStyle::Single };
-                down.and_then(|o| fmt(o).lines[2]).or(fmt(up).lines[3]).unwrap_or(outer)
+                down.and_then(|o| fmt(o).lines[2]).or(fmt(up).lines[3]).unwrap_or(tx.style(down.is_none().then_some(3)).unwrap_or(outer))
             })
             .collect();
         let shade = (0..ncols).map(|c| fmt(owner(r, c)).shade).collect();
-        geom.push(RowGeom { open, below, shade });
+        // (the pens stand where the styles stand: the left or top side of
+        // the cell behind the line first)
+        let (mut open_pen, mut below_pen, mut fill) = (vec![], vec![], vec![]);
+        if !fx.plain {
+            open_pen = (0..=ncols)
+                .map(|k| {
+                    let left = (k > 0).then(|| owner(r, k - 1));
+                    let right = (k < ncols).then(|| owner(r, k));
+                    if left.is_some() && left == right {
+                        return None;
+                    }
+                    right.and_then(|o| look(o).pens[0]).or(left.and_then(|o| look(o).pens[1])).or_else(|| tx.pen(side_v(k), right.and_then(|o| fmt(o).lines[0]).or(left.and_then(|o| fmt(o).lines[1]))))
+                })
+                .collect();
+            below_pen = (0..ncols)
+                .map(|c| {
+                    let up = owner(r, c);
+                    let down = (r + 1 < nrows).then(|| owner(r + 1, c));
+                    if down == Some(up) {
+                        return None;
+                    }
+                    down.and_then(|o| look(o).pens[2]).or(look(up).pens[3]).or_else(|| tx.pen(down.is_none().then_some(3), down.and_then(|o| fmt(o).lines[2]).or(fmt(up).lines[3])))
+                })
+                .collect();
+            fill = (0..ncols).map(|c| look(owner(r, c)).fill.or_else(|| tx.fill().filter(|_| !fmt(owner(r, c)).shade))).collect();
+        }
+        geom.push(RowGeom { open, below, shade, open_pen, below_pen, fill });
         spans.push(
             slots[r]
                 .iter()
@@ -218,8 +280,9 @@ fn table_rules(els: &[El], def: usize, ncols: usize) -> (Vec<RowGeom>, Vec<LineS
                 .collect(),
         );
     }
-    let top = (0..ncols).map(|c| fmt(owner(0, c)).lines[2].unwrap_or(LineStyle::Double)).collect();
-    (geom, top, spans)
+    let top = (0..ncols).map(|c| fmt(owner(0, c)).lines[2].unwrap_or(tx.style(Some(2)).unwrap_or(LineStyle::Double))).collect();
+    let top_pen = if fx.plain { vec![] } else { (0..ncols).map(|c| look(owner(0, c)).pens[2].or_else(|| tx.pen(Some(2), fmt(owner(0, c)).lines[2]))).collect() };
+    (geom, top, spans, top_pen)
 }
 
 /// Where the columns of a table stand: its boundaries (WPU from the left
@@ -267,6 +330,12 @@ struct TblState {
     row_base: usize,
     row_max: usize,
     cell_lines: usize,
+    /// attributes of the cell (Cell and Column Format) that are in `State::attrs`
+    cell_bits: u32,
+    /// how many lines of text the cells of this row show (0: all)
+    limit: usize,
+    /// a row of fixed height: the visual rows it takes
+    fixed: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -296,6 +365,11 @@ pub struct Line {
     /// Vertical position of the line (top) from top of page, WPU.
     pub y: i32,
     pub height: i32,
+    /// Height (at single spacing) of the tallest character of the line;
+    /// 0 = nothing taller than the font the line starts in.  The baseline
+    /// goes below it, so that a larger font does not print into the line
+    /// above.
+    pub tall: i32,
     /// Page break drawn *after* this line.
     pub break_after: Option<PageBreak>,
     /// Which kind of tab each [Tab] element on this line landed on.
@@ -334,6 +408,8 @@ struct Seg {
     dec: Option<(i32, usize)>,
     /// Fill the gap with a dot leader (`[Dot Flsh Rgt]`, dot-leader tabs).
     leader: bool,
+    /// `[Dot Lead Char]`: its character and the spaces between two.
+    dots: Option<(char, u8)>,
     /// Element index of the tab / flush-right code (owner of leader cells).
     el: usize,
 }
@@ -361,8 +437,12 @@ fn finish_seg(sg: &Seg, cells: &mut Vec<LCell>, caret: &mut [(i32, i32)], pos: &
     *pos += dpos;
     *col += dcol;
     if sg.leader && dcol >= 3 {
-        let dots: Vec<LCell> =
-            (sg.start_col + 1..sg.start_col + dcol - 1).map(|c| LCell { col: c, ch: '.', attrs: AttrSet::default(), el: sg.el }).collect();
+        let (dch, gap) = sg.dots.unwrap_or(('.', 0));
+        // (counted from the right end, so that leaders line up from line to line)
+        let last = sg.start_col + dcol - 2;
+        let dots: Vec<LCell> = (sg.start_col + 1..=last)
+            .map(|c| LCell { col: c, ch: if (last - c) % (gap as i32 + 1) == 0 { dch } else { ' ' }, attrs: AttrSet::default(), el: sg.el })
+            .collect();
         cells.splice(sg.fc..sg.fc, dots);
     }
 }
@@ -374,15 +454,31 @@ impl Line {
     }
 }
 
+/// A footnote at the foot of a page — or, of a footnote split between
+/// pages, its lines `from..to` (lines of the note as it prints, see
+/// `notes::foot_block`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotePiece {
+    /// Element index of the note.
+    pub el: usize,
+    pub from: usize,
+    pub to: usize,
+    /// The note ends with this piece.
+    pub last: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Layout {
     pub lines: Vec<Line>,
     pub pages: u32,
     /// Per page (index = page-1): element index of the header/footer code
-    /// in effect for Header A, Header B, Footer A, Footer B.
-    pub page_hf: Vec<[Option<usize>; 4]>,
-    /// Per page: element indices of the footnotes printed at its bottom.
-    pub page_notes: Vec<Vec<usize>>,
+    /// in effect for Header A, Header B, Footer A, Footer B, Watermark A,
+    /// Watermark B.
+    pub page_hf: Vec<[Option<usize>; HF_KINDS]>,
+    /// Per page: the footnotes, and parts of footnotes, printed at its
+    /// bottom (the last pages may hold nothing else: the rest of a note
+    /// referenced on the document's last page of text).
+    pub page_notes: Vec<Vec<NotePiece>>,
     /// Footnote/endnote number for a Note element index.
     pub note_nums: std::collections::HashMap<usize, u32>,
     pub vrows: Vec<VRow>,
@@ -467,8 +563,9 @@ impl Layout {
 
 #[derive(Clone)]
 struct State {
-    /// inside a hyperlink (shown underlined)
+    /// inside a hyperlink (shown underlined; a button bold and shadowed)
     link: bool,
+    button: bool,
     /// tracked change in effect: 0 none, 1 inserted, 2 deleted
     rev: u8,
     left: i32,
@@ -497,28 +594,32 @@ fn st_line_height(st: &State, size_cpt: u32) -> i32 {
 }
 
 fn size_for(attrs: AttrSet, base: u32) -> u32 {
-    let pct = if attrs.has(Attr::ExtraLarge) {
-        200
-    } else if attrs.has(Attr::VeryLarge) {
-        150
-    } else if attrs.has(Attr::Large) {
-        120
-    } else if attrs.has(Attr::Small) {
-        80
-    } else if attrs.has(Attr::Fine) {
-        60
-    } else {
-        100
-    };
-    let pct = if attrs.has(Attr::Superscript) || attrs.has(Attr::Subscript) { pct * 60 / 100 } else { pct };
-    base * pct / 100
+    crate::fontsetup::scaled(attrs, base)
+}
+
+/// Drop cap: the size (centi-points) of a letter of `size_cpt` enlarged
+/// to stand `lines` lines high — its top level with the capitals of the
+/// first line, its foot on the base line of the last — for lines `line_h`
+/// WPU apart.  (Capitals are taken as 0.7 em high.)
+pub fn drop_cap_size(size_cpt: u32, lines: u8, line_h: i32) -> u32 {
+    let em = size_cpt as i64 * 12 / 72;
+    let cap = em * 7 / 10 + (lines.max(1) as i64 - 1) * line_h.max(0) as i64;
+    (cap * 10 / 7 * 72 / 12).clamp(size_cpt as i64, 99_900) as u32
+}
+
+/// Space between a drop cap and the text beside it (WPU).
+pub fn drop_cap_gap(size_cpt: u32) -> i32 {
+    size_cpt as i32 * 12 / 72 / 5
 }
 
 /// Attributes as displayed/printed: tracked insertions show as redline
 /// + underline, deletions as strikeout.
 fn shown_attrs(st: &State) -> AttrSet {
     let mut a = st.attrs;
-    if st.link {
+    if st.link && st.button {
+        a.set(Attr::Bold, true);
+        a.set(Attr::Shadow, true);
+    } else if st.link {
         a.set(Attr::Underline, true);
     }
     match st.rev {
@@ -547,7 +648,11 @@ fn apply_code(st: &mut State, c: &Code) {
         Code::AttrOff(a) => st.attrs.set(*a, false),
         Code::RevOn { del, .. } => st.rev = if *del { 2 } else { 1 },
         Code::RevOff { .. } => st.rev = 0,
-        Code::Link(_) => st.link = true,
+        Code::Link(_) => {
+            st.link = true;
+            st.button = false;
+        }
+        Code::Unknown { data, .. } if data == crate::hyper62::BUTTON => st.button = true,
         Code::LinkEnd => st.link = false,
         Code::Font(f) => st.font = std::rc::Rc::new(f.clone()),
         Code::LRMargin { left, right } => {
@@ -580,6 +685,7 @@ fn apply_code(st: &mut State, c: &Code) {
                     }
                 }
             }
+            crate::pagex::page_size(&mut st.fx, f, &mut st.page_w, &mut st.page_h);
         }
         _ => {}
     }
@@ -587,15 +693,26 @@ fn apply_code(st: &mut State, c: &Code) {
 
 /// Lay out the whole document.
 pub fn layout(doc: &Document, m: &dyn Metrics) -> Layout {
+    // delayed codes, binding width: laid out on a copy that has them in
+    // place (pagex.rs)
+    if let Some(l) = crate::pagex::layout(doc, m) {
+        return l;
+    }
     // Styles and paragraph numbers: lay out the expanded copy and map it
     // back onto the document (see styles.rs).
-    if let Some(v) = crate::styles::virtual_stream(doc) {
+    let styled = |v: &crate::styles::Virtual| {
         let hints = std::collections::HashMap::new();
         let mut l = layout_lines(&v.doc, m, &hints);
-        crate::styles::remap_layout(&mut l, &v);
+        crate::styles::remap_layout(&mut l, v);
         paginate(doc, &mut l, m);
         crate::gfx::finish(&mut l);
-        return l;
+        l
+    };
+    if let Some(v) = crate::styles::virtual_stream(doc) {
+        let _folded = crate::outline::for_virtual(doc, &v);
+        let l = styled(&v);
+        // (footnote numbers that start again on each page: once more)
+        return crate::notes::with_page_numbers(doc, l, || styled(&v));
     }
     layout_flat(doc, m)
 }
@@ -604,6 +721,12 @@ pub fn layout(doc: &Document, m: &dyn Metrics) -> Layout {
 /// expanded).  Newspaper columns of different widths: lines are wrapped
 /// for the column pagination puts them in, which may take another pass.
 pub fn layout_flat(doc: &Document, m: &dyn Metrics) -> Layout {
+    let l = layout_flat_once(doc, m);
+    // "Start Footnote Numbers each Page": the numbers follow the pages
+    crate::notes::with_page_numbers(doc, l, || layout_flat_once(doc, m))
+}
+
+fn layout_flat_once(doc: &Document, m: &dyn Metrics) -> Layout {
     let mut hints = std::collections::HashMap::new();
     let mut l = layout_pass(doc, m, &hints);
     for _ in 0..3 {
@@ -632,6 +755,8 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
     let init = &doc.init;
     // right-to-left text anywhere? (otherwise the bidi pass costs nothing)
     let doc_rtl = doc.els.iter().any(|e| matches!(e, El::Ch(c) if crate::bidi::is_rtl_char(*c)));
+    // how merge codes are shown (None: as they are)
+    let mroles = crate::merge::roles(&doc.els);
     let mut rtl_para_cache: Option<(usize, bool)> = None;
     let mut st = State {
         left: init.left,
@@ -647,6 +772,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         attrs: AttrSet::default(),
         rev: 0,
         link: false,
+        button: false,
         hyph: false,
         fx: Default::default(),
     };
@@ -657,20 +783,43 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
     }
     let els = &doc.els;
     let n = els.len();
+    // hidden text is not shown: it takes no room (its codes stay in the stream)
+    let hide = doc.opts.hide_hidden;
+    // … and so is what a collapsed outline folds away on the edit screen (outline.rs)
+    let folded = crate::outline::hidden_for(els);
+    // drop cap: the code met on this line; the lines still beside the
+    // letter and how far it pushes them in; the letter is on this line
+    let mut drop_pending: Option<(u8, bool)> = None;
+    // the dropped characters still to come: (lines, percent of their
+    // width that takes room in the line, how many, the cap's font)
+    let mut drop_run: Option<(u8, i32, usize, std::rc::Rc<FontSpec>)> = None;
+    let mut drop_rows: (u32, i32) = (0, 0);
+    let mut drop_new = false;
+    // the next line is the first of its paragraph ([First Ln Ind])
+    let mut para_first = true;
     let mut lines: Vec<Line> = Vec::new();
     let mut page: u32 = 1;
+    // the codes that change a page, chapter or volume number, with the
+    // page each was met on (for the numbers shown in the text)
+    let mut num_codes: std::collections::BTreeMap<usize, u32> = Default::default();
+    // what the counters (and file names) show, each where it stands
+    let counted = if crate::counters::any(els) { crate::counters::shown(doc, els) } else { Default::default() };
     let mut y = st.top;
     let mut i = 0usize;
     // Temporary indent state (F4 / Shift-F4) lasts until HRt.
     let mut indent_left: Option<i32> = None;
     let mut indent_right: Option<i32> = None;
-    let mut note_nums: std::collections::HashMap<usize, u32> = Default::default();
-    let (mut foot_no, mut end_no) = (0u32, 0u32);
+    // note numbers and the reference marks in the text ([New Ftn Num],
+    // [Ftn Opt]: numbering method, style for the number in text)
+    let crate::notes::Numbering { nums: note_nums, marks: note_marks } = crate::notes::numbering(doc);
     let mut vrows: Vec<VRow> = Vec::new();
     let mut tables: Vec<TableGeom> = Vec::new();
     let mut line_vrow: Vec<usize> = Vec::new();
     let mut next_vrow = 0usize;
     let mut tbl: Option<TblState> = None;
+    // table cells whose text stands at the centre or bottom of the row:
+    // (first line, first visual row of the row, alignment)
+    let mut va_cells: Vec<(usize, usize, VAlign)> = Vec::new();
     // text columns
     let mut coldef: Option<(ColKind, Vec<(i32, i32)>)> = None;
     let mut colrun: Option<ColRun> = None;
@@ -678,7 +827,10 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
     let mut line_col: Vec<Option<LineCol>> = Vec::new();
     let mut math_on = false;
     let mut hyph_ask: Vec<(usize, usize, usize)> = Vec::new();
-    let mut gx = crate::gfx::LayoutState::new();
+    let mut gx = crate::gfx::LayoutState::for_doc(doc, m);
+    // text on both sides of a graphics box: the right part of a line
+    // still to come (left, right, its row, height of the left part)
+    let mut gx_second: Option<(i32, i32, usize, i32)> = None;
     fn ensure(vrows: &mut Vec<VRow>, v: usize) {
         while vrows.len() <= v {
             vrows.push(VRow::Lines(vec![]));
@@ -686,7 +838,8 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
     }
     let finish_row = |t: &mut TblState, next_vrow: &mut usize, vrows: &mut Vec<VRow>, kind: BorderKind| {
         if t.row_open {
-            *next_vrow = t.row_base + t.row_max.max(1);
+            *next_vrow = t.row_base + t.fixed.take().unwrap_or(t.row_max.max(1));
+            t.limit = 0;
             ensure(vrows, *next_vrow);
             t.done += 1;
             vrows[*next_vrow] = VRow::Border { table: t.id, kind, row: t.done };
@@ -703,16 +856,18 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
             match &els[pre_end] {
                 El::Code(Code::TblDef { cols }) => {
                     if let Some(mut t) = tbl.take() {
+                        st.attrs.0 &= !t.cell_bits;
                         finish_row(&mut t, &mut next_vrow, &mut vrows, BorderKind::Bottom);
                     }
                     let opt = crate::tables::opt_at(els, pre_end);
+                    let fx = crate::tables::parse(els, pre_end).map(|t| crate::tables::tblx::Info::of(els, &t)).unwrap_or_default();
                     let x = table_columns(cols, opt.pos, st.left, st.page_w - st.right);
-                    let (rows, top, spans) = table_rules(els, pre_end, cols.len());
-                    tables.push(TableGeom { x: x.clone(), rows, top, pad: opt.pad, gray: opt.gray, header_rows: opt.header_rows as usize });
+                    let (rows, top, spans, top_pen) = table_rules(els, pre_end, cols.len());
+                    tables.push(TableGeom { x: x.clone(), rows, top, pad: opt.pad, gray: opt.gray, header_rows: opt.header_rows as usize, fx, top_pen });
                     ensure(&mut vrows, next_vrow);
                     vrows[next_vrow] = VRow::Border { table: tables.len() - 1, kind: BorderKind::Top, row: 0 };
                     next_vrow += 1;
-                    tbl = Some(TblState { id: tables.len() - 1, x, done: 0, spans, col: None, row_open: false, row_base: next_vrow, row_max: 0, cell_lines: 0 });
+                    tbl = Some(TblState { id: tables.len() - 1, x, done: 0, spans, col: None, row_open: false, row_base: next_vrow, row_max: 0, cell_lines: 0, cell_bits: 0, limit: 0, fixed: None });
                 }
                 // the table's settings belong to its [Tbl Def]
                 El::Code(Code::TblOpt(_)) if pre_end > 0 && matches!(els[pre_end - 1], El::Code(Code::TblDef { .. })) => {}
@@ -735,10 +890,26 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                         let c = t.col.map(|c| c + 1).unwrap_or(0).min(t.x.len().saturating_sub(2));
                         t.col = Some(c);
                         t.cell_lines = 0;
+                        // attributes of the cell or its column; the height of the row
+                        let fx = &tables[t.id].fx;
+                        if !fx.plain {
+                            let bits = fx.attrs(t.done, c);
+                            st.attrs.0 = st.attrs.0 & !t.cell_bits | bits;
+                            t.cell_bits = bits;
+                            let row = fx.row(t.done);
+                            t.fixed = row.height.map(|h| (h / line_height(&st.font, st.spacing).max(1)).max(1) as usize);
+                            t.limit = if row.single { 1 } else { t.fixed.unwrap_or(0) };
+                        }
+                        let codes = els[pre_end + 1..].iter().map_while(|e| if let El::Code(c) = e { Some(c) } else { None });
+                        let va = codes.take_while(|c| !matches!(c, Code::Cell | Code::Row | Code::TblOff)).find_map(|c| if let Code::CellOpt(o) = c { Some(o.valign) } else { None });
+                        if let Some(va) = va.filter(|v| *v != VAlign::Top) {
+                            va_cells.push((lines.len(), t.row_base, va));
+                        }
                     }
                 }
                 El::Code(Code::TblOff) => {
                     if let Some(mut t) = tbl.take() {
+                        st.attrs.0 &= !t.cell_bits;
                         finish_row(&mut t, &mut next_vrow, &mut vrows, BorderKind::Bottom);
                     }
                 }
@@ -766,12 +937,23 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                 break;
             }
         }
-        // a paper size code at the very start of a line (e.g. labels)
-        // already sets this line's margins
+        // a paper size or margin code at the very start of a line (e.g.
+        // labels, delayed margins) already sets this line's margins
         {
             let mut k = pre_end.max(i);
             while k < n && crate::editor::is_invisible(&els[k]) {
-                if let El::Code(c @ Code::Fmt(crate::fmt::Fmt::Paper(_))) = &els[k] {
+                if let El::Code(
+                    c @ (Code::Fmt(
+                        crate::fmt::Fmt::Paper(_)
+                        | crate::fmt::Fmt::Subdivide(_)
+                        | crate::fmt::Fmt::ParaLeft(_)
+                        | crate::fmt::Fmt::ParaRight(_)
+                        | crate::fmt::Fmt::FirstIndent(_)
+                        | crate::fmt::Fmt::ParaSpacing(_),
+                    )
+                    | Code::LRMargin { .. }),
+                ) = &els[k]
+                {
                     apply_code(&mut st, c);
                 }
                 k += 1;
@@ -791,28 +973,56 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         let in_col = colrun.as_mut().map(|r| r.edges(line_start, col_hints));
         // spacing between text and lines (Table Options)
         let cell_pad = tbl.as_ref().map(|t| tables[t.id].pad).unwrap_or([0; 4]);
+        // paragraph margins ([Lft Mar Adj], [Rgt Mar Adj], [First Ln Ind])
+        let par_l = st.fx.par_left + if para_first { st.fx.first_indent } else { 0 };
+        let par_r = st.fx.par_right;
         let mut lm = match (in_cell, in_col) {
             (Some((a, _)), _) => a + cell_pad[0],
-            (None, Some((a, _))) => indent_left.unwrap_or(a),
-            (None, None) => indent_left.unwrap_or(st.left),
+            (None, Some((a, _))) => indent_left.unwrap_or((a + par_l).max(0)),
+            (None, None) => indent_left.unwrap_or((st.left + par_l).max(0)),
         };
         let mut rm_limit = match (in_cell, in_col) {
             (Some((a, b)), _) => (b - cell_pad[1]).max(a + cell_pad[0] + COL_WPU),
-            (None, Some((_, b))) => b - indent_right.unwrap_or(0),
-            (None, None) => st.page_w - st.right - indent_right.unwrap_or(0),
+            (None, Some((_, b))) => b - par_r - indent_right.unwrap_or(0),
+            (None, None) => st.page_w - st.right - par_r - indent_right.unwrap_or(0),
         };
+        if in_cell.is_none() && rm_limit < lm + 4 * COL_WPU {
+            // (adjustments wider than the line: keep room for a few characters)
+            rm_limit = lm + 4 * COL_WPU;
+        }
         // graphics boxes: text wraps around them (or continues below)
-        if tbl.is_none() && pre_end == i && i < n {
+        // (this line is the right part of a row / the left part, with
+        // the right part to come)
+        let mut gx_right: Option<(usize, i32)> = None;
+        let mut gx_left: Option<(i32, i32)> = None;
+        if let Some((a, b, v, h0)) = gx_second.take() {
+            if tbl.is_none() && pre_end == i && i < n {
+                lm = a;
+                rm_limit = b;
+                gx_right = Some((v, h0));
+            } else {
+                y += h0;
+                gx.consume(h0, page);
+            }
+        }
+        if tbl.is_none() && pre_end == i && i < n && gx_right.is_none() {
             let cx = crate::gfx::Ctx { left: st.left, right: st.right, top: st.top, bottom: st.bottom, page_w: st.page_w, page_h: st.page_h, page, y, vrow: Some(next_vrow), line: lines.len() };
             gx.activate_leading(doc, i, &cx, m);
             if gx.has_zones() {
                 let lh = line_height(&st.font, st.spacing);
-                match gx.narrow(lm, rm_limit, page, y, lh) {
-                    Some((a, b)) => {
+                match gx.narrow2(lm, rm_limit, page, y, lh) {
+                    crate::gfx::Narrow::One(a, b) => {
                         lm = a;
                         rm_limit = b;
                     }
-                    None => {
+                    crate::gfx::Narrow::Two((a, b), right) => {
+                        lm = a;
+                        rm_limit = b;
+                        if colrun.is_none() {
+                            gx_left = Some(right);
+                        }
+                    }
+                    crate::gfx::Narrow::None => {
                         if y + lh > st.page_h - st.bottom && y > st.top {
                             page += 1;
                             y = st.top;
@@ -833,16 +1043,38 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
             Some((a, _)) => (lm / COL_WPU).max(a / COL_WPU + 1),
             None => lm / COL_WPU,
         };
+        // beside a drop cap the text starts right of the letter (on paper;
+        // the edit screen shows the paragraph as usual)
+        if drop_rows.0 > 0 {
+            lm = (lm + drop_rows.1).min(rm_limit - COL_WPU);
+            pos = lm;
+        }
         let mut col = first_col;
         let mut cells: Vec<LCell> = Vec::new();
         let mut caret: Vec<(i32, i32)> = Vec::new();
         let mut max_h = st_line_height(&st, st.font.size_cpt);
+        let mut max_sz = 0u32;
         let mut hyph_end = false;
         // last break opportunity: (element index to start next line, cells len, caret len, state snapshot)
         let mut last_break: Option<(usize, usize, usize, State)> = None;
         let mut term = LineEnd::Eof;
         // pending aligned segment (centre/right/decimal tab, [Center], [Flsh Rgt])
         let mut seg: Option<Seg> = None;
+        // a decimal aligned cell (Cell and Column Format): its text is
+        // aligned like text behind a decimal tab
+        let mut cell_dec = false;
+        if let Some(t) = tbl.as_ref().filter(|t| !tables[t.id].fx.plain) {
+            if let Some(dp) = t.col.and_then(|c| tables[t.id].fx.dec(t.done, c)) {
+                let (target, tcol) = match dp {
+                    crate::tables::tblx::DecPos::Digits(n) => (rm_limit - n as i32 * m.width(&st.font, st.font.size_cpt, '0'), rm_limit / COL_WPU - n as i32),
+                    crate::tables::tblx::DecPos::Dist(d) => (rm_limit + cell_pad[1] - d, (rm_limit + cell_pad[1] - d) / COL_WPU),
+                };
+                seg = Some(Seg { fc: 0, fk: 0, start_pos: pos, start_col: col, kind: SegKind::Decimal, target: target.max(pos), tcol: tcol.max(col), dec: None, leader: false, dots: None, el: line_start });
+                cell_dec = true;
+            }
+        }
+        // an [End Cntr/Align] ended one: the line is not aligned again
+        let mut seg_ended = false;
         let mut tab_kinds: Vec<(usize, TabKind)> = Vec::new();
         // justification in effect at the first character of the line (a [Just]
         // code later on the line applies from the next line)
@@ -852,13 +1084,77 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
 
         while i < n {
             match &els[i] {
+                e if folded.as_ref().is_some_and(|f| f[i]) && crate::outline::takes_room(e) => {
+                    caret.push((col, pos));
+                    i += 1;
+                }
+                El::Ch(_) if hide && st.attrs.has(Attr::Hidden) => {
+                    caret.push((col, pos));
+                    i += 1;
+                }
+                El::Code(Code::HRt | Code::Tab | Code::Indent | Code::DblIndent | Code::MarRel | Code::HardSpace | Code::HardHyphen | Code::Merge(_) | Code::MathOp(_) | Code::Mark(Mark::Ref { .. }))
+                    if hide && st.attrs.has(Attr::Hidden) =>
+                {
+                    // (a hidden [HRt] joins its paragraph to the next one)
+                    caret.push((col, pos));
+                    i += 1;
+                }
+                El::Ch(_) | El::Code(Code::Merge(_)) if mroles.as_ref().is_some_and(|r| r[i] == crate::merge::role::HIDE) => {
+                    // merge codes that are not shown (Display of Merge Codes)
+                    caret.push((col, pos));
+                    i += 1;
+                }
                 El::Ch(ch) => {
-                    let ch = *ch;
+                    // the 6.x way of writing merge codes: `;` and `)` for the `~`
+                    let ch = match mroles.as_ref().map(|r| r[i]) {
+                        Some(crate::merge::role::SEP) => ';',
+                        Some(crate::merge::role::CLOSE) => ')',
+                        _ => *ch,
+                    };
+                    // ^B, the page number of 5.1: shown as it is typed
+                    let pg_num = ch == '\u{2}';
+                    let ch = if pg_num { '^' } else { ch };
                     let sz = size_for(st.attrs, st.font.size_cpt);
                     let w = m.width(&st.font, sz, ch);
                     let is_space = ch == ' ';
                     // Format: Printer Functions — word/letter spacing
-                    let w = w * if is_space { st.fx.wrd_ltr.0.pct() } else { st.fx.wrd_ltr.1.pct() } / 100;
+                    let mut w = w * if is_space { st.fx.wrd_ltr.0.pct() } else { st.fx.wrd_ltr.1.pct() } / 100;
+                    // the letter after [Drop Cap] at the start of a line: as
+                    // wide as it prints, or no room at all out in the margin
+                    if let Some((dl, margin)) = drop_pending.take() {
+                        if cells.is_empty() && !is_space && dl > 1 {
+                            // [Drop Cap Def]: several characters or the first
+                            // word, partly in the margin, the text through it
+                            let o = st.fx.drop_opt.clone();
+                            let n = o.as_ref().map_or(1, |o| {
+                                o.count(els[i..].iter().map_while(|e| match e {
+                                    El::Ch(c) => Some(*c),
+                                    _ => None,
+                                }))
+                            });
+                            let room = match &o {
+                                _ if margin => 0,
+                                Some(o) if !o.wrap => 0,
+                                Some(o) => 100 - o.pct.min(100) as i32,
+                                None => 100,
+                            };
+                            let font = match &o {
+                                Some(o) if !o.font.is_empty() => std::rc::Rc::new(FontSpec { name: o.font.clone(), size_cpt: st.font.size_cpt }),
+                                _ => st.font.clone(),
+                            };
+                            drop_run = Some((dl, room, n.max(1), font));
+                            drop_rows = (dl.max(1) as u32 - 1, 0);
+                            drop_new = true;
+                        }
+                    }
+                    if let Some((dl, room, left, font)) = drop_run.take() {
+                        let gap = if left <= 1 { drop_cap_gap(sz) } else { 0 };
+                        w = (m.width(&font, drop_cap_size(sz, dl, st_line_height(&st, sz)), ch) + gap) * room / 100;
+                        drop_rows.1 += w;
+                        if left > 1 {
+                            drop_run = Some((dl, room, left - 1, font));
+                        }
+                    }
                     // Chinese/Japanese: a line may break between characters
                     // (no spaces), except where kinsoku rules forbid it
                     if let Some(prev) = cells.last().map(|c| c.ch) {
@@ -930,10 +1226,16 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                     pos += w;
                     // CJK characters take two screen columns
                     col += if crate::cjk::is_wide(ch) { 2 } else { 1 };
+                    if pg_num {
+                        cells.push(LCell { col, ch: 'B', attrs: shown_attrs(&st), el: i });
+                        pos += m.width(&st.font, sz, 'B');
+                        col += 1;
+                    }
                     let lh = st_line_height(&st, sz);
                     if lh > max_h {
                         max_h = lh;
                     }
+                    max_sz = max_sz.max(sz);
                     i += 1;
                     if is_space || ch == '-' || ch == '\u{2014}' || ch == '\u{2013}' || ch == '/' && false {
                         last_break = Some((i, cells.len(), caret.len(), st.clone()));
@@ -941,6 +1243,9 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                 }
                 El::Code(c) => {
                     caret.push((col, pos));
+                    if crate::fmt::NumState::cares(c) {
+                        num_codes.insert(i, page);
+                    }
                     match c {
                         Code::TblDef { .. } | Code::Row | Code::Cell | Code::TblOff if i >= pre_end => {
                             // a new cell/row starts: end this line before it
@@ -996,44 +1301,96 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                             col = (np + COL_WPU / 2) / COL_WPU;
                         }
                         Code::Fmt(crate::fmt::Fmt::Ovrstk(s)) => {
-                            let sz = size_for(st.attrs, st.font.size_cpt);
-                            let ch = crate::fmtmenu::overstrike_char(s);
-                            let w = s.chars().map(|c| m.width(&st.font, sz, c)).max().unwrap_or(0);
-                            cells.push(LCell { col, ch, attrs: shown_attrs(&st), el: i });
+                            // the text screen shows the last character (as 5.1);
+                            // the widest one, in its own size, sets the room
+                            let w = crate::ovrstk::chars(s, st.attrs).into_iter().map(|(c, a)| m.width(&st.font, size_for(a, st.font.size_cpt), c)).max().unwrap_or(0);
+                            let (ch, a) = crate::ovrstk::last(s, st.attrs);
+                            let mut last = st.clone();
+                            last.attrs = a;
+                            cells.push(LCell { col, ch, attrs: shown_attrs(&last), el: i });
                             pos += w;
                             col += 1;
                         }
-                        Code::Fmt(crate::fmt::Fmt::InsertPgNum(style)) => {
+                        Code::Fmt(f @ (crate::fmt::Fmt::InsertPgNum(_) | crate::fmt::Fmt::PgNum { op: crate::fmt::NumOp::Disp, .. })) => {
+                            // the number(s) as they are here: the codes
+                            // before this one, each on the page it was met on
                             let sz = size_for(st.attrs, st.font.size_cpt);
-                            for d in crate::fmt::fill_style(style, &page.to_string()).chars() {
+                            let mut ns = crate::fmt::NumState::start(doc);
+                            for (&k, &pg) in num_codes.range(..i) {
+                                if let El::Code(c) = &els[k] {
+                                    ns.apply(c, pg);
+                                }
+                            }
+                            let shown = match f {
+                                crate::fmt::Fmt::InsertPgNum(style) => ns.fill(style, page),
+                                crate::fmt::Fmt::PgNum { which, .. } => ns.text(*which, page),
+                                _ => String::new(),
+                            };
+                            for d in shown.chars() {
                                 cells.push(LCell { col, ch: d, attrs: shown_attrs(&st), el: i });
                                 pos += m.width(&st.font, sz, d);
                                 col += 1;
                             }
                         }
-                        Code::Note { kind, .. } => {
-                            let num = match note_nums.get(&i) {
-                                Some(n) => *n,
-                                None => {
-                                    let n = if *kind == NoteKind::Foot {
-                                        foot_no += 1;
-                                        foot_no
-                                    } else {
-                                        end_no += 1;
-                                        end_no
-                                    };
-                                    note_nums.insert(i, n);
-                                    n
+                        Code::Fmt(crate::fmt::Fmt::Counter { op: crate::counters::CountOp::Disp, .. } | crate::fmt::Fmt::FileName { .. }) => {
+                            // a counter or the file name: its text, wrapping as typed text
+                            let sz = size_for(st.attrs, st.font.size_cpt);
+                            let text = crate::counters::code_text(doc, &counted, i, c).unwrap_or_default();
+                            let w: i32 = text.chars().map(|d| m.width(&st.font, sz, d)).sum();
+                            if pos + w > rm_limit && !cells.is_empty() {
+                                if let Some((bi, cl, kl, snap)) = last_break.take() {
+                                    cells.truncate(cl);
+                                    caret.truncate(kl);
+                                    st = snap;
+                                    i = bi;
+                                    term = LineEnd::Soft;
+                                    break;
                                 }
-                            };
-                            let mut a = st.attrs;
-                            a.set(Attr::Superscript, true);
-                            let sz = size_for(a, st.font.size_cpt);
-                            for d in num.to_string().chars() {
-                                let w = m.width(&st.font, sz, d);
-                                cells.push(LCell { col, ch: d, attrs: a, el: i });
-                                pos += w;
+                            }
+                            for d in text.chars() {
+                                cells.push(LCell { col, ch: d, attrs: shown_attrs(&st), el: i });
+                                pos += m.width(&st.font, sz, d);
                                 col += 1;
+                            }
+                        }
+                        Code::Fmt(crate::fmt::Fmt::BarCode(d)) => {
+                            // [Bar Code]: blank room as wide as the bars, the line as tall as they are
+                            let w = crate::barcode::width(d);
+                            if pos + w > rm_limit && !cells.is_empty() {
+                                if let Some((bi, cl, kl, snap)) = last_break.take() {
+                                    cells.truncate(cl);
+                                    caret.truncate(kl);
+                                    st = snap;
+                                    i = bi;
+                                    term = LineEnd::Soft;
+                                    break;
+                                }
+                            }
+                            let ncols = ((w + COL_WPU / 2) / COL_WPU).max(1);
+                            for k in 0..ncols {
+                                cells.push(LCell { col: col + k, ch: '\u{a0}', attrs: st.attrs, el: i });
+                            }
+                            pos += w;
+                            col += ncols;
+                            max_sz = max_sz.max((crate::barcode::TALL * 5 / 4 * 6) as u32);
+                            max_h = max_h.max(crate::barcode::TALL * 3 / 2);
+                        }
+                        Code::Note { .. } => {
+                            // the number in its style (superscript, unless
+                            // the options say otherwise)
+                            let mut a = st.attrs;
+                            for e in note_marks.get(&i).map(|v| v.as_slice()).unwrap_or(&[]) {
+                                match e {
+                                    El::Code(Code::AttrOn(x)) => a.set(*x, true),
+                                    El::Code(Code::AttrOff(x)) => a.set(*x, false),
+                                    El::Ch(d) => {
+                                        let w = m.width(&st.font, size_for(a, st.font.size_cpt), *d);
+                                        cells.push(LCell { col, ch: *d, attrs: a, el: i });
+                                        pos += w;
+                                        col += 1;
+                                    }
+                                    _ => {}
+                                }
                             }
                         }
                         Code::Tab | Code::Indent | Code::DblIndent | Code::Fmt(crate::fmt::Fmt::HardTab(_) | crate::fmt::Fmt::DecTab) => {
@@ -1072,6 +1429,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                                     tcol,
                                     dec: None,
                                     leader: leader && matches!(c, Code::Tab),
+                                    dots: st.fx.dot_leader,
                                     el: i,
                                 });
                             }
@@ -1120,7 +1478,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                             let desc = (st.font.size_cpt as i32 * 12 / 72) / 5;
                             max_h = max_h.max(h + desc);
                         }
-                        Code::GBox(_) | Code::BoxOpt(_) | Code::BoxNewNum(..) => gx.visit(i, c),
+                        Code::GBox(_) | Code::BoxOpt(_) | Code::BoxNewNum(..) | Code::Fmt(crate::fmt::Fmt::Counter { .. }) => gx.visit(i, c),
                         Code::Center | Code::FlushRight | Code::FlushRightDot => {
                             if let Some(sg) = seg.take() {
                                 finish_seg(&sg, &mut cells, &mut caret, &mut pos, &mut col);
@@ -1131,7 +1489,13 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                                 (SegKind::Right, rm_limit, rm_col)
                             };
                             let leader = matches!(c, Code::FlushRightDot);
-                            seg = Some(Seg { fc: cells.len(), fk: caret.len() - 1, start_pos: pos, start_col: col, kind: k, target, tcol, dec: None, leader, el: i });
+                            seg = Some(Seg { fc: cells.len(), fk: caret.len() - 1, start_pos: pos, start_col: col, kind: k, target, tcol, dec: None, leader, dots: st.fx.dot_leader, el: i });
+                        }
+                        Code::Fmt(crate::fmt::Fmt::EndCenter) => {
+                            if let Some(sg) = seg.take() {
+                                finish_seg(&sg, &mut cells, &mut caret, &mut pos, &mut col);
+                                seg_ended = true;
+                            }
                         }
                         Code::Mark(Mark::Ref { text, .. }) => {
                             // the referenced number is shown in the text
@@ -1147,7 +1511,8 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                         Code::Merge(_) | Code::MathOp(_) => {
                             // merge codes / math operators show as text-like codes
                             let sz = size_for(st.attrs, st.font.size_cpt);
-                            for ch in crate::merge::screen_text(c).chars() {
+                            let icon = mroles.as_ref().is_some_and(|r| r[i] == crate::merge::role::ICON);
+                            for ch in if icon { crate::merge::ICON.to_string() } else { crate::merge::screen_text(c) }.chars() {
                                 let w = m.width(&st.font, sz, ch);
                                 cells.push(LCell { col, ch, attrs: st.attrs, el: i });
                                 pos += w;
@@ -1158,6 +1523,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                             }
                         }
                         Code::Math(on) => math_on = *on,
+                        Code::Fmt(crate::fmt::Fmt::DropCap { lines, margin }) => drop_pending = Some((*lines, *margin)),
                         other => apply_code(&mut st, other),
                     }
                     i += 1;
@@ -1169,11 +1535,18 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         }
         // caret entry for the end position
         caret.push((col, pos));
-        let had_seg = seg.is_some();
+        let had_seg = seg.is_some() || seg_ended;
         let line_just = first_just.unwrap_or(st.just);
         if let Some(sg) = seg.take() {
             // the end caret belongs to the segment too
+            let before = (col, pos);
+            let whole = cell_dec && sg.fc == 0 && sg.fk == 0;
             finish_seg(&sg, &mut cells, &mut caret, &mut pos, &mut col);
+            if let (true, Some(k)) = (whole, caret.first_mut()) {
+                // (the place in front of the first character moves too)
+                k.0 += col - before.0;
+                k.1 += pos - before.1;
+            }
         }
         let shift_seg = |cells: &mut Vec<LCell>, caret: &mut Vec<(i32, i32)>, from_c: usize, from_k: usize, dpos: i32, dcol: i32| {
             for c in cells.iter_mut().skip(from_c) {
@@ -1213,6 +1586,11 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                 LineEnd::Soft => st.fx.leading.0,
                 LineEnd::Hard | LineEnd::HardPage => st.fx.leading.1,
                 _ => 0,
+            }
+            // [Para Spacing]: room after the last line of a paragraph
+            + match term {
+                LineEnd::Hard if in_cell.is_none() && st.fx.par_spacing != 100 => (max_h as i64 * (st.fx.par_spacing as i64 - 100) / 100).max(-(max_h as i64) / 2) as i32,
+                _ => 0,
             };
         if y + height > st.page_h - st.bottom && !lines.is_empty() && y > st.top {
             if let Some(prev) = lines.last_mut() {
@@ -1241,6 +1619,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
             crate::bidi::reorder_line(&mut cells, &mut caret, line_start, rtl, &b);
         }
         let line = Line {
+            tall: (max_sz as i64 * 12 / 72) as i32,
             start: line_start,
             end: i,
             term,
@@ -1255,6 +1634,18 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
             hyph: hyph_end,
         };
         lines.push(line);
+        // drop cap: one line less beside the letter
+        if !std::mem::take(&mut drop_new) {
+            drop_rows.0 = drop_rows.0.saturating_sub(1);
+        }
+        if term != LineEnd::Soft {
+            drop_pending = None;
+        }
+        drop_run = None;
+        para_first = term != LineEnd::Soft;
+        if term == LineEnd::Cell {
+            drop_rows.0 = 0;
+        }
         {
             let li = lines.len() - 1;
             line_col.push(colrun.as_ref().map(|r| r.line_col()));
@@ -1264,11 +1655,19 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
             let v = match tbl.as_mut() {
                 _ if par.is_some() => par.unwrap().next_vrow(),
                 Some(t) if t.col.is_some() => {
-                    let v = t.row_base + t.cell_lines;
-                    t.cell_lines += 1;
-                    t.row_max = t.row_max.max(t.cell_lines);
-                    v
+                    if t.limit > 0 && t.cell_lines >= t.limit {
+                        // a single-line row, a row of fixed height: what
+                        // does not fit is not shown
+                        lines[li].cells.clear();
+                        t.row_base + t.limit - 1
+                    } else {
+                        let v = t.row_base + t.cell_lines;
+                        t.cell_lines += 1;
+                        t.row_max = t.row_max.max(t.cell_lines);
+                        v
+                    }
                 }
+                _ if gx_right.is_some() => gx_right.unwrap().0,
                 _ => {
                     let v = next_vrow;
                     next_vrow += 1;
@@ -1280,9 +1679,17 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                 ls.push(li);
             }
             line_vrow.push(v);
+            // the left part of a row beside a graphics box: the right
+            // part follows on the same row
+            if let Some((a, b)) = gx_left.filter(|_| tbl.is_none() && i < n) {
+                gx_second = Some((a, b, v, height));
+            }
         }
-        y += height;
-        gx.consume(height, page);
+        if gx_second.is_none() {
+            let h = gx_right.map_or(height, |(_, h0)| h0.max(height));
+            y += h;
+            gx.consume(h, page);
+        }
         if tbl.is_none() {
             let cx = crate::gfx::Ctx { left: st.left, right: st.right, top: st.top, bottom: st.bottom, page_w: st.page_w, page_h: st.page_h, page, y, vrow: Some(next_vrow), line: lines.len() };
             gx.activate_range(doc, line_start..i, &cx, m);
@@ -1307,6 +1714,8 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         if i >= n && matches!(term, LineEnd::Hard | LineEnd::HardPage) {
             // empty last line after a final HRt
             let (lm, rm) = colrun.as_mut().map(|r| r.edges(n, col_hints)).unwrap_or((st.left, st.page_w - st.right));
+            // (a new paragraph: paragraph margin and first line indent)
+            let (lm, rm) = if tbl.is_none() { ((lm + st.fx.par_left + st.fx.first_indent).max(0), rm - st.fx.par_right) } else { (lm, rm) };
             let pos = lm;
             let col = lm / COL_WPU;
             if y + st_line_height(&st, st.font.size_cpt) > st.page_h - st.bottom && y > st.top {
@@ -1319,6 +1728,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                 y = st.top;
             }
             lines.push(Line {
+                tall: 0,
                 start: n,
                 end: n,
                 term: LineEnd::Eof,
@@ -1355,6 +1765,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
     if lines.is_empty() {
         let col = st.left / COL_WPU;
         lines.push(Line {
+            tall: 0,
             start: 0,
             end: 0,
             term: LineEnd::Eof,
@@ -1371,6 +1782,28 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         vrows = vec![VRow::Lines(vec![0])];
         line_vrow = vec![0];
         line_col = vec![None];
+    }
+    // vertical alignment in table cells: the lines of a cell that is
+    // lower than its row move down, by whole lines
+    for (first, base, va) in va_cells {
+        let n = (first..lines.len()).take_while(|&li| line_vrow[li] == base + (li - first)).count();
+        let rows = vrows[base.min(vrows.len())..].iter().take_while(|v| matches!(v, VRow::Lines(_))).count();
+        let free = rows.saturating_sub(n);
+        let off = if va == VAlign::Center { free / 2 } else { free };
+        if n == 0 || off == 0 {
+            continue;
+        }
+        for li in (first..first + n).rev() {
+            let v = line_vrow[li];
+            if let VRow::Lines(ls) = &mut vrows[v] {
+                ls.retain(|x| *x != li);
+            }
+            if let VRow::Lines(ls) = &mut vrows[v + off] {
+                let at = ls.partition_point(|x| *x < li);
+                ls.insert(at, li);
+            }
+            line_vrow[li] = v + off;
+        }
     }
     let _ = page;
     vrows.retain(|v| !matches!(v, VRow::Lines(ls) if ls.is_empty()) || true);
@@ -1409,8 +1842,15 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
 /// Total height of a block of nested text (note, header) laid out with the
 /// document's page setup.
 pub fn block_height(doc: &Document, els: &[El], m: &dyn Metrics) -> i32 {
+    block_line_heights(doc, els, m).iter().sum()
+}
+
+/// … and the heights of its lines.
+pub fn block_line_heights(doc: &Document, els: &[El], m: &dyn Metrics) -> Vec<i32> {
     let mut d = Document::new();
     d.init = doc.init.clone();
+    d.opts = doc.opts.clone();
+    d.file_path = doc.file_path.clone();
     d.init.page_height = i32::MAX / 4;
     d.els = els.to_vec();
     let mut sub = layout_lines_only(&d, m);
@@ -1418,7 +1858,7 @@ pub fn block_height(doc: &Document, els: &[El], m: &dyn Metrics) -> i32 {
     if sub.len() > 1 && sub.last().is_some_and(|l| l.start == l.end) {
         sub.pop();
     }
-    sub.iter().map(|l| l.height).sum()
+    sub.iter().map(|l| l.height).collect()
 }
 
 fn layout_lines_only(doc: &Document, m: &dyn Metrics) -> Vec<Line> {
@@ -1433,6 +1873,140 @@ fn layout_lines_only(doc: &Document, m: &dyn Metrics) -> Vec<Line> {
 pub const HF_GAP: i32 = 192;
 /// Footnote separator: blank line + 2" rule.
 pub const NOTE_SEP: i32 = 300;
+
+/// What pagination knows of a footnote.
+struct NoteDim {
+    /// Heights of its lines as it prints.
+    lines: Vec<i32>,
+    /// Room below it, up to the next note.
+    between: i32,
+    /// "Amount of Note to Keep Together".
+    keep: i32,
+    /// Height of a continued message (0: none are printed).
+    msg: i32,
+}
+
+/// Notes placed by `FootArea::fit`.
+#[derive(Default)]
+struct NoteFit {
+    pieces: Vec<NotePiece>,
+    /// Height of the pieces, with their messages and the room between notes.
+    used: i32,
+    /// What is left for the following pages: (note, first line).
+    carry: Vec<(usize, usize)>,
+}
+
+/// The footnotes at the foot of the page being filled, and what goes on
+/// to the following pages of the footnotes that were split.
+#[derive(Default)]
+struct FootArea {
+    dims: std::collections::HashMap<usize, NoteDim>,
+    /// Height of the footnotes of this page, separator included.
+    h: i32,
+    carry: Vec<(usize, usize)>,
+    /// A note was split on this page: nothing more goes on it.
+    full: bool,
+    pages: Vec<Vec<NotePiece>>,
+}
+
+impl FootArea {
+    fn whole(&self, k: usize) -> i32 {
+        self.dims.get(&k).map_or(0, |d| d.lines.iter().sum::<i32>() + d.between)
+    }
+
+    /// Place `items` (note, first line) in `avail` of height.  A note that
+    /// does not fit whole is split when at least the amount to keep
+    /// together fits (the continuation of a note needs no such amount);
+    /// the notes after a split one go to the following page.  None: they
+    /// do not fit — unless `forced`, which places what fits; `progress`
+    /// places one line at least (the notes carried to a new page).
+    fn fit(&self, items: &[(usize, usize)], avail: i32, forced: bool, progress: bool) -> Option<NoteFit> {
+        let mut f = NoteFit::default();
+        for (i, &(k, from)) in items.iter().enumerate() {
+            let Some(d) = self.dims.get(&k) else { continue };
+            if !f.carry.is_empty() {
+                f.carry.push((k, from));
+                continue;
+            }
+            let n = d.lines.len();
+            let from = from.min(n);
+            let above = if from > 0 { d.msg } else { 0 };
+            let rest: i32 = d.lines[from..].iter().sum();
+            // (the room below the last note may hang over)
+            if f.used + above + rest <= avail || n - from == 0 {
+                f.pieces.push(NotePiece { el: k, from, to: n, last: true });
+                f.used += above + rest + d.between;
+                continue;
+            }
+            // the lines that fit with the continued message below them
+            let (mut take, mut h) = (0, above);
+            while from + take + 1 < n && f.used + h + d.lines[from + take] + d.msg <= avail {
+                h += d.lines[from + take];
+                take += 1;
+            }
+            let (mut need, mut kept) = (0, 0);
+            if from == 0 {
+                while need < n && kept < d.keep {
+                    kept += d.lines[need];
+                    need += 1;
+                }
+            }
+            if take < need.max(1) {
+                if !forced {
+                    return None;
+                }
+                if take == 0 && progress && i == 0 {
+                    if from + 1 == n {
+                        f.pieces.push(NotePiece { el: k, from, to: n, last: true });
+                        f.used += above + rest + d.between;
+                        continue;
+                    }
+                    take = 1;
+                    h = above + d.lines[from];
+                }
+            }
+            if take > 0 {
+                f.pieces.push(NotePiece { el: k, from, to: from + take, last: false });
+                f.used += h + d.msg;
+            }
+            f.carry.push((k, from + take));
+        }
+        Some(f)
+    }
+
+    fn new_page(&mut self) {
+        self.pages.push(vec![]);
+        self.h = 0;
+        self.full = false;
+    }
+
+    /// The first row of a page is about to be placed: what was left of
+    /// the footnotes of the pages before comes first, in `avail` of height
+    /// (the page's room less its first row).
+    fn start_page(&mut self, avail: i32) {
+        if self.carry.is_empty() || self.h > 0 {
+            return;
+        }
+        let items = std::mem::take(&mut self.carry);
+        let f = self.fit(&items, avail - NOTE_SEP, true, true).unwrap_or_default();
+        self.add(f);
+    }
+
+    /// Notes placed on this page.
+    fn add(&mut self, f: NoteFit) {
+        if !f.pieces.is_empty() {
+            if self.h == 0 {
+                self.h = NOTE_SEP;
+            }
+            self.h += f.used;
+            if let Some(p) = self.pages.last_mut() {
+                p.extend(f.pieces);
+            }
+        }
+        self.full |= !f.carry.is_empty();
+        self.carry.extend(f.carry);
+    }
+}
 
 /// Pass 2: assign pages and vertical positions (per visual row),
 /// honouring T/B margins, headers, footers and footnotes.
@@ -1467,30 +2041,34 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                     top = lb.mt;
                     bottom = lb.mb;
                 }
-                paper = Some(p.clone())
+                paper = crate::pagex::set_paper(&paper, p)
             }
+            El::Code(Code::Fmt(crate::fmt::Fmt::Subdivide(s))) => paper = crate::pagex::subdivide(init, &paper, *s),
             _ => {}
         }
     }
     let mut page_h;
     let mut page_paper: Vec<Option<crate::fmt::Paper>> = vec![];
-    type Hf = [Option<(usize, Occurrence, i32)>; 4];
-    let mut hf: Hf = [None; 4];
+    type Hf = [Option<(usize, Occurrence, i32)>; HF_KINDS];
+    let mut hf: Hf = [None; HF_KINDS];
     let mut hf_cache: std::collections::HashMap<usize, i32> = Default::default();
-    let mut note_cache: std::collections::HashMap<usize, i32> = Default::default();
+    let note_ctx = crate::notes::Ctx::new(doc);
+    let mut msg_cache: std::collections::HashMap<u32, i32> = Default::default();
+    let mut foot = FootArea { pages: vec![vec![]], ..Default::default() };
     let mut page: u32 = 1;
-    let mut notes_h = 0;
-    let mut page_hf: Vec<[Option<usize>; 4]> = vec![];
-    let mut page_notes: Vec<Vec<usize>> = vec![vec![]];
+    let mut page_hf: Vec<[Option<usize>; HF_KINDS]> = vec![];
+    // [Header Sep], [Footer Sep]: the room between header and text, text
+    // and footer
+    let hf_sep = std::cell::Cell::new(crate::fmtpage::hf_sep_start(doc));
     let body_top = |hf: &Hf, page: u32, top: i32| {
-        let h = hf[..2].iter().flatten().filter(|x| x.1.applies(page)).map(|x| x.2 + HF_GAP).max().unwrap_or(0);
+        let h = hf[..2].iter().flatten().filter(|x| x.1.applies(page)).map(|x| x.2 + hf_sep.get()[0]).max().unwrap_or(0);
         top + h
     };
     let body_bottom = |hf: &Hf, page: u32, bottom: i32, page_h: i32| {
-        let h = hf[2..].iter().flatten().filter(|x| x.1.applies(page)).map(|x| x.2 + HF_GAP).max().unwrap_or(0);
+        let h = hf[2..4].iter().flatten().filter(|x| x.1.applies(page)).map(|x| x.2 + hf_sep.get()[1]).max().unwrap_or(0);
         page_h - bottom - h
     };
-    let snap = |hf: &Hf| [hf[0].map(|x| x.0), hf[1].map(|x| x.0), hf[2].map(|x| x.0), hf[3].map(|x| x.0)];
+    let snap = |hf: &Hf| hf.map(|x| x.map(|x| x.0));
     let scan_codes = |range: std::ops::Range<usize>,
                       hf: &mut Hf,
                       hf_cache: &mut std::collections::HashMap<usize, i32>,
@@ -1501,11 +2079,12 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             if let El::Code(c) = &doc.els[k] {
                 match c {
                     Code::HeadFoot { which, occ, els } => {
-                        let w = (*which & 3) as usize;
+                        let w = (*which as usize).min(HF_KINDS - 1);
                         if *occ == Occurrence::Discontinue {
                             hf[w] = None;
                         } else {
-                            let h = *hf_cache.entry(k).or_insert_with(|| block_height(doc, els, m));
+                            // a watermark takes no room: it lies behind the text
+                            let h = if w >= HF_WATERMARK as usize { 0 } else { *hf_cache.entry(k).or_insert_with(|| block_height(doc, els, m)) };
                             hf[w] = Some((k, *occ, h));
                         }
                     }
@@ -1513,13 +2092,19 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                         *top = *t;
                         *bottom = *b;
                     }
+                    Code::Fmt(crate::fmt::Fmt::HfSep { footer, dist }) => {
+                        let mut s = hf_sep.get();
+                        s[*footer as usize] = *dist;
+                        hf_sep.set(s);
+                    }
                     Code::Fmt(crate::fmt::Fmt::Paper(p)) => {
                         if let Some(lb) = &p.labels {
                             *top = lb.mt;
                             *bottom = lb.mb;
                         }
-                        *paper = Some(p.clone());
+                        *paper = crate::pagex::set_paper(paper, p);
                     }
+                    Code::Fmt(crate::fmt::Fmt::Subdivide(s)) => *paper = crate::pagex::subdivide(init, paper, *s),
                     _ => {}
                 }
             }
@@ -1550,7 +2135,26 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             }
         }
     }
+    // rows of fixed height (Row Format): their visual rows share it
+    let mut fixed_h: Vec<Option<i32>> = vec![None; nv];
+    {
+        let mut v = 0;
+        while v < nv {
+            let Some((t, r)) = vrow_tbl[v].filter(|_| matches!(l.vrows[v], VRow::Lines(_))) else {
+                v += 1;
+                continue;
+            };
+            let n = (v..nv).take_while(|&k| vrow_tbl[k] == Some((t, r)) && matches!(l.vrows[k], VRow::Lines(_))).count();
+            if let Some(h) = l.tables[t].fx.row(r).height {
+                for k in 0..n {
+                    fixed_h[v + k] = Some(h / n as i32 + if k + 1 == n { h % n as i32 } else { 0 });
+                }
+            }
+            v += n;
+        }
+    }
     let mut vrow_h = vec![0; nv];
+    let border_pads = crate::borders::vrow_pads(doc, l);
     let mut tbl_repeats: Vec<TblRepeat> = vec![];
     let mut vrow_y = vec![0; nv];
     let mut vrow_page = vec![1; nv];
@@ -1579,9 +2183,13 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                 ls.iter().any(|&li| l.lines[li].term == LineEnd::HardPage && l.line_col.get(li).is_none_or(|c| c.is_none())),
                 ls.clone(),
             ),
-            VRow::Border { table, kind, .. } => (l.tables[*table].border_height(*kind), false, vec![]),
+            VRow::Border { table, kind, row } => (l.tables[*table].border_height(*kind, *row), false, vec![]),
+
             VRow::Gap(h) => (*h, false, vec![]),
         };
+        // room for the top and bottom line of a paragraph border
+        let pad = border_pads.as_ref().and_then(|p| p.get(v)).copied().unwrap_or((0, 0));
+        let height = fixed_h[v].unwrap_or(height) + pad.0 + pad.1;
         vrow_h[v] = height;
         if v > 0 {
             for &li in &line_ids {
@@ -1595,19 +2203,40 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                 page_paper[page as usize - 1] = paper.clone();
             }
         }
-        let mut row_notes = vec![];
-        let mut row_notes_h = 0;
+        let mut row_notes: Vec<(usize, usize)> = vec![];
         for &li in &line_ids {
             for k in l.lines[li].start..l.lines[li].end {
                 if let El::Code(Code::Note { kind: NoteKind::Foot, els }) = &doc.els[k] {
-                    let h = *note_cache.entry(k).or_insert_with(|| block_height(doc, els, m) + 60);
-                    row_notes.push(k);
-                    row_notes_h += h;
+                    // the note as it prints (its number in front, its line
+                    // spacing) and the room up to the next note
+                    foot.dims.entry(k).or_insert_with(|| {
+                        let o = note_ctx.foot(k);
+                        let msg = if o.continued { *msg_cache.entry(o.within).or_insert_with(|| block_height(doc, &crate::notes::cont_block(o, false), m)) } else { 0 };
+                        NoteDim { lines: block_line_heights(doc, &crate::notes::foot_block(o, l.note_nums.get(&k).copied().unwrap_or(0), els), m), between: o.between, keep: o.keep, msg }
+                    });
+                    row_notes.push((k, 0));
                 }
             }
         }
-        let extra = if row_notes.is_empty() { 0 } else { row_notes_h + if notes_h == 0 { NOTE_SEP } else { 0 } };
-        let limit = body_bottom(&hf, page, bottom, page_h) - notes_h - extra;
+        // (footnotes are split outside text columns only)
+        let cols = flow.is_some() || line_ids.iter().any(|&li| l.line_col.get(li).is_some_and(|c| c.is_some()));
+        if first_on_page {
+            foot.start_page(body_bottom(&hf, page, bottom, page_h) - y - height);
+        }
+        // where the text of the page must end: above its footnotes, those
+        // of this row included — whole, or as much of the last one as must
+        // stay with its reference
+        let limit = {
+            let room = body_bottom(&hf, page, bottom, page_h) - foot.h;
+            let sep = if foot.h == 0 { NOTE_SEP } else { 0 };
+            if cols {
+                room - if row_notes.is_empty() { 0 } else { sep + row_notes.iter().map(|x| foot.whole(x.0)).sum::<i32>() }
+            } else if foot.full || (!row_notes.is_empty() && foot.fit(&row_notes, room - sep - y - height, false, false).is_none()) {
+                y - 1
+            } else {
+                room
+            }
+        };
         let overflow = y + height > limit;
         if overflow && !first_on_page && flow.is_none() {
             // keep-together rows: break before the first of them instead
@@ -1633,8 +2262,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                 }
             }
             page += 1;
-            page_notes.push(vec![]);
-            notes_h = 0;
+            foot.new_page();
             page_h = crate::fmtlayout::paper_height(init, &paper);
             y = body_top(&hf, page, top);
             page_hf.push(snap(&hf));
@@ -1642,16 +2270,10 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                 f.new_page(y);
             }
             page_paper.push(paper.clone());
+            foot.start_page(body_bottom(&hf, page, bottom, page_h) - y - height);
         }
         if first_on_page || vrow_page.get(v.wrapping_sub(1)).is_some_and(|p| *p != page) {
             page_first_v = v;
-        }
-        if !row_notes.is_empty() {
-            if notes_h == 0 {
-                notes_h += NOTE_SEP;
-            }
-            notes_h += row_notes_h;
-            page_notes[page as usize - 1].extend(row_notes);
         }
         // a table continues on this page: room for its header rows
         if v > 0 && (brk || first_on_page) && flow.is_none() {
@@ -1674,7 +2296,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                     // the header rows, too
                     let last = if border.is_some() { end - 1 } else { end };
                     let h = vrow_y[last] + vrow_h[last] - vrow_y[first];
-                    let room = body_bottom(&hf, page, bottom, page_h) - notes_h - y;
+                    let room = body_bottom(&hf, page, bottom, page_h) - foot.h - y;
                     // (the header rows must stand on one page themselves
                     // and leave room for text below them)
                     if end < v && last > first && vrow_page[first] == vrow_page[last] && h > 0 && h + height <= room {
@@ -1682,6 +2304,22 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                         y += h;
                     }
                 }
+            }
+        }
+        if !row_notes.is_empty() {
+            let sep = if foot.h == 0 { NOTE_SEP } else { 0 };
+            if cols {
+                let f = NoteFit {
+                    used: row_notes.iter().map(|x| foot.whole(x.0)).sum(),
+                    pieces: row_notes.iter().map(|x| NotePiece { el: x.0, from: 0, to: foot.dims[&x.0].lines.len(), last: true }).collect(),
+                    carry: vec![],
+                };
+                foot.add(f);
+            } else if foot.full {
+                // (the rest of an earlier note fills the page)
+                foot.carry.extend(row_notes);
+            } else if let Some(f) = foot.fit(&row_notes, body_bottom(&hf, page, bottom, page_h) - foot.h - sep - y - height, true, false) {
+                foot.add(f);
             }
         }
         vrow_y[v] = y;
@@ -1701,7 +2339,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
         for &li in &line_ids {
             let line = &mut l.lines[li];
             line.page = page;
-            line.y = y;
+            line.y = y + pad.0;
             line.break_after = if line.term == LineEnd::HardPage && !hard_after_col(&l.line_col, li) { Some(PageBreak::Hard) } else { None };
         }
         y += height;
@@ -1711,8 +2349,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             // [HPg] in the last newspaper column: next page
             drows.push(DRow::Break(PageBreak::Hard));
             page += 1;
-            page_notes.push(vec![]);
-            notes_h = 0;
+            foot.new_page();
             y = body_top(&hf, page, top);
             page_hf.push(snap(&hf));
             first_on_page = true;
@@ -1723,8 +2360,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
         if hard_after && v + 1 < nv {
             drows.push(DRow::Break(PageBreak::Hard));
             page += 1;
-            page_notes.push(vec![]);
-            notes_h = 0;
+            foot.new_page();
             page_h = crate::fmtlayout::paper_height(init, &paper);
             y = body_top(&hf, page, top);
             page_hf.push(snap(&hf));
@@ -1732,9 +2368,17 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             first_on_page = true;
         }
     }
+    // what is left of the last footnotes: pages of their own
+    while !foot.carry.is_empty() {
+        page += 1;
+        foot.new_page();
+        page_hf.push(snap(&hf));
+        page_paper.push(paper.clone());
+        foot.start_page(body_bottom(&hf, page, bottom, page_h) - body_top(&hf, page, top));
+    }
     l.pages = page;
     l.page_hf = page_hf;
-    l.page_notes = page_notes;
+    l.page_notes = foot.pages;
     l.vrow_y = vrow_y;
     l.vrow_page = vrow_page;
     l.drows = drows;
@@ -1828,8 +2472,8 @@ mod tests {
         // spacing above and below the text
         assert_eq!(l.lines[0].caret[0].1, g.x[0] + 240);
         assert_eq!(l.lines[0].right, g.x[1] - 120);
-        assert_eq!((g.border_height(BorderKind::Top), g.border_height(BorderKind::Mid), g.border_height(BorderKind::Bottom)), (160, 210, 110));
-        assert_eq!((g.rule_offset(BorderKind::Top), g.rule_offset(BorderKind::Mid)), (30, 80));
+        assert_eq!((g.border_height(BorderKind::Top, 0), g.border_height(BorderKind::Mid, 1), g.border_height(BorderKind::Bottom, 2)), (160, 210, 110));
+        assert_eq!((g.rule_offset(BorderKind::Top, 0), g.rule_offset(BorderKind::Mid, 1)), (30, 80));
         let (a, b) = (plain.lines.last().unwrap(), l.lines.last().unwrap());
         assert_eq!(b.y, a.y + 100 + 150 + 50);
     }

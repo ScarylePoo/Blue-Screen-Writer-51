@@ -1,6 +1,6 @@
 # WordPerfect 5.0 / 5.1 document format (import specification)
 
-Status: implementation-ready for import. Verified against 13 real files (see `wp5_test_report.md`).
+Status: implementation-ready for import and export. Verified against 13 real files (see `wp5_test_report.md`) and, for the writer, against WordPerfect 6.2 for DOS, which opens 5.1 files and saves them (§11). Points settled that way are marked **WP62**.
 Companion files:
 
 * `wp5_charsets.tsv`: WP character sets 0–12 mapped to Unicode.
@@ -57,10 +57,10 @@ Where sources disagree, this document says so and states which one we follow.
 
 ### 2.2 Password protection (WP 5.x)
 
-The algorithm is not documented by WPCorp (PRONOM says so). The description below is reconstructed from libwpd `WPXEncryption.cpp` (LWPD) and has not been verified on a real encrypted file.
+The algorithm is not documented by WPCorp (PRONOM says so). The description below is reconstructed from libwpd `WPXEncryption.cpp` (LWPD) and verified both ways (**WP62**): files WordPerfect 6.2 saved in 5.1 format with the passwords `sesame`, `Pass123` and a 26-character one decrypt to the bytes of the same document saved without a password, and files encrypted this way open in 6.2.
 
-* Password: convert to upper case (ASCII a–z only). Let `L` = its length.
-* Check value, stored at header offset 12: start with `c = 0`. For each password byte `p`, set `c = ror16(c, 1) XOR (p << 8)`.
+* Password: convert to upper case (ASCII a–z only). **Only the first 23 characters count** (the password field of WordPerfect takes no more). Let `L` = its length.
+* Check value: start with `c = 0`. For each password byte `p`, set `c = ror16(c, 1) XOR (p << 8)`. It is stored at header offset 12 **high byte first** (`sesame` gives 0x7F68 and the bytes `7F 68`), unlike every other word of the file.
 * Decryption: bytes 0–15 are in clear. For every file byte at offset `i ≥ 16`, let `k = i − 16`. Then `plain = cipher XOR pw[k mod L] XOR ((L + 1 + k) & 0xFF)`.
 * This covers the prefix as well as the body. Decrypt the whole file before parsing.
 
@@ -116,6 +116,7 @@ Reading rules:
 | 21 (0x15) | WPWin 5.2 OLE objects | ignore or preserve |
 | 0x100–0x1FF | **Styles**, one packet per style | style definitions |
 | 0x200–0x2FF | PS (proportional spacing) width tables | ignore |
+| 48 (0x30) | Fonts, as WordPerfect 6 writes them into a 5.1 file (**WP62**, §3.3) | font names |
 
 ### 3.2 Packet 1: Document summary
 
@@ -125,7 +126,7 @@ creation date (26), descriptive name (5.1: 68 / 5.0: 41), descriptive type (21, 
 
 WP 5.1 then adds: account (161), keywords (161), the byte 0xFF, a 10-byte creation date, and the byte 0xFF.
 
-* Creation date, name and type are padded with spaces to their full length.
+* Creation date, name and type are padded with spaces to their full length. **WP62**: WordPerfect 6.2 writes a space, not a NUL, behind the name (the type follows it directly and ends with the NUL at offset 114), so take the three by their place: date 0–25, name 26–93, type 94–114, the other strings from 115.
 * A packet that **ends in 0xFF** is in 5.1 layout; one that ends in 0x00 is in 5.0 layout. Early WP 5.1 releases (11/6/89) kept a 5.0-layout summary inside a 5.1 file, so test the last byte rather than the header version.
 * 10-byte date: year (short), month, day, hour, minute (bytes). The remaining 4 bytes are unused (0).
 
@@ -149,6 +150,8 @@ WP 5.1 then adds: account (161), keywords (161), the byte 0xFF, a 10-byte creati
 
 * **Packet 2** (5.0): TK documents an 86-byte record with the name pointer at +18 and the point size (3600ths) at +22. **In the real file tested the record is 82 bytes**: KERN.TST has one font and a packet length of 82, which suggests the 4-byte orientation AFC list is absent in 5.0. Treat the record size as 82 when the packet length is a multiple of 82 but not of 86. libwpd assumes 86. The point size at +22 is confirmed: 500/50 = 10 pt for "Courier 10pt 10 Pitch". Packet 15 keeps the point size at +47 (descriptor +24).
 * **Default font**: record 0 of packet 15 (or 2) is the document's initial font (TK p.103, LWPD).
+* **Packet 0x30** (**WP62**): a file WordPerfect 6.2 saves in 5.1 format has no packets 7 and 15. Its fonts are in packet 0x30: a word with the record size (171), then one record per font: the 24-byte descriptor, point size (short, 3600ths), flags byte, 22 bytes, a short, and at +51 the font name in UTF-16, NUL-terminated. Record 0 is the initial font (its name is empty when 6.2 had no printer selected). The Font Change codes of such a file carry matched font # 0 and hash 0; the record whose descriptor equals the descriptor in the code (+5) is its font.
+* What 6.2 makes of packets 7, 15 and 12 written with invented numbers (a made-up descriptor and hash): it takes the font names and sizes (`[Font:*Helvetica]`, the star because no printer has that font) and shows no error.
 * **AFC chaining** (automatic font changes, TK p.104) chooses a different printer font for an attribute, an extended character set or an orientation. It is a printing concern only. **Ignore it on import.**
 
 ### 3.4 Packet 8: embedded graphics
@@ -353,7 +356,10 @@ Flags byte (TK p.23; INC confirms the bit meanings):
 | kind 1, bit5 = 1 | `[Flsh Rgt]` (Alt+F6) |
 | kind 3, bit5 = 1 or bit3 = 0 | `[Center]` (Shift+F6) |
 | kind 2 | `[←Mar Rel]` (Shift+Tab) |
-| + bit4 | dot-leader variant: `[Dot …]`. WP shows these as `[DEC TAB]` and so on with a dot leader; the exact display name is unverified. |
+| kind 1, bit3 = 1 | `[Rgt Tab]` / `[RGT TAB]`: **this is what real files have for a right tab** (**WP62**: soft `4A`, hard `48`; a hard `08` is taken for a margin release) |
+| + bit4 | dot-leader variant (6.2 shows `[Dec Tab (Dot)]`, `[Flsh Rgt (Dot)]`) |
+
+**WP62**, the flag bytes of typed codes: hard tabs `00` left, `C8` centre, `48` right, `40` decimal; soft tabs `02`, `CA`, `4A`, `42` (+ `10` for a dot leader); `E0` centre, `60` flush right, `70` flush right with dots, `80` margin release. 6.2 writes a `83` behind the text of every centred or aligned piece; it also reads files that have none.
 
 Center, Align and Flush Right are **paired**. The text that follows is centered or aligned until a `0x83` or `0x8F` code (`[C/A/Flrt]`), or until the end of the line. Tabs and margin release are open codes.
 
@@ -414,13 +420,13 @@ Groups in 5.1: 0xD0–0xDF, 0xE1 (Intellitag only, WPWin) and 0xFE ("Unknown"). 
 | 0 | Line Height | len 8. +4 old, **+6 new height (wpu); 0 = auto** | `[Ln Height:Auto]` / `[Ln Height:0.167"]` |
 | 1 | Left/Right Margin | len 12. +4/+6 old, **+8 new left, +10 new right (wpu)**. Both are measured from their own paper edge. | `[L/R Mar:1",1"]` |
 | 2 | Line Spacing | len 8. +4 old, **+6 new**: high byte = whole lines, low byte = 1/256 fraction (0x0180 = 1.5) | `[Ln Spacing:1.5]` |
-| 3 | Hyphenation Zone | len 8. +4/+5 old, **+6 left, +7 right**, as fractions /256 of the line (64 = 25 %) | `[HZone:10%,4%]` |
+| 3 | Hyphenation Zone | len 8. +4/+5 old, **+6 left, +7 right**, as fractions /256 of the line (64 = 25 %), rounded down (**WP62**: 12 % and 5 % are `1E 0C`) | `[HZone:10%,4%]` |
 | 4 | **Tab Set** | len 208 (5.0: 204). +4 old positions 40×short, +84 old types 20 bytes, **+104 new positions 40×short (0xFFFF = unused; list ends at the first 0xFFFF), +184 new types** (one nibble per stop, **high nibble = even stop**), +204 old relative margin (5.1), **+206 new relative-tab left margin (0xFFFF = absolute tabs)** | `[Tab Set:…]` |
 | 5 | Top/Bottom Margin | len 12. **+8 new top, +10 new bottom (wpu)** | `[T/B Mar:1",1"]` |
 | 6 | Justification (5.1) | len 6. +4 old, **+5 new**: 0 left, 1 full, 2 center, 3 right, 4 decimal (tables only) | `[Just:Left]` / `[Just:Full]` / `[Just:Center]` / `[Just:Right]` |
 | 7 | Suppress | len 6. **+5 new** bits: 1 page numbering, 2 page number at bottom center, 4 header A, 8 header B, 0x10 footer A, 0x20 footer B, 0x80 code is not at top of page | `[Suppress:PgNum,HA,…]` |
 | 8 | Page Number Position | len 10. **+7 new position**: 0 none, 1 TL, 2 TC, 3 TR, 4 alternating top, 5 BL, 6 BC, 7 BR, 8 alternating bottom. +8 font height. | `[Pg Numbering:Bottom Center]` |
-| 11 | **Form (paper size/type)** | len 247 (5.0: 197). +99 **new desired length**, +101 **new desired width** (wpu), +103 type, +104 name length, +105 name (41 bytes). +146 new effective length, +148 effective width, +150 type, +151 name length, +152 name (41 bytes). **+193 effective orientation (0 portrait, 1 landscape)**. +194 matched form #. 5.1 adds labels at +197…+245: margins, label flags at +222, rows and columns, offsets, sizes, gaps. | `[Paper Sz/Typ:8.5" x 11",Standard]` |
+| 11 | **Form (paper size/type)** | len 247 (5.0: 197). +99 **new desired length**, +101 **new desired width** (wpu), +103 type (1 Standard, 2 Bond, 3 Letterhead, 4 Labels, 5 Envelope, 6 Transparency, 7 Cardstock; OBS: STANDARD.CRS has 1 and no name), +104 name length, +105 name (41 bytes). +146 new effective length, +148 effective width, +150 type, +151 name length, +152 name (41 bytes). **+193 effective orientation (0 portrait, 1 landscape)**. +194 matched form #. 5.1 adds labels at +197…+245: margins, label flags at +222, rows and columns, offsets, sizes, gaps. | `[Paper Sz/Typ:8.5" x 11",Standard]` |
 
 Tab Set details:
 
@@ -433,7 +439,7 @@ Tab Set details:
 
 | sub | name | layout | Reveal Codes |
 |---|---|---|---|
-| 0 | Print color | len 10. +4 old RGB (3 bytes), **+7 new R, G, B** | `[Color:…]` (WP shows a color name, or the RGB values for a custom color) |
+| 0 | Print color | len 10. +4 old RGB (3 bytes), **+7 new R, G, B**, each 0–255 (**WP62**: Red is `AB 00 00`, 67 %) | `[Color:…]` (WP shows a color name, or the RGB values for a custom color) |
 | 1 | **Font change** | len 35 (5.0: 33). +4 old font #, +5 desired font descriptor (24 bytes), **+29 matched font # (index into packet 15/2)**, +30 matched-font hash, **+32 point size (3600ths; 5.1 only)**, +34 typeface flags | `[Font:Courier 10cpi]` |
 | 2 | Color (DrawPerfect palette) | len 6 | — |
 | 3 | Fill pattern (DrawPerfect) | len 10 | — |
@@ -449,8 +455,8 @@ Tab Set details:
 | 0 | Math definition | len 212. +108 new definition (24 bytes, one per column A–X), +132 four calc formulas of 20 bytes each (RPN, nibble-coded constants, TK p.38–39) | `[Math Def]` |
 | 1 | Column definition | len 198. +4 old count, +5 old margins (48 shorts). **+101 flags: bits 0–4 = number of columns (2–24), bit 6 = parallel, bit 7 = parallel with block protect. +102 left/right margin pairs (2 × count shorts, absolute wpu).** | `[Col Def:Newspaper;2;1",4";4.5",7.5"]` |
 | 2 | Paragraph-number definition | len 140 (5.0: 84). +44 new 8-level formats (3 bytes each: punct, style `I` `i` `A` `a` `1`, punct; a first byte of 0 means the 2nd and 3rd bytes are bullets). +68 new starting numbers (8 shorts). 5.1: +104 attach flags, +105 outline flags, +106 outline style name (18 bytes). | `[Par Num Def]` |
-| 3 | Footnote options | len 160. +82 spacing in notes, +84 spacing between notes, +86 amount to keep together. +88 flags: bits 0–1 numbers / characters / letters, bit 2 restart each page, bit 3 "continued" message, bit 4 at bottom of page, bits 5–6 separator line. +89 count of numbering characters, +90 the characters (5 words). +100 / +120 format strings for the number in text and in note (20 bytes each). | `[Ftn Opt]` |
-| 4 | Endnote options | len 160, layout like sub 3 | `[End Opt]` |
+| 3 | Footnote options | len 160: the old values at +4, the new ones at +82, 78 bytes each (**WP62**, every field). +82 line spacing in notes (as in D0/2: `00 01` = 1), +84 space between notes (wpu), +86 amount to keep together (wpu). +88 flags: bits 0–1 numbering 0 numbers / 1 characters / 2 letters, bit 2 restart each page, bit 3 "continued" message, bit 4 at bottom of page, bits 5–6 separator line 0 none / 1 2-inch / 2 margin to margin. +89 count of numbering characters, +90 the characters (5 WP char words). +100 / +120 the styles for the number in text and in note (20 bytes each, NUL-padded: text, `C3`/`C4` attribute codes and `8D` for the number; 5.1's own are `C3 05 C3 8D C4 05 C4` and the same behind five spaces). +140 20 bytes, 0. | `[Ftn Opt]` |
+| 4 | Endnote options | len 160, layout like sub 3 (flags: only the numbering; style in the note `8D 2E`) | `[End Opt]` |
 | 5–9 | Box options: Figure, Table, Text box, User box, Equation | len 128. +66 new values: flags (numbering styles, caption position), shading %, border styles word (4 bits each in the order L R T B, high to low; 0 none, 1 single, 2 double, 3 dashed, 4 dotted, 5 thick, 6 extra thick), min offset, outside spacing ×4, inside spacing ×4, caption-number string (20 bytes), … | `[Fig Opt]` `[Tbl Opt]` `[Txt Opt]` `[Usr Opt]` `[Equ Opt]` |
 | 11 | **Table definition** (5.1) | variable len, see below | `[Tbl Def:I;3,2.17",2.17",2.17"]` |
 | 13 / 14 | Spreadsheet link start / end (5.1) | filename and range with length bytes | `[Link:…]` / `[Link End]` |
@@ -476,7 +482,7 @@ Tab Set details:
 | … | byte × cols | column alignment: bits 0–2 = 0 left, 1 right ("flush right"), 2 center, 3 full, 4 decimal. Bits 4–7 = digits after the decimal point. |
 | | 2 | reserved |
 
-> **Conflict.** TK p.44 says alignment 1 = flush right and 3 = justified for column defaults (D2/0B), but for **cell** justification (DC/00 +14) it says 1 = justified and 3 = flush right. libwpd uses the same reading for both. Verify against a real table with right-aligned columns before relying on either.
+> **Conflict.** TK p.44 says alignment 1 = flush right and 3 = justified for column defaults (D2/0B), but for **cell** justification (DC/00 +14) it says 1 = justified and 3 = flush right. **WP62** settles the cell: 2 is centred and 3 is flush right there. The column byte is not verified.
 
 OBS (PRINTER.TST): `[Tbl Def:Center;4,1.693",1.844",1.245",1.417"]`.
 
@@ -486,16 +492,16 @@ OBS (PRINTER.TST): `[Tbl Def:Center;4,1.693",1.844",1.245",1.417"]`.
 |---|---|---|---|
 | 0 | Decimal/alignment and thousands characters | len 12. **+8 new align char, +10 new thousands separator** (WP char words) | `[Decml/Algn Char:.,,]` |
 | 1 | Underline mode | len 6. **+5**: bit 0 underline spaces, bit 1 underline tabs | `[Undrln:Spaces,Tabs]` |
-| 2 | New footnote number | len 8. **+6** | `[New Ftn Num:n]` |
-| 3 | New endnote number | len 8. **+6** | `[New End Num:n]` |
+| 2 | New footnote number | len 8. +4 old, **+6 new: the number of the note BEFORE**, n − 1 (**WP62**: `[New Ftn Num:5]` is `04 00`, and "restart endnote numbering" behind an endnote placement is 0) | `[New Ftn Num:n]` |
+| 3 | New endnote number | len 8, as sub 2 | `[New End Num:n]` |
 | 4 | New page number | len 10 (5.0: 8). **+6 number** (bit 15 = Roman in 5.0), **+9 type** (5.1): 0 arabic, 1 roman | `[Pg Num:n]` |
-| 5 | Line numbering | len 14. **+9 flags**: bits 0–4 interval, bit 5 restart each page, bit 6 count blank lines, bit 7 **on**. +10 position, +12 starting number. | `[Ln Num:On]` / `[Ln Num:Off]` |
+| 5 | Line numbering | len 14. +4 old flags, +5 old position, +7 old start. **+9 flags**: bits 0–4 interval, bit 5 restart each page, bit 6 blank lines are **not** counted (**WP62**; TK has it the other way round), bit 7 **on**. +10 position, +12 starting number. | `[Ln Num:On]` / `[Ln Num:Off]` |
 | 6 | Advance | len 9. +4 flags: bit 0 absolute, bit 1 horizontal. **+7 new position (s16 wpu; relative values are signed: + = down/right)**. | `[AdvUp:]` `[AdvDn:]` `[AdvLft:]` `[AdvRgt:]` (relative); `[AdvToLn:]` (absolute vertical); `[AdvToPos:]` (absolute horizontal) |
 | 7 | Force odd/even page | len 7. **+6**: 0 even, 1 odd | `[Force:Odd]` / `[Force:Even]` |
-| 8 | Baseline placement for typesetters | len 6. +5 new | `[Bline:On]`? (unverified) |
-| 10 | Word/letter spacing | len 12. **+8 % character width, +10 % space width**; 0 = normal | `[Wrd/Ltr Spacing:…]` |
+| 8 | Baseline placement for typesetters | len 6. +5 new | `[Bline:On]`? (unverified: 6.2 keeps this as a setting of the document, writes no code for it and shows none) |
+| 10 | Word/letter spacing | len 12. **+8 letter spacing, +10 word spacing**, percent of optimal (**WP62**: word 120 %, letter 110 % is `6E 00 78 00`) | `[Wrd/Ltr Spacing:…]` |
 | 11 | Justification limits | len 12. **+8 min %, +10 max %** (0 = unlimited) | `[Just Lim:60,400]` |
-| 12–16 | New box number: figure, table, text, user, equation | len 8. **+6**: bits 5–15 = level 1, bits 0–4 = level 2 | `[New Fig Num:n]` `[New Tbl Num:n]` `[New Txt Num:n]` `[New Usr Num:n]` `[New Equ Num:n]` |
+| 12–16 | New box number: figure, table, text, user, equation | len 8. **+6**: bits 5–15 = level 1, bits 0–4 = level 2, **of the box before** (**WP62** shows `A0 00` as "next figure is 6"; it writes no such code itself) | `[New Fig Num:n]` `[New Tbl Num:n]` `[New Txt Num:n]` `[New Usr Num:n]` `[New Equ Num:n]` |
 | 17 | **Language** | len 8. **+6 two ASCII letters**: US UK OZ CF FR DE SD IT ES PO BR NL DK NO SV SU IS CA GA RU YK CZ SL HR MA GR | `[Lang:DE]` → docx `w:lang` |
 | 18 | Page number style | len 64. **+34 new style text** (30 bytes WP string; ^B = the number) | `[Pg Num Style:…]` |
 | 19 | Text direction (Hebrew/Arabic WP) | len 6 | |
@@ -541,13 +547,13 @@ OBS: PRINTER.TST footer A contains `[Center][Fine]…[C/A/Flrt][SRt][Date:3 1, 4
 
 * **Sub 0, Footnote.**
   * +4 flags: bit 7 = the note uses a character instead of a number; bits 0–3 = character count.
-  * +5 number or character.
+  * +5 number or character (a WP char word). **WP62**: with numbering by characters the third note of `*` is `83 2A 00`; with letters the note has its letter and count 1 (`81 61 00`).
   * +7 `n` = additional pages.
   * +8 a work area of 2 × (n + 1) bytes. Then: short lines on page, short footnote lines, byte footnote pages, **short box count**, short hash.
   * **Text starts at +8 + 2(n+1) + 9.**
 * **Sub 1, Endnote.** +4 flags, +5 number, +7 box count, +9 hash, **text at +11.**
 
-The text usually begins with `[Note Num]` (0x8D), the number inside the note.
+The text begins with `[Note Num]` (0x8D), the number inside the note, **and nothing else**: the superscript and the spaces of the number come from the note options (OBS: PRINTER.TST; **WP62**). 6.2 puts 5.1's standard style around a bare `8D` when it reads the file. When 6.2 saves a 5.1 file it has read, it writes the style into every note instead (`C3 05 C3`, five spaces, `8D`, `C4 05 C4`; endnotes `8D 2E`) and an options code with an empty style in the note.
 
 Reveal Codes: `[Footnote:1;[Note Num]text]` and `[Endnote:1;…]`. In the body, the reference mark goes where the D6 code sits.
 
@@ -558,8 +564,8 @@ Reveal Codes: `[Footnote:1;[Note Num]text]` and `[Endnote:1;…]`. In the body, 
 | 0 / 1 | Begin / end marked text | len 5. +4 flags: low nibble = level or list 0–4, high nibble 0 ToC, 2 list | `[Mark:ToC,1]` … `[End Mark:ToC,1]`; `[Mark:List,n]` |
 | 2 | Define marked text | +4 flags: high nibble 0 ToC, 1 index, 2 list, 3 ToA. +5 five definition bytes (page-number style 0–4). +10 concordance filename (NUL-terminated). | `[Def Mark:ToC,n]` `[Def Mark:Index]` `[Def Mark:List,n]` `[Def Mark:ToA,n]` |
 | 3 | Index entry | +4 heading, NUL, subheading (not terminated) | `[Index:heading;subheading]` |
-| 4 | Table-of-authorities entry | +4 section (0x20 = short form only), +5 short form, NUL, full form | `[ToA:n;short;Full Form]` |
-| 5 | Endnote placement | len 19 | `[Endnote Placement]` |
+| 4 | Table-of-authorities entry | +4 section, **counted from 0** (0x20 = short form only), +5 a byte (0), **+6 short form**, NUL, full form (**WP62**; TK has the short form at +5) | `[ToA:n;short;Full Form]` |
+| 5 | Endnote placement | len 19; all 0 but +6 = 1 (**WP62**). A hard page and, when the numbers start again, a new endnote number code follow it. | `[Endnote Placement]` |
 | 6 | Save page info | internal | — |
 | 7 | Cross-reference (reference) | +4 type: 0 page, 1 paragraph, 2 footnote, 3 endnote, 4 figure, 5 table, 6 text box, 7 user box, 8 equation. +5 target name, NUL, current text. | `[Ref(name):Pg 3]` |
 | 8 | Cross-reference target | +4 target name, NUL | `[Target(name)]` |
@@ -572,14 +578,14 @@ Reveal Codes: `[Footnote:1;[Note Num]text]` and `[Endnote:1;…]`. In the body, 
 |---|---|---|---|
 | 0 | **Date/time code** | +4 format string. Digits stand for fields: `1` day, `2` month number, `3` month name, `4` 4-digit year, `5` 2-digit year, `6` weekday, `7` hour (24 h), `8` hour (12 h), `9` minute, `0` am/pm. Prefix `%` = zero-pad, `$` = abbreviate. | `[Date:3 1, 4]` → docx DATE field |
 | 1 | Paragraph/outline number | +4 level byte: bits 0–6 level, **bit 7 = fixed level** (otherwise automatic). +5 eight level counters. **+21 display text** (WP string, as last generated). | `[Par Num:Auto]` / `[Par Num:2]` |
-| 2 | **Overstrike** | +4 maximum width (su), **+6 characters** (WP chars and attributes) | `[Ovrstk:e´]`. Import as one composed character: NFC of the base plus combining marks (see the charsets TSV note). |
+| 2 | **Overstrike** | +4 maximum width (su), **+6 characters**: WP characters, and between them attribute on/off codes as in text (`C3 n C3`, `C4 n C4`) | `[Ovrstk:e´]`, `[Ovrstk:[SUBSCPT][BOLD].[bold][subscpt]H]`. Checked with a file WordPerfect 6.2 saved in 5.1 format: `D8 02 14 00 00 01 C3 06 C3 C3 0C C3 2E C4 0C C4 C4 06 C4 68 14 00 02 D8` (+4 is 0 there, +5 is 1). Import as an overstrike code with its attributes. |
 | 3 | Insert page number (5.1) | +4 style string | `[Insert Pg Num:…]` |
 
 ### 6.10 0xD9 Miscellaneous group
 
 | sub | name | layout | Reveal Codes |
 |---|---|---|---|
-| 0 | Printer command | +4: 0 = command, 1 = filename. +5 string. Commands use `<n>` for control codes. | `[Ptr Cmnd:…]` |
+| 0 | Printer command | +4: 0 = command, 1 = filename. +5 the command: **the bytes themselves, no NUL** (**WP62**: `<27>e` typed is `1B 65`; `<n>` is how the screen shows a control code) | `[Ptr Cmnd:…]` |
 | 1 | Conditional end of page | len 5. +4 number of lines to keep together | `[Cndl EOP:n]` |
 | 2 | **Comment** | +4 screen column, +6 lines displayed, **+7 text** (nested) | `[Comment]` → docx comment or hidden text |
 | 3 | Kerning | len 6. **+5**: 0 off, 1 on | `[Kern:On]` / `[Kern:Off]` |
@@ -679,7 +685,7 @@ Tables are linear: `[Tbl Def]` is followed by `[Row][Cell]text[Cell]text…[Row]
 | 7 | byte | **row span** |
 | 8, 10 | short | formatter fields |
 | 12 | short | cell attributes (bit order as §5.3) |
-| 14 | byte | cell justification. Bits 0–2: 0 left, 1 full, 2 center, 3 right, 4 decimal (see the conflict note in §6.3). |
+| 14 | byte | cell justification. Bits 0–2: 0 left, 1 full, 2 center, 3 right, 4 decimal (**WP62**). Real 5.1 files also set 0x20 here when the cell has its own justification; 6.2 writes only bit 0 of the flags at +4. Read either. |
 | 15 | … | optional subgroups: byte id (1 = formula, in math RPN with cell references `A6 s16 rowDelta s16 colDelta`) followed by the data |
 
 **DC/1 Row** (also DD/1 and DD/3):
@@ -839,7 +845,7 @@ Conventions in this table:
 4. **Nested streams** inherit nothing from the surrounding format state, except that headers and footers follow the document initial codes.
 5. **Characters.**
    * `C0` → `wp5_charsets.tsv`; unmapped → PUA U+E000 + set·256 + char.
-   * Set 1 diacritics 1,0–1,22 and set 2 marks are combining in Unicode. Use the *spacing* form given in the TSV note when they stand alone. Use the combining form inside `[Ovrstk]` and NFC-compose the result.
+   * Set 1 diacritics 1,0–1,22 and set 2 marks are combining in Unicode. Use the *spacing* form given in the TSV note when they stand alone. An `[Ovrstk]` stays an overstrike code and keeps its characters as they are.
    * Cyrillic stressed vowels 10,110–147 decompose to base + U+0301 or U+0300.
 6. **Units.** WPU values convert to docx twips as twips = wpu × 1440 / 1200 = wpu × 1.2.
 
@@ -881,7 +887,7 @@ How the table was built, and its status:
 ## 10. Known gaps and uncertainties
 
 * **Reveal Codes spelling** for rarely used codes is not verified against WP 5.1 itself; see the M rows in §7. A one-time check in a running WP 5.1 under DOSBox would settle it.
-* **Table justification codes**: the 1 ↔ 3 conflict noted in §6.3.
+* **Table justification codes**: the cell byte is settled (§6.3); the column byte is not.
 * **Packet 2** (5.0 fonts): the 82-byte record size comes from one file only.
 * **Charset tables** (see the TSV header):
   * Sets 1, 3, 6 and 7, and the basic Greek and Hebrew letters, agree with the WP SDK's own character names in `CHARMAP.ASM` (the roughly 270 named entries in its WP-character half were checked; the thorn-case conflict at 1,88/1,89 and 6 corrected set-7 entries are flagged in the TSV).
@@ -889,5 +895,42 @@ How the table was built, and its status:
   * Cyrillic 10,0–65 (the Russian alphabet in upper/lower pairs, with Ё at 12/13) is reliable. Positions ≥ 66 follow libwpd.
   * PUA use: 176 positions have no known Unicode equivalent and map to the PUA. Most are set 7 bracket and operator *pieces* (large-delimiter building blocks used by the equation editor), plus 4,89–99, a few in set 6, and 2,12, 2,21 and 9,82. The other 255 PUA positions are the user-defined set 12.
   * Defined range per set (from SDK `CHAR.TST`, the WP 5.0 diskette; 5.1 extends some sets): 1: 0–233, 2: 0–27, 3: 0–87, 4: ≥0–75, 5: 0–34, 6: ≥0–218, 7: ≥0–222, 8: ≥0–198, 9: ≥0–43, 10: ≥0–101. The TSV also lists libwpd positions beyond these; that is harmless for import.
-* **Encryption** has not been verified on a real encrypted 5.x file.
+* **Encryption** is verified (§2.2).
 * **WPWin-only codes** (D4/6–9, D2/15–16, D9/8, 0xE1) are documented for skipping only.
+
+---
+
+## 11. Verification against WordPerfect 6.2 (WP62)
+
+WordPerfect 6.2 for DOS opens 5.1 files (it converts them when it retrieves them) and saves in 5.1 format. Both directions were used, with the program run under DOSBox from key scripts and its text screen read back:
+
+* **Our file in Reveal Codes.** One file per group of features, written by `wp5w.rs`, was opened and its Reveal Codes read: every code 6.2 found is there by name. No file was reported as damaged.
+* **Our file saved again by 6.2 in 5.1 format** and compared function by function with what we wrote: what 6.2 understood comes back with the same values.
+* **Typed in 6.2 and saved in 5.1 format**: real bytes for codes the notes had no sample of (footnote options, new note numbers, endnote placement, print colour, printer command, word/letter spacing, line numbering, hard tabs, kerning, leading, advance, justification limits, hyphenation zone, line height, passwords).
+
+What 6.2 showed for our files, by group:
+
+| group | Reveal Codes of 6.2 |
+|---|---|
+| characters | text of sets 1, 3, 4, 6, 8, 10 as written (the DOS screen shows a block for what its font lacks); `[HSpace]`, `[- Soft Hyphen]`, `[- Hyphen]` for 0xA9, a plain `-` for the ASCII hyphen, `[Ovrstk:q~]`. Saved again, every character code is the same. |
+| attributes | all sixteen: `[Ext Large On]` … `[Sm Cap On]` with their Off codes |
+| fonts | `[Font Size:*][Font:*]`; names and sizes arrive (§3.3) |
+| line format | `[Lft Mar:1.5"][Rgt Mar:0.75"]`, `[Ln Spacing:1.5]`, `[Tab Set:Rel; +0.5"L,+2"D.,+3"C,+4"R]`, `[Tab Set:Abs; 2"L,5"R.]`, `[Lft Tab]` `[Dec Tab (Dot)]` `[Cntr Tab]` `[Rgt Tab]`, `[LFT TAB]` `[CNTR TAB]` `[RGT TAB]` `[DEC TAB]`, `[Lft Indent]`, `[Lft/Rgt Indent]`, `[Back Tab]`, `[Cntr on Mar]`, `[Flsh Rgt]`, `[Flsh Rgt (Dot)]`, `[Just:Cntr]` `[Just:Right]` `[Just:Full]` `[Just:Left]`, `[Wrd/Ltr Spacing:120% of Optimal,110% of Optimal]`, `[Leading Adj:…]`, `[Undrln Tab:Yes]`, `[Dec/Align Char:,][Thousands Char:.]`, `[Lang:DE]`, `[Ln Num:…]`, `[VAdvUp:0.1"]` `[VAdvDn:…]` `[HAdvLft:…]` `[HAdvRgt:…]` `[VAdvFromTop:5"]` `[HAdvFromLftEdge:3"]`, `[Ptr Cmnd:<27>E]`, `[Hyph SRt]` |
+| page format | `[Top Mar:0.5"][Bot Mar:1.25"]`, `[Cntr Cur Pg:On]`, `[Pg Num Pos:BotCntr]`, `[Pg Num Fmt:Page [page #]]`, `[Suppress:PgNum,HA]`, `[Pg Num Set:7]`, `[Pg Num Meth:Lev 1;Lowercase Roman]`, `[Force:Odd]`, `[Condl EOP:4]`, `[Block Pro On]` … `[Block Pro Off]`, `[Wid/Orph:On]`, `[HPg]`, `[Formatted Pg Num]` |
+| headers, footers | `[Header A:All Pages;[Cntr on Mar]Header A page [Pg Num Disp:Lev 1]]`, `[Header B:Odd Pages;…]`, `[Footer A:Even Pages;… [Bold On]even[Bold Off][HRt]line 2]`, `[Footer B:All Pages;…]`, `[Header A:Off;]` |
+| notes | `[Footnote:…]`, `[Endnote:…]` with 5.1's style put around the number by 6.2; `[Footnote Num Set:5]`, `[Endnote Num Set:9]`, `[Footnote Num Each Pg:Yes][Footnote Cont Msg:Yes][Footnote Txt Pos:AftTxt][Footnote Sep Ln][Footnote Space:0.1"][Footnote Min:0.75"][Footnote Num Meth:Lev 1;Character]`, `[Endnote Num Meth:Lev 1;Lowercase Letters]`, `[Endnote Placement]` |
+| tables | `[Tbl Def]`, `[Row]`, `[Cell]`; joined cells (across and down), cell justification, bold cell, line styles and the position on the screen; saved again by 6.2 the row codes (lines, shading), the cell codes (spans, attributes) and the definition (position, shading %, header rows, widths) are the bytes we wrote |
+| columns | `[Col Def:Newspaper;2]`, `[HCol]`, `[Col Def:Parallel;3]`, `[Col Def:Off]` |
+| graphics | `[Graph Line:1;Horiz]`, `[Graph Line:3;Vert]`, `[Box (Para):1;Text Box]`, `[Box (Para):2;Figure Box]`, `[Box (Para):3;Equation Box]`, `[Box (Page):4;User Box]`, `[Count Set:Figure Box;…]`; caption, text and equation text come back when saved again |
+| date, merge | `[Date Fmt:US;[Month] [Day#], [Year(4)#]]` `[Date]`; `[MRG:FIELD]1[mrg:field]`, `[MRG:ENDFIELD]`, `[MRG:ENDRECORD]`, `[MRG:DATE]`, `[MRG:NEXTRECORD]`, `[MRG:IF]`, `[MRG:ENDIF]`, `[MRG:KEYBOARD]`, `[MRG:PAGEOFF]`, `[MRG:COMMENT]` |
+| mark text | `[Mrk Txt ToC Begin:2]` … `[Mrk Txt ToC End:2]`, `[Mrk Txt List Begin:3]`, `[Index:Apples;red]`, `[ToA:2;Roe;Full Form]`, `[Target(TGT)]`, `[Ref Pg:TGT]`, `[Ref Footnote:TGT]`, `[Subdoc:CHAP1.WP]`, `[Def Mark:ToC,3:Dot Ldr #]`, `[Def Mark:List,3:(#) Follows]`, `[Def Mark:Index,# Follows;]`, `[Def Mark:ToA,2:…]`, `[Begin Gen Txt][End Gen Txt]` |
+| other | `[Comment]` (shown in its box), `[Math:On]` `[Do Subtot]` `[Do Total]` `[Do Grand Tot]` `[Subtot Entry]` `[Total Entry]` `[Math Neg]` `[Calc Col]` `[Math:Off]`, `[Color:Red]`, `[Color:128,51,26]`, `[Color:Black]` |
+| prefix | the summary (packet 1) and the document initial codes (packet 3) come back byte for byte when 6.2 saves the file again |
+
+What 6.2 does not tell:
+
+* `[Paper Sz/Typ]` shows as `[Ignore:Paper Sz/Typ]`: the 6.2 installation used has no printer, so no paper to match (it also cannot make such a code itself). The sizes are written back unchanged.
+* Codes that 6.2 drops when it reads a 5.1 file, whatever wrote it: `9A` cancel hyphenation, a hyphenation zone and justification limits at its own standard values, baseline placement (D3/8), the concordance name of an index definition. Two codes of a kind next to each other become one.
+* The dot leader and the other options of a table-of-authorities definition (6.2 shows `Flsh Rt #` for every value tried).
+* Characters outside code page 437 cannot be told apart on the DOS text screen; they are known to survive the way through 6.2 unchanged. One correction came out of it: 1,24 is the dotless i (6.2 writes its own 1,239 as 1,24).
+

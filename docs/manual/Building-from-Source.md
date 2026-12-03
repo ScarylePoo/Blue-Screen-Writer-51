@@ -13,7 +13,7 @@ The program is written in Rust. Its source code is public domain ([The Unlicense
 rustup toolchain install stable-x86_64-pc-windows-gnu
 ```
 
-On **Linux**: Rust stable, a C compiler for linking (`build-essential`) and the windowing headers: `sudo apt-get install pkg-config libx11-dev libxkbcommon-dev libwayland-dev` (Debian/Ubuntu names). On **macOS**: Rust stable and the Xcode command line tools. Then `cargo build --release` and `cargo test` as below.
+On **Linux**: Rust stable, a C compiler for linking (`build-essential`) and the windowing headers: `sudo apt-get install pkg-config libx11-dev libxkbcommon-dev libwayland-dev` (Debian/Ubuntu names; the automatic builds also install `libxrandr-dev libxi-dev libxcursor-dev`). On **macOS**: Rust stable and the Xcode command line tools. Then `cargo build --release` and `cargo test` as below; the program is `target/release/bsw51`.
 
 ## Building
 
@@ -46,7 +46,7 @@ The program is a Windows program. Under WSL (Windows Subsystem for Linux), run t
 cargo +stable-x86_64-pc-windows-gnu test
 ```
 
-Test documents are in `tests/data`. They come from the test suites of open-source document-import projects (LibreOffice, libwpd, libmwaw and others) or were made for this project.
+There are about 1,300 tests. Test documents are in `tests/data`. They come from the test suites of open-source document-import projects (LibreOffice, libwpd, libmwaw and others) or were made for this project.
 
 ## Headless test mode
 
@@ -59,13 +59,19 @@ bsw51.exe --config TESTDIR some.docx --keys "{Ctrl-F5}\"6\"" --dump screen.txt -
 | Option | Meaning |
 |---|---|
 | `--config DIR` | Use `DIR` for settings, history and recovery instead of `%APPDATA%\Blue Screen Writer 51`. **Always use this for tests**, so your real settings are not touched. |
-| `--keys "…"` | The keys to play (see below). |
-| `--script FILE` | Read the keys from a file. |
+| `--keys "…"` | The keys to play (see below). No window opens. |
+| `--script FILE` | Read the keys from a file. No window opens. |
 | `--dump FILE` | Write the final screen as text, plus the cursor position and the document's full code stream. |
 | `--png FILE` | Write a screenshot of the final screen. |
 | a file name | Open this document first. |
 
-Key syntax: text in double quotes is typed as it is (`"Hello"`); keys are written in braces, for example `{F6}`, `{Shift-F8}`, `{Alt-F4}`, `{Ctrl-Home}`, `{Enter}`, `{Left}`, `{Bksp}`, `{Del}`, `{Esc}`, `{PgDn}`. Mouse actions: `{Click c,r}`, `{DClick c,r}`, `{Drag c,r}`, `{Up c,r}`, `{Right c,r}`, `{Wheel n}` (column and row on the screen).
+`--dump` and `--png` do something only together with `--keys` or `--script`. Without `--keys` or `--script` the program opens its normal window.
+
+To test the 6.2 interface, put a file `settings.txt` with the line `interface=62` into the `--config` folder before the run. The line `show_extras=no` hides the WordPerfect 6 extras in the 5.1 menus.
+
+**What a headless run does not do.** It never prints (the status line says what would have been printed), never reads the print queue, and opens no system dialog, link, shell or clipboard. Everything else happens for real: keys that save, copy or delete files do so. Use `--config` with a folder of its own, and save only into a folder for tests.
+
+Key syntax: text in double quotes is typed as it is (`"Hello"`; a double quote itself cannot be typed this way); keys are written in braces, for example `{F6}`, `{Shift-F8}`, `{Alt-F4}`, `{Ctrl-Home}`, `{Enter}`, `{Tab}`, `{Left}`, `{Bksp}`, `{Del}`, `{Ins}`, `{Esc}`, `{Space}`, `{PgDn}`, `{Alt-=}`. Mouse actions: `{Click c,r}`, `{DClick c,r}`, `{Drag c,r}`, `{Up c,r}`, `{Right c,r}`, `{Wheel n}` (column and row on the screen).
 
 Remember that the standard keyboard is the **Alternate** keyboard: in scripts, `{F1}` is Help, `{Esc}` is Cancel and `{F3}` is Repeat.
 
@@ -78,17 +84,21 @@ Remember that the standard keyboard is the **Alternate** keyboard: in scripts, `
 | `--register` | Register the program for document file types (like Shift-F1, 7, 1, but without opening the Default apps window). |
 | `--unregister` | Remove the registration. |
 | `--icon-png FILE [SIZE]` | Write the program icon as a PNG image (standard size 1024). |
+| `--recover FILE` | Open one recovery copy. The program uses this itself when it opens a recovered document in a window of its own. |
+| `/ss=ROWS,COLUMNS` (or `--ss=ROWS,COLUMNS`) | A fixed text screen of that size, as the `/ss` switch of WordPerfect 5.1, for example `/ss=43,80`. At least 25 rows and 80 columns. |
+
+`--register` and `--unregister` work on Windows only. The `/ss` switch can also stand in a file `startup.txt` in the settings folder (useful on a Mac, where a program is not easily started with switches).
 
 ## Making a release
 
 Releases are built automatically by the GitHub Actions workflow `.github/workflows/release.yml`. It starts when:
 
-- a release is created on GitHub (Releases, *Draft a new release*, with a new tag such as `v1.0.1`), or
+- a release is created on GitHub (Releases, *Draft a new release*, with a new tag such as `v2.0.1`), or
 - a tag starting with `v` is pushed:
 
 ```
-git tag v1.0.1
-git push origin v1.0.1
+git tag v2.0.1
+git push origin v2.0.1
 ```
 
 - or it is started by hand from the **Actions** tab (you type the version number).

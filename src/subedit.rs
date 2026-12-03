@@ -29,6 +29,32 @@ pub fn open(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, on_done: impl 
     wp.after_edit();
 }
 
+/// The codes of a paired style (an empty `[Comment]` stands for the
+/// text): an attribute turned on before the comment with nothing in its
+/// pair is meant for the text, so its off code goes behind the comment
+/// (an empty pair of the same attribute made there gives its off code).
+fn around_comment(els: &mut Vec<El>) {
+    use crate::doc::Code;
+    let Some(mut k) = els.iter().position(|e| matches!(e, El::Code(Code::Comment(t)) if t.is_empty())) else { return };
+    let mut i = 0;
+    while i + 1 < k {
+        match (&els[i], &els[i + 1]) {
+            (El::Code(Code::AttrOn(a)), El::Code(Code::AttrOff(b))) if a == b => {
+                let a = *a;
+                els.remove(i + 1);
+                k -= 1;
+                let pair = (k + 1..els.len().saturating_sub(1)).find(|&j| els[j] == El::Code(Code::AttrOn(a)) && els[j + 1] == El::Code(Code::AttrOff(a)));
+                match pair {
+                    Some(j) => drop(els.remove(j)),
+                    None => els.insert(k + 1, El::Code(Code::AttrOff(a))),
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
 impl Screen for SubEdit {
     fn kind(&self) -> crate::ui::ScreenKind {
         crate::ui::ScreenKind::SubEdit
@@ -37,6 +63,7 @@ impl Screen for SubEdit {
         match i {
             Input::Func(Func::Exit) => {
                 let mut sub = std::mem::replace(&mut wp.docs[wp.cur], self.saved.take().unwrap());
+                around_comment(&mut sub.doc.els);
                 sub.doc.normalize_attrs();
                 let els = std::mem::take(&mut sub.doc.els);
                 if let Some(cb) = self.on_done.take() {
@@ -79,7 +106,7 @@ fn note_indices(wp: &Wp, kind: NoteKind) -> Vec<usize> {
         .collect()
 }
 
-fn note_menu(kind: NoteKind) -> Box<dyn Screen> {
+pub(crate) fn note_menu(kind: NoteKind) -> Box<dyn Screen> {
     let label = if kind == NoteKind::Foot { "Footnote" } else { "Endnote" };
     MenuLine::new(&["~Create", "~Edit", "~New Number", "~Options"], move |wp, k| match k {
         0 => {
@@ -114,33 +141,53 @@ fn note_menu(kind: NoteKind) -> Box<dyn Screen> {
                 None
             }) as Box<dyn Screen>)
         }
-        _ => {
-            crate::menus::not_yet(wp, "Note numbering/options");
-            None
-        }
+        2 => Some(crate::notes::new_number(kind)),
+        _ => Some(crate::notes::options(wp, kind)),
     })
+    .title62(label)
 }
 
 pub fn footnote_menu(wp: &mut Wp) {
-    wp.push(MenuLine::new(&["~Footnote", "~Endnote", "Endnote ~Placement"], |wp, k| match k {
+    // 6.x: Notes — 1 Footnote, 2 Comment (5.1: Ctrl-F5, 4), 3 Endnote,
+    // 4 Endnote Placement
+    if crate::dlg::on() {
+        wp.push(
+            MenuLine::new(&["~Footnote", "~Comment", "~Endnote", "Endnote ~Placement..."], |_wp, k| match k {
+                0 => Some(note_menu(NoteKind::Foot)),
+                1 => Some(crate::comments::menu()),
+                2 => Some(note_menu(NoteKind::End)),
+                _ => Some(crate::notes::placement()),
+            })
+            .title62("Notes"),
+        );
+        return;
+    }
+    wp.push(MenuLine::new(&["~Footnote", "~Endnote", "Endnote ~Placement"], |_wp, k| match k {
         0 => Some(note_menu(NoteKind::Foot)),
         1 => Some(note_menu(NoteKind::End)),
-        _ => {
-            crate::menus::not_yet(wp, "Endnote Placement");
-            None
-        }
+        _ => Some(crate::notes::placement()),
     }));
 }
 
 // ------------------------------------------------- headers / footers
 
-/// Format → Page → Headers (which_base 0) or Footers (2).
+/// Format → Page → Headers (which_base 0), Footers (2) or Watermarks (4).
 pub fn headfoot_menu(which_base: u8) -> Box<dyn Screen> {
-    let (a, b) = if which_base == 0 { ("Header ~A", "Header ~B") } else { ("Footer ~A", "Footer ~B") };
+    let (a, b) = match which_base {
+        0 => ("Header ~A", "Header ~B"),
+        2 => ("Footer ~A", "Footer ~B"),
+        _ => ("Watermark ~A", "Watermark ~B"),
+    };
     MenuLine::new(&[a, b], move |_wp, k| {
         let which = which_base + k as u8;
-        let name = ["Header A", "Header B", "Footer A", "Footer B"][which as usize];
-        Some(MenuLine::new(&["~Discontinue", "Every ~Page", "~Odd Pages", "~Even Pages", "Edi~t"], move |wp, k| {
+        let name = crate::doc::hf_name(which);
+        // 6.x: 1 All Pages, 2 Even Pages, 3 Odd Pages, and Edit and Off
+        let items: [&str; 5] = if crate::dlg::on() {
+            ["O~ff", "~All Pages", "~Odd Pages", "~Even Pages", "~Edit"]
+        } else {
+            ["~Discontinue", "Every ~Page", "~Odd Pages", "~Even Pages", "Edi~t"]
+        };
+        Some(MenuLine::new(&items, move |wp, k| {
             let occ = match k {
                 0 => {
                     wp.ed().insert_code(Code::HeadFoot { which, occ: Occurrence::Discontinue, els: vec![] });
@@ -156,6 +203,10 @@ pub fn headfoot_menu(which_base: u8) -> Box<dyn Screen> {
                         |e| matches!(e, El::Code(Code::HeadFoot { which: w, occ, .. }) if *w == which && *occ != Occurrence::Discontinue),
                     );
                     let Some(idx) = found else {
+                        // (the 5.1 menus cover the status line: back to the text, where it shows at once)
+                        if !crate::dlg::on() {
+                            wp.close_menus();
+                        }
                         wp.flash(&format!("ERROR: {name} not found"));
                         return None;
                     };
@@ -178,8 +229,11 @@ pub fn headfoot_menu(which_base: u8) -> Box<dyn Screen> {
                 wp.ed().insert_code(Code::HeadFoot { which, occ, els });
             });
             None
-        }) as Box<dyn Screen>)
+        })
+        .title62(name)
+        .keys62("F132E") as Box<dyn Screen>)
     })
+    .title62(["Headers", "Footers", "Watermarks"][(which_base as usize / 2).min(2)])
 }
 
 /// Format → Document → Initial Codes.
@@ -192,4 +246,129 @@ pub fn edit_initial_codes(wp: &mut Wp) {
         e.modified = true;
         e.relayout();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::{MonoMetrics, layout};
+
+    fn keys(wp: &mut Wp, s: &str) {
+        for c in s.chars() {
+            wp.input(Input::Char(c));
+        }
+    }
+
+    fn text(s: &str) -> Vec<El> {
+        s.chars().map(El::Ch).collect()
+    }
+
+    #[test]
+    fn watermark_menu_makes_the_code() {
+        let mut wp = Wp::new(80, 25);
+        // Format, 2 Page, W Watermarks, A, 2 Every Page, the text, Exit
+        wp.input(Input::Func(Func::Format));
+        keys(&mut wp, "2wa2DRAFT");
+        wp.input(Input::Func(Func::Exit));
+        wp.input(Input::Func(Func::Exit));
+        let code = Code::HeadFoot { which: 4, occ: Occurrence::Every, els: text("DRAFT") };
+        assert_eq!(wp.ed_ref().doc.els, vec![El::Code(code.clone())]);
+        assert_eq!(crate::reveal::code_text(&code), "[Watermark A:Every page;DRAFT]");
+        // Watermark B on odd pages, then discontinued
+        wp.input(Input::Func(Func::Format));
+        keys(&mut wp, "2wb3x");
+        wp.input(Input::Func(Func::Exit));
+        wp.input(Input::Func(Func::Exit));
+        wp.input(Input::Func(Func::Format));
+        keys(&mut wp, "2wb1");
+        wp.input(Input::Func(Func::Exit));
+        let shown: Vec<String> = wp.ed_ref().doc.els.iter().filter_map(|e| if let El::Code(c) = e { Some(crate::reveal::code_text(c)) } else { None }).collect();
+        assert_eq!(shown, ["[Watermark A:Every page;DRAFT]", "[Watermark B:Odd pages;x]", "[Watermark B:Discontinue]"]);
+    }
+
+    /// While a header is edited nothing of the menus that led to it is on
+    /// the screen, in both interfaces; Exit returns to the menu it came from
+    /// (as in 5.1: Exit twice to be back in the document).
+    #[test]
+    fn menus_are_not_drawn_over_the_sub_editor() {
+        fn screen(wp: &Wp) -> String {
+            let mut g = Grid::new(80, 25, wp.theme.normal);
+            wp.draw(&mut g);
+            (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>().trim_end().to_string() + "\n").collect()
+        }
+        // (5.1: Format, Page, Headers, Header A, Every Page; 6.2: Format,
+        // Header/Footer/Watermark, Headers, Header A, All Pages)
+        for (boxes, path, menu) in [(false, "2312", "Format: Page"), (true, "5111", "Header/Footer/Watermark")] {
+            crate::dlg::set(boxes);
+            let mut wp = Wp::new(80, 25);
+            wp.input(Input::Func(Func::Format));
+            keys(&mut wp, path);
+            keys(&mut wp, "my header");
+            let s = screen(&wp);
+            assert!(s.contains("my header") && s.contains("Header A: Press Exit when done"), "{boxes}: {s}");
+            assert!(!s.contains(menu) && !s.contains("Format") && !s.contains('║') && !s.contains("Headers"), "{boxes}: {s}");
+            // a menu opened inside the header is drawn, the ones below still not
+            wp.input(Input::Func(Func::Format));
+            let s = screen(&wp);
+            assert!(s.contains("Line") && s.matches('╔').count() == usize::from(boxes), "{boxes}: {s}");
+            wp.input(Input::Func(Func::Cancel));
+            wp.input(Input::Func(Func::Exit));
+            assert!(screen(&wp).contains(menu), "{boxes}: {}", screen(&wp));
+            while wp.has_screens() {
+                wp.input(Input::Func(Func::Exit));
+            }
+            assert_eq!(wp.ed_ref().doc.els, vec![El::Code(Code::HeadFoot { which: 0, occ: Occurrence::Every, els: text("my header") })], "{boxes}");
+            assert!(!screen(&wp).contains("my header"));
+        }
+        crate::dlg::set(false);
+    }
+
+    /// Per page: the watermark texts, and whether they come first and gray.
+    fn marks(d: &Document) -> Vec<Vec<String>> {
+        let l = layout(d, &MonoMetrics);
+        crate::page::build_pages(d, &l, &MonoMetrics)
+            .iter()
+            .map(|p| {
+                let n = p.runs.iter().take_while(|r| r.gray == crate::page::WATERMARK_GRAY).count();
+                assert!(p.runs[n..].iter().all(|r| r.gray == 0), "watermark runs come before all others");
+                p.runs[..n].iter().map(|r| r.text.iter().collect()).collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn watermark_is_behind_the_text_of_its_pages() {
+        let wm = |which, occ, s: &str| El::Code(Code::HeadFoot { which, occ, els: text(s) });
+        let page = |d: &mut Document, s: &str| {
+            d.els.extend(text(s));
+            d.els.push(El::Code(Code::HPg));
+        };
+        let mut d = Document::new();
+        d.els.push(wm(4, Occurrence::Every, "ALL"));
+        d.els.push(wm(5, Occurrence::Even, "EVEN"));
+        d.els.push(El::Code(Code::HeadFoot { which: 0, occ: Occurrence::Every, els: text("Head") }));
+        page(&mut d, "one");
+        page(&mut d, "two");
+        d.els.push(wm(4, Occurrence::Odd, "ODD"));
+        page(&mut d, "three");
+        page(&mut d, "four");
+        d.els.push(wm(5, Occurrence::Discontinue, ""));
+        page(&mut d, "five");
+        d.els.extend(text("six"));
+        assert_eq!(marks(&d), [vec!["ALL"], vec!["ALL", "EVEN"], vec!["ODD"], vec!["EVEN"], vec!["ODD"], vec![]] as [Vec<&str>; 6]);
+        // it starts where the body starts on a page without a header, and
+        // takes no room: the body is where it is without the watermark
+        let body_y = |d: &Document| {
+            let l = layout(d, &MonoMetrics);
+            let p = crate::page::build_pages(d, &l, &MonoMetrics);
+            p[0].runs.iter().find(|r| r.text.iter().collect::<String>() == "one").unwrap().y
+        };
+        let mut plain = Document::from_text("one");
+        let y = body_y(&plain);
+        plain.els.insert(0, wm(4, Occurrence::Every, "ALL"));
+        assert_eq!(body_y(&plain), y);
+        let l = layout(&plain, &MonoMetrics);
+        let p = crate::page::build_pages(&plain, &l, &MonoMetrics);
+        assert_eq!((p[0].runs[0].x, p[0].runs[0].y, p[0].runs[0].gray), (p[0].runs[1].x, y, crate::page::WATERMARK_GRAY));
+    }
 }

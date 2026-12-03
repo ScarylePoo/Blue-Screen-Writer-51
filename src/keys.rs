@@ -41,6 +41,10 @@ pub struct KeyIn {
     pub m: Mods,
 }
 
+/// Shift + a cursor key: these nine codes (Left, Right, Up, Down, Word
+/// Left, Word Right, End, PgUp, PgDn) block while moving.
+pub const SEL_KEYS: u16 = 0xC110;
+
 /// Every WordPerfect 5.1 editing function.  Names follow the WP 5.1
 /// macro editor (`{Bold}`, `{Exit}` …).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -206,6 +210,16 @@ pub fn default_map(k: KeyIn) -> Option<Input> {
         K::Up if m.alt && !m.ctrl => f(ItemUp),
         K::Down if m.alt && !m.ctrl => f(ItemDown),
         K::Home if m.alt && !m.ctrl => f(AltHome),
+        // Shift with a cursor key blocks text (as the last 6.2 does; free in 5.1)
+        K::Left if m.shift && m.ctrl && !m.alt => f(Other(SEL_KEYS + 4)),
+        K::Right if m.shift && m.ctrl && !m.alt => f(Other(SEL_KEYS + 5)),
+        K::Left if m.shift && !m.alt => f(Other(SEL_KEYS)),
+        K::Right if m.shift && !m.alt => f(Other(SEL_KEYS + 1)),
+        K::Up if m.shift && !m.ctrl && !m.alt => f(Other(SEL_KEYS + 2)),
+        K::Down if m.shift && !m.ctrl && !m.alt => f(Other(SEL_KEYS + 3)),
+        K::End if m.shift && !m.ctrl && !m.alt => f(Other(SEL_KEYS + 6)),
+        K::PgUp if m.shift && !m.ctrl && !m.alt => f(Other(SEL_KEYS + 7)),
+        K::PgDn if m.shift && !m.ctrl && !m.alt => f(Other(SEL_KEYS + 8)),
         K::PgUp if m.ctrl => f(MacroCommands),
         K::Left if m.ctrl => f(WordLeft),
         K::Right if m.ctrl => f(WordRight),
@@ -243,6 +257,8 @@ pub fn default_map(k: KeyIn) -> Option<Input> {
             if c.is_ascii_alphabetic() { f(AltLetter(c)) } else { None }
         }
         K::Char(c) if m.ctrl && !m.alt => match c.to_ascii_lowercase() {
+            // (the Ctrl-letter keys of 6.2, Setup, Work Like: Ctrl-V is Paste)
+            'v' if crate::compat::is62("shortcuts") => f(CtrlLetter('V')),
             'v' | '2' => f(Compose),
             '-' => f(SoftHyphen),
             '\\' | ']' => f(CtrlLetter(c)),

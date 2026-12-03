@@ -40,7 +40,75 @@ fn add_media(b: &GBox, media: &mut Media) -> Option<String> {
     Some(format!("rIdImg{}", media.len()))
 }
 
-fn pic_xml(rid: &str, name: &str, cx: i64, cy: i64, rot: i32, flip: bool, id: u32, border: bool) -> String {
+/// The looks of a shape from a border of linefill.rs: geometry (round
+/// corners; a button is the `bevel` shape), fill, outline, shadow.
+fn sp_looks(doc: &Document, lk: &crate::gbox::Look, w: i32, h: i32) -> Option<String> {
+    use crate::linefill as lf;
+    if lk.button {
+        return Some("<a:prstGeom prst=\"bevel\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"C0C0C0\"/></a:solidFill><a:ln w=\"6350\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:ln>".into());
+    }
+    let d = lk.deco?;
+    let pen = d.sides.iter().copied().find(|p| !p.is_none()).unwrap_or(lf::Pen::OFF);
+    Some(format!("{}{}{}{}", lf::dml_geom(d.radius, w, h), lf::dml_fill(d.fill), lf::dml_ln(&doc.line_defs, pen, 0), lf::dml_shadow(d.shadow)))
+}
+
+/// `<a:lum>` inside the blip: brightness and contrast in 1000ths of a
+/// percent ("" when neither is set).
+fn lum_xml(im: &ImgEdit) -> String {
+    if im.bright == 0 && im.contrast == 0 {
+        return String::new();
+    }
+    let mut a = String::new();
+    if im.bright != 0 {
+        a.push_str(&format!(" bright=\"{}\"", im.bright as i32 * 1000));
+    }
+    if im.contrast != 0 {
+        a.push_str(&format!(" contrast=\"{}\"", im.contrast as i32 * 1000));
+    }
+    format!("<a:lum{a}/>")
+}
+
+/// The outline of a contour box as Word's wrap polygon (21600ths of the
+/// drawing): down the left side of the picture, up the right side.
+fn wrap_polygon(b: &GBox) -> String {
+    let sil = b.data.as_ref().and_then(|d| crate::raster::decode(d)).and_then(|r| crate::gbox::silhouette(&r, 24));
+    let mut pts: Vec<(i32, i32)> = vec![];
+    if let Some(sil) = sil.filter(|_| b.img.rot % 360 == 0) {
+        let n = sil.len() as i32;
+        let rows: Vec<(i32, f32, f32)> = sil.iter().enumerate().filter_map(|(k, e)| e.map(|(a, z)| (k as i32, if b.img.mirror { 1.0 - z } else { a }, if b.img.mirror { 1.0 - a } else { z }))).collect();
+        for (k, a, _) in &rows {
+            pts.push(((a * 21600.0) as i32, k * 21600 / n));
+            pts.push(((a * 21600.0) as i32, (k + 1) * 21600 / n));
+        }
+        for (k, _, z) in rows.iter().rev() {
+            pts.push(((z * 21600.0) as i32, (k + 1) * 21600 / n));
+            pts.push(((z * 21600.0) as i32, k * 21600 / n));
+        }
+    }
+    if pts.len() < 3 {
+        pts = vec![(0, 0), (0, 21600), (21600, 21600), (21600, 0)];
+    }
+    pts.push(pts[0]);
+    let mut x = format!("<wp:wrapPolygon edited=\"0\"><wp:start x=\"{}\" y=\"{}\"/>", pts[0].0, pts[0].1);
+    for (px, py) in &pts[1..] {
+        x.push_str(&format!("<wp:lineTo x=\"{px}\" y=\"{py}\"/>"));
+    }
+    x + "</wp:wrapPolygon>"
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pic_xml_x(rid: &str, name: &str, cx: i64, cy: i64, rot: i32, flip: bool, id: u32, border: bool, lum: &str, looks: Option<&str>) -> String {
+    if !lum.is_empty() || looks.is_some() {
+        let rot = if rot != 0 { format!(" rot=\"{}\"", (360 - rot).rem_euclid(360) as i64 * 60000) } else { String::new() };
+        let flip = if flip { " flipH=\"1\"" } else { "" };
+        let blip = if lum.is_empty() { format!("<a:blip r:embed=\"{rid}\"/>") } else { format!("<a:blip r:embed=\"{rid}\">{lum}</a:blip>") };
+        let ln = if border { "<a:ln w=\"9525\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:ln>" } else { "" };
+        let sp = looks.map_or_else(|| format!("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{ln}"), |l| l.to_string());
+        return format!(
+            "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"{}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill>{blip}<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm{rot}{flip}><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>{sp}</pic:spPr></pic:pic></a:graphicData></a:graphic>",
+            esc(name)
+        );
+    }
     let ln = if border { "<a:ln w=\"9525\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:ln>" } else { "" };
     let rot = if rot != 0 { format!(" rot=\"{}\"", (360 - rot).rem_euclid(360) as i64 * 60000) } else { String::new() };
     let flip = if flip { " flipH=\"1\"" } else { "" };
@@ -60,12 +128,15 @@ fn inline_xml(cx: i64, cy: i64, id: u32, name: &str, graphic: &str) -> String {
 struct Pos {
     h: String,
     v: String,
-    wrap: &'static str,
+    wrap: String,
     dist: [i64; 4],
 }
 
 fn pos_of(b: &GBox, o: &BoxOpts) -> Pos {
+    let from_margin = |off: i32| format!("<wp:positionH relativeFrom=\"margin\"><wp:posOffset>{}</wp:posOffset></wp:positionH>", emu(off));
     let h = match b.hpos {
+        // (a named position moved by an offset: Word has distances only)
+        HPos::Left if b.x.hoff != 0 => from_margin(b.x.hoff),
         HPos::Left => "<wp:positionH relativeFrom=\"margin\"><wp:align>left</wp:align></wp:positionH>".into(),
         HPos::Right => "<wp:positionH relativeFrom=\"margin\"><wp:align>right</wp:align></wp:positionH>".into(),
         HPos::Center | HPos::Full => "<wp:positionH relativeFrom=\"margin\"><wp:align>center</wp:align></wp:positionH>".into(),
@@ -79,12 +150,19 @@ fn pos_of(b: &GBox, o: &BoxOpts) -> Pos {
         (_, VPos::Set(y)) => format!("<wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>{}</wp:posOffset></wp:positionV>", emu(y)),
         _ => "<wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV>".into(),
     };
-    let wrap = if !b.wrap {
-        "<wp:wrapNone/>"
-    } else if b.hpos == HPos::Full || b.hpos == HPos::Center {
-        "<wp:wrapTopAndBottom/>"
-    } else {
-        "<wp:wrapSquare wrapText=\"bothSides\"/>"
+    use crate::gbox::Flow;
+    let side = match b.flow() {
+        Flow::Left => "left",
+        Flow::Right => "right",
+        Flow::Both => "bothSides",
+        _ => "largest",
+    };
+    let wrap = match b.flow() {
+        Flow::Through => "<wp:wrapNone/>".to_string(),
+        Flow::Neither => "<wp:wrapTopAndBottom/>".into(),
+        _ if b.x.contour && b.contents == Contents::Image => format!("<wp:wrapTight wrapText=\"{side}\">{}</wp:wrapTight>", wrap_polygon(b)),
+        Flow::Larger if b.hpos == HPos::Full || b.hpos == HPos::Center => "<wp:wrapTopAndBottom/>".into(),
+        _ => format!("<wp:wrapSquare wrapText=\"{side}\"/>"),
     };
     Pos { h, v, wrap, dist: [emu(o.outside[2]), emu(o.outside[3]), emu(o.outside[0]), emu(o.outside[1])] }
 }
@@ -105,6 +183,19 @@ fn anchor_xml(p: &Pos, cx: i64, cy: i64, id: u32, name: &str, graphic: &str) -> 
 }
 
 fn shape_xml(cx: i64, cy: i64, fill: Option<u8>, line: bool, ins: [i64; 4], content: Option<&str>) -> String {
+    shape_xml_x(cx, cy, fill, line, ins, content, None, "t")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shape_xml_x(cx: i64, cy: i64, fill: Option<u8>, line: bool, ins: [i64; 4], content: Option<&str>, looks: Option<&str>, anchor: &str) -> String {
+    if looks.is_some() || anchor != "t" {
+        let plain = shape_xml(cx, cy, fill, line, ins, content);
+        let mut x = plain.replace("anchor=\"t\"", &format!("anchor=\"{anchor}\""));
+        if let (Some(l), Some(a), Some(e)) = (looks, x.find("<a:prstGeom"), x.find("</wps:spPr>")) {
+            x.replace_range(a..e, l);
+        }
+        return x;
+    }
     let fill = match fill {
         Some(g) if g > 0 => {
             let v = 255 - (g.min(100) as u32 * 255 / 100);
@@ -126,6 +217,10 @@ fn shape_xml(cx: i64, cy: i64, fill: Option<u8>, line: bool, ins: [i64; 4], cont
 /// The box as a run (or runs) for document.xml.  `inner` is the box text
 /// as paragraphs, `caption` the caption paragraphs (already expanded).
 pub fn box_xml(doc: &Document, b: &GBox, o: &BoxOpts, inner: &str, caption: &str, media: &mut Media) -> String {
+    // the looks of the box: its own, its style's, the box options'
+    let lk = crate::gbox::look(doc, b, o);
+    let o = &lk.o;
+    let lum = lum_xml(&b.img);
     let id = DOC_PR.fetch_add(1, Ordering::Relaxed);
     let m = crate::layout::MonoMetrics;
     let avail = doc.init.page_width - doc.init.left - doc.init.right;
@@ -134,6 +229,13 @@ pub fn box_xml(doc: &Document, b: &GBox, o: &BoxOpts, inner: &str, caption: &str
     let p = pos_of(b, o);
     let ins = [emu(o.inside[0]), emu(o.inside[1]), emu(o.inside[2]), emu(o.inside[3])];
     let border = o.border.iter().any(|x| *x != 0);
+    let looks = sp_looks(doc, &lk, w, h);
+    let looks = looks.as_deref();
+    let vanchor = match (b.contents, b.x.cv) {
+        (Contents::Text | Contents::Equation, 2) => "ctr",
+        (Contents::Text | Contents::Equation, 3) => "b",
+        _ => "t",
+    };
     // the picture itself, fitted into the inner frame
     let picture = |media: &mut Media, border: bool| -> Option<(String, i64, i64)> {
         if b.contents != Contents::Image {
@@ -143,12 +245,15 @@ pub fn box_xml(doc: &Document, b: &GBox, o: &BoxOpts, inner: &str, caption: &str
         let (nw, nh) = crate::raster::dims(b.data.as_ref()?)?;
         let (iw, ih) = ((w - o.inside[0] - o.inside[1]).max(120), (h - o.inside[2] - o.inside[3]).max(120));
         let k = (iw as f64 / nw.max(1) as f64).min(ih as f64 / nh.max(1) as f64);
-        let (cx, cy) = (emu((nw as f64 * k * b.img.sx as f64 / 100.0) as i32), emu((nh as f64 * k * b.img.sy as f64 / 100.0) as i32));
-        Some((pic_xml(&rid, &name, cx, cy, b.img.rot, b.img.mirror, id, border), cx, cy))
+        let (mut cx, mut cy) = (emu((nw as f64 * k * b.img.sx as f64 / 100.0) as i32), emu((nh as f64 * k * b.img.sy as f64 / 100.0) as i32));
+        if b.x.stretch {
+            (cx, cy) = (emu(iw * b.img.sx / 100), emu(ih * b.img.sy / 100));
+        }
+        Some((pic_xml_x(&rid, &name, cx, cy, b.img.rot, b.img.mirror, id, border, &lum, if border { looks } else { None }), cx, cy))
     };
     match b.contents {
         Contents::Image if caption.is_empty() => {
-            let Some((g, cx, cy)) = picture(media, border) else { return String::new() };
+            let Some((g, cx, cy)) = picture(media, border || looks.is_some()) else { return String::new() };
             if b.anchor == Anchor::Char { inline_xml(cx, cy, id, &name, &g) } else { anchor_xml(&p, cx, cy, id, &name, &g) }
         }
         _ => {
@@ -177,11 +282,66 @@ pub fn box_xml(doc: &Document, b: &GBox, o: &BoxOpts, inner: &str, caption: &str
                 content.push_str("<w:p/>");
             }
             let total_h = h + if caption.is_empty() { 0 } else { crate::gfx::caption_height(doc, b, o, "1", w, &m) };
-            let g = shape_xml(emu(w), emu(total_h), Some(o.gray), border, ins, Some(&content));
+            let g = shape_xml_x(emu(w), emu(total_h), Some(o.gray), border, ins, Some(&content), looks, vanchor);
             let name = format!("{} {id}", b.kind.name());
             if b.anchor == Anchor::Char { inline_xml(emu(w), emu(total_h), id, &name, &g) } else { anchor_xml(&p, emu(w), emu(total_h), id, &name, &g) }
         }
     }
+}
+
+/// A watermark as a run for a header part: a text box without frame, as
+/// large as the body area of the page and behind the text.  `inner` is
+/// the watermark text as paragraphs.
+pub fn watermark_xml(doc: &Document, which: u8, inner: &str) -> String {
+    let id = DOC_PR.fetch_add(1, Ordering::Relaxed);
+    let i = &doc.init;
+    let (cx, cy) = (emu(i.page_width - i.left - i.right), emu(i.page_height - i.top - i.bottom));
+    let g = shape_xml(cx, cy, None, false, [0; 4], Some(if inner.is_empty() { "<w:p/>" } else { inner }));
+    format!(
+        "<w:r><w:drawing><wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"1\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionV><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:wrapNone/><wp:docPr id=\"{id}\" name=\"{}\"/><wp:cNvGraphicFramePr/>{g}</wp:anchor></w:drawing></w:r>",
+        emu(i.left),
+        emu(i.top),
+        crate::doc::hf_name(which)
+    )
+}
+
+/// Take the watermarks out of a header part: our own text boxes (as the
+/// paragraphs they hold) and Word's text watermark (as a centered line).
+/// Returns the header without them and (which, paragraphs xml) for each.
+pub fn take_watermarks(xml: &str) -> (String, Vec<(u8, String)>) {
+    let mut out = String::with_capacity(xml.len());
+    let mut found: Vec<(u8, String)> = vec![];
+    let mut i = 0;
+    loop {
+        let cands = [("w:drawing", xml[i..].find("<w:drawing")), ("w:pict", xml[i..].find("<w:pict"))];
+        let Some((tag, k)) = cands.iter().filter_map(|(t, k)| k.map(|k| (*t, k))).min_by_key(|x| x.1) else { break };
+        let s = i + k;
+        let Some(e) = element_end(xml, s, tag) else { break };
+        let el = &xml[s..e];
+        let which = crate::doc::HF_WATERMARK + found.len().min(1) as u8;
+        let mark = if tag == "w:drawing" {
+            let name = first_tag(el, "wp:docPr").and_then(|t| attr(t, "name")).unwrap_or_default();
+            let named = (crate::doc::HF_WATERMARK..crate::doc::HF_KINDS as u8).find(|w| crate::doc::hf_name(*w) == name);
+            match (named, el.contains("behindDoc=\"1\""), inner_of(el, "w:txbxContent")) {
+                (Some(w), true, Some(inner)) => Some((w, inner.to_string())),
+                _ => None,
+            }
+        } else if el.contains("WaterMarkObject") {
+            first_tag(el, "v:textpath").and_then(|t| attr(t, "string")).map(|t| (which, format!("<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", esc(&t))))
+        } else {
+            None
+        };
+        match mark {
+            Some(m) => {
+                out.push_str(&xml[i..s]);
+                found.push(m);
+            }
+            None => out.push_str(&xml[i..e]),
+        }
+        i = e;
+    }
+    out.push_str(&xml[i..]);
+    (out, found)
 }
 
 /// A graphic line as a filled shape.
@@ -190,6 +350,11 @@ pub fn line_xml(doc: &Document, l: &GLine) -> String {
     let i = &doc.init;
     let avail = i.page_width - i.left - i.right;
     let gray = Some(l.gray);
+    // a plain line is a filled bar; the other line styles and the
+    // coloured ones a line shape with its dashes and colour (linefill.rs)
+    let shape_xml = |cx: i64, cy: i64, fill: Option<u8>, line: bool, ins: [i64; 4], content: Option<&str>| {
+        if l.pen == crate::linefill::Pen::default() { shape_xml(cx, cy, fill, line, ins, content) } else { crate::linefill::dml_line_graphic(&doc.line_defs, l.pen, l.gray, l.width, l.vertical, cx, cy) }
+    };
     if !l.vertical {
         let len = if l.halign == 3 || l.length <= 0 { avail } else { l.length };
         let g = shape_xml(emu(len), emu(l.width.max(1)), gray, false, [0; 4], None);
@@ -207,7 +372,7 @@ pub fn line_xml(doc: &Document, l: &GLine) -> String {
         } else {
             format!("<wp:positionV relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionV>", emu(l.y))
         };
-        let p = Pos { h: format!("<wp:positionH relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionH>", emu(x)), v, wrap: "<wp:wrapNone/>", dist: [0; 4] };
+        let p = Pos { h: format!("<wp:positionH relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionH>", emu(x)), v, wrap: "<wp:wrapNone/>".into(), dist: [0; 4] };
         return anchor_xml(&p, emu(len), emu(l.width.max(1)), id, "Horizontal Line", &g);
     }
     let body = i.page_height - i.top - i.bottom;
@@ -228,7 +393,7 @@ pub fn line_xml(doc: &Document, l: &GLine) -> String {
     let p = Pos {
         h: format!("<wp:positionH relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionH>", emu(x)),
         v: format!("<wp:positionV relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionV>", emu(y)),
-        wrap: "<wp:wrapNone/>",
+        wrap: "<wp:wrapNone/>".into(),
         dist: [0; 4],
     };
     anchor_xml(&p, emu(l.width.max(1)), emu(len), id, "Vertical Line", &g)
@@ -374,7 +539,48 @@ fn drawing_to_code(x: &str, cx: &ReadCtx) -> Option<Code> {
             }
         }
         b.wrap = !x.contains("<wp:wrapNone");
+        // text flow: the side, tight (along an outline), above and below
+        use crate::gbox::Flow;
+        let tight = first_tag(x, "wp:wrapTight").or_else(|| first_tag(x, "wp:wrapThrough"));
+        if let Some(t) = tight.or_else(|| first_tag(x, "wp:wrapSquare")) {
+            b.x.flow = match attr(t, "wrapText").as_deref() {
+                Some("left") => Flow::Left,
+                Some("right") => Flow::Right,
+                Some("bothSides") => Flow::Both,
+                _ => Flow::Larger,
+            };
+            b.x.contour = tight.is_some();
+        } else if x.contains("<wp:wrapTopAndBottom") && !matches!(b.hpos, HPos::Center | HPos::Full) {
+            b.x.flow = Flow::Neither;
+        }
+        // set distances from both edges of the page: a fixed place
+        let from = |t: &str| first_tag(x, t).and_then(|t| attr(t, "relativeFrom")).unwrap_or_default();
+        if from("wp:positionH") == "page" && from("wp:positionV") == "page" && matches!((b.hpos, b.vpos), (HPos::Set(_), VPos::Set(_))) {
+            b.x.fixed = true;
+        }
     }
+    // border, fill, shadow and round corners a box of 5.1 does not have
+    if let Some(sp) = inner_of(x, "pic:spPr").or_else(|| inner_of(x, "wps:spPr")) {
+        use crate::linefill as lf;
+        if sp.contains("prst=\"bevel\"") {
+            b.kind = BoxKind::User;
+            b.x.style = crate::gbox::BUTTON.into();
+        } else {
+            let pen = lf::dml_parse_ln(sp);
+            let fill = lf::dml_parse_fill(sp).unwrap_or_default();
+            let (shadow, radius) = (lf::dml_parse_shadow(sp), lf::dml_parse_radius(sp, w, h));
+            let special = shadow.dir != 0 || radius > 0 || pen.is_some_and(|p| p.color.is_some() || p.style > 6) || !matches!(fill.kind, lf::FillKind::None | lf::FillKind::Shade) || fill.fg.is_some();
+            if special {
+                let o = BoxOpts::default_for(b.kind);
+                b.x.deco = Some(lf::Deco { sides: [pen.unwrap_or(lf::Pen::OFF); 4], fill, inside: o.inside, outside: o.outside, radius, shadow });
+            }
+        }
+    }
+    if let Some(l) = first_tag(x, "a:lum") {
+        let v = |k: &str| (attr(l, k).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0) / 1000).clamp(-100, 100) as i8;
+        (b.img.bright, b.img.contrast) = (v("bright"), v("contrast"));
+    }
+    let lum = (b.img.bright, b.img.contrast);
     // a picture
     if let Some(blip) = first_tag(x, "a:blip") {
         if !x.contains("<wps:txbx") {
@@ -385,6 +591,7 @@ fn drawing_to_code(x: &str, cx: &ReadCtx) -> Option<Code> {
             let name = path.rsplit('/').next().unwrap_or("image").to_string();
             let name = first_tag(x, "pic:cNvPr").and_then(|t| attr(t, "name")).filter(|n| n.contains('.')).unwrap_or(name);
             b.set_image(&name, data.clone());
+            (b.img.bright, b.img.contrast) = lum;
             b.auto = 0;
             b.width = w.max(120);
             b.height = h.max(120);
@@ -407,6 +614,7 @@ fn drawing_to_code(x: &str, cx: &ReadCtx) -> Option<Code> {
                 f.vpos = b.vpos;
                 f.hpos = b.hpos;
                 f.wrap = b.wrap;
+                f.x = crate::gbox::BoxX { ..b.x.clone() };
                 f.width = b.width;
                 f.auto = 1;
                 f.auto_height();

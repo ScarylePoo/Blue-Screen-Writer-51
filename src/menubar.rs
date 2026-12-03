@@ -16,6 +16,12 @@ enum When {
     Always,
     Block,
     NoBlock,
+    /// the cursor in a table (the keys go to Table Edit; elsewhere they would choose in the Columns/Tables menu)
+    Table,
+    /// while a macro is being recorded
+    Recording,
+    /// while no macro is being recorded
+    NotRecording,
 }
 
 enum Act {
@@ -53,6 +59,12 @@ const fn sub(label: &'static str, key: &'static str, items: &'static [Mi]) -> Mi
 const fn call(label: &'static str, key: &'static str, f: fn(&mut Wp)) -> Mi {
     Mi { label, key, act: Act::Call(f), when: When::Always }
 }
+const fn rec(label: &'static str, key: &'static str, keys: &'static [Input], recording: bool) -> Mi {
+    Mi { label, key, act: Act::Keys(keys), when: if recording { When::Recording } else { When::NotRecording } }
+}
+const fn tbl(label: &'static str, key: &'static str, keys: &'static [Input]) -> Mi {
+    Mi { label, key, act: Act::Keys(keys), when: When::Table }
+}
 const SEP: Mi = Mi { label: "", key: "", act: Act::Sep, when: When::Always };
 
 const fn f(x: Func) -> Input {
@@ -81,6 +93,13 @@ const PASSWORD: &[Mi] = &[
     it("~Add/Change", "", &[f(F::TextInOut), c('2'), c('1')]),
     it("~Remove", "", &[f(F::TextInOut), c('2'), c('2')]),
 ];
+// (from 6.x: the Button Bar)
+const BBAR51: &[Mi] = &[
+    call("~Show/Hide", "", toggle_button_bar),
+    call("~Edit", "", crate::bbar::edit_in_use),
+    call("S~elect", "", crate::bbar::open_select),
+    call("~Options", "", crate::bbar::open_options),
+];
 const SETUP: &[Mi] = &[
     it("~Mouse", "", &[f(F::Setup), c('1')]),
     it("~Display", "", &[f(F::Setup), c('2')]),
@@ -88,9 +107,13 @@ const SETUP: &[Mi] = &[
     it("~Initial Settings", "", &[f(F::Setup), c('4')]),
     it("~Keyboard Layout", "", &[f(F::Setup), c('5')]),
     it("~Location of Files", "", &[f(F::Setup), c('6')]),
+    sub("~Button Bar", "", BBAR51),
 ];
 const FILE: &[Mi] = &[
+    // (New, Open as Copy and Exit All Docs come from 6.x)
+    call("~New", "", file_new),
     it("~Retrieve", "Shft-F10", &[f(F::Retrieve)]),
+    call("Open as Cop~y", "", open_as_copy),
     it("~Save", "F10", &[f(F::Save)]),
     SEP,
     sub("Text ~In", "Ctrl-F5", TEXT_IN),
@@ -99,6 +122,7 @@ const FILE: &[Mi] = &[
     sub("Pass~word", "Ctrl-F5", PASSWORD),
     it("Re~visions", "Ctrl-F5", &[f(F::TextInOut), c('6')]),
     it("List ~Files", "F5", &[f(F::List)]),
+    call("Temp~late", "", crate::templates::menu),
     it("Su~mmary", "", &[f(F::Format), c('3'), c('5')]),
     SEP,
     it("~Print", "Shft-F7", &[f(F::Print)]),
@@ -106,6 +130,7 @@ const FILE: &[Mi] = &[
     SEP,
     it("~Go to Shell", "Ctrl-F1", &[f(F::Shell)]),
     it("E~xit", "F7", &[f(F::Exit)]),
+    call("Exit ~All Docs", "", exit_all),
 ];
 
 // ------------------------------------------------------------------ Edit
@@ -122,14 +147,23 @@ const COMMENT: &[Mi] = &[
     it("Convert to ~Text", "", &[f(F::TextInOut), c('4'), c('3')]),
 ];
 const CASE: &[Mi] = &[blk("To ~Upper", "", &[f(F::Switch), c('1')]), blk("To ~Lower", "", &[f(F::Switch), c('2')])];
+// (from 6.x: the current document in a frame)
+const FRAME51: &[Mi] = &[
+    call("~Frame", "", crate::frames::frame),
+    call("Mi~nimize", "", crate::frames::minimize),
+    call("Ma~ximize", "", window_maximize),
+    call("~Move (arrow keys, Enter)", "", crate::frames::move_keys),
+    call("~Size (arrow keys, Enter)", "", crate::frames::size_keys),
+];
 const EDIT: &[Mi] = &[
-    blk("~Move (Cut)", "", &[f(F::Move), c('1'), c('1')]),
-    blk("~Copy", "", &[f(F::Move), c('1'), c('2')]),
-    nob("~Paste", "", &[f(F::Move), c('4'), c('1')]),
+    blk("~Move (Cut)", "^Ctrl-X", &[f(F::Move), c('1'), c('1')]),
+    blk("~Copy", "^Ctrl-C", &[f(F::Move), c('1'), c('2')]),
+    nob("~Paste", "^Ctrl-V", &[f(F::Move), c('4'), c('1')]),
     sub("~Append", "", APPEND),
     blk("~Delete", "Del", &[f(F::Del)]),
     Mi { label: "~Undelete", key: "F1", act: Act::Keys(&[f(F::Cancel)]), when: When::NoBlock },
     it("U~ndo", "Ctrl-Z", &[f(F::CtrlLetter('Z'))]),
+    call("Redo", "!Ctrl-Y", redo),
     SEP,
     it("~Block", "Alt-F4", &[f(F::Block)]),
     sub("S~elect", "", SELECT),
@@ -139,6 +173,10 @@ const EDIT: &[Mi] = &[
     SEP,
     it("~Switch Document", "Shft-F3", &[f(F::Switch)]),
     it("~Window", "Ctrl-F3", &[f(F::Screen), c('1')]),
+    // (from 6.x: all documents on the screen at once)
+    call("~Tile Windows", "", window_tile),
+    call("Cascade W~indows", "", window_cascade),
+    sub("Window Fra~me", "", FRAME51),
     it("~Reveal Codes", "Alt-F3", &[f(F::RevealCodes)]),
 ];
 
@@ -187,6 +225,7 @@ const MATH: &[Mi] = &[
     it("O~ff", "", &[f(F::ColumnsTable), c('3'), c('2')]),
     it("~Define", "", &[f(F::ColumnsTable), c('3'), c('3')]),
     it("~Calculate", "", &[f(F::ColumnsTable), c('3'), c('4')]),
+    it("Floating Ce~ll...", "", &[f(F::ColumnsTable), c('3'), c('5')]),
 ];
 const FOOTNOTE: &[Mi] = &[
     it("~Create", "", &[f(F::Footnote), c('1'), c('1')]),
@@ -202,10 +241,10 @@ const ENDNOTE: &[Mi] = &[
     it("~Placement", "", &[f(F::Footnote), c('3')]),
 ];
 const JUSTIFY: &[Mi] = &[
-    it("~Left", "", &[f(F::Format), c('1'), c('3'), c('1'), f(F::Exit)]),
-    it("~Center", "", &[f(F::Format), c('1'), c('3'), c('2'), f(F::Exit)]),
-    it("~Right", "", &[f(F::Format), c('1'), c('3'), c('3'), f(F::Exit)]),
-    it("~Full", "", &[f(F::Format), c('1'), c('3'), c('4'), f(F::Exit)]),
+    it("~Left", "", &[f(F::Format), c('1'), c('j'), c('1'), f(F::Exit)]),
+    it("~Center", "", &[f(F::Format), c('1'), c('j'), c('2'), f(F::Exit)]),
+    it("~Right", "", &[f(F::Format), c('1'), c('j'), c('3'), f(F::Exit)]),
+    it("~Full", "", &[f(F::Format), c('1'), c('j'), c('4'), f(F::Exit)]),
 ];
 const ALIGN: &[Mi] = &[
     it("~Indent ->", "F4", &[f(F::Indent)]),
@@ -242,10 +281,11 @@ const XREF: &[Mi] = &[
     it("~Target", "", &[f(F::MarkText), c('1'), c('2')]),
     it("~Both", "", &[f(F::MarkText), c('1'), c('3')]),
 ];
+// (Alt-F5, 4 marks a Short Form without a Block too; Edit Full is in Define)
 const TOA: &[Mi] = &[
-    blk("Mark ~Short", "", &[f(F::MarkText), c('4')]),
+    it("Mark ~Short", "", &[f(F::MarkText), c('4')]),
     blk("Mark ~Full", "", &[f(F::MarkText), c('4')]),
-    it("~Edit Full", "", &[f(F::MarkText), c('4')]),
+    nob("~Edit Full", "", &[f(F::MarkText), c('5'), c('5')]),
 ];
 const MASTER: &[Mi] = &[
     it("~Expand", "", &[f(F::MarkText), c('6'), c('3')]),
@@ -282,6 +322,13 @@ const OUTLINE: &[Mi] = &[
     it("~Move Family", "", &[f(F::DateOutline), c('4'), c('3')]),
     it("~Copy Family", "", &[f(F::DateOutline), c('4'), c('4')]),
     it("~Delete Family", "", &[f(F::DateOutline), c('4'), c('5')]),
+    SEP,
+    call("~Edit Outline", "Ctrl-O", crate::outline::edit_mode),
+    call("~Show Levels...", "", crate::outline::levels_prompt),
+    call("Hide/Show ~Body Text", "", crate::outline::toggle_body),
+    call("~Hide Family", "", crate::outline::hide_family),
+    call("Show F~amily", "", crate::outline::show_family),
+    call("Outline Ba~r", "", crate::outline::toggle_bar),
 ];
 const MERGE_CODES: &[Mi] = &[
     it("~Field", "", &[f(F::MergeCodes), c('1')]),
@@ -294,6 +341,7 @@ const MERGE_CODES: &[Mi] = &[
 const TOOLS: &[Mi] = &[
     it("Sp~ell", "Ctrl-F2", &[f(F::Spell)]),
     it("T~hesaurus", "Alt-F1", &[f(F::Thesaurus)]),
+    call("~Grammar", "", crate::grammar::start),
     SEP,
     sub("M~acro", "", MACRO),
     SEP,
@@ -318,7 +366,7 @@ const APPEARANCE: &[Mi] = &[
     it("~Bold", "F6", &[f(F::Font), c('2'), c('1')]),
     it("~Underline", "F8", &[f(F::Font), c('2'), c('2')]),
     it("~Double Underline", "", &[f(F::Font), c('2'), c('3')]),
-    it("~Italics", "", &[f(F::Font), c('2'), c('4')]),
+    it("~Italics", "^Ctrl-I", &[f(F::Font), c('2'), c('4')]),
     it("~Outline", "", &[f(F::Font), c('2'), c('5')]),
     it("Sh~adow", "", &[f(F::Font), c('2'), c('6')]),
     it("Small ~Cap", "", &[f(F::Font), c('2'), c('7')]),
@@ -342,6 +390,8 @@ const FONT: &[Mi] = &[
     SEP,
     nob("Print ~Color", "Ctrl-F8", &[f(F::Font), c('5')]),
     it("C~haracters", "Ctrl-V", &[f(F::Compose)]),
+    call("Hidden ~Text...", "", crate::extras::hidden_text),
+    Mi { label: "~Drop Cap...", key: "", act: Act::Call(crate::extras::drop_cap), when: When::NoBlock },
 ];
 
 // -------------------------------------------------------------- Graphics
@@ -372,6 +422,7 @@ const GLINE: &[Mi] = &[
     it("Edit H~orizontal", "", &[f(F::Graphics), c('5'), c('3')]),
     it("Edit V~ertical", "", &[f(F::Graphics), c('5'), c('4')]),
 ];
+const BORDERS: &[Mi] = &[it("~Paragraph", "", &[f(F::Graphics), c('7'), c('1')]), it("P~age", "", &[f(F::Graphics), c('7'), c('2')])];
 const GRAPHICS: &[Mi] = &[
     sub("~Figure", "Alt-F9", FIGURE),
     sub("~Table Box", "Alt-F9", TABLE_BOX),
@@ -379,6 +430,7 @@ const GRAPHICS: &[Mi] = &[
     sub("~User Box", "Alt-F9", USER_BOX),
     sub("~Equation", "Alt-F9", EQUATION),
     sub("~Line", "Alt-F9", GLINE),
+    sub("B~orders", "Alt-F9", BORDERS),
 ];
 
 // ------------------------------------------------------------------ Help
@@ -386,8 +438,529 @@ const GRAPHICS: &[Mi] = &[
 const HELP: &[Mi] = &[
     it("~Help", "F3", &[f(F::Help)]),
     call("~Index", "", |wp| crate::help::open_index(wp, 'A')),
+    call("How ~Do I", "", crate::howdoi::open),
+    call("~Coaches", "", crate::coach::list),
+    call("T~utorial", "", crate::tutorial::open),
+    call("~Macros", "", crate::help::open_macros),
     call("~Template", "", crate::help::open_template),
+    call("~System Information", "", crate::help::open_sysinfo),
 ];
+
+// ------------------------------------------------- the menu bar of 6.x
+// (Setup, Display, Interface: 6.2 dialog boxes).  The same idea: every
+// item feeds the keys that do it, so only what the program can do is
+// listed, in the place a 6.x user looks for it.
+
+const SETUP62: &[Mi] = &[
+    it("~Mouse...", "", &[f(F::Setup), c('m')]),
+    it("~Display...", "", &[f(F::Setup), c('d')]),
+    it("~Environment...", "", &[f(F::Setup), c('e')]),
+    it("~Keyboard Layout...", "", &[f(F::Setup), c('k')]),
+    // (its number: L is Work Like in the Setup box)
+    it("~Location of Files...", "", &[f(F::Setup), c('5')]),
+    // (6.2: Color Palette; here as the Setup box names it)
+    it("~Color Printing Palette...", "", &[f(F::Setup), c('6')]),
+    it("~Initial Settings...", "", &[f(F::Setup), c('i')]),
+    it("~Work Like...", "", &[f(F::Setup), c('l')]),
+];
+/// File, New: the first document that is not in use.
+fn file_new(wp: &mut Wp) {
+    match (0..wp.docs.len()).find(|&k| !wp.doc_in_use(k)) {
+        Some(k) => wp.switch_to(k),
+        None => wp.flash("ERROR: All documents are in use — exit one first (F7)"),
+    }
+}
+
+/// File, Open as Copy: the file's text as a new, unnamed document, so the
+/// file itself cannot be overwritten by accident.
+pub(crate) fn open_as_copy(wp: &mut Wp) {
+    wp.push(crate::screens::Prompt::new("Document to open as a copy:", "", |wp, s| {
+        let s = s.filter(|s| !s.trim().is_empty())?;
+        let p = wp.resolve_path(&s);
+        if !p.is_file() {
+            wp.flash(&format!("ERROR: File not found — {}", p.display()));
+            return None;
+        }
+        if wp.doc_in_use(wp.cur) {
+            match (0..wp.docs.len()).find(|&k| !wp.doc_in_use(k)) {
+                Some(k) => wp.switch_to(k),
+                None => {
+                    wp.flash("ERROR: All documents are in use — exit one first (F7)");
+                    return None;
+                }
+            }
+        }
+        wp.retrieve(&p);
+        let e = wp.ed();
+        if e.path.is_some() {
+            e.path = None;
+            e.modified = true;
+            wp.flash("Opened as a copy — it has no name yet");
+        }
+        None
+    }));
+}
+
+/// File, Exit All Docs: leave the program if nothing is unsaved;
+/// otherwise go to the first document with unsaved changes and ask for
+/// it as F7 does (nothing is ever dropped without being asked about).
+pub(crate) fn exit_all(wp: &mut Wp) {
+    match (0..wp.docs.len()).find(|&k| wp.docs[k].modified && wp.doc_in_use(k)) {
+        None => wp.quit = true,
+        Some(k) => {
+            if k != wp.cur {
+                wp.switch_to(k);
+            }
+            wp.exit_flow();
+            wp.message = Some(format!("Doc {} has unsaved changes — answer for it, then choose Exit All again", k + 1));
+        }
+    }
+}
+
+fn toggle_ruler(wp: &mut Wp) {
+    crate::setup::change(wp, |s| s.ruler = !s.ruler);
+}
+
+fn toggle_button_bar(wp: &mut Wp) {
+    crate::setup::change(wp, |s| s.button_bar = !s.button_bar);
+}
+
+fn toggle_ribbon(wp: &mut Wp) {
+    crate::setup::change(wp, |s| s.ribbon = !s.ribbon);
+}
+
+fn toggle_scroll_bar(wp: &mut Wp) {
+    crate::setup::change(wp, |s| s.scroll_bar = !s.scroll_bar);
+}
+
+const FILE62: &[Mi] = &[
+    call("~New", "", file_new),
+    it("~Open...", "Shft+F10", &[f(F::Retrieve)]),
+    it("~Retrieve...", "", &[f(F::Retrieve)]),
+    call("Open as Cop~y...", "", open_as_copy),
+    call("~Template...", "", crate::templates::menu),
+    it("~Close", "F7", &[f(F::Exit)]),
+    it("~Save", "F10", &[f(F::Save)]),
+    it("Save ~As...", "Ctrl+F5", &[f(F::TextInOut), c('3')]),
+    SEP,
+    it("~File Manager...", "F5", &[f(F::List)]),
+    sub("~Master Document", "Alt+F5", MASTER62),
+    sub("Compare ~Documents", "Alt+F5", COMPARE62),
+    it("S~ummary...", "", &[f(F::Format), c('d'), c('s')]),
+    sub("Pass~word", "Ctrl+F5", PASSWORD),
+    SEP,
+    // (as many rows as 6.2's File menu, which fills 25 lines: Revisions is
+    // under Compare Documents, and Setup shares a group with Print)
+    sub("Se~tup", "Shft+F1", SETUP62),
+    it("~Print...", "Shft+F7", &[f(F::Print)]),
+    it("Print Pre~view...", "Shft+F7", &[f(F::Print), c('v')]),
+    SEP,
+    it("~Go to Shell...", "Ctrl+F1", &[f(F::Shell)]),
+    it("E~xit...", "F7", &[f(F::Exit)]),
+    call("Exit A~ll Docs...", "", exit_all),
+];
+const EDIT62: &[Mi] = &[
+    it("~Undo", "Ctrl+Z", &[f(F::CtrlLetter('Z'))]),
+    call("Re~do", "!Ctrl+Y", redo),
+    Mi { label: "U~ndelete...", key: "F1", act: Act::Keys(&[f(F::Cancel)]), when: When::NoBlock },
+    nob("~Repeat...", "^Ctrl+R", &[f(F::Esc)]),
+    SEP,
+    blk("Cu~t", "^Ctrl+X", &[f(F::Move), c('1'), c('1')]),
+    blk("~Copy", "^Ctrl+C", &[f(F::Move), c('1'), c('2')]),
+    nob("~Paste", "^Ctrl+V", &[f(F::Move), c('4'), c('1')]),
+    sub("~Append", "", APPEND),
+    SEP,
+    it("~Block", "Alt+F4", &[f(F::Block)]),
+    sub("S~elect", "", SELECT),
+    sub("Con~vert Case", "Shft+F3", CASE),
+    SEP,
+    it("~Search...", "F2", &[f(F::SearchFwd)]),
+    it("Rep~lace...", "Alt+F2", &[f(F::Replace)]),
+    it("Boo~kmark...", "Alt+F5", &[f(F::MarkText), c('b')]),
+    it("Set ~QuickMark", "Ctrl+Q", &[f(F::CtrlLetter('Q'))]),
+    it("~Find QuickMark", "Ctrl+F", &[f(F::CtrlLetter('F'))]),
+    it("~Go to...", "Ctrl+Home", &[f(F::GoTo)]),
+];
+// View, Zoom: the Screen Size choices of Setup, Display
+const ZOOM62: &[Mi] = &[
+    it("~Automatic (large letters)", "", &[f(F::Setup), c('d'), c('s'), c('z'), c('1'), f(F::Exit)]),
+    it("~Whole Page Width", "", &[f(F::Setup), c('d'), c('s'), c('z'), c('2'), f(F::Exit)]),
+    it("~Classic 80 Columns", "", &[f(F::Setup), c('d'), c('s'), c('z'), c('3'), f(F::Exit)]),
+    // (Ctrl+= and Ctrl+Shift+- zoom the page in Page and Graphics Mode)
+    it("~Larger Text", "@Ctrl+=", &[f(F::Setup), c('d'), c('s'), c('z'), c('4'), f(F::Exit)]),
+    it("~Smaller Text", "@Ctrl+Shift+-", &[f(F::Setup), c('d'), c('s'), c('z'), c('5'), f(F::Exit)]),
+];
+const BBAR_SETUP62: &[Mi] = &[
+    call("~Edit...", "", crate::bbar::edit_in_use),
+    call("~Select...", "", crate::bbar::open_select),
+    call("~Options...", "", crate::bbar::open_options),
+];
+const VIEW62: &[Mi] = &[
+    call("~Text Mode", "Ctrl+F3", crate::pagemode::view_text),
+    call("~Graphics Mode", "Ctrl+F3", crate::pagemode::view_graphics),
+    call("Page ~Mode", "Ctrl+F3", crate::pagemode::view_page),
+    SEP,
+    it("Reveal ~Codes", "Alt+F3", &[f(F::RevealCodes)]),
+    call("Split ~Window", "Ctrl+F3", crate::frames::split_prompt),
+    it("~Print Preview...", "Shft+F7", &[f(F::Print), c('v')]),
+    SEP,
+    call("~Button Bar", "", toggle_button_bar),
+    sub("Button Bar S~etup", "", BBAR_SETUP62),
+    sub("~Zoom", "", ZOOM62),
+    call("Ri~bbon", "", toggle_ribbon),
+    call("~Outline Bar", "", crate::outline::toggle_bar),
+    call("~Ruler", "", toggle_ruler),
+    call("Pull-Down Men~us", "", |wp| crate::setup::change(wp, |s| s.pull_down62 = !s.pull_down62)),
+    call("~Horizontal Scroll Bar", "", |wp| crate::setup::change(wp, |s| s.hscroll_bar = !s.hscroll_bar)),
+    call("~Vertical Scroll Bar", "", toggle_scroll_bar),
+    SEP,
+    it("~Screen Setup...", "Shft+F1", &[f(F::Setup), c('d'), c('s')]),
+];
+const ENDNOTE62: &[Mi] = &[
+    it("~Create", "", &[f(F::Footnote), c('e'), c('1')]),
+    it("~Edit", "", &[f(F::Footnote), c('e'), c('2')]),
+    it("~New Number", "", &[f(F::Footnote), c('e'), c('3')]),
+    it("~Options", "", &[f(F::Footnote), c('e'), c('4')]),
+    it("~Placement", "", &[f(F::Footnote), c('p')]),
+];
+const COMMENT62: &[Mi] = &[
+    it("~Create", "", &[f(F::Footnote), c('c'), c('1')]),
+    it("~Edit", "", &[f(F::Footnote), c('c'), c('2')]),
+    it("Convert to ~Text", "", &[f(F::Footnote), c('c'), c('3')]),
+];
+const LAYOUT62: &[Mi] = &[
+    it("C~haracter...", "Shft+F8", &[f(F::Format), c('c')]),
+    it("~Line...", "Shft+F8", &[f(F::Format), c('1')]),
+    it("~Page...", "Shft+F8", &[f(F::Format), c('p')]),
+    it("~Document...", "Shft+F8", &[f(F::Format), c('d')]),
+    it("~Columns...", "Alt+F7", &[f(F::ColumnsTable), c('1')]),
+    SEP,
+    call("En~velope...", "", crate::envelope::menu),
+    it("Make ~It Fit...", "Shft+F8", &[f(F::Format), c('8')]),
+    it("~Other...", "Shft+F8", &[f(F::Format), c('o')]),
+    SEP,
+    it("~Margins...", "Shft+F8", &[f(F::Format), c('m')]),
+    sub("~Justification", "", JUSTIFY62),
+    it("Ta~b Set...", "", &[f(F::Format), c('1'), c('t')]),
+    sub("~Alignment", "", ALIGN),
+    SEP,
+    it("~Header/Footer/Watermark...", "", &[f(F::Format), c('h')]),
+    sub("~Footnote", "Ctrl+F7", FOOTNOTE),
+    sub("~Endnote", "Ctrl+F7", ENDNOTE62),
+    sub("Comme~nt", "Ctrl+F7", COMMENT62),
+    SEP,
+    it("~Styles...", "Alt+F8", &[f(F::Style)]),
+    call("~QuickFormat...", "Shft+F8", crate::extras::quickformat),
+];
+// (Justification is 2 in the Line Format box of 6.x)
+const JUSTIFY62: &[Mi] = &[
+    it("~Left", "", &[f(F::Format), c('1'), c('2'), c('1'), f(F::Exit)]),
+    it("~Center", "", &[f(F::Format), c('1'), c('2'), c('2'), f(F::Exit)]),
+    it("~Right", "", &[f(F::Format), c('1'), c('2'), c('3'), f(F::Exit)]),
+    it("~Full", "", &[f(F::Format), c('1'), c('2'), c('4'), f(F::Exit)]),
+    it("Full, ~All Lines", "", &[f(F::Format), c('1'), c('2'), c('5'), f(F::Exit)]),
+];
+// (6.2: Play, Record, Control; Stop and Edit are this program's)
+const MACRO62: &[Mi] = &[
+    it("~Play...", "Alt+F10", &[f(F::Macro)]),
+    rec("~Record...", "Ctrl+F10", &[f(F::MacroDefine)], false),
+    it("~Control...", "Ctrl+PgUp", &[f(F::MacroCommands)]),
+    rec("~Stop", "Ctrl+F10", &[f(F::MacroDefine)], true),
+    rec("~Edit...", "Home,Ctrl+F10", &[f(F::Home), f(F::MacroDefine)], false),
+];
+const DATE62: &[Mi] = &[
+    nob("~Text", "", &[f(F::DateOutline), c('1')]),
+    nob("~Code", "", &[f(F::DateOutline), c('2')]),
+    nob("~Format...", "", &[f(F::DateOutline), c('3')]),
+];
+const OUTLINE62: &[Mi] = &[
+    it("~On", "", &[f(F::DateOutline), c('o'), c('1')]),
+    it("O~ff", "", &[f(F::DateOutline), c('o'), c('2')]),
+    it("~Move Family", "", &[f(F::DateOutline), c('o'), c('3')]),
+    it("~Copy Family", "", &[f(F::DateOutline), c('o'), c('4')]),
+    it("~Delete Family", "", &[f(F::DateOutline), c('o'), c('5')]),
+    it("Outline St~yle...", "", &[f(F::DateOutline), c('o'), c('6')]),
+    SEP,
+    call("~Edit Outline", "Ctrl+O", crate::outline::edit_mode),
+    call("~Show Levels...", "", crate::outline::levels_prompt),
+    call("Hide/Show ~Body Text", "", crate::outline::toggle_body),
+    call("~Hide Family", "", crate::outline::hide_family),
+    call("Show F~amily", "", crate::outline::show_family),
+    Mi { label: "Change to Body ~Text / Outline Level", key: "^Ctrl+T", act: Act::Call(crate::outline::toggle_item), when: When::NoBlock },
+];
+// The Mark box of 6.x (Alt-F5) has other numbers: its letters are fed.
+const XREF62: &[Mi] = &[
+    it("~Reference", "", &[f(F::MarkText), c('t'), c('r'), c('1')]),
+    it("~Target", "", &[f(F::MarkText), c('t'), c('r'), c('2')]),
+    it("~Both", "", &[f(F::MarkText), c('t'), c('r'), c('3')]),
+];
+const TOA62: &[Mi] = &[
+    blk("Mark ~Short", "", &[f(F::MarkText), c('4')]),
+    blk("Mark ~Full", "", &[f(F::MarkText), c('4')]),
+    nob("Short F~orm", "", &[f(F::MarkText), c('t'), c('s')]),
+];
+const MASTER62: &[Mi] = &[
+    it("~Expand", "", &[f(F::MarkText), c('m'), c('e')]),
+    it("~Condense", "", &[f(F::MarkText), c('m'), c('c')]),
+    it("~Subdocument...", "", &[f(F::MarkText), c('m'), c('s')]),
+];
+const COMPARE62: &[Mi] = &[
+    it("~Add Markings...", "", &[f(F::MarkText), c('a')]),
+    it("~Remove Markings...", "", &[f(F::MarkText), c('r')]),
+    SEP,
+    it("~Compare with Disk Document", "", &[f(F::MarkText), c('c'), c('7')]),
+    it("Accept A~ll Changes", "", &[f(F::MarkText), c('c'), c('5')]),
+    it("Re~ject All Changes", "", &[f(F::MarkText), c('c'), c('6')]),
+    SEP,
+    it("Re~visions...", "Ctrl+F5", &[f(F::TextInOut), c('6')]),
+];
+const MARK62: &[Mi] = &[
+    it("~Index", "Alt+F5", &[f(F::MarkText), c('t'), c('i')]),
+    blk("Table of ~Contents", "", &[f(F::MarkText), c('1')]),
+    blk("~List", "", &[f(F::MarkText), c('2')]),
+    sub("Cross-~Reference", "Alt+F5", XREF62),
+    sub("Table of ~Authorities", "", TOA62),
+    SEP,
+    it("~Define...", "Alt+F5", &[f(F::MarkText), c('d')]),
+    it("~Generate...", "Alt+F5", &[f(F::MarkText), c('g')]),
+    SEP,
+    it("~Bookmark...", "Alt+F5", &[f(F::MarkText), c('b')]),
+    it("~Hypertext...", "Alt+F5", &[f(F::MarkText), c('h')]),
+    it("Hidden Te~xt...", "Alt+F5", &[f(F::MarkText), c('i')]),
+    SEP,
+    it("~Track Changes...", "Alt+F5", &[f(F::MarkText), c('c')]),
+];
+const TOOLS62: &[Mi] = &[
+    // (Alt-F1 is the Writing Tools box in this interface)
+    it("~Writing Tools...", "Alt+F1", &[f(F::Thesaurus)]),
+    sub("~Macro", "", MACRO62),
+    sub("~Outline", "Shft+F5", OUTLINE62),
+    it("Me~rge Codes...", "Shft+F9", &[f(F::MergeCodes)]),
+    it("M~erge...", "Ctrl+F9", &[f(F::MergeSort), c('1')]),
+    it("~Sort...", "Ctrl+F9", &[f(F::MergeSort), c('2')]),
+    sub("~Date", "Shft+F5", DATE62),
+    SEP,
+    sub("Mar~k Text", "Alt+F5", MARK62),
+    SEP,
+    sub("Mat~h", "Alt+F7", MATH),
+    it("S~preadsheet...", "Alt+F7", &[f(F::ColumnsTable), c('s')]),
+    it("H~ypertext...", "Alt+F5", &[f(F::MarkText), c('h')]),
+];
+// With the cursor in a table, Alt-F7 goes straight to Table Edit, and
+// these feed its keys.
+const TABLE62: &[Mi] = &[
+    it("~Create Table...", "Alt+F7", &[f(F::ColumnsTable), c('2'), c('1')]),
+    it("~Edit...", "Alt+F7", &[f(F::ColumnsTable), c('2'), c('2')]),
+    SEP,
+    tbl("~Insert...", "Ins", &[f(F::ColumnsTable), f(F::Typeover)]),
+    tbl("~Delete...", "Del", &[f(F::ColumnsTable), f(F::Del)]),
+    tbl("Mo~ve/Copy...", "Ctrl+F4", &[f(F::ColumnsTable), f(F::Move)]),
+    tbl("~Join Cells", "", &[f(F::ColumnsTable), c('7')]),
+    tbl("~Split Cell(s)", "", &[f(F::ColumnsTable), c('8')]),
+    SEP,
+    // (Table Edit of 6.2: 1 Cell, 2 Column, 3 Row, 4 Table, 5 Formula, 6 Lines/Fill)
+    tbl("Cell ~Format...", "", &[f(F::ColumnsTable), c('1')]),
+    tbl("C~olumn Format...", "", &[f(F::ColumnsTable), c('2')]),
+    tbl("~Row Format...", "", &[f(F::ColumnsTable), c('3')]),
+    tbl("~Table Format...", "", &[f(F::ColumnsTable), c('4')]),
+    tbl("~Lines/Fill...", "", &[f(F::ColumnsTable), c('6')]),
+    SEP,
+    tbl("C~alculate", "", &[f(F::ColumnsTable), c('a')]),
+    tbl("For~mula...", "", &[f(F::ColumnsTable), c('5')]),
+    tbl("F~unctions...", "", &[f(F::ColumnsTable), c('5'), c('u')]),
+    tbl("~Names...", "", &[f(F::ColumnsTable), c('n')]),
+];
+/// Edit, Redo: what Undo took back last.
+fn redo(wp: &mut Wp) {
+    if !wp.ed().redo() {
+        wp.flash("Nothing to redo");
+    }
+    wp.after_edit();
+}
+use crate::frames::{cascade as window_cascade, maximize as window_maximize, tile as window_tile};
+
+// (as 6.2 has it, with Move, Size and the split screen of 5.1 added)
+const WINDOW62: &[Mi] = &[
+    call("Mi~nimize", "", crate::frames::minimize),
+    call("~Frame", "", crate::frames::frame),
+    call("~Maximize", "", window_maximize),
+    SEP,
+    call("~Tile", "", window_tile),
+    call("~Cascade", "", window_cascade),
+    SEP,
+    call("Ne~xt", "^Ctrl+Y", |wp| crate::frames::next(wp, false)),
+    call("~Previous", "", |wp| crate::frames::next(wp, true)),
+    it("~Switch", "Shft+F3", &[f(F::Switch)]),
+    it("Switch t~o...", "Home,Shft+F3", &[f(F::Home), f(F::Switch)]),
+    SEP,
+    call("Mo~ve", "", crate::frames::move_keys),
+    call("Si~ze", "", crate::frames::size_keys),
+    call("Sp~lit Screen...", "Ctrl+F3", crate::frames::split_prompt),
+];
+// The Font menu of 6.x switches the attributes directly (its Font box,
+// Ctrl-F8, has check boxes instead of 5.1's menus).
+macro_rules! attr62 {
+    ($label:literal, $key:literal, $a:ident) => {
+        call($label, $key, |wp| crate::menus::apply_attr(wp, crate::doc::Attr::$a))
+    };
+}
+const SIZE_POS62: &[Mi] = &[
+    attr62!("Su~perscript", "", Superscript),
+    attr62!("Su~bscript", "", Subscript),
+    SEP,
+    attr62!("~Fine", "", Fine),
+    attr62!("~Small", "", Small),
+    attr62!("~Large", "", Large),
+    attr62!("~Very Large", "", VeryLarge),
+    attr62!("~Extra Large", "", ExtraLarge),
+];
+const FONT62: &[Mi] = &[
+    it("~Font...", "Ctrl+F8", &[f(F::Font)]),
+    Mi { label: "~Normal", key: "^Ctrl+N", act: Act::Call(crate::menus::normal_attrs), when: When::NoBlock },
+    sub("Si~ze/Position", "Ctrl+F8", SIZE_POS62),
+    SEP,
+    attr62!("~Bold", "F6", Bold),
+    attr62!("~Underline", "F8", Underline),
+    attr62!("~Double Underline", "", DblUnderline),
+    attr62!("~Italics", "^Ctrl+I", Italic),
+    attr62!("~Outline", "", Outline),
+    attr62!("Sh~adow", "", Shadow),
+    attr62!("Small ~Caps", "", SmallCaps),
+    attr62!("~Redline", "", Redline),
+    attr62!("~Strikeout", "", Strikeout),
+    SEP,
+    it("C~haracters...", "Ctrl+V", &[f(F::Compose)]),
+    call("Hidden ~Text...", "", crate::extras::hidden_text),
+    Mi { label: "Dro~p Cap...", key: "", act: Act::Call(crate::extras::drop_cap), when: When::NoBlock },
+    Mi { label: "Print Co~lor...", key: "", act: Act::Call(crate::pcolor::open), when: When::NoBlock },
+];
+// The Graphics box of 6.x: Graphics Boxes (Create, Edit, Numbering, Styles
+// as 6.2 has them, gboxdlg.rs; the box options of each kind after them),
+// Graphics Lines, Borders.
+const BOXOPTS62: &[Mi] = &[
+    it("~Figure Box...", "", &[f(F::Graphics), c('b'), c('5'), c('1')]),
+    it("~Table Box...", "", &[f(F::Graphics), c('b'), c('5'), c('2')]),
+    it("Te~xt Box...", "", &[f(F::Graphics), c('b'), c('5'), c('3')]),
+    it("~User Box...", "", &[f(F::Graphics), c('b'), c('5'), c('4')]),
+    it("~Equation Box...", "", &[f(F::Graphics), c('b'), c('5'), c('5')]),
+];
+const GBOXES62: &[Mi] = &[
+    it("~Create...", "", &[f(F::Graphics), c('b'), c('1')]),
+    it("~Edit...", "", &[f(F::Graphics), c('b'), c('2')]),
+    it("~Numbering...", "", &[f(F::Graphics), c('b'), c('3')]),
+    it("~Styles...", "", &[f(F::Graphics), c('b'), c('4')]),
+    sub("~Options", "", BOXOPTS62),
+];
+const GLINE62: &[Mi] = &[
+    it("Create ~Horizontal...", "", &[f(F::Graphics), c('l'), c('1')]),
+    it("Create ~Vertical...", "", &[f(F::Graphics), c('l'), c('2')]),
+    it("Edit H~orizontal...", "", &[f(F::Graphics), c('l'), c('3')]),
+    it("Edit V~ertical...", "", &[f(F::Graphics), c('l'), c('4')]),
+];
+const BORDERS62: &[Mi] = &[it("~Paragraph...", "", &[f(F::Graphics), c('o'), c('1')]), it("P~age...", "", &[f(F::Graphics), c('o'), c('2')])];
+const GRAPHICS62: &[Mi] = &[
+    call("~Retrieve Image...", "", crate::gboxdlg::retrieve_image),
+    sub("Graphics ~Boxes", "Alt+F9", GBOXES62),
+    sub("Graphics ~Lines", "Alt+F9", GLINE62),
+    sub("B~orders", "Alt+F9", BORDERS62),
+    call("Line ~Styles...", "", crate::linefill::open_line_styles),
+    it("Line ~Draw...", "Ctrl+F3", &[f(F::Screen), c('5')]),
+];
+const HELP62: &[Mi] = &[
+    it("~Contents...", "F3", &[f(F::Help)]),
+    call("~Index...", "", |wp| crate::help::open_index(wp, 'A')),
+    call("~How Do I...", "", crate::howdoi::open),
+    call("~Template", "", crate::help::open_template),
+    SEP,
+    call("C~oaches...", "", crate::coach::list),
+    call("~Macros...", "", crate::help::open_macros),
+    call("T~utorial...", "", crate::tutorial::open),
+    SEP,
+    call("~System Information...", "", crate::help::open_sysinfo),
+];
+
+const BAR62: [(&str, &[Mi]); 10] = [
+    ("~File", FILE62),
+    ("~Edit", EDIT62),
+    ("~View", VIEW62),
+    ("~Layout", LAYOUT62),
+    ("~Tools", TOOLS62),
+    ("F~ont", FONT62),
+    ("T~able", TABLE62),
+    ("~Graphics", GRAPHICS62),
+    ("~Window", WINDOW62),
+    ("~Help", HELP62),
+];
+
+/// The menu bar in use: 5.1's (without the entries that come from 6.x
+/// when Setup hides the extras), or 6.x's with the dialog-box interface.
+fn bar() -> &'static [(&'static str, &'static [Mi])] {
+    if crate::dlg::on() {
+        &BAR62
+    } else if crate::dlg::extras() {
+        &BAR
+    } else {
+        thread_local! {
+            static PLAIN: std::cell::Cell<Option<&'static [(&'static str, &'static [Mi])]>> = const { std::cell::Cell::new(None) };
+        }
+        PLAIN.with(|p| match p.get() {
+            Some(b) => b,
+            None => {
+                let b: &'static [(&'static str, &'static [Mi])] = Box::leak(BAR.iter().map(|(l, items)| (*l, plain(items))).collect::<Vec<_>>().into_boxed_slice());
+                p.set(Some(b));
+                b
+            }
+        })
+    }
+}
+
+/// The entries of the 5.1 bar that come from 6.x (Help keeps How Do I
+/// and Coaches: help does no harm).
+const EXTRAS_51: [&str; 20] = [
+    "~Button Bar",
+    "Window Fra~me",
+    "~New",
+    "Open as Cop~y",
+    "Exit ~All Docs",
+    "Temp~late",
+    "~Tile Windows",
+    "Cascade W~indows",
+    "Floating Ce~ll...",
+    "~Grammar",
+    "~Edit Outline",
+    "~Show Levels...",
+    "Hide/Show ~Body Text",
+    "Outline Ba~r",
+    "Hidden ~Text...",
+    "~Drop Cap...",
+    "B~orders",
+    "T~utorial",
+    "~Macros",
+    "~System Information",
+];
+
+/// A menu of the 5.1 bar without its extras (built once, kept).
+fn plain(items: &'static [Mi]) -> &'static [Mi] {
+    let mut v: Vec<Mi> = Vec::new();
+    for m in items {
+        if EXTRAS_51.contains(&m.label) {
+            continue;
+        }
+        let act = match &m.act {
+            Act::Keys(k) => Act::Keys(k),
+            Act::Sub(s) => Act::Sub(plain(s)),
+            Act::Call(f) => Act::Call(*f),
+            // (no separator first, and no two in a row)
+            Act::Sep if v.last().map_or(true, |l| matches!(l.act, Act::Sep)) => continue,
+            Act::Sep => Act::Sep,
+        };
+        v.push(Mi { label: m.label, key: m.key, act, when: m.when });
+    }
+    while v.last().is_some_and(|l| matches!(l.act, Act::Sep)) {
+        v.pop();
+    }
+    Box::leak(v.into_boxed_slice())
+}
 
 const BAR: [(&str, &[Mi]); 9] = [
     ("~File", FILE),
@@ -405,7 +978,7 @@ const BAR: [(&str, &[Mi]); 9] = [
 fn bar_cols() -> Vec<(usize, usize)> {
     let mut v = Vec::new();
     let mut col = 1;
-    for (label, _) in BAR {
+    for (label, _) in bar() {
         let w = width(label);
         v.push((col, col + w));
         col += w + 2;
@@ -420,6 +993,10 @@ pub fn item_at(col: usize) -> Option<usize> {
 
 /// Rows the visible menu bar takes above the document.
 pub fn bar_rows(wp: &Wp) -> usize {
+    // the dialog-box interface always shows the bar, as 6.x does
+    if crate::dlg::on() {
+        return usize::from(wp.settings.pull_down62);
+    }
     if wp.settings.menu_bar_visible { 1 + usize::from(wp.settings.menu_bar_separator) } else { 0 }
 }
 
@@ -446,11 +1023,12 @@ fn letter_style(wp: &Wp, base: Style) -> Style {
         "reverse" => base.reverse(),
         "none" => base,
         _ => {
-            if base == wp.theme.normal {
+            if crate::dlg::resolve_style(base) == wp.theme.normal {
                 wp.theme.bold
             } else {
                 // a highlighted (reverse) background: a contrasting colour
-                let light = base.bg == pal::WHITE || base.bg == pal::LGRAY || base.bg == pal::CYAN || base.bg == pal::LCYAN;
+                let bg = crate::dlg::resolve(base.bg);
+                let light = bg == pal::WHITE || bg == pal::LGRAY || bg == pal::CYAN || bg == pal::LCYAN;
                 Style { fg: if light { pal::RED } else { pal::WHITE }, ..base }.flags(F_BOLD)
             }
         }
@@ -458,12 +1036,34 @@ fn letter_style(wp: &Wp, base: Style) -> Style {
 }
 
 fn bar_style(wp: &Wp) -> Style {
+    if crate::dlg::on() {
+        return crate::dlg::BOX;
+    }
     wp.theme.normal.reverse()
 }
 
 /// The shortcut as it is on the active keyboard (Alternate: F1 Help,
 /// Esc Cancel).
-fn shown_key(wp: &Wp, k: &'static str) -> &'static str {
+pub(crate) fn shown_key(wp: &Wp, k: &'static str) -> &'static str {
+    // the Ctrl-letter keys of 6.2 (Setup, Work Like): "^" marks a key
+    // that is there only with them, "!" one that is there only without
+    let like62 = crate::compat::is62("shortcuts");
+    // (a key marked "^" is the 6.2 key itself: Paste stays Ctrl-V; only Compose moves to Ctrl-W)
+    let own = k.starts_with('^');
+    // "@": a zoom key, which zooms the page instead in Page and Graphics Mode
+    if let Some(k) = k.strip_prefix('@') {
+        return if crate::pagemode::active(wp) { "" } else { k };
+    }
+    let k = match (k.strip_prefix('^'), k.strip_prefix('!')) {
+        (Some(k), _) => if like62 { k } else { "" },
+        (_, Some(k)) => if like62 { "" } else { k },
+        _ => k,
+    };
+    match k {
+        "Ctrl+V" if like62 && !own => return "Ctrl+W",
+        "Ctrl-V" if like62 && !own => return "Ctrl-W",
+        _ => {}
+    }
     if wp.keyboard.is_none() && wp.alternate_keys {
         match k {
             "F1" => return "Esc",
@@ -478,8 +1078,8 @@ fn shown_key(wp: &Wp, k: &'static str) -> &'static str {
 pub fn draw_bar(wp: &Wp, g: &mut Grid, sel: Option<usize>) {
     let st = bar_style(wp);
     g.fill_row(0, 0, g.cols, ' ', st);
-    for (k, ((label, _), (c0, c1))) in BAR.iter().zip(bar_cols()).enumerate() {
-        let s = if sel == Some(k) { wp.theme.normal } else { st };
+    for (k, ((label, _), (c0, c1))) in bar().iter().zip(bar_cols()).enumerate() {
+        let s = if sel == Some(k) { if crate::dlg::on() { crate::dlg::SEL } else { wp.theme.normal } } else { st };
         g.put(c0 - 1, 0, ' ', s);
         g.text_mn(c0, 0, label, s, letter_style(wp, s));
         g.put(c1, 0, ' ', s);
@@ -487,7 +1087,7 @@ pub fn draw_bar(wp: &Wp, g: &mut Grid, sel: Option<usize>) {
             wp.hit(0, c0 - 1, c1 + 1, HitAction::Select(BAR_HIT + k));
         }
     }
-    if wp.settings.menu_bar_separator && g.rows > 1 {
+    if wp.settings.menu_bar_separator && g.rows > 1 && !crate::dlg::on() {
         g.fill_row(1, 0, g.cols, '─', wp.theme.normal);
     }
 }
@@ -499,9 +1099,66 @@ const LEVEL_HIT: usize = 1_000;
 pub fn open(wp: &mut Wp, pull: Option<usize>) {
     let mut m = MenuBar { top: pull.unwrap_or(0), path: Vec::new() };
     if pull.is_some() {
-        m.path.push(first_item(BAR[m.top].1));
+        m.path.push(first_item(bar()[m.top].1));
     }
     wp.push(Box::new(m));
+}
+
+/// A label as it is named in a path: without `~` and `...`.
+fn clean(label: &str) -> String {
+    label.replace('~', "").trim_end_matches("...").trim_end_matches('…').trim().to_string()
+}
+
+/// Every item of the pull-down menus in use as a path `Menu > Item`
+/// (Button Bar Setup, Add Menu Item).
+pub fn item_paths() -> Vec<String> {
+    fn walk(items: &[Mi], pre: &str, out: &mut Vec<String>) {
+        for m in items {
+            let p = format!("{pre} > {}", clean(m.label));
+            match m.act {
+                Act::Sub(s) => walk(s, &p, out),
+                Act::Sep => {}
+                _ => out.push(p),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (label, items) in bar() {
+        walk(items, &clean(label), &mut out);
+    }
+    out
+}
+
+/// Do the menu item `path` (of the bar in use, else of the other one);
+/// false if there is none or it cannot be chosen now.
+pub fn run_path(wp: &mut Wp, path: &str) -> bool {
+    fn find(items: &'static [Mi], parts: &[&str]) -> Option<&'static Mi> {
+        let m = items.iter().find(|m| !matches!(m.act, Act::Sep) && clean(m.label) == parts[0])?;
+        match (&m.act, parts.len()) {
+            (Act::Sub(s), n) if n > 1 => find(s, &parts[1..]),
+            (Act::Sub(_), _) => None,
+            (_, 1) => Some(m),
+            _ => None,
+        }
+    }
+    let parts: Vec<&str> = path.split(" > ").map(str::trim).collect();
+    let bars: [&[(&str, &[Mi])]; 3] = [bar(), &BAR62, &BAR];
+    let Some(m) = bars.iter().find_map(|b| b.iter().find(|(l, _)| clean(l) == parts[0]).and_then(|(_, items)| find(items, parts.get(1..).unwrap_or(&[])))) else {
+        return false;
+    };
+    if !MenuBar::enabled(wp, m) {
+        return false;
+    }
+    match m.act {
+        Act::Keys(keys) => {
+            for k in keys {
+                wp.input(k.clone());
+            }
+        }
+        Act::Call(f) => f(wp),
+        _ => return false,
+    }
+    true
 }
 
 fn first_item(items: &[Mi]) -> usize {
@@ -517,7 +1174,7 @@ pub struct MenuBar {
 impl MenuBar {
     /// Items of menu level `lvl` (0 = the pull-down).
     fn items(&self, lvl: usize) -> &'static [Mi] {
-        let mut items = BAR[self.top].1;
+        let mut items = bar()[self.top].1;
         for &k in &self.path[..lvl] {
             if let Act::Sub(s) = items[k].act {
                 items = s;
@@ -532,6 +1189,12 @@ impl MenuBar {
             When::Always => true,
             When::Block => block,
             When::NoBlock => !block,
+            When::Recording => wp.recording.is_some(),
+            When::NotRecording => wp.recording.is_none(),
+            When::Table => {
+                let e = wp.ed_ref();
+                crate::tables::table_at(&e.doc.els, e.cursor).is_some()
+            }
         }
     }
 
@@ -551,17 +1214,17 @@ impl MenuBar {
 
     fn switch_top(&mut self, delta: isize) {
         let open = !self.path.is_empty();
-        self.top = (self.top as isize + delta).rem_euclid(BAR.len() as isize) as usize;
+        self.top = (self.top as isize + delta).rem_euclid(bar().len() as isize) as usize;
         self.path.clear();
         if open {
-            self.path.push(first_item(BAR[self.top].1));
+            self.path.push(first_item(bar()[self.top].1));
         }
     }
 
     /// Choose the selected item of the deepest level.
     fn choose(&mut self, wp: &mut Wp) -> Outcome {
         let Some(lvl) = self.path.len().checked_sub(1) else {
-            self.path.push(first_item(BAR[self.top].1));
+            self.path.push(first_item(bar()[self.top].1));
             return Outcome::Keep;
         };
         let m = &self.items(lvl)[self.path[lvl]];
@@ -592,9 +1255,9 @@ impl MenuBar {
         let lc = ch.to_ascii_lowercase();
         match self.path.len().checked_sub(1) {
             None => {
-                if let Some(k) = BAR.iter().position(|(l, _)| mnemonic(l) == Some(lc)) {
+                if let Some(k) = bar().iter().position(|(l, _)| mnemonic(l) == Some(lc)) {
                     self.top = k;
-                    self.path.push(first_item(BAR[k].1));
+                    self.path.push(first_item(bar()[k].1));
                 }
                 Outcome::Keep
             }
@@ -616,29 +1279,50 @@ impl MenuBar {
         }
     }
 
-    /// Left edge column of the box for level `lvl`, and its width.
-    fn geometry(&self, cols: usize) -> Vec<(usize, usize, usize)> {
-        // (x, y, inner width) per level
+    /// Where the box of each open level is drawn on a screen of `cols` by
+    /// `rows`.  Every box fits between the bar and the bottom line: one that
+    /// would run off the screen moves up, and one with more items than rows
+    /// shows the part with the chosen item.
+    fn geometry(&self, cols: usize, rows: usize) -> Vec<Geo> {
         let mut out = Vec::new();
         let (x0, _) = bar_cols()[self.top];
         let mut x = x0.saturating_sub(1);
         let mut y = 1usize;
+        // the bottom line keeps the help text: the last row of a box is above it
+        let end = rows.saturating_sub(1);
         for lvl in 0..self.path.len() {
             let items = self.items(lvl);
             let w = items.iter().map(|m| width(m.label) + if m.key.is_empty() { 0 } else { width(m.key) + 2 } + 3).max().unwrap_or(10).max(8);
             if x + w + 2 > cols {
                 x = cols.saturating_sub(w + 2);
             }
-            out.push((x, y, w));
-            if lvl + 1 < self.path.len() {
-                // the submenu opens beside the chosen item
-                let sel = self.path[lvl];
-                y += sel;
-                x += w + 2;
+            // a pull-down of 6.x hangs from the bar, without a line of its own on top
+            let top = !(lvl == 0 && crate::dlg::on());
+            let edges = 1 + usize::from(top);
+            let vis = items.len().min(end.saturating_sub(1 + edges));
+            if y + vis + edges > end {
+                y = end.saturating_sub(vis + edges).max(1);
             }
+            let sel = self.path[lvl];
+            let off = if vis < items.len() { (sel + 1).saturating_sub(vis) } else { 0 };
+            out.push(Geo { x, y, w, top, off, vis });
+            // the submenu opens beside the chosen item
+            y = (y + usize::from(top) + sel - off).saturating_sub(1).max(1);
+            x += w + 2;
         }
         out
     }
+}
+
+/// The box of one menu level: left column, top row, inner width, whether it
+/// has a top line, the first item shown and how many are shown.
+struct Geo {
+    x: usize,
+    y: usize,
+    w: usize,
+    top: bool,
+    off: usize,
+    vis: usize,
 }
 
 impl Screen for MenuBar {
@@ -672,7 +1356,7 @@ impl Screen for MenuBar {
             }
             Input::Func(Func::Down) => {
                 if self.path.is_empty() {
-                    self.path.push(first_item(BAR[self.top].1));
+                    self.path.push(first_item(bar()[self.top].1));
                 } else {
                     self.step(1);
                 }
@@ -715,7 +1399,7 @@ impl Screen for MenuBar {
                 self.path.clear();
             } else {
                 self.top = k;
-                self.path = vec![first_item(BAR[k].1)];
+                self.path = vec![first_item(bar()[k].1)];
             }
             return Outcome::Keep;
         }
@@ -730,20 +1414,40 @@ impl Screen for MenuBar {
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         draw_bar(wp, g, Some(self.top));
-        let st = wp.theme.normal;
-        let sel_st = bar_style(wp);
-        for (lvl, (x, y, w)) in self.geometry(g.cols).into_iter().enumerate() {
+        // 6.x look: gray pull-downs, the chosen item white on red
+        let (st, sel_st) = if crate::dlg::on() { (crate::dlg::BOX, crate::dlg::SEL) } else { (wp.theme.normal, bar_style(wp)) };
+        for (lvl, Geo { x, y, w, top, off, vis }) in self.geometry(g.cols, g.rows).into_iter().enumerate() {
             let items = self.items(lvl);
-            let y1 = y + items.len() + 1;
-            if y1 >= g.rows {
+            if vis == 0 {
                 continue;
             }
+            // the first item's row, and the bottom line
+            let r0 = y + usize::from(top);
+            let y1 = r0 + vis;
             for yy in y..=y1 {
                 g.fill_row(yy, x, x + w + 2, ' ', st);
             }
-            g.frame(x, y, x + w + 1, y1, st, false);
-            for (k, m) in items.iter().enumerate() {
-                let row = y + 1 + k;
+            if top {
+                g.frame(x, y, x + w + 1, y1, st, false);
+            } else {
+                // (the row above is the bar's: sides and bottom only)
+                for yy in r0..y1 {
+                    g.put(x, yy, '│', st);
+                    g.put(x + w + 1, yy, '│', st);
+                }
+                g.fill_row(y1, x + 1, x + w + 1, '─', st);
+                g.put(x, y1, '└', st);
+                g.put(x + w + 1, y1, '┘', st);
+            }
+            // more items above or below than the screen has rows for
+            if off > 0 {
+                if top { g.put(x + w, y, '\u{25B2}', st) } else { g.put(x + w + 1, r0, '\u{25B2}', st) }
+            }
+            if off + vis < items.len() {
+                g.put(x + w, y1, '\u{25BC}', st);
+            }
+            for (k, m) in items.iter().enumerate().skip(off).take(vis) {
+                let row = r0 + k - off;
                 if let Act::Sep = m.act {
                     g.put(x, row, '├', st);
                     g.fill_row(row, x + 1, x + w + 1, '─', st);
@@ -755,6 +1459,9 @@ impl Screen for MenuBar {
                 g.fill_row(row, x + 1, x + w + 1, ' ', s);
                 let on = MenuBar::enabled(wp, m);
                 if on {
+                    if crate::pagemode::menu_mark(wp, m.label) {
+                        g.put(x + 1, row, '\u{221A}', s);
+                    }
                     g.text_mn(x + 2, row, m.label, s, letter_style(wp, s));
                 } else {
                     let plain: String = m.label.chars().filter(|&c| c != '~').collect();
@@ -843,4 +1550,872 @@ mod tests {
         assert!(lines[1].trim_start().starts_with("Hello"), "{s}");
         assert!(lines[24].contains("Doc 1"), "{s}");
     }
+
+    /// The keys of the item `path` leads to (labels without `~` and `...`).
+    fn keys_of(items: &'static [Mi], path: &[&str]) -> &'static [Input] {
+        let clean = |l: &str| l.replace('~', "").trim_end_matches("...").to_string();
+        let it = items.iter().find(|m| clean(m.label) == path[0]).unwrap_or_else(|| panic!("no menu item {path:?}"));
+        match &it.act {
+            Act::Keys(k) if path.len() == 1 => k,
+            Act::Sub(s) if path.len() > 1 => keys_of(s, &path[1..]),
+            _ => panic!("{path:?} is not an item with keys"),
+        }
+    }
+
+    /// A document with text (and a Block, if asked), with `keys` fed.
+    fn fed(boxes: bool, block: bool, keys: &[Input]) -> Wp {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        let mut wp = Wp::new(80, 25);
+        crate::dlg::set(boxes);
+        for ch in "some text".chars() {
+            wp.input(Input::Char(ch));
+        }
+        if block {
+            wp.input(Input::Func(Func::Block));
+            for _ in 0..4 {
+                wp.input(Input::Func(Func::Left));
+            }
+        }
+        for k in keys {
+            wp.input(k.clone());
+        }
+        wp
+    }
+
+    #[test]
+    fn items_reach_their_targets_in_both_interfaces() {
+        // (the bar of 6.2?, the path, what the screen or the document then shows)
+        let cases: &[(bool, &[&str], &str)] = &[
+            (false, &["File", "Summary"], "Document Summary"),
+            (false, &["File", "Setup", "Location of Files"], "Setup: Location of Files"),
+            (false, &["Layout", "Other"], "Format: Other"),
+            (false, &["Layout", "Endnote", "Create"], "Endnote"),
+            (false, &["Layout", "Endnote", "Placement"], "Restart endnote numbering?"),
+            (false, &["Layout", "Math", "Define"], "Math Definition"),
+            (false, &["Mark", "Define"], "Mark Text: Define"),
+            (false, &["Mark", "Generate"], "Mark Text: Generate"),
+            (false, &["Mark", "Track Changes"], "Track On/Off"),
+            (false, &["Tools", "Outline", "On"], "[Outline On]"),
+            (false, &["Tools", "Line Draw"], "5 Erase"),
+            (false, &["Graphics", "Figure", "Create"], "Definition: Figure"),
+            (false, &["Graphics", "Equation", "Create"], "Definition: Equation"),
+            (false, &["Graphics", "Line", "Create Horizontal"], "Horizontal"),
+            (false, &["Graphics", "Borders", "Page"], "Page Border"),
+            (true, &["File", "Summary"], "Document Summary"),
+            (true, &["File", "Save As"], "Save As: Format"),
+            (true, &["File", "Master Document", "Subdocument"], "Subdoc Filename"),
+            (true, &["File", "Compare Documents", "Add Markings"], "Other Document"),
+            (true, &["File", "Compare Documents", "Remove Markings"], "Delete redline markings"),
+            (true, &["File", "Compare Documents", "Compare with Disk Document"], "Other Document"),
+            (true, &["File", "Setup", "Location of Files"], "3. Writing Tools"),
+            (true, &["File", "Setup", "Environment"], "3. Units of Measure"),
+            (true, &["File", "Print"], "═ Print ═"),
+            (true, &["Edit", "Bookmark"], "3.→Create..."),
+            (true, &["View", "Screen Setup"], "4. Window Options"),
+            (true, &["Layout", "Character"], "Character Format"),
+            (true, &["Layout", "Page"], "Page Format"),
+            (true, &["Layout", "Document"], "Document Format"),
+            (true, &["Layout", "Other"], "Other Format"),
+            (true, &["Layout", "Margins"], "Margin Format"),
+            (true, &["Layout", "Header/Footer/Watermark"], "Header/Footer/Watermark"),
+            (true, &["Layout", "Columns"], "Text Columns"),
+            (true, &["Layout", "Footnote", "Create"], "Footnote"),
+            (true, &["Layout", "Endnote", "Create"], "Endnote"),
+            (true, &["Layout", "Endnote", "Placement"], "Restart endnote numbering?"),
+            (true, &["Layout", "Comment", "Create"], "Comment"),
+            (true, &["Tools", "Outline", "On"], "[Outline On]"),
+            (true, &["Tools", "Date", "Code"], "[Date:"),
+            (true, &["Tools", "Merge"], "Run Merge"),
+            (true, &["Tools", "Mark Text", "Index"], "Index heading"),
+            (true, &["Tools", "Mark Text", "Cross-Reference", "Reference"], "Tie Reference to"),
+            (true, &["Tools", "Mark Text", "Table of Authorities", "Short Form"], "Short Form"),
+            (true, &["Tools", "Mark Text", "Define"], "1. Define Table of Contents"),
+            (true, &["Tools", "Mark Text", "Generate"], "Continue?"),
+            (true, &["Tools", "Mark Text", "Bookmark"], "3.→Create..."),
+            (true, &["Tools", "Mark Text", "Hypertext"], "1. Create Link..."),
+            (true, &["Tools", "Mark Text", "Hidden Text"], "Show All Hidden Text"),
+            (true, &["Tools", "Mark Text", "Track Changes"], "Track On/Off"),
+            (true, &["Tools", "Math", "Define"], "Math Definition"),
+            (true, &["Tools", "Spreadsheet"], "1. Import"),
+            (true, &["Tools", "Hypertext"], "1. Create Link..."),
+            (true, &["Graphics", "Graphics Boxes", "Create"], "═ Create Graphics Box ═"),
+            (true, &["Graphics", "Graphics Boxes", "Edit"], "═ Which Box to Edit ═"),
+            (true, &["Graphics", "Graphics Boxes", "Numbering"], "═ Counters ═"),
+            (true, &["Graphics", "Graphics Boxes", "Styles"], "═ Graphics Box Styles ═"),
+            (true, &["Graphics", "Graphics Boxes", "Options", "Figure Box"], "Options: Figure"),
+            (true, &["Graphics", "Graphics Boxes", "Options", "Equation Box"], "Options: Equation"),
+            (true, &["Graphics", "Graphics Lines", "Create Vertical"], "Vertical"),
+            (true, &["Graphics", "Borders", "Paragraph"], "Paragraph Border"),
+            (true, &["Graphics", "Borders", "Page"], "Page Border"),
+            (true, &["Graphics", "Line Draw"], "5 Erase"),
+            // the screens with the arrangement of 6.2, and their 5.1 form
+            (true, &["File", "File Manager"], "Specify File Manager List"),
+            (true, &["File", "Setup", "Keyboard Layout"], "1.→Select"),
+            (false, &["File", "List Files"], "Dir "),
+            (false, &["File", "Setup", "Keyboard Layout"], "Setup: Keyboard Layout"),
+            (false, &["Tools", "Spell"], "Check: 1 Word; 2 Page; 3 Document;"),
+            (true, &["Layout", "Styles"], "═ Style List ═"),
+            (true, &["Layout", "Tab Set"], "═ Tab Set ═"),
+            (true, &["Tools", "Sort"], "═ Sort (Source and Destination) ═"),
+            (true, &["Help", "Contents"], "Name Search   Contents   Look   Previous"),
+            (false, &["Layout", "Styles"], "1 On; 2 Off; 3 Create;"),
+            (false, &["Tools", "Sort"], "Input file to sort:"),
+            (false, &["Help", "Help"], "Press any letter"),
+        ];
+        for &(boxes, path, want) in cases {
+            crate::dlg::set(boxes);
+            let b = bar();
+            let top = b.iter().find(|(l, _)| l.replace('~', "") == path[0]).unwrap_or_else(|| panic!("no menu {}", path[0])).1;
+            let wp = fed(boxes, false, keys_of(top, &path[1..]));
+            let (s, d) = (screen(&wp), crate::ui::els_to_prompt(&wp.ed_ref().doc.els));
+            let m = wp.message.clone().unwrap_or_default();
+            assert!(s.contains(want) || d.contains(want) || m.contains(want), "{path:?} ({boxes}): no \"{want}\" in {d}\n{m}\n{s}");
+        }
+        // Layout, Justification, Center and View, Zoom leave the menus when done
+        crate::dlg::set(true);
+        let wp = fed(true, false, keys_of(LAYOUT62, &["Justification", "Center"]));
+        assert!(!wp.has_screens() && crate::ui::els_to_prompt(&wp.ed_ref().doc.els).contains("[Just:Center]"));
+        let wp = fed(true, false, keys_of(VIEW62, &["Zoom", "Classic 80 Columns"]));
+        assert!(!wp.has_screens() && wp.settings.screen_mode == "classic");
+        let wp = fed(true, false, keys_of(VIEW62, &["Zoom", "Automatic (large letters)"]));
+        assert!(!wp.has_screens() && wp.settings.screen_mode == "fit");
+        // the Font menu of 6.2 switches the attribute itself
+        let Act::Call(bold) = FONT62.iter().find(|m| m.label == "~Bold").unwrap().act else { panic!() };
+        let mut wp = fed(true, false, &[]);
+        bold(&mut wp);
+        assert!(crate::ui::els_to_prompt(&wp.ed_ref().doc.els).contains("[BOLD]"));
+        crate::dlg::set(false);
+    }
+
+    /// The Table menu of 6.2 feeds the keys of Table Edit as 6.2 numbers them.
+    #[test]
+    fn table_menu_of_6_2_reaches_table_edit() {
+        let cases: &[(&str, &str)] = &[
+            ("Insert", "1. (•) Columns"),
+            ("Delete", "1. Columns"),
+            ("Move/Copy", "R. Retrieve"),
+            ("Cell Format", "9. Ignore When Calculating"),
+            ("Column Format", "8. Width"),
+            ("Row Format", "7. Header Rows"),
+            ("Table Format", "P. Position"),
+            ("Lines/Fill", "Table Lines"),
+            ("Calculate", "1 Cell  2 Column  3 Row"),
+            ("Formula", "Table Formula"),
+            ("Functions", "ABS(number)"),
+            ("Names", "4. Table"),
+            ("Split Cell(s)", "not joined"),
+            ("Join Cells", "Block the cells first"),
+        ];
+        for &(item, want) in cases {
+            // a table, the cursor in its first cell
+            let mut wp = fed(true, false, &[f(F::Enter), f(F::ColumnsTable), c('2'), c('1'), c('3'), f(F::Enter), c('3'), f(F::Enter), f(F::Exit)]);
+            for k in keys_of(TABLE62, &[item]) {
+                wp.input(k.clone());
+            }
+            let (s, m) = (screen(&wp), wp.message.clone().unwrap_or_default());
+            assert!(s.contains(want) || m.contains(want), "{item}: no \"{want}\" in {m}\n{s}");
+        }
+        crate::dlg::set(false);
+    }
+
+    const QUIET: [&str; 5] = ["Password > Remove", "Edit > Paste", "Convert Case > To Lower", "Math > Calculate", "Font > Normal"];
+
+    /// On 80x25 every pull-down and every submenu of both bars is drawn
+    /// whole, between the bar and the bottom line, whichever item is chosen.
+    #[test]
+    fn every_menu_fits_25_lines() {
+        fn check(wp: &Wp, mb: &mut MenuBar, bad: &mut Vec<String>) {
+            let mut g = Grid::new(80, 25, wp.theme.normal);
+            mb.draw(wp, &mut g);
+            let row = |r: usize| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>();
+            for (lvl, geo) in mb.geometry(80, 25).into_iter().enumerate() {
+                let items = mb.items(lvl);
+                let r0 = geo.y + usize::from(geo.top);
+                let name = format!("{} {:?} level {lvl}", bar()[mb.top].0, mb.path);
+                if geo.vis != items.len() || geo.off != 0 || r0 + geo.vis > 23 || geo.x + geo.w + 2 > 80 {
+                    bad.push(format!("{name}: does not fit"));
+                    continue;
+                }
+                // (a deeper level may cover part of this one: only the deepest is read)
+                if lvl + 1 == mb.path.len() {
+                    for (k, m) in items.iter().enumerate() {
+                        let plain: String = m.label.chars().filter(|&c| c != '~').collect();
+                        if !row(r0 + k).contains(&plain) {
+                            bad.push(format!("{name}: {plain} not drawn"));
+                        }
+                    }
+                    if !row(r0 + geo.vis).contains('└') {
+                        bad.push(format!("{name}: no bottom line"));
+                    }
+                }
+            }
+            let lvl = mb.path.len() - 1;
+            if let Act::Sub(s) = mb.items(lvl)[mb.path[lvl]].act {
+                for j in 0..s.len() {
+                    mb.path.push(j);
+                    check(wp, mb, bad);
+                    mb.path.pop();
+                }
+            }
+        }
+        let wp = Wp::new(80, 25);
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            let mut bad = Vec::new();
+            for top in 0..bar().len() {
+                for k in 0..bar()[top].1.len() {
+                    check(&wp, &mut MenuBar { top, path: vec![k] }, &mut bad);
+                }
+            }
+            assert!(bad.is_empty(), "boxes {boxes}: {bad:#?}");
+        }
+        // the File menu of 6.x is on the screen when it opens
+        let mut wp = Wp::new(80, 25);
+        wp.input(Input::Func(Func::MenuBar));
+        wp.input(Input::Char('f'));
+        let s = screen(&wp);
+        assert!(s.contains("│ New") && s.contains("Exit All Docs") && s.lines().nth(1).unwrap().starts_with("│ New"), "{s}");
+        crate::dlg::set(false);
+    }
+
+    /// A screen with fewer lines than a menu has items shows the part with
+    /// the chosen item, and marks that more follows.
+    #[test]
+    fn a_menu_taller_than_the_screen_scrolls() {
+        crate::dlg::set(true);
+        let wp = Wp::new(80, 14);
+        let n = FILE62.len();
+        for sel in [0, n - 1] {
+            let mb = MenuBar { top: 0, path: vec![sel] };
+            let mut g = Grid::new(80, 14, wp.theme.normal);
+            mb.draw(&wp, &mut g);
+            let s: String = (0..14).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>() + "\n").collect();
+            let plain: String = FILE62[sel].label.chars().filter(|&c| c != '~').collect();
+            assert!(s.contains(&plain), "{s}");
+            assert_eq!(s.contains('\u{25BC}'), sel == 0, "{s}");
+            assert_eq!(s.contains('\u{25B2}'), sel != 0, "{s}");
+            assert!(s.lines().nth(12).unwrap().starts_with('└'), "{s}");
+        }
+        crate::dlg::set(false);
+    }
+
+    /// Every item that walks through a menu (two keys or more) ends in a
+    /// menu, a prompt, a changed document or a message: never nowhere.
+    #[test]
+    fn no_item_of_either_bar_leads_nowhere() {
+        fn walk(boxes: bool, items: &'static [Mi], path: &str, nowhere: &mut Vec<String>) {
+            for m in items {
+                let name = format!("{path} > {}", m.label.replace('~', ""));
+                match &m.act {
+                    Act::Sub(s) => walk(boxes, s, &name, nowhere),
+                    Act::Keys(k) if k.len() >= 2 && k.last() != Some(&Input::Func(Func::Exit)) => {
+                        let block = m.when == When::Block;
+                        let before = crate::ui::els_to_prompt(&fed(boxes, block, &[]).ed_ref().doc.els);
+                        let wp = fed(boxes, block, k);
+                        let after = crate::ui::els_to_prompt(&wp.ed_ref().doc.els);
+                        if !(wp.has_screens() || after != before || wp.message.is_some()) {
+                            nowhere.push(name);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            let mut nowhere = Vec::new();
+            for (label, items) in bar() {
+                walk(boxes, items, &label.replace('~', ""), &mut nowhere);
+            }
+            // (with nothing to do, these say nothing: no password, nothing to paste…)
+            nowhere.retain(|n| !QUIET.iter().any(|q| n.ends_with(q)));
+            assert!(nowhere.is_empty(), "nothing happened ({boxes}): {nowhere:#?}");
+        }
+        crate::dlg::set(false);
+    }
+
+    /// What an item reaches: the title of the box that is new on the
+    /// screen, else what is new in the document, the message, or the
+    /// first line of the screen that changed.
+    fn reach_of(boxes: bool, when: When, k: &[Input]) -> String {
+        // (a table item: a table first, the cursor in its first cell)
+        const TABLE: &[Input] = &[f(F::Enter), f(F::ColumnsTable), c('2'), c('1'), c('3'), f(F::Enter), c('3'), f(F::Enter), f(F::Exit)];
+        let block = when == When::Block;
+        let pre: &[Input] = if when == When::Table { TABLE } else { &[] };
+        // (an item for a recording: a macro being recorded, into a file of the temp directory)
+        let recording = |mut wp: Wp| {
+            if when == When::Recording {
+                wp.recording = Some((std::env::temp_dir().join("bsw51_reach").to_string_lossy().into_owned(), String::new(), Vec::new()));
+            }
+            wp
+        };
+        let b = recording(fed(boxes, block, pre));
+        let (bs, bd) = (screen(&b), crate::ui::els_to_prompt(&b.ed_ref().doc.els));
+        let mut wp = recording(fed(boxes, block, pre));
+        for i in k {
+            wp.input(i.clone());
+        }
+        let (s, d) = (screen(&wp), crate::ui::els_to_prompt(&wp.ed_ref().doc.els));
+        let titles: Vec<String> = s.lines().filter_map(|l| l.find("═ ").and_then(|p| l[p + "═ ".len()..].split(" ═").next().map(|t| t.to_string()))).filter(|t| !t.is_empty() && !bs.contains(&format!("═ {t} ═"))).collect();
+        if let Some(t) = titles.last() {
+            return format!("═ {t} ═");
+        }
+        if d != bd {
+            let p = d.chars().zip(bd.chars()).take_while(|(a, b)| a == b).count();
+            let new: String = d.chars().skip(p).take(d.chars().count().saturating_sub(bd.chars().count()).clamp(1, 24)).collect();
+            return new;
+        }
+        if let Some(m) = &wp.message {
+            return m.chars().take(40).collect();
+        }
+        s.lines().zip(bs.lines()).find(|(a, b)| a != b).map(|(a, _)| a.trim().chars().take(40).collect()).unwrap_or_default()
+    }
+
+    /// Every item of both bars that feeds keys, and what it reaches from a
+    /// document with text (a Block or a table where the item needs one):
+    /// see `reach_of`.  Empty: nothing lasting to see (the item is in the
+    /// test that no item leads nowhere, or it only moves or redraws).
+    const REACH: &[(bool, &str, &str)] = &[
+        (false, "File > Retrieve", "Document to be retrieved:"),
+        (false, "File > Save", "Document to be saved:"),
+        (false, "File > Text In > DOS Text (CR/LF to HRt)", "Document to be retrieved:"),
+        (false, "File > Text In > DOS Text (CR/LF to SRt)", "Document to be retrieved:"),
+        (false, "File > Text In > Spreadsheet", "Spreadsheet: 1 Import; 2 Create Link; 3"),
+        (false, "File > Text Out > DOS Text", "Document to be saved (DOS Text):"),
+        (false, "File > Text Out > Word (.docx)", "Document to be saved:"),
+        (false, "File > Text Out > PDF", "Document to be saved:"),
+        (false, "File > Text Out > Generic (plain text)", "Document to be saved:"),
+        (false, "File > Password > Add/Change", "Enter Password:"),
+        (false, "File > Password > Remove", ""),
+        (false, "File > Revisions", "Documents that were never saved"),
+        (false, "File > List Files", "Dir"),
+        (false, "File > Summary", "Document Summary"),
+        (false, "File > Print", "Print"),
+        (false, "File > Setup > Mouse", "Setup: Mouse"),
+        (false, "File > Setup > Display", "Setup: Display"),
+        (false, "File > Setup > Environment", "Setup: Environment"),
+        (false, "File > Setup > Initial Settings", "Setup: Initial Settings"),
+        (false, "File > Setup > Keyboard Layout", "Setup: Keyboard Layout"),
+        (false, "File > Setup > Location of Files", "Setup: Location of Files"),
+        (false, "File > Go to Shell", "1 Go to Shell; 2 Shell Command; 3 Save t"),
+        (false, "File > Exit", "Save document? Yes (No)"),
+        (false, "Edit > Move (Cut)", ""),
+        (false, "Edit > Copy", "Move cursor; press Enter to retrieve."),
+        (false, "Edit > Paste", ""),
+        (false, "Edit > Append > To File", "Append to:"),
+        (false, "Edit > Delete", "Delete Block? No (Yes)"),
+        (false, "Edit > Undelete", ""),
+        (false, "Edit > Undo", ""),
+        (false, "Edit > Block", "Block on"),
+        (false, "Edit > Select > Sentence", "1 Move; 2 Copy; 3 Delete; 4 Append; 5 Ap"),
+        (false, "Edit > Select > Paragraph", "1 Move; 2 Copy; 3 Delete; 4 Append; 5 Ap"),
+        (false, "Edit > Select > Page", "1 Move; 2 Copy; 3 Delete; 4 Append; 5 Ap"),
+        (false, "Edit > Comment > Create", ""),
+        (false, "Edit > Comment > Edit", "* Not found *"),
+        (false, "Edit > Comment > Convert to Text", "* Not found *"),
+        (false, "Edit > Convert Case > To Upper", ""),
+        (false, "Edit > Convert Case > To Lower", ""),
+        (false, "Edit > Switch Document", ""),
+        (false, "Edit > Window", "Number of lines in this window: 24"),
+        (false, "Edit > Reveal Codes", ""),
+        (false, "Search > Forward", "-> Srch:                         (Shift-"),
+        (false, "Search > Backward", "<- Srch:                         (Shift-"),
+        (false, "Search > Replace", "w/Confirm? No (Yes)"),
+        (false, "Search > Extended > Forward", "-> Extended srch:                (Shift-"),
+        (false, "Search > Extended > Backward", "<- Extended srch:                (Shift-"),
+        (false, "Search > Extended > Replace", "w/Confirm? No (Yes)"),
+        (false, "Search > Go to", "Go to"),
+        (false, "Layout > Line", "Format: Line"),
+        (false, "Layout > Page", "Format: Page"),
+        (false, "Layout > Document", "Format: Document"),
+        (false, "Layout > Other", "Format: Other"),
+        (false, "Layout > Columns > On", "ERROR: No text columns defined"),
+        (false, "Layout > Columns > Off", "[Col Off]"),
+        (false, "Layout > Columns > Define", "Text Column Definition"),
+        (false, "Layout > Tables > Create", "Number of Columns: 3"),
+        (false, "Layout > Tables > Edit", "ERROR: Not in a table"),
+        (false, "Layout > Math > On", "[Math On]"),
+        (false, "Layout > Math > Off", "[Math Off]"),
+        (false, "Layout > Math > Define", "Math Definition           Use arrow keys"),
+        (false, "Layout > Math > Calculate", ""),
+        (false, "Layout > Math > Floating Cell", "Floating cell formula:"),
+        (false, "Layout > Footnote > Create", ""),
+        (false, "Layout > Footnote > Edit", "Footnote number? 1"),
+        (false, "Layout > Footnote > New Number", "Footnote number?"),
+        (false, "Layout > Footnote > Options", "Footnote Options"),
+        (false, "Layout > Endnote > Create", ""),
+        (false, "Layout > Endnote > Edit", "Endnote number? 1"),
+        (false, "Layout > Endnote > New Number", "Endnote number?"),
+        (false, "Layout > Endnote > Options", "Endnote Options"),
+        (false, "Layout > Endnote > Placement", "Restart endnote numbering? Yes (No)"),
+        (false, "Layout > Justify > Left", "[Just:Left]"),
+        (false, "Layout > Justify > Center", "[Just:Center]"),
+        (false, "Layout > Justify > Right", "[Just:Right]"),
+        (false, "Layout > Justify > Full", "[Just:Full]"),
+        (false, "Layout > Align > Indent ->", "[→Indent]"),
+        (false, "Layout > Align > Indent -><-", "[→Indent←]"),
+        (false, "Layout > Align > Margin Rel <-", "[←Mar Rel]"),
+        (false, "Layout > Align > Center", "[Center]"),
+        (false, "Layout > Align > Flush Right", "[Flsh Rgt]"),
+        (false, "Layout > Align > Tab Align", "[Dec Tab]"),
+        (false, "Layout > Align > Hard Page", "[HPg]"),
+        (false, "Layout > Styles", "Styles                        L List fro"),
+        (false, "Mark > Index", "Index heading: text"),
+        (false, "Mark > Table of Contents", "ToC Level:"),
+        (false, "Mark > List", "List Number:"),
+        (false, "Mark > Cross-Reference > Reference", "Tie Reference to:"),
+        (false, "Mark > Cross-Reference > Target", "Target Name:"),
+        (false, "Mark > Cross-Reference > Both", "Tie Reference to:"),
+        (false, "Mark > Table of Authorities > Mark Short", "Short Form:"),
+        (false, "Mark > Table of Authorities > Mark Full", "ToA Section Number (Press Enter for Shor"),
+        (false, "Mark > Table of Authorities > Edit Full", "* Not found *"),
+        (false, "Mark > Define", "Mark Text: Define"),
+        (false, "Mark > Generate", "Mark Text: Generate"),
+        (false, "Mark > Master Documents > Expand", "0 subdocument(s) expanded"),
+        (false, "Mark > Master Documents > Condense", "Save Subdocs? Yes (No)"),
+        (false, "Mark > Subdocument", "Subdoc Filename:"),
+        (false, "Mark > Track Changes", "Track (off, 0 changes): 1 Track On/Off;"),
+        (false, "Mark > Document Compare > Compare with Disk Document", "Other Document:"),
+        (false, "Mark > Document Compare > Accept All Changes", "Accept all changes? No (Yes)"),
+        (false, "Mark > Document Compare > Reject All Changes", "Reject all changes? No (Yes)"),
+        (false, "Tools > Spell", "Language: English US  (7 Change Language"),
+        (false, "Tools > Thesaurus", ""),
+        (false, "Tools > Macro > Define", "Define macro:"),
+        (false, "Tools > Macro > Execute", "Macro:"),
+        (false, "Tools > Date Text", ""),
+        (false, "Tools > Date Code", "[Date:3 1, 4]"),
+        (false, "Tools > Date Format", "Date Format: 3 1, 4"),
+        (false, "Tools > Outline > On", "[Outline On]"),
+        (false, "Tools > Outline > Off", "[Outline Off]"),
+        (false, "Tools > Outline > Move Family", "ERROR: No paragraph number found"),
+        (false, "Tools > Outline > Copy Family", "ERROR: No paragraph number found"),
+        (false, "Tools > Outline > Delete Family", "ERROR: No paragraph number found"),
+        (false, "Tools > Paragraph Number", "Paragraph Level (Press Enter for Automat"),
+        (false, "Tools > Define", "Paragraph Number Definition"),
+        (false, "Tools > Merge Codes > Field", "Field:"),
+        (false, "Tools > Merge Codes > End Record", "[Mrg:END RECORD][HPg]"),
+        (false, "Tools > Merge Codes > Input", "Message:"),
+        (false, "Tools > Merge Codes > Page Off", "[Mrg:PAGE OFF]"),
+        (false, "Tools > Merge Codes > Next Record", "[Mrg:NEXT RECORD]"),
+        (false, "Tools > Merge Codes > More", "╔═"),
+        (false, "Tools > Merge", "Primary file:"),
+        (false, "Tools > Sort", "Input file to sort: (Screen)"),
+        (false, "Tools > Line Draw", "1 │; 2 ║; 3 *; 4 Change; 5 Erase; 6 Move"),
+        (false, "Font > Base Font", "Base Font"),
+        (false, "Font > Normal", ""),
+        (false, "Font > Appearance > Bold", "[BOLD][bold]"),
+        (false, "Font > Appearance > Underline", "[UND][und]"),
+        (false, "Font > Appearance > Double Underline", "[DBL UND][dbl und]"),
+        (false, "Font > Appearance > Italics", "[ITALC][italc]"),
+        (false, "Font > Appearance > Outline", "[OUTLN][outln]"),
+        (false, "Font > Appearance > Shadow", "[SHADW][shadw]"),
+        (false, "Font > Appearance > Small Cap", "[SM CAP][sm cap]"),
+        (false, "Font > Appearance > Redline", "[REDLN][redln]"),
+        (false, "Font > Appearance > Strikeout", "[STKOUT][stkout]"),
+        (false, "Font > Superscript", "[SUPRSCPT][suprscpt]"),
+        (false, "Font > Subscript", "[SUBSCPT][subscpt]"),
+        (false, "Font > Fine", "[FINE][fine]"),
+        (false, "Font > Small", "[SMALL][small]"),
+        (false, "Font > Large", "[LARGE][large]"),
+        (false, "Font > Very Large", "[VRY LARGE][vry large]"),
+        (false, "Font > Extra Large", "[EXT LARGE][ext large]"),
+        (false, "Font > Print Color", "Print Color"),
+        (false, "Font > Characters", "Key ="),
+        (false, "Graphics > Figure > Create", "Definition: Figure"),
+        (false, "Graphics > Figure > Edit", "Figure number? 1"),
+        (false, "Graphics > Figure > New Number", "Figure number? 1"),
+        (false, "Graphics > Figure > Options", "Options: Figure"),
+        (false, "Graphics > Table Box > Create", "Definition: Table Box"),
+        (false, "Graphics > Table Box > Edit", "Table Box number? 1"),
+        (false, "Graphics > Table Box > New Number", "Table Box number? 1"),
+        (false, "Graphics > Table Box > Options", "Options: Table Box"),
+        (false, "Graphics > Text Box > Create", "Definition: Text Box"),
+        (false, "Graphics > Text Box > Edit", "Text Box number? 1"),
+        (false, "Graphics > Text Box > New Number", "Text Box number? 1"),
+        (false, "Graphics > Text Box > Options", "Options: Text Box"),
+        (false, "Graphics > User Box > Create", "Definition: User Box"),
+        (false, "Graphics > User Box > Edit", "User Box number? 1"),
+        (false, "Graphics > User Box > New Number", "User Box number? 1"),
+        (false, "Graphics > User Box > Options", "Options: User Box"),
+        (false, "Graphics > Equation > Create", "Definition: Equation"),
+        (false, "Graphics > Equation > Edit", "Equation number? 1"),
+        (false, "Graphics > Equation > New Number", "Equation number? 1"),
+        (false, "Graphics > Equation > Options", "Options: Equation"),
+        (false, "Graphics > Line > Create Horizontal", "Graphics: Horizontal Line"),
+        (false, "Graphics > Line > Create Vertical", "Graphics: Vertical Line"),
+        (false, "Graphics > Line > Edit Horizontal", "ERROR: Horizontal line not found"),
+        (false, "Graphics > Line > Edit Vertical", "ERROR: Vertical line not found"),
+        (false, "Graphics > Borders > Paragraph", "Paragraph Border"),
+        (false, "Graphics > Borders > Page", "Page Border"),
+        (false, "Help > Help", "Help"),
+        (true, "File > Open", "═ Open Document ═"),
+        (true, "File > Retrieve", "═ Open Document ═"),
+        (true, "File > Close", "╔═"),
+        (true, "File > Save", "═ Save Document 1 ═"),
+        (true, "File > Save As", "═ Save As: Format ═"),
+        (true, "File > File Manager", "═ Specify File Manager List ═"),
+        (true, "File > Master Document > Expand", "0 subdocument(s) expanded"),
+        (true, "File > Master Document > Condense", "╔═"),
+        (true, "File > Master Document > Subdocument", "═ Subdoc Filename ═"),
+        (true, "File > Compare Documents > Add Markings", "═ Other Document ═"),
+        (true, "File > Compare Documents > Remove Markings", "╔═"),
+        (true, "File > Compare Documents > Compare with Disk Document", "═ Other Document ═"),
+        (true, "File > Compare Documents > Accept All Changes", "╔═"),
+        (true, "File > Compare Documents > Reject All Changes", "╔═"),
+        (true, "File > Compare Documents > Revisions", "Documents that were never saved"),
+        (true, "File > Summary", "═ Document Summary ═"),
+        (true, "File > Password > Add/Change", "Enter Password:"),
+        (true, "File > Password > Remove", ""),
+        (true, "File > Setup > Mouse", "═ Mouse ═"),
+        (true, "File > Setup > Display", "═ Display ═"),
+        (true, "File > Setup > Environment", "═ Environment ═"),
+        (true, "File > Setup > Keyboard Layout", "═ Keyboard Layout ═"),
+        (true, "File > Setup > Location of Files", "═ Location of Files ═"),
+        (true, "File > Setup > Color Printing Palette", "═ Color Printing Palette ═"),
+        (true, "File > Setup > Initial Settings", "═ Initial Settings ═"),
+        (true, "File > Setup > Work Like", "═ Setup: Work Like ═"),
+        (true, "File > Print", "═ Print ═"),
+        (true, "File > Print Preview", "File  View  Pages"),
+        (true, "File > Go to Shell", "═ Shell ═"),
+        (true, "File > Exit", "╔═"),
+        (true, "Edit > Undo", ""),
+        (true, "Edit > Undelete", ""),
+        (true, "Edit > Repeat", "Repeat Value = 8"),
+        (true, "Edit > Cut", ""),
+        (true, "Edit > Copy", "Move cursor; press Enter to retrieve."),
+        (true, "Edit > Paste", ""),
+        (true, "Edit > Append > To File", "═ Append to ═"),
+        (true, "Edit > Block", "Block on"),
+        (true, "Edit > Select > Sentence", "═ Move ═"),
+        (true, "Edit > Select > Paragraph", "═ Move ═"),
+        (true, "Edit > Select > Page", "═ Move ═"),
+        (true, "Edit > Convert Case > To Upper", ""),
+        (true, "Edit > Convert Case > To Lower", ""),
+        (true, "Edit > Search", "═ Search ═"),
+        (true, "Edit > Replace", "═ Search and Replace ═"),
+        (true, "Edit > Bookmark", "═ Bookmark ═"),
+        (true, "Edit > Set QuickMark", "[Bookmark:QuickMark]"),
+        (true, "Edit > Find QuickMark", "No QuickMark in this document (Ctrl-Q se"),
+        (true, "Edit > Go to", "Go to"),
+        (true, "View > Reveal Codes", ""),
+        (true, "View > Print Preview", "File  View  Pages"),
+        (true, "View > Zoom > Automatic (large letters)", ""),
+        (true, "View > Zoom > Whole Page Width", ""),
+        (true, "View > Zoom > Classic 80 Columns", ""),
+        (true, "View > Zoom > Larger Text", ""),
+        (true, "View > Zoom > Smaller Text", ""),
+        (true, "View > Screen Setup", "═ Screen Setup ═"),
+        (true, "Layout > Character", "═ Character Format ═"),
+        (true, "Layout > Line", "═ Line Format ═"),
+        (true, "Layout > Page", "═ Page Format ═"),
+        (true, "Layout > Document", "═ Document Format ═"),
+        (true, "Layout > Columns", "═ Text Columns ═"),
+        (true, "Layout > Make It Fit", "═ Make It Fit ═"),
+        (true, "Layout > Other", "═ Other Format ═"),
+        (true, "Layout > Margins", "═ Margin Format ═"),
+        (true, "Layout > Justification > Left", "[Just:Left]"),
+        (true, "Layout > Justification > Center", "[Just:Center]"),
+        (true, "Layout > Justification > Right", "[Just:Right]"),
+        (true, "Layout > Justification > Full", "[Just:Full]"),
+        (true, "Layout > Justification > Full, All Lines", "[Just:Full, All Lines]"),
+        (true, "Layout > Tab Set", "═ Tab Set ═"),
+        (true, "Layout > Alignment > Indent ->", "[→Indent]"),
+        (true, "Layout > Alignment > Indent -><-", "[→Indent←]"),
+        (true, "Layout > Alignment > Margin Rel <-", "[←Mar Rel]"),
+        (true, "Layout > Alignment > Center", "[Center]"),
+        (true, "Layout > Alignment > Flush Right", "[Flsh Rgt]"),
+        (true, "Layout > Alignment > Tab Align", "[Dec Tab]"),
+        (true, "Layout > Alignment > Hard Page", "[HPg]"),
+        (true, "Layout > Header/Footer/Watermark", "═ Header/Footer/Watermark ═"),
+        (true, "Layout > Footnote > Create", ""),
+        (true, "Layout > Footnote > Edit", "═ Footnote number? ═"),
+        (true, "Layout > Footnote > New Number", "═ Footnote number? ═"),
+        (true, "Layout > Footnote > Options", "═ Footnote Options ═"),
+        (true, "Layout > Endnote > Create", ""),
+        (true, "Layout > Endnote > Edit", "═ Endnote number? ═"),
+        (true, "Layout > Endnote > New Number", "═ Endnote number? ═"),
+        (true, "Layout > Endnote > Options", "═ Endnote Options ═"),
+        (true, "Layout > Endnote > Placement", "╔═"),
+        (true, "Layout > Comment > Create", ""),
+        (true, "Layout > Comment > Edit", "* Not found *"),
+        (true, "Layout > Comment > Convert to Text", "* Not found *"),
+        (true, "Layout > Styles", "═ Style List ═"),
+        (true, "Tools > Writing Tools", "═ Writing Tools ═"),
+        (true, "Tools > Macro > Play", "═ Macro ═"),
+        (true, "Tools > Macro > Record", "═ Define macro ═"),
+        (true, "Tools > Macro > Control", "Variable:"),
+        (true, "Tools > Macro > Stop", "Doc 1 Pg 1"),
+        (true, "Tools > Macro > Edit", "═ Define macro ═"),
+        (true, "Tools > Outline > On", "[Outline On]"),
+        (true, "Tools > Outline > Off", "[Outline Off]"),
+        (true, "Tools > Outline > Move Family", "ERROR: No paragraph number found"),
+        (true, "Tools > Outline > Copy Family", "ERROR: No paragraph number found"),
+        (true, "Tools > Outline > Delete Family", "ERROR: No paragraph number found"),
+        (true, "Tools > Outline > Outline Style", "═ Outline Style List ═"),
+        (true, "Tools > Merge Codes", "═ Merge Codes ═"),
+        (true, "Tools > Merge", "═ Run Merge ═"),
+        (true, "Tools > Sort", "═ Sort (Source and Destination) ═"),
+        (true, "Tools > Date > Text", ""),
+        (true, "Tools > Date > Code", "[Date:3 1, 4]"),
+        (true, "Tools > Date > Format", "═ Date Format ═"),
+        (true, "Tools > Mark Text > Index", "═ Index heading ═"),
+        (true, "Tools > Mark Text > Table of Contents", "═ ToC Level ═"),
+        (true, "Tools > Mark Text > List", "═ List Number ═"),
+        (true, "Tools > Mark Text > Cross-Reference > Reference", "═ Tie Reference to ═"),
+        (true, "Tools > Mark Text > Cross-Reference > Target", "═ Target Name ═"),
+        (true, "Tools > Mark Text > Cross-Reference > Both", "═ Tie Reference to ═"),
+        (true, "Tools > Mark Text > Table of Authorities > Mark Short", "═ ToA Section Number (Press Enter for Short Form only) ═"),
+        (true, "Tools > Mark Text > Table of Authorities > Mark Full", "═ ToA Section Number (Press Enter for Short Form only) ═"),
+        (true, "Tools > Mark Text > Table of Authorities > Short Form", "═ Short Form ═"),
+        (true, "Tools > Mark Text > Define", "═ Define ═"),
+        (true, "Tools > Mark Text > Generate", "╔═"),
+        (true, "Tools > Mark Text > Bookmark", "═ Bookmark ═"),
+        (true, "Tools > Mark Text > Hypertext", "═ Hypertext ═"),
+        (true, "Tools > Mark Text > Hidden Text", "═ Hidden Text ═"),
+        (true, "Tools > Mark Text > Track Changes", "═ Track (off, 0 changes) ═"),
+        (true, "Tools > Math > On", "[Math On]"),
+        (true, "Tools > Math > Off", "[Math Off]"),
+        (true, "Tools > Math > Define", "Math Definition           Use arrow keys"),
+        (true, "Tools > Math > Calculate", ""),
+        (true, "Tools > Math > Floating Cell", "═ Floating cell formula ═"),
+        (true, "Tools > Spreadsheet", "═ Spreadsheet ═"),
+        (true, "Tools > Hypertext", "═ Hypertext ═"),
+        (true, "Font > Font", "═ Font ═"),
+        (true, "Font > Characters", "═ WordPerfect Characters ═"),
+        (true, "Table > Create Table", "═ Number of Columns ═"),
+        (true, "Table > Edit", "ERROR: Not in a table"),
+        (true, "Table > Insert", "═ Table Edit ═"),
+        (true, "Table > Delete", "═ Table Edit ═"),
+        (true, "Table > Move/Copy", "═ Table Edit ═"),
+        (true, "Table > Join Cells", "═ Table Edit ═"),
+        (true, "Table > Split Cell(s)", "═ Table Edit ═"),
+        (true, "Table > Cell Format", "═ Table Edit ═"),
+        (true, "Table > Column Format", "═ Table Edit ═"),
+        (true, "Table > Row Format", "═ Row Format ═"),
+        (true, "Table > Table Format", "═ Table Edit ═"),
+        (true, "Table > Lines/Fill", "═ Table Edit ═"),
+        (true, "Table > Calculate", "═ Table Edit ═"),
+        (true, "Table > Formula", "═ Table Edit ═"),
+        (true, "Table > Functions", "═ Functions ═"),
+        (true, "Table > Names", "═ Table Edit ═"),
+        (true, "Graphics > Graphics Boxes > Create", "═ Create Graphics Box ═"),
+        (true, "Graphics > Graphics Boxes > Edit", "═ Which Box to Edit ═"),
+        (true, "Graphics > Graphics Boxes > Numbering", "═ Counters ═"),
+        (true, "Graphics > Graphics Boxes > Styles", "═ Graphics Box Styles ═"),
+        (true, "Graphics > Graphics Boxes > Options > Figure Box", "Options: Figure"),
+        (true, "Graphics > Graphics Boxes > Options > Table Box", "Options: Table Box"),
+        (true, "Graphics > Graphics Boxes > Options > Text Box", "Options: Text Box"),
+        (true, "Graphics > Graphics Boxes > Options > User Box", "Options: User Box"),
+        (true, "Graphics > Graphics Boxes > Options > Equation Box", "Options: Equation"),
+        (true, "Graphics > Graphics Lines > Create Horizontal", "Graphics: Horizontal Line"),
+        (true, "Graphics > Graphics Lines > Create Vertical", "Graphics: Vertical Line"),
+        (true, "Graphics > Graphics Lines > Edit Horizontal", "ERROR: Horizontal line not found"),
+        (true, "Graphics > Graphics Lines > Edit Vertical", "ERROR: Vertical line not found"),
+        (true, "Graphics > Borders > Paragraph", "═ Paragraph Border ═"),
+        (true, "Graphics > Borders > Page", "═ Page Border ═"),
+        (true, "Graphics > Line Draw", "1 │; 2 ║; 3 *; 4 Change; 5 Erase; 6 Move"),
+        (true, "Window > Switch", ""),
+        (true, "Window > Switch to", "Documents"),
+        (true, "Help > Contents", "═ Help ═"),
+    ];
+
+    /// Every item that feeds keys reaches what `REACH` says, in both
+    /// interfaces; an item without a row fails (a new item gets a row:
+    /// `BSW_DUMP_REACH=1` writes what every item reaches to test-out/fu/reach.txt).
+    #[test]
+    fn every_item_reaches_what_it_names() {
+        fn walk(boxes: bool, items: &'static [Mi], path: &str, out: &mut Vec<(bool, String, String)>) {
+            for m in items {
+                let name = format!("{path} > {}", m.label.replace('~', "").trim_end_matches("..."));
+                match &m.act {
+                    Act::Sub(s) => walk(boxes, s, &name, out),
+                    Act::Keys(k) => out.push((boxes, name, reach_of(boxes, m.when, k))),
+                    _ => {}
+                }
+            }
+        }
+        let mut got = Vec::new();
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            for (label, items) in bar() {
+                walk(boxes, items, &label.replace('~', ""), &mut got);
+            }
+        }
+        crate::dlg::set(false);
+        if std::env::var("BSW_DUMP_REACH").is_ok() {
+            let out: String = got.iter().map(|(b, n, r)| format!("        ({b}, \"{n}\", \"{}\"),\n", r.replace('\\', "\\\\").replace('"', "\\\""))).collect();
+            std::fs::write("test-out/fu/reach.txt", out).unwrap();
+        }
+        let mut bad = Vec::new();
+        for (boxes, name, reach) in &got {
+            match REACH.iter().find(|r| r.0 == *boxes && r.1 == name) {
+                None => bad.push(format!("{name} ({boxes}) has no row in REACH; it reaches \"{reach}\"")),
+                Some(r) if !reach.starts_with(r.2) => bad.push(format!("{name} ({boxes}) reaches \"{reach}\", not \"{}\"", r.2)),
+                _ => {}
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+        assert_eq!(REACH.len(), got.len(), "REACH has rows of items that are gone");
+    }
+
+    /// Alt-F1: in the 6.x interface the Writing Tools box, whose choices
+    /// open what they name; in the 5.1 interface the Thesaurus (on the
+    /// original and the alternate keyboard alike).
+    #[test]
+    fn alt_f1_opens_writing_tools_in_6_2_and_the_thesaurus_in_5_1() {
+        use crate::keys::{K, KeyIn, Mods};
+        let alt_f1 = KeyIn { k: K::F(1), m: Mods { alt: true, ..Mods::default() } };
+        for alternate in [false, true] {
+            let mut wp = fed(true, false, &[]);
+            wp.alternate_keys = alternate;
+            crate::dispatch_key(&mut wp, alt_f1);
+            let s = screen(&wp);
+            for w in ["═ Writing Tools ═", "1. Speller...", "2. Thesaurus...", "3. Grammar...", "4. Document Information..."] {
+                assert!(s.contains(w), "{w}\n{s}");
+            }
+            for (key, want) in [('1', "═ Speller ═"), ('2', "Thesaurus"), ('3', "Grammar"), ('4', "Document Information"), ('s', "═ Speller ═"), ('g', "Grammar")] {
+                let mut wp = fed(true, false, &[]);
+                wp.alternate_keys = alternate;
+                crate::dispatch_key(&mut wp, alt_f1);
+                wp.input(Input::Char(key));
+                let s = screen(&wp);
+                assert!(!s.contains("═ Writing Tools ═") && s.contains(want), "{key}: {want}\n{s}");
+            }
+            // the same box from Tools, Writing Tools
+            let mut wp = fed(true, false, &[]);
+            assert!(run_path(&mut wp, "Tools > Writing Tools"));
+            assert!(screen(&wp).contains("═ Writing Tools ═"));
+            // 5.1: the Thesaurus at once
+            let mut wp = fed(false, false, &[]);
+            wp.alternate_keys = alternate;
+            crate::dispatch_key(&mut wp, alt_f1);
+            let s = screen(&wp);
+            assert!(!s.contains("Writing Tools") && s.contains("1 Replace Word"), "{s}");
+        }
+        crate::dlg::set(false);
+    }
+
+    /// Tools, Macro of 6.2: Record and Edit while no macro is recorded,
+    /// Stop only while one is; Stop ends the recording.
+    #[test]
+    fn macro_menu_of_6_2_records_and_stops() {
+        crate::dlg::set(true);
+        let names: Vec<String> = MACRO62.iter().map(|m| clean(m.label)).collect();
+        assert_eq!(names, ["Play", "Record", "Control", "Stop", "Edit"]);
+        let item = |n: &str| MACRO62.iter().find(|m| clean(m.label) == n).unwrap();
+        let mut wp = fed(true, false, &[]);
+        assert!(MenuBar::enabled(&wp, item("Record")) && MenuBar::enabled(&wp, item("Edit")) && !MenuBar::enabled(&wp, item("Stop")));
+        assert!(!run_path(&mut wp, "Tools > Macro > Stop"));
+        wp.recording = Some((std::env::temp_dir().join("bsw51_stop").to_string_lossy().into_owned(), String::new(), Vec::new()));
+        assert!(!MenuBar::enabled(&wp, item("Record")) && !MenuBar::enabled(&wp, item("Edit")) && MenuBar::enabled(&wp, item("Stop")));
+        assert!(run_path(&mut wp, "Tools > Macro > Stop"));
+        assert!(wp.recording.is_none() && !wp.has_screens());
+        // the 5.1 menu keeps the words of 5.1
+        let names: Vec<String> = MACRO.iter().map(|m| clean(m.label)).collect();
+        assert_eq!(names, ["Define", "Execute"]);
+        crate::dlg::set(false);
+    }
+
+    /// A menu key as the menus write it (`Shft+F8`, `Home,Ctrl+F10`,
+    /// `Ctrl-F5`) as the inputs the keyboard in use makes of it.
+    fn typed(wp: &Wp, text: &str) -> Option<Vec<Input>> {
+        use crate::keys::{K, KeyIn, Mods};
+        let mut out = Vec::new();
+        for part in text.split(',') {
+            let mut m = Mods::default();
+            let mut rest = part.trim();
+            while let Some(p) = ["Shft", "Ctrl", "Alt"].into_iter().find(|p| rest.len() > p.len() + 1 && rest.starts_with(p) && matches!(rest.as_bytes()[p.len()], b'+' | b'-')) {
+                match p {
+                    "Shft" => m.shift = true,
+                    "Ctrl" => m.ctrl = true,
+                    _ => m.alt = true,
+                }
+                rest = &rest[p.len() + 1..];
+            }
+            let k = match rest {
+                "Home" => K::Home,
+                "End" => K::End,
+                "PgUp" => K::PgUp,
+                "PgDn" => K::PgDn,
+                "Ins" => K::Ins,
+                "Del" => K::Del,
+                "Enter" => K::Enter,
+                "Tab" => K::Tab,
+                "Esc" => K::Esc,
+                f if f.len() > 1 && f.starts_with('F') => K::F(f[1..].parse().ok()?),
+                c if c.chars().count() == 1 => K::Char(c.chars().next()?.to_ascii_lowercase()),
+                _ => return None,
+            };
+            let ki = KeyIn { k, m };
+            out.push(if wp.alternate_keys { crate::keys::alternate_map(ki)? } else { crate::keys::default_map(ki)? });
+        }
+        Some(out)
+    }
+
+    /// The key shown beside an item is one that does what the item does:
+    /// typed on the keyboard in use, it makes the inputs the item feeds
+    /// (or their start: the key opens the box the item chooses in).
+    #[test]
+    fn shown_keys_reach_what_the_item_reaches() {
+        fn walk(wp: &Wp, items: &'static [Mi], path: &str, bad: &mut Vec<String>) {
+            for m in items {
+                let name = format!("{path} > {}", clean(m.label));
+                let shown = shown_key(wp, m.key);
+                match &m.act {
+                    Act::Sub(s) => walk(wp, s, &name, bad),
+                    // (a zoom key is the window's own: below)
+                    Act::Keys(k) if !shown.is_empty() && !m.key.starts_with('@') => match typed(wp, shown) {
+                        Some(t) if k.starts_with(&t) => {}
+                        // the Table menu: the key of Table Edit, where the item goes first
+                        Some(t) if m.when == When::Table && k[0] == f(F::ColumnsTable) && k[1..] == t[..] => {}
+                        t => bad.push(format!("{name}: {shown} types {t:?}, the item feeds {k:?}")),
+                    },
+                    _ => {}
+                }
+            }
+        }
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            for alternate in [false, true] {
+                let mut wp = Wp::new(80, 25);
+                wp.alternate_keys = alternate;
+                let mut bad = Vec::new();
+                for (label, items) in bar() {
+                    walk(&wp, items, &clean(label), &mut bad);
+                }
+                // (F6 and F8 switch Bold and Underline as Ctrl-F8, Appearance does)
+                bad.retain(|b| !["Font > Appearance > Bold:", "Font > Appearance > Underline:"].iter().any(|o| b.starts_with(o)));
+                assert!(bad.is_empty(), "boxes {boxes}, alternate {alternate}:\n{}", bad.join("\n"));
+            }
+        }
+        // View, Zoom: Ctrl+= and Ctrl+Shift+- (the window's own keys) make
+        // the text larger and smaller in Text Mode; in Page and Graphics
+        // Mode they zoom the page, and the items show no key
+        crate::dlg::set(true);
+        let mut wp = Wp::new(80, 25);
+        let zoom = |wp: &Wp, n: &str| shown_key(wp, ZOOM62.iter().find(|m| clean(m.label) == n).unwrap().key);
+        assert_eq!((zoom(&wp, "Larger Text"), zoom(&wp, "Smaller Text")), ("Ctrl+=", "Ctrl+Shift+-"));
+        for view in ["page", "graphics"] {
+            wp.settings.screen_view = view.into();
+            assert_eq!((zoom(&wp, "Larger Text"), zoom(&wp, "Smaller Text")), ("", ""), "{view}");
+        }
+        crate::dlg::set(false);
+    }
+
+    /// The items of the Table menu that work in Table Edit can be chosen
+    /// only with the cursor in a table (elsewhere their keys would choose
+    /// in the Columns/Tables box: Row Format would turn Math on).
+    #[test]
+    fn table_items_need_a_table() {
+        crate::dlg::set(true);
+        let plain = fed(true, false, &[]);
+        let table = fed(true, false, &[f(F::Enter), f(F::ColumnsTable), c('2'), c('1'), c('3'), f(F::Enter), c('3'), f(F::Enter), f(F::Exit)]);
+        for m in TABLE62.iter().filter(|m| !matches!(m.act, Act::Sep)) {
+            let always = ["~Create Table...", "~Edit..."].contains(&m.label);
+            assert_eq!(MenuBar::enabled(&plain, m), always, "{}", m.label);
+            assert!(MenuBar::enabled(&table, m), "{}", m.label);
+        }
+        crate::dlg::set(false);
+    }
+
 }

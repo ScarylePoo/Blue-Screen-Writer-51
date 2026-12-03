@@ -5,7 +5,7 @@
 //! (`w:keepLines`, `w:keepNext`) and the language (`w:lang`).
 
 use crate::doc::*;
-use crate::fmt::{Fmt, LineNum, Paper};
+use crate::fmt::{Fmt, LineNum, NumMethod, NumOp, Paper};
 
 /// The first `<w:name …>` tag (its text up to `>`).
 fn tag(xml: &str, name: &str) -> Option<String> {
@@ -71,6 +71,47 @@ fn first_ln_num(doc: &Document) -> Option<LineNum> {
         El::Code(Code::Fmt(Fmt::LnNum(Some(n)))) => Some(n.clone()),
         _ => None,
     })
+}
+
+/// The page number the document starts with and how it is written, and
+/// Center Pages: what the initial codes and the codes before the first
+/// character say.  (number, method, centred)
+pub fn start_numbering(doc: &Document) -> (Option<u32>, NumMethod, bool) {
+    let (mut n, mut m, mut centre) = (None, NumMethod::Numbers, false);
+    for e in doc.initial_codes.iter().chain(doc.els.iter().take_while(|e| matches!(e, El::Code(_)))) {
+        match e {
+            El::Code(Code::PageNumber(x)) => (n, m) = (Some(*x), NumMethod::Numbers),
+            El::Code(Code::Fmt(Fmt::PgNumRoman(x))) => (n, m) = (Some(*x), NumMethod::LowerRoman),
+            El::Code(Code::Fmt(Fmt::PgNum { which: 0, op: NumOp::Set(x) })) => n = Some(*x),
+            El::Code(Code::Fmt(Fmt::PgNum { which: 0, op: NumOp::Method(x) })) => m = *x,
+            El::Code(Code::Fmt(Fmt::CenterPages(on))) => centre = *on,
+            El::Code(Code::HRt | Code::HPg | Code::Tab) => break,
+            _ => {}
+        }
+    }
+    (n, m, centre)
+}
+
+const WORD_NUM_FMT: [&str; 5] = ["decimal", "lowerLetter", "upperLetter", "lowerRoman", "upperRoman"];
+
+/// `<w:pgNumType …/>` and `<w:vAlign w:val="center"/>` for the section.
+pub fn pg_num_xml(doc: &Document) -> String {
+    let (n, m, centre) = start_numbering(doc);
+    let mut s = String::new();
+    if n.is_some() || m != NumMethod::Numbers {
+        s.push_str("<w:pgNumType");
+        if m != NumMethod::Numbers {
+            s.push_str(&format!(" w:fmt=\"{}\"", WORD_NUM_FMT[m as usize]));
+        }
+        if let Some(n) = n {
+            s.push_str(&format!(" w:start=\"{n}\""));
+        }
+        s.push_str("/>");
+    }
+    if centre {
+        s.push_str("<w:vAlign w:val=\"center\"/>");
+    }
+    s
 }
 
 /// `<w:lnNumType …/>` for the section (after pgMar).
@@ -144,6 +185,8 @@ pub struct ParaState {
     /// the block was open at some point in this paragraph
     block_here: bool,
     cndl: bool,
+    /// `[Para Border]` in effect
+    border: Option<crate::fmt::Border>,
 }
 
 impl ParaState {
@@ -168,6 +211,7 @@ impl ParaState {
                 }
             }
             Code::Fmt(Fmt::CndlEop(_)) => self.cndl = true,
+            Code::Fmt(Fmt::ParaBorder(b)) => self.border = *b,
             _ => {}
         }
     }
@@ -194,6 +238,7 @@ impl ParaState {
         } else {
             pre.push_str("<w:widowControl w:val=\"0\"/>");
         }
+        pre.push_str(&crate::borders::ppr_xml(self.border));
         let mid = if any_hyph && !self.hyph { "<w:suppressAutoHyphens/>".to_string() } else { String::new() };
         self.block_here = self.block;
         self.cndl = false;
@@ -236,11 +281,32 @@ pub fn after_read(d: &mut Document, docxml: &str, settings: Option<&str>, styles
             }
         }
     }
+    // the last section's page numbering and vertical alignment
+    if let Some(t) = docxml.rfind("<w:sectPr").and_then(|a| tag(&docxml[a..], "pgNumType")) {
+        let m = attr(&t, "w:fmt").and_then(|f| WORD_NUM_FMT.iter().position(|x| *x == f)).map(NumMethod::from_index).unwrap_or_default();
+        // (a start at 1 in numbers says nothing)
+        let n = attr(&t, "w:start").and_then(|v| v.parse::<u32>().ok()).filter(|n| *n != 1 || m != NumMethod::Numbers);
+        match (n, m) {
+            (Some(n), NumMethod::Numbers) => pre.push(El::Code(Code::PageNumber(n))),
+            (Some(n), NumMethod::LowerRoman) => pre.push(El::Code(Code::Fmt(Fmt::PgNumRoman(n)))),
+            (n, m) => {
+                pre.extend(n.map(|n| El::Code(Code::PageNumber(n))));
+                if m != NumMethod::Numbers {
+                    pre.push(El::Code(Code::Fmt(Fmt::PgNum { which: 0, op: NumOp::Method(m) })));
+                }
+            }
+        }
+    }
+    if docxml.rfind("<w:sectPr").and_then(|a| tag(&docxml[a..], "vAlign")).and_then(|t| attr(&t, "w:val")).as_deref() == Some("center") {
+        pre.push(El::Code(Code::Fmt(Fmt::CenterPages(true))));
+    }
+    crate::pagex::after_read(d, docxml, settings, &mut pre);
     if !pre.is_empty() {
         let tail = std::mem::take(&mut d.els);
         d.els = pre;
         d.els.extend(tail);
     }
+    crate::borders::page_from_word(d, docxml);
 }
 
 #[cfg(test)]

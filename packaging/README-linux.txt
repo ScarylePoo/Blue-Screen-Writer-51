@@ -19,9 +19,18 @@ If your desktop uses a function key or Alt-key for itself (for example
 Alt-F4 = close window, Alt-F7 = move window), switch that shortcut off in
 the desktop's keyboard settings.
 
-Not available on Linux yet: printing and PDF (they use the Windows printer
-system).  Save as .docx or .odt (Ctrl-F5, 3) and print from LibreOffice.
+Printing: Shift-F7 prints through CUPS (the lp command) to any printer
+set up on your system; choose one with S, Select Printer.  The entry
+"PDF file (no printer)" there saves a PDF instead, and Ctrl-F5, 3, 2 saves
+a PDF with the program's own PDF writer.  Printing has not been tested on
+a real Linux system yet: if it fails, save a PDF and print that.
 Registering as the default program (Setup 7) is Windows only.
+
+WordPerfect 6.2: version 2 has nearly everything WordPerfect 6.2 for DOS
+had.  In the 5.1 menus these are extra choices on letters (Shift-F1, 2, X
+hides them).  Shift-F1, L "Work Like": choice 2 makes the program work like
+6.2 (dialog boxes, 6.2 menu numbers, Ctrl-B/Ctrl-I/Ctrl-C/Ctrl-V, 6.x macro
+recording); choice 1 brings everything back to 5.1.
 
 Settings, revisions and recovery copies: ~/.config/blue-screen-writer-51
 

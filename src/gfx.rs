@@ -116,11 +116,18 @@ pub struct ImgEdit {
     pub mirror: bool,
     pub invert: bool,
     pub bw: bool,
+    /// brightness, -100 (all black) to 100 (all white); 6.x: -1.0 to 1.0
+    pub bright: i8,
+    /// contrast, -100 (flat grey) to 100
+    pub contrast: i8,
+    /// 0 normal, 1 transparent (white areas let the page show), 2 white
+    /// (filled areas white, outlines stay)
+    pub fill: u8,
 }
 
 impl Default for ImgEdit {
     fn default() -> Self {
-        ImgEdit { dx: 0, dy: 0, sx: 100, sy: 100, rot: 0, mirror: false, invert: false, bw: false }
+        ImgEdit { dx: 0, dy: 0, sx: 100, sy: 100, rot: 0, mirror: false, invert: false, bw: false, bright: 0, contrast: 0, fill: 0 }
     }
 }
 
@@ -146,6 +153,9 @@ pub struct GBox {
     pub auto: u8,
     pub wrap: bool,
     pub img: ImgEdit,
+    /// What 6.x adds (gbox.rs): text flow, fixed place, border of its
+    /// own, style, caption and content options.  Default = a 5.1 box.
+    pub x: crate::gbox::BoxX,
 }
 
 impl GBox {
@@ -172,6 +182,7 @@ impl GBox {
             auto,
             wrap: true,
             img: ImgEdit::default(),
+            x: Default::default(),
         }
     }
 
@@ -184,12 +195,13 @@ impl GBox {
         self.auto_height();
     }
 
-    /// Height from the image aspect for automatic sizing.
+    /// Height (or width) from the image aspect, where it is automatic;
+    /// a size that was set (`auto` 0: both) stays.
     pub fn auto_height(&mut self) {
         if self.contents == Contents::Image {
             if let Some((iw, ih)) = self.data.as_ref().and_then(|d| crate::raster::dims(d)) {
                 if iw > 0 && ih > 0 {
-                    if self.auto & 1 != 0 || self.auto == 0 {
+                    if self.auto & 1 != 0 {
                         self.height = (self.width as i64 * ih as i64 / iw as i64) as i32;
                     } else if self.auto & 2 != 0 {
                         self.width = (self.height as i64 * iw as i64 / ih as i64) as i32;
@@ -315,11 +327,28 @@ pub struct GLine {
     pub width: i32,
     /// % of black
     pub gray: u8,
+    /// Line style and colour (linefill.rs); `width` is the whole of the
+    /// line across.
+    pub pen: crate::linefill::Pen,
+    /// Room kept free on both sides of the line (6.x: Spacing).
+    pub space: i32,
 }
 
 impl GLine {
     pub fn new(vertical: bool, length: i32) -> GLine {
-        GLine { vertical, halign: if vertical { 0 } else { 3 }, x: 0, valign: 0, y: 0, length, width: 16, gray: 100 }
+        GLine { vertical, halign: if vertical { 0 } else { 3 }, x: 0, valign: 0, y: 0, length, width: 16, gray: 100, pen: crate::linefill::Pen::of(crate::linefill::SINGLE), space: 0 }
+    }
+    /// Line style, colour and spacing as Reveal Codes adds them (nothing
+    /// for a plain single line).
+    pub fn style_text(&self, defs: &[crate::linefill::LineDef]) -> String {
+        let mut s = String::new();
+        if self.pen != crate::linefill::Pen::default() {
+            s.push_str(&format!(",{}", crate::linefill::pen_name_in(defs, self.pen)));
+        }
+        if self.space > 0 {
+            s.push_str(&format!(",Spacing {}", fmt_inches(self.space)));
+        }
+        s
     }
     pub fn halign_name(&self) -> String {
         if self.vertical {
@@ -364,7 +393,7 @@ pub fn reveal(c: &Code) -> Option<String> {
     Some(match c {
         Code::GBox(b) => {
             let cap = crate::reveal::preview(&b.caption);
-            format!("[{}:#;{};{}]", b.kind.reveal(), b.file, cap)
+            format!("[{}:#;{};{}{}]", b.kind.reveal(), b.file, cap, crate::gbox::reveal_more(b))
         }
         Code::BoxOpt(o) => format!("[{} Opt]", o.kind.short()),
         Code::BoxNewNum(k, n) => format!("[New {} Num:{}]", k.short(), n),
@@ -372,13 +401,14 @@ pub fn reveal(c: &Code) -> Option<String> {
         Code::GLine(l) => {
             let len = if l.length > 0 { fmt_inches(l.length) } else { "Auto".into() };
             format!(
-                "[{}:{},{},{},{},{}%]",
+                "[{}:{},{},{},{},{}%{}]",
                 if l.vertical { "VLine" } else { "HLine" },
                 l.halign_name(),
                 l.valign_name(),
                 len,
                 fmt_fine(l.width),
-                l.gray
+                l.gray,
+                l.style_text(&[])
             )
         }
         _ => return None,
@@ -556,8 +586,15 @@ pub fn to_stream(c: &Code) -> Option<String> {
     Some(match c {
         Code::GBox(b) => {
             let i = &b.img;
+            // (the 6.x parts only when the box has any: a 5.1 box is
+            // written as ever)
+            let mut im = vec![i.dx, i.dy, i.sx, i.sy, i.rot, i.mirror as i32, i.invert as i32, i.bw as i32];
+            if i.bright != 0 || i.contrast != 0 || i.fill != 0 {
+                im.extend([i.bright as i32, i.contrast as i32, i.fill as i32]);
+            }
+            let x = crate::gbox::x_to_str(&b.x);
             format!(
-                "GBox|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                "GBox|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}{}",
                 b.kind.idx(),
                 b.contents as u8,
                 esc(&b.file),
@@ -572,7 +609,8 @@ pub fn to_stream(c: &Code) -> Option<String> {
                 b.height,
                 b.auto,
                 b.wrap as u8,
-                list(&[i.dx, i.dy, i.sx, i.sy, i.rot, i.mirror as i32, i.invert as i32, i.bw as i32])
+                list(&im),
+                if x.is_empty() { String::new() } else { format!("|{}", esc(&x)) }
             )
         }
         Code::BoxOpt(o) => format!(
@@ -591,7 +629,11 @@ pub fn to_stream(c: &Code) -> Option<String> {
         ),
         Code::BoxNewNum(k, n) => format!("BNum|{}|{n}", k.idx()),
         Code::BoxNum => "BoxNum".into(),
-        Code::GLine(l) => format!("GLine|{}|{}|{}|{}|{}|{}|{}|{}", l.vertical as u8, l.halign, l.x, l.valign, l.y, l.length, l.width, l.gray),
+        Code::GLine(l) => {
+            // (line style and spacing only when they are not the plain ones)
+            let more = if l.pen != crate::linefill::Pen::default() || l.space != 0 { format!("|{}|{}", crate::linefill::pen_to_str(l.pen), l.space) } else { String::new() };
+            format!("GLine|{}|{}|{}|{}|{}|{}|{}|{}{more}", l.vertical as u8, l.halign, l.x, l.valign, l.y, l.length, l.width, l.gray)
+        }
         _ => return None,
     })
 }
@@ -629,7 +671,8 @@ pub fn from_stream(p: &[&str]) -> Option<Code> {
                 height: n(12),
                 auto: n(13) as u8,
                 wrap: g(14) != "0",
-                img: ImgEdit { dx: iv(0, 0), dy: iv(1, 0), sx: iv(2, 100), sy: iv(3, 100), rot: iv(4, 0), mirror: iv(5, 0) != 0, invert: iv(6, 0) != 0, bw: iv(7, 0) != 0 },
+                img: ImgEdit { dx: iv(0, 0), dy: iv(1, 0), sx: iv(2, 100), sy: iv(3, 100), rot: iv(4, 0), mirror: iv(5, 0) != 0, invert: iv(6, 0) != 0, bw: iv(7, 0) != 0, bright: iv(8, 0).clamp(-100, 100) as i8, contrast: iv(9, 0).clamp(-100, 100) as i8, fill: iv(10, 0).clamp(0, 2) as u8 },
+                x: crate::gbox::x_from_str(&unesc(g(16))),
             }))
         }
         "BOpt" => {
@@ -661,6 +704,8 @@ pub fn from_stream(p: &[&str]) -> Option<Code> {
             length: n(6),
             width: n(7),
             gray: n(8).clamp(0, 100) as u8,
+            pen: crate::linefill::pen_from_str(g(9)).unwrap_or_default(),
+            space: n(10).max(0),
         }),
         _ => return None,
     })
@@ -759,15 +804,24 @@ pub struct BoxGeom {
     pub line: usize,
     /// A paragraph box that did not fit: moved to the top of the next page.
     pub bumped: bool,
+    /// Border and fill drawn through linefill.rs (a border of the box's
+    /// own or of its style); `None`: the lines and shading of `opts`.
+    pub deco: Option<crate::linefill::Deco>,
+    /// Where the caption goes (gbox.rs).
+    pub cap: crate::gbox::CapGeom,
+    /// Drawn as a raised button / with a pale picture.
+    pub button: bool,
+    pub wash: bool,
+    /// A box at a fixed place: the page it stays on (0 = not fixed).
+    pub fixed: u32,
 }
 
 impl BoxGeom {
     /// Outer extent incl. outside spacing and caption: (x0, y0, x1, y1).
     pub fn outer(&self) -> (i32, i32, i32, i32) {
         let o = &self.opts;
-        let above = if o.cap_pos == 1 { self.cap_h } else { 0 };
-        let below = if o.cap_pos == 1 { 0 } else { self.cap_h };
-        (self.x - o.outside[0], self.y - o.outside[2] - above, self.x + self.w + o.outside[1], self.y + self.h + below + o.outside[3])
+        let e = self.cap.ext;
+        (self.x - o.outside[0] - e[0], self.y - o.outside[2] - e[2], self.x + self.w + o.outside[1] + e[1], self.y + self.h + e[3] + o.outside[3])
     }
 }
 
@@ -778,6 +832,24 @@ struct Zone {
     remaining: i32,
     /// page zones: (page, y0, y1)
     page: Option<(u32, i32, i32)>,
+    /// the rows of the caption, from the top of the frame
+    cap_rows: (i32, i32),
+    /// paragraph zones: the whole height
+    total: i32,
+    flow: crate::gbox::Flow,
+    /// contour: the outline of the picture and how far below the top of
+    /// the zone the top of the frame is
+    bands: Option<(crate::gbox::Bands, i32)>,
+}
+
+/// The room for text on one line beside the boxes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Narrow {
+    /// no room: the line stays empty
+    None,
+    One(i32, i32),
+    /// text on both sides of a box: left part, right part
+    Two((i32, i32), (i32, i32)),
 }
 
 /// Page/margin context for laying out a box.
@@ -804,6 +876,8 @@ pub struct LayoutState {
     active: HashSet<usize>,
     zones: Vec<Zone>,
     pub boxes: Vec<BoxGeom>,
+    /// the document's box styles (gbox.rs)
+    styles: Vec<crate::gbox::BoxStyle>,
 }
 
 /// Codes that may precede a box at the start of a line.
@@ -842,10 +916,17 @@ impl LayoutState {
         match c {
             Code::BoxOpt(o) => self.opts[o.kind.idx()] = (**o).clone(),
             Code::BoxNewNum(k, n) => self.counters[k.idx()] = n.saturating_sub(1),
+            // the system counters of Counters are these numbers (counters.rs)
+            Code::Fmt(crate::fmt::Fmt::Counter { name, level: 1, op }) => {
+                if let Some(k) = crate::counters::system_idx(name) {
+                    crate::counters::box_counter(&mut self.counters[k], *op);
+                }
+            }
             Code::GBox(b) => {
-                let k = b.kind.idx();
+                let k = b.counter_kind().idx();
                 self.counters[k] += 1;
-                let s = fmt_num(self.counters[k], self.opts[k].num1);
+                let method = if b.x.is_plain() { self.opts[b.kind.idx()].num1 } else { self.look(b).o.num1 };
+                let s = fmt_num(self.counters[k], method);
                 self.nums.insert(i, s);
             }
             _ => {}
@@ -854,6 +935,37 @@ impl LayoutState {
 
     pub fn num(&self, i: usize) -> String {
         self.nums.get(&i).cloned().unwrap_or_else(|| "1".into())
+    }
+
+    /// The looks of a box here: its own, its style's, the box options'.
+    pub fn look(&self, b: &GBox) -> crate::gbox::Look {
+        crate::gbox::look_in(&self.styles, b, &self.opts[b.kind.idx()])
+    }
+
+    /// For a document: its box styles are known, and the boxes at a
+    /// fixed place on a page are there before the text is laid out.
+    pub fn for_doc(doc: &Document, m: &dyn Metrics) -> LayoutState {
+        let mut st = LayoutState { styles: doc.box_styles.clone(), ..LayoutState::new() };
+        if !doc.els.iter().any(|e| matches!(e, El::Code(Code::GBox(b)) if b.x.fixed && b.x.fixed_page > 0)) {
+            return st;
+        }
+        // numbers and options as they are where each box stands
+        let mut dry = LayoutState { styles: doc.box_styles.clone(), ..LayoutState::new() };
+        let i = &doc.init;
+        for (k, e) in doc.els.iter().enumerate() {
+            let El::Code(c) = e else { continue };
+            dry.visit(k, c);
+            if let Code::GBox(b) = c {
+                if b.x.fixed && b.x.fixed_page > 0 && b.anchor == Anchor::Page {
+                    st.opts = dry.opts.clone();
+                    st.nums.insert(k, dry.num(k));
+                    let cx = Ctx { left: i.left, right: i.right, top: i.top, bottom: i.bottom, page_w: i.page_width, page_h: i.page_height, page: b.x.fixed_page, y: i.top, vrow: None, line: 0 };
+                    st.activate(doc, k, b, &cx, m);
+                }
+            }
+        }
+        st.opts = BoxKind::ALL.iter().map(|k| BoxOpts::default_for(*k)).collect();
+        st
     }
 
     /// Paragraph/page boxes among the codes starting a line take effect
@@ -885,27 +997,39 @@ impl LayoutState {
     }
 
     fn activate(&mut self, doc: &Document, k: usize, b: &GBox, cx: &Ctx, m: &dyn Metrics) {
+        use crate::gbox::{self, Flow};
         if b.anchor == Anchor::Char || !self.active.insert(k) {
             return;
         }
-        let o = self.opts[b.kind.idx()].clone();
+        let lk = self.look(b);
+        let o = lk.o.clone();
         let num = self.num(k);
         let avail = (cx.page_w - cx.left - cx.right).max(COL_WPU * 4);
         let body_h = (cx.page_h - cx.top - cx.bottom).max(1200);
+        let fixed = b.x.fixed && b.anchor == Anchor::Page;
         let (w, mut h) = frame_size(doc, b, &o, avail, body_h, m);
-        let cap_h = caption_height(doc, b, &o, &num, w, m);
-        if b.anchor == Anchor::Page && b.vpos == VPos::Full {
-            h = (h - cap_h).max(COL_WPU);
+        // the caption: its text set as wide as its options say
+        let th = if b.caption.is_empty() { 0 } else { text_height(doc, &expand_caption(&b.caption, &o, &num), gbox::cap_col(&lk.cap, w), m) };
+        let mut cap = gbox::cap_geom(&lk.cap, w, h, th);
+        if th > 0 && lk.cap.place == 1 && cap.side < 2 && b.auto & 1 != 0 {
+            // a caption inside a box of automatic height: the box grows
+            h += cap.inset[2] + cap.inset[3];
+            cap = gbox::cap_geom(&lk.cap, w, h, th);
         }
+        if b.anchor == Anchor::Page && b.vpos == VPos::Full && !fixed {
+            h = (h - cap.ext[2] - cap.ext[3]).max(COL_WPU);
+            cap = gbox::cap_geom(&lk.cap, w, h, th);
+        }
+        let e = cap.ext;
         let x = match b.hpos {
-            HPos::Left => cx.left,
-            HPos::Right => cx.page_w - cx.right - w,
-            HPos::Center => cx.left + (avail - w) / 2,
+            HPos::Left => cx.left + e[0] + b.x.hoff,
+            HPos::Right => cx.page_w - cx.right - w - e[1] + b.x.hoff,
+            HPos::Center => cx.left + (avail - w) / 2 + b.x.hoff,
             HPos::Full => cx.left,
             HPos::Set(v) => v,
         };
-        let above = if o.cap_pos == 1 { cap_h } else { 0 };
-        let outer_h = o.outside[2] + h + cap_h + o.outside[3];
+        let above = e[2];
+        let outer_h = o.outside[2] + e[2] + h + e[3] + o.outside[3];
         let mut bumped = false;
         let (mut dy, mut zone_page) = if b.anchor == Anchor::Para {
             let off = match b.vpos {
@@ -913,9 +1037,16 @@ impl LayoutState {
                 _ => 0,
             };
             // below boxes of earlier paragraphs that are still in the way
-            let (ox0, ox1) = (x - o.outside[0], x + w + o.outside[1]);
+            let (ox0, ox1) = (x - o.outside[0] - e[0], x + w + o.outside[1] + e[1]);
             let push = self.zones.iter().filter(|z| z.page.is_none() && z.x0 < ox1 && z.x1 > ox0).map(|z| z.remaining).max().unwrap_or(0);
             (off + push + o.outside[2] + above, None)
+        } else if fixed {
+            // from the top edge of the page to the top of the frame
+            let v = match b.vpos {
+                VPos::Set(v) => v,
+                _ => cx.top,
+            };
+            (v, Some((cx.page, v - above - o.outside[2], v + h + e[3] + o.outside[3])))
         } else {
             let top = match b.vpos {
                 VPos::Full | VPos::Top => cx.top,
@@ -923,7 +1054,7 @@ impl LayoutState {
                 VPos::Bottom => cx.page_h - cx.bottom - outer_h,
                 VPos::Set(v) => v,
                 VPos::Baseline => cx.top,
-            };
+            } + if matches!(b.vpos, VPos::Top | VPos::Center | VPos::Bottom) { b.x.voff } else { 0 };
             (top + o.outside[2] + above, Some((cx.page, top, top + outer_h)))
         };
         // WP bumps a paragraph box that does not fit to the next page
@@ -932,9 +1063,17 @@ impl LayoutState {
             dy = cx.top + o.outside[2] + above;
             zone_page = Some((cx.page + 1, cx.top, cx.top + outer_h));
         }
-        if b.wrap {
+        let flow = b.flow();
+        if flow != Flow::Through {
             let remaining = if zone_page.is_some() { 0 } else { dy - o.outside[2] - above + outer_h };
-            self.zones.push(Zone { x0: x - o.outside[0], x1: x + w + o.outside[1], remaining, page: zone_page });
+            // (how far below the top of the zone the frame begins)
+            let off = match zone_page {
+                Some((_, y0, _)) => dy - y0,
+                None => dy,
+            };
+            let bands = gbox::contour_bands(b, &lk, x, w, h).map(|bd| (bd, off));
+            let cap_rows = if th > 0 { (cap.rect.1, cap.rect.1 + cap.rect.3) } else { (0, 0) };
+            self.zones.push(Zone { x0: x - o.outside[0] - e[0], x1: x + w + o.outside[1] + e[1], remaining, page: zone_page, total: remaining, flow, bands, cap_rows });
         }
         self.boxes.push(BoxGeom {
             el: k,
@@ -946,39 +1085,72 @@ impl LayoutState {
             y: 0,
             w,
             h,
-            cap_h,
+            cap_h: e[2] + e[3],
             page: cx.page,
             dy,
             vrow: cx.vrow,
             line: cx.line,
             bumped,
+            deco: lk.deco,
+            cap,
+            button: lk.button,
+            wash: lk.wash,
+            fixed: if fixed { cx.page } else { 0 },
         });
     }
 
-    /// Text margins for a line at (page, y) of height `lh`: Some((left,
-    /// right)) or None when the line must be left empty (a box spans it).
-    pub fn narrow(&self, lm: i32, rm: i32, page: u32, y: i32, lh: i32) -> Option<(i32, i32)> {
+    /// The same, with both parts of a line where the text flows on both
+    /// sides of a box.
+    pub fn narrow2(&self, lm: i32, rm: i32, page: u32, y: i32, lh: i32) -> Narrow {
+        use crate::gbox::Flow;
         let (mut l, mut r) = (lm, rm);
+        let mut second: Option<(i32, i32)> = None;
         for z in &self.zones {
-            let hit = match z.page {
-                Some((p, y0, y1)) => p == page && y < y1 && y + lh > y0,
-                None => z.remaining > 0,
+            let (hit, rel) = match z.page {
+                Some((p, y0, y1)) => (p == page && y < y1 && y + lh > y0, y - y0),
+                None => (z.remaining > 0, z.total - z.remaining),
             };
-            if !hit || z.x1 <= l || z.x0 >= r {
+            if !hit {
                 continue;
             }
-            if z.x0 <= l + COL_WPU && z.x1 >= r - COL_WPU {
-                return None;
+            let (mut zx0, mut zx1) = (z.x0, z.x1);
+            if let Some((bd, off)) = &z.bands {
+                // along the outline of the picture; the caption keeps its rows
+                match bd.span(rel - off, lh) {
+                    Some((a, b)) => (zx0, zx1) = (a.max(z.x0), b.min(z.x1)),
+                    None if rel - off < z.cap_rows.1 && rel - off + lh > z.cap_rows.0 => {}
+                    None => continue,
+                }
             }
-            let left_room = z.x0 - l;
-            let right_room = r - z.x1;
-            if right_room >= left_room {
-                l = l.max(z.x1);
-            } else {
-                r = r.min(z.x0);
+            if zx1 <= l || zx0 >= r {
+                continue;
+            }
+            match z.flow {
+                Flow::Neither => return Narrow::None,
+                Flow::Left => r = r.min(zx0),
+                Flow::Right => l = l.max(zx1),
+                Flow::Both if second.is_none() && zx0 - l >= 720 && r - zx1 >= 720 => {
+                    second = Some((zx1, r));
+                    r = zx0;
+                }
+                _ => {
+                    if zx0 <= l + COL_WPU && zx1 >= r - COL_WPU {
+                        return Narrow::None;
+                    }
+                    if r - zx1 >= zx0 - l {
+                        l = l.max(zx1);
+                    } else {
+                        r = r.min(zx0);
+                    }
+                }
             }
         }
-        if r - l < 720 { None } else { Some((l, r)) }
+        match (r - l >= 720, second) {
+            (true, Some(s)) => Narrow::Two((l, r), s),
+            (true, None) => Narrow::One(l, r),
+            (false, Some((a, b))) => Narrow::One(a, b),
+            (false, None) => Narrow::None,
+        }
     }
 
     pub fn consume(&mut self, h: i32, page: u32) {
@@ -995,7 +1167,7 @@ impl LayoutState {
 
     /// A character box in the line: (width, height, screen columns, label).
     pub fn char_box(&mut self, doc: &Document, i: usize, b: &GBox, m: &dyn Metrics) -> (i32, i32, i32, String) {
-        let o = self.opts[b.kind.idx()].clone();
+        let o = self.look(b).o;
         let (w, h) = frame_size(doc, b, &o, b.width, 0, m);
         let cols = ((w + COL_WPU / 2) / COL_WPU).max(1);
         let label = format!("{} {}", b.kind.label(), self.num(i));
@@ -1009,10 +1181,11 @@ impl LayoutState {
                 if b.anchor != Anchor::Char {
                     continue;
                 }
-                let o = self.opts[b.kind.idx()].clone();
+                let lk = self.look(b);
+                let o = lk.o;
                 let (w, h) = frame_size(doc, b, &o, b.width, 0, m);
                 let (_, x) = line.caret_of(k);
-                self.boxes.push(BoxGeom { el: k, kind: b.kind, anchor: Anchor::Char, num: self.num(k), opts: o, x, y: 0, w, h, cap_h: 0, page: line.page, dy: desc, vrow: None, line: li, bumped: false });
+                self.boxes.push(BoxGeom { el: k, kind: b.kind, anchor: Anchor::Char, num: self.num(k), opts: o, x, y: 0, w, h, cap_h: 0, page: line.page, dy: desc, vrow: None, line: li, bumped: false, deco: lk.deco, cap: Default::default(), button: lk.button, wash: lk.wash, fixed: 0 });
             }
         }
     }
@@ -1046,7 +1219,7 @@ pub fn finish(l: &mut Layout) {
                 b.y = y + b.dy;
             }
             Anchor::Page => {
-                b.page = anchor_row().0;
+                b.page = if b.fixed > 0 { b.fixed } else { anchor_row().0 };
                 b.y = b.dy;
             }
             Anchor::Char => {
@@ -1149,7 +1322,7 @@ pub fn draw(doc: &Document, layout: &Layout, pages: &mut Vec<Page>, m: &dyn Metr
     for g in &layout.boxes {
         let Some(El::Code(Code::GBox(b))) = doc.els.get(g.el) else { continue };
         let Some(p) = pages.get_mut(g.page.max(1) as usize - 1) else { continue };
-        draw_box(doc, b, g, p, m);
+        crate::gbox::draw_box(doc, b, g, p, m);
     }
     for (idx, e) in doc.els.iter().enumerate() {
         let El::Code(Code::GLine(gl)) = e else { continue };
@@ -1175,7 +1348,7 @@ pub fn draw(doc: &Document, layout: &Layout, pages: &mut Vec<Page>, m: &dyn Metr
                 3 => ph - b - len,
                 _ => gl.y,
             };
-            fill(p, x, y, gl.width.max(1), len, gl.gray);
+            gline(p, doc, gl, x, y, len);
         } else {
             let len = if gl.halign == 3 || gl.length <= 0 { avail } else { gl.length };
             let x = match gl.halign {
@@ -1185,76 +1358,35 @@ pub fn draw(doc: &Document, layout: &Layout, pages: &mut Vec<Page>, m: &dyn Metr
                 _ => gl.x,
             };
             let y = if gl.valign == 0 { line.y + line.height * 4 / 5 - gl.width } else { gl.y };
-            fill(p, x, y, len, gl.width.max(1), gl.gray);
+            gline(p, doc, gl, x, y, len);
         }
     }
 }
 
-fn draw_box(doc: &Document, b: &GBox, g: &BoxGeom, p: &mut Page, m: &dyn Metrics) {
-    let o = &g.opts;
-    let (x, y, w, h) = (g.x, g.y, g.w, g.h);
-    if o.gray > 0 {
-        p.images.push(Placed::solid(x, y, w, h, gray_color(o.gray)));
+/// A graphics line on the page: a plain single line as ever, the other
+/// line styles and the coloured ones through linefill.rs.
+fn gline(p: &mut Page, doc: &Document, gl: &GLine, x: i32, y: i32, len: i32) {
+    if gl.pen == crate::linefill::Pen::default() {
+        return if gl.vertical { fill(p, x, y, gl.width.max(1), len, gl.gray) } else { fill(p, x, y, len, gl.width.max(1), gl.gray) };
     }
-    let (ix, iy) = (x + o.inside[0], y + o.inside[2]);
-    let iw = (w - o.inside[0] - o.inside[1]).max(1);
-    let ih = (h - o.inside[2] - o.inside[3]).max(1);
-    match b.contents {
-        Contents::Image => {
-            if let Some(r) = b.data.as_ref().and_then(|d| crate::raster::decode(d)) {
-                let (nw, nh) = b.data.as_ref().and_then(|d| crate::raster::dims(d)).unwrap_or((r.w as u32, r.h as u32));
-                // fit inside, keep aspect
-                let (nw, nh) = (nw.max(1) as f64, nh.max(1) as f64);
-                let k = (iw as f64 / nw).min(ih as f64 / nh);
-                let dw = (nw * k * b.img.sx as f64 / 100.0) as i32;
-                let dh = (nh * k * b.img.sy as f64 / 100.0) as i32;
-                let dx = ix + (iw - dw) / 2 + b.img.dx;
-                let dy = iy + (ih - dh) / 2 - b.img.dy;
-                p.images.push(Placed {
-                    clip: (ix, iy, iw, ih),
-                    img: Some(r),
-                    color: 0,
-                    dst: (dx, dy, dw.max(1), dh.max(1)),
-                    rot: b.img.rot,
-                    mirror: b.img.mirror,
-                    invert: b.img.invert,
-                    bw: b.img.bw,
-                });
-            }
-        }
-        Contents::Text => p.runs.extend(runs_in(doc, &b.text, m, ix, iy, iw)),
-        Contents::Equation => {
-            let e = crate::equation::layout_fit(&b.equation, eq_size(doc), iw, m);
-            let ox = ix + (iw - e.w) / 2;
-            let base = iy + (ih - e.asc - e.desc) / 2 + e.asc;
-            for mut r in e.runs {
-                r.x += ox;
-                r.y += base;
-                p.runs.push(r);
-            }
-            for (rx, ry, rw, rh) in e.rules {
-                p.rules.push((rx + ox, ry + base, rw, rh));
-            }
-        }
-        Contents::Empty => {}
-    }
-    let bs = o.border;
+    let mut out = crate::linefill::Drawn::default();
+    crate::linefill::gline_parts(&mut out, &doc.line_defs, gl.pen, gl.gray, gl.vertical, x, y, len, gl.width);
+    out.onto(p);
+}
+
+/// The four sides of a box in the line styles of the box options.
+pub fn border_sides(p: &mut Page, x: i32, y: i32, w: i32, h: i32, bs: [u8; 4]) {
     border_side(p, x, y, h, bs[0], false, 1);
     border_side(p, x + w, y, h, bs[1], false, -1);
     border_side(p, x, y, w, bs[2], true, 1);
     border_side(p, x, y + h, w, bs[3], true, -1);
-    if !b.caption.is_empty() && g.cap_h > 0 {
-        let mut els = vec![El::Code(Code::Just(Justify::Left))];
-        els.extend(expand_caption(&b.caption, o, &g.num));
-        let cy = if o.cap_pos == 1 { y - g.cap_h } else { y + h + 60 };
-        p.runs.extend(runs_in(doc, &els, m, x, cy, w));
-    }
 }
 
 // ================================================================ edit screen
 
-/// Box outlines on the text-mode editing screen (`┌FIG 1───┐`).
-pub fn draw_outlines(g: &mut crate::grid::Grid, e: &crate::editor::Editor, doc_rows: usize, st: crate::grid::Style) {
+/// Box outlines on the text-mode editing screen (`┌FIG 1───┐`), in the
+/// `doc_rows` screen rows from `top` (below the menu bar and the bars).
+pub fn draw_outlines(g: &mut crate::grid::Grid, e: &crate::editor::Editor, top: usize, doc_rows: usize, st: crate::grid::Style) {
     let lay = &e.layout;
     let left = e.left_col;
     for b in &lay.boxes {
@@ -1267,7 +1399,7 @@ pub fn draw_outlines(g: &mut crate::grid::Grid, e: &crate::editor::Editor, doc_r
             let Some(crate::layout::DRow::V(v)) = lay.drows.get(e.top_row + row).copied() else { continue };
             let (Some(&pg), Some(&vy)) = (lay.vrow_page.get(v), lay.vrow_y.get(v)) else { continue };
             if pg == b.page && vy + 10 >= oy0 && vy < oy1 - 10 {
-                rows.push(row);
+                rows.push(top + row);
             }
         }
         if rows.is_empty() {
@@ -1358,7 +1490,7 @@ pub fn box_number(lay: &Layout, idx: usize) -> String {
 
 /// Element indices of boxes of a kind, with their numbers, in order.
 pub fn boxes_of(doc: &Document, kind: BoxKind) -> Vec<(usize, String)> {
-    let mut st = LayoutState::new();
+    let mut st = LayoutState { styles: doc.box_styles.clone(), ..LayoutState::new() };
     let mut out = vec![];
     for (i, e) in doc.els.iter().enumerate() {
         if let El::Code(c) = e {
@@ -1523,4 +1655,23 @@ mod tests {
         let (_, xa) = l.lines[0].caret_of(1);
         assert_eq!(xb - xa, 600);
     }
+
+    #[test]
+    fn a_set_height_is_not_recomputed() {
+        // a 2:1 picture
+        let mut b = GBox::new(BoxKind::Figure);
+        b.set_image("x.png", crate::raster::to_png(&crate::raster::Raster::new(40, 20, 0xFF336699)).unwrap());
+        assert_eq!((b.width, b.height), (3900, 1950));
+        // automatic width: it follows the height
+        b.auto = 2;
+        b.height = 1000;
+        b.auto_height();
+        assert_eq!((b.width, b.height), (2000, 1000));
+        // both set: both stay
+        b.auto = 0;
+        (b.width, b.height) = (3000, 700);
+        b.auto_height();
+        assert_eq!((b.width, b.height), (3000, 700));
+    }
+
 }

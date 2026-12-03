@@ -28,6 +28,8 @@ pub struct Renderer {
     pub cell_h: usize,
     pub off_x: usize,
     pub off_y: usize,
+    /// Pixels kept free at each edge of the window (see `margin_px`).
+    pub margin: usize,
     px: f32,
     ascent: f32,
     /// Draw bold/italic/underline as real typography (true) or only as
@@ -48,6 +50,7 @@ impl Renderer {
             cell_h: 18,
             off_x: 0,
             off_y: 0,
+            margin: 0,
             px: 14.0,
             ascent: 12.0,
             typographic: true,
@@ -63,8 +66,11 @@ impl Renderer {
         adv / line
     }
 
-    /// Recompute cell metrics to fit `cols×rows` into `w×h` pixels.
+    /// Recompute cell metrics to fit `cols×rows` into `w×h` pixels less
+    /// the margin at the four edges.
     pub fn fit(&mut self, w: usize, h: usize, cols: usize, rows: usize) {
+        let m = self.margin.min(w / 8).min(h / 8);
+        let (w, h) = (w - 2 * m, h - 2 * m);
         let cw = (w / cols).max(4);
         let ch = (h / rows).max(8);
         let lm = self.fonts[0].horizontal_line_metrics(1.0).unwrap();
@@ -82,8 +88,20 @@ impl Renderer {
         let lm = self.fonts[0].horizontal_line_metrics(px).unwrap();
         let used = lm.ascent - lm.descent;
         self.ascent = lm.ascent + ((ch as f32 - used) / 2.0).max(0.0);
-        self.off_x = (w - cw * cols) / 2;
-        self.off_y = (h - ch * rows) / 2;
+        self.off_x = m + w.saturating_sub(cw * cols) / 2;
+        self.off_y = m + h.saturating_sub(ch * rows) / 2;
+    }
+
+    /// The text cell at pixel `x`, `y` of the window (None: in the margin
+    /// or past the grid).
+    pub fn cell_at(&self, x: f64, y: f64, cols: usize, rows: usize) -> Option<(usize, usize)> {
+        let cx = (x - self.off_x as f64) / self.cell_w as f64;
+        let cy = (y - self.off_y as f64) / self.cell_h as f64;
+        if cx < 0.0 || cy < 0.0 {
+            return None;
+        }
+        let (c, row) = (cx as usize, cy as usize);
+        if c < cols && row < rows { Some((c, row)) } else { None }
     }
 
     fn glyph(&mut self, ch: char, face: u8) -> &Glyph {
@@ -231,9 +249,9 @@ impl Renderer {
     pub fn render(&mut self, g: &Grid, buf: &mut [u32], w: usize, h: usize, blink_on: bool, bg: u32) {
         // the last step from a colour to a pixel: the custom palette
         let own = self.palette;
-        let rgb = |c: Rgb| match &own {
-            Some(p) => pal::remap(c.0, p),
-            None => c.0,
+        let rgb = |c: Rgb| match (&own, crate::dlg::resolve(c)) {
+            (Some(p), c) => pal::remap(c.0, p),
+            (None, c) => c.0,
         };
         let bg = rgb(Rgb(bg));
         for p in buf.iter_mut() {
@@ -412,10 +430,52 @@ fn load_fallback_fonts() -> Vec<Font> {
     v
 }
 
+/// The window margin in pixels for letters `cell_h` pixels high: the
+/// setting is in pixels for letters 18 pixels high.
+pub fn margin_px(setting: u32, cell_h: f32) -> usize {
+    (setting.min(crate::settings::MAX_MARGIN) as f32 * cell_h.max(1.0) / 18.0).round() as usize
+}
+
 fn blend(dst: u32, src: u32, a: u32) -> u32 {
     let inv = 255 - a;
     let r = (((src >> 16) & 0xff) * a + ((dst >> 16) & 0xff) * inv) / 255;
     let g = (((src >> 8) & 0xff) * a + ((dst >> 8) & 0xff) * inv) / 255;
     let b = ((src & 0xff) * a + (dst & 0xff) * inv) / 255;
     (r << 16) | (g << 8) | b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_margin_moves_the_grid_and_the_clicks() {
+        let mut r = Renderer::new();
+        r.fit(1040, 650, 80, 25);
+        assert_eq!((r.off_x, r.off_y, r.cell_w, r.cell_h), (0, 0, 13, 26));
+        assert_eq!(r.cell_at(0.0, 0.0, 80, 25), Some((0, 0)));
+        // the standard margin: 4 pixels for letters 18 high, 6 for 26
+        r.margin = margin_px(4, 26.0);
+        assert_eq!(r.margin, 6);
+        r.fit(1040, 650, 80, 25);
+        // still 80x25, the cells a little smaller, the leftover shared
+        assert_eq!((r.off_x, r.off_y, r.cell_w, r.cell_h), (40, 12, 12, 25));
+        assert_eq!(r.cell_at(5.0, 5.0, 80, 25), None);
+        assert_eq!(r.cell_at(39.0, 30.0, 80, 25), None);
+        assert_eq!(r.cell_at(40.0, 12.0, 80, 25), Some((0, 0)));
+        assert_eq!(r.cell_at(40.0 + 12.0 * 5.0 + 11.0, 12.0 + 25.0 * 3.0 + 1.0, 80, 25), Some((5, 3)));
+        assert_eq!(r.cell_at(40.0 + 12.0 * 80.0, 100.0, 80, 25), None);
+        assert_eq!(r.cell_at(100.0, 12.0 + 25.0 * 25.0, 80, 25), None);
+        // a grid that grows with the window: at most one column and row fewer
+        for (w, h, ch) in [(1600usize, 900usize, 30usize), (1280, 1000, 20), (3840, 2100, 44)] {
+            let cw = ch / 2;
+            let m = margin_px(4, ch as f32);
+            assert!(w / cw - (w - 2 * m) / cw <= 1 && h / ch - (h - 2 * m) / ch <= 1, "{w}x{h}");
+        }
+        // none: the old look; a margin never takes more than an eighth
+        assert_eq!(margin_px(0, 40.0), 0);
+        r.margin = 500;
+        r.fit(800, 400, 80, 25);
+        assert_eq!((r.off_x, r.off_y), (50 + (700 - 80 * 8) / 2, 50 + (300 - 25 * 12) / 2));
+    }
 }

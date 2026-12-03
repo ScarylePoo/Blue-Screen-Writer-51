@@ -65,6 +65,10 @@ pub enum Kind {
     Html,
     Markdown,
     Pdf,
+    /// Lotus 1-2-3, Quattro Pro or Excel 2–4 worksheet (opens as a table)
+    Sheet,
+    /// XyWrite III (text with «commands»)
+    XyWrite,
 }
 
 /// Content signature only.
@@ -92,6 +96,8 @@ pub fn sniff(bytes: &[u8]) -> Kind {
         Kind::Word2
     } else if bytes.starts_with(b"#WPSTREAM 1") {
         Kind::Stream
+    } else if crate::sheetbook::probe_records(bytes) || crate::sheetbook::probe_text(bytes) {
+        Kind::Sheet
     } else if bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-") {
         Kind::Pdf
     } else {
@@ -122,6 +128,9 @@ fn sniff_markup(bytes: &[u8]) -> Kind {
     }
     if crate::fmt_wordstar::probe(bytes) {
         return Kind::WordStar;
+    }
+    if crate::fmt_xywrite::probe(bytes) {
+        return Kind::XyWrite;
     }
     Kind::Text
 }
@@ -208,6 +217,9 @@ fn load_known(p: &Path, bytes: &[u8], depth: u32) -> std::io::Result<Document> {
                 crate::fmt_msg::read(bytes).map_err(err)
             } else if crate::fmt_works::probe(bytes) {
                 crate::fmt_works::read(bytes).map_err(err)
+            } else if crate::sheetbook::probe(bytes) {
+                // an Excel workbook
+                crate::sheetbook::document(bytes).map_err(err)
             } else {
                 crate::msdoc::read(bytes).map_err(err)
             }
@@ -238,6 +250,8 @@ fn load_known(p: &Path, bytes: &[u8], depth: u32) -> std::io::Result<Document> {
         Kind::Html => crate::fmt_html::read(bytes).map_err(err),
         Kind::Markdown => crate::fmt_md::read(bytes).map_err(err),
         Kind::Pdf => crate::fmt_pdf::read(bytes).map_err(err),
+        Kind::Sheet => crate::sheetbook::document(bytes).map_err(err),
+        Kind::XyWrite => crate::fmt_xywrite::read(bytes).map_err(err),
         Kind::Text => Ok(rescue_text(bytes)),
     }
 }
@@ -357,6 +371,10 @@ pub fn save_bytes(p: &Path, data: &[u8]) -> std::io::Result<()> {
 
 pub fn save(p: &Path, doc: &Document) -> std::io::Result<()> {
     let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    // (formats without overstrike: a letter with its marks as the
+    // character it makes, any other overstrike as its last character)
+    let flat = matches!(ext.as_str(), "txt" | "asc" | "rtf" | "odt" | "ott" | "fodt" | "htm" | "html" | "md" | "markdown").then(|| crate::ovrstk::flat_doc(doc)).flatten();
+    let doc = flat.as_ref().unwrap_or(doc);
     match ext.as_str() {
         "txt" | "asc" => {
             let s = doc.plain_text(0, doc.len()).replace('\n', "\r\n");
@@ -369,7 +387,10 @@ pub fn save(p: &Path, doc: &Document) -> std::io::Result<()> {
         "fodt" => write_atomic(p, crate::odt::write_fodt(doc).as_bytes()),
         "htm" | "html" => write_atomic(p, crate::export::to_html(doc).as_bytes()),
         "md" | "markdown" => write_atomic(p, crate::fmt_md::write(doc).as_bytes()),
-        "wp5" => write_atomic(p, &crate::wp5w::write(doc)),
+        "wp5" | "wpd" | "wp6" => match wp_version(p) {
+            Some(5) => write_atomic(p, &crate::wp5w::write(doc)),
+            _ => write_atomic(p, &crate::fmt_wp6w::write(doc)),
+        },
         _ => match &doc.password {
             Some(pw) if !pw.is_empty() => write_atomic(p, &crate::agile::encrypt(&docx::write_docx(doc)?, pw)),
             _ => write_atomic(p, &docx::write_docx(doc)?),
@@ -392,8 +413,27 @@ pub fn append(p: &Path, els: &[El]) -> std::io::Result<()> {
     save(p, &d)
 }
 
+/// Which WordPerfect format a save to `p` writes: 5 (5.1) or 6; None for
+/// other names.  An existing WordPerfect file keeps the version it has,
+/// whatever its extension says: many 5.1 files are called .WPD, and one
+/// must not turn into a 6.x file (which 5.1 cannot open) by a plain save.
+/// A new file goes by its extension: .wp5 is 5.1, .wpd and .wp6 are 6.
+/// (Ctrl-F5, 3 Save As writes the format chosen there, under any name.)
+pub fn wp_version(p: &Path) -> Option<u8> {
+    let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if !matches!(ext.as_str(), "wp5" | "wpd" | "wp6") {
+        return None;
+    }
+    let mut head = [0u8; 16];
+    let existing = std::fs::File::open(p).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok();
+    if existing && head.starts_with(&[0xFF, b'W', b'P', b'C']) && head[8] == 1 && head[9] == 10 {
+        return Some(if head[10] == 0 { 5 } else { 6 });
+    }
+    Some(if ext == "wp5" { 5 } else { 6 })
+}
+
 /// The formats Setup offers as the default save format: name, extension.
-pub const SAVE_FORMATS: [(&str, &str); 6] = [("Word (.docx)", "docx"), ("WordPerfect 5.1 (.wp5)", "wp5"), ("OpenDocument (.odt)", "odt"), ("RTF (.rtf)", "rtf"), ("Text (.txt)", "txt"), ("Markdown (.md)", "md")];
+pub const SAVE_FORMATS: [(&str, &str); 7] = [("Word (.docx)", "docx"), ("WordPerfect 5.1 (.wp5)", "wp5"), ("WordPerfect 6 (.wpd)", "wpd"), ("OpenDocument (.odt)", "odt"), ("RTF (.rtf)", "rtf"), ("Text (.txt)", "txt"), ("Markdown (.md)", "md")];
 
 static DEFAULT_FORMAT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -471,4 +511,33 @@ mod tests {
         let b = [b'F', 0x81, b'r', b' ', 0xE1];
         assert_eq!(decode_text(&b), "Für ß");
     }
+    #[test]
+    fn a_wordperfect_file_keeps_its_version_when_saved_again() {
+        let dir = std::env::temp_dir().join(format!("bsw51-wpver-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut d = Document::default();
+        d.els = "text".chars().map(crate::doc::El::Ch).collect();
+        let major = |p: &Path| std::fs::read(p).unwrap()[10];
+        // new files go by the extension
+        let (five, six) = (dir.join("a.wp5"), dir.join("b.wpd"));
+        assert_eq!((wp_version(&five), wp_version(&six), wp_version(&dir.join("c.docx"))), (Some(5), Some(6), None));
+        save(&five, &d).unwrap();
+        save(&six, &d).unwrap();
+        assert_eq!((major(&five), major(&six)), (0, 2));
+        // a 5.1 file that is called .WPD stays a 5.1 file, a 6 file called .wp5 a 6 file
+        let old = dir.join("LETTER.WPD");
+        std::fs::copy(&five, &old).unwrap();
+        assert_eq!(wp_version(&old), Some(5));
+        save(&old, &d).unwrap();
+        assert_eq!(major(&old), 0);
+        let odd = dir.join("odd.wp5");
+        std::fs::copy(&six, &odd).unwrap();
+        save(&odd, &d).unwrap();
+        assert_eq!(major(&odd), 2);
+        // both still open
+        assert_eq!(load(&old).unwrap().plain_text(0, 9), "text");
+        assert_eq!(load(&odd).unwrap().plain_text(0, 9), "text");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

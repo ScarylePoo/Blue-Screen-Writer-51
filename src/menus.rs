@@ -14,30 +14,38 @@ pub fn not_yet(wp: &mut Wp, what: &str) {
 // ================================================================== Font
 
 pub fn font_menu(wp: &mut Wp) {
+    if crate::dlg::on() {
+        let d = crate::dlg_font::FontDialog::new(wp);
+        wp.push(Box::new(d));
+        return;
+    }
     let block = wp.ed_ref().block_anchor.is_some();
+    // (behind 5.1's choices: Hidden Text and Drop Cap of 6.x)
     let items: &[&str] = if block {
-        &["~Size", "~Appearance"]
+        &["~Size", "~Appearance", "~Hidden Text"]
     } else {
-        &["~Size", "~Appearance", "~Normal", "~Base Font", "Print ~Color"]
+        &["~Size", "~Appearance", "~Normal", "~Base Font", "Print ~Color", "~Other"]
     };
     wp.push(MenuLine::new(items, move |wp, k| match k {
         0 => Some(size_menu()),
         1 => Some(appearance_menu()),
+        2 if block => {
+            crate::extras::hidden_toggle(wp);
+            None
+        }
+        5 => Some(crate::extras::font_other_screen(wp)),
         2 => {
             normal_attrs(wp);
             None
         }
         3 => Some(base_font_screen(wp)),
-        _ => {
-            not_yet(wp, "Print Color");
-            None
-        }
+        _ => Some(crate::pcolor::screen(wp)),
     }));
 }
 
-fn apply_attr(wp: &mut Wp, a: Attr) {
+pub(crate) fn apply_attr(wp: &mut Wp, a: Attr) {
     if wp.ed_ref().block_anchor.is_some() {
-        wp.ed().attr_block(a);
+        wp.attr_block(a);
     } else {
         wp.ed().toggle_attr(a);
     }
@@ -79,7 +87,7 @@ fn appearance_menu() -> Box<dyn Screen> {
 }
 
 /// Ctrl-F8, 3 Normal: move past every off code / end all attributes.
-fn normal_attrs(wp: &mut Wp) {
+pub(crate) fn normal_attrs(wp: &mut Wp) {
     let e = wp.ed();
     loop {
         match e.doc.els.get(e.cursor) {
@@ -101,7 +109,7 @@ fn normal_attrs(wp: &mut Wp) {
     e.relayout();
 }
 
-fn base_font_screen(wp: &mut Wp) -> Box<dyn Screen> {
+pub(crate) fn base_font_screen(wp: &mut Wp) -> Box<dyn Screen> {
     let cur = wp.ed_ref().format_state_at(wp.ed_ref().cursor).font;
     Box::new(crate::fonts::FontList::new(cur))
 }
@@ -146,7 +154,137 @@ pub struct Form {
 
 impl Form {
     pub fn new(title: &str, items: Vec<Item>) -> Box<Form> {
+        // Setup, Display: the 5.1 menus without the choices from 6.x
+        let items: Vec<Item> = items.into_iter().filter(|it| !crate::dlg::hidden(title, it.key)).collect();
         Box::new(Form { title: title.into(), items, editing: None, choice: None, footer: "Selection: 0".into(), value_col: 44, headings: false })
+    }
+}
+
+impl Form {
+    /// A value is being typed or a choice is open (Enter belongs to it).
+    pub fn busy(&self) -> bool {
+        self.editing.is_some() || self.choice.is_some()
+    }
+}
+
+/// The 6.x numbering of a menu: `pairs` gives old key → new key; items
+/// that are not named keep a letter (their mnemonic) so the numbers stay
+/// free.  Digits come first, in order, then the letters.
+pub fn rekey(mut items: Vec<Item>, pairs: &[(char, char)]) -> Vec<Item> {
+    for it in items.iter_mut() {
+        match pairs.iter().find(|p| p.0 == it.key) {
+            Some(p) => it.key = p.1,
+            None if it.key.is_ascii_digit() => {
+                let mn = it.labels[0].split_once('~').and_then(|(_, r)| r.chars().next());
+                it.key = mn.map_or(it.key, |c| c.to_ascii_uppercase());
+            }
+            None => {}
+        }
+    }
+    items.sort_by_key(|it| (!it.key.is_ascii_digit(), it.key));
+    items
+}
+
+/// The 6.x labels of a menu: `labels` gives key → first label.
+pub fn relabel(mut items: Vec<Item>, labels: &[(char, &'static str)]) -> Vec<Item> {
+    for it in items.iter_mut() {
+        if let Some(l) = labels.iter().find(|l| l.0 == it.key) {
+            it.labels[0] = l.1;
+        }
+    }
+    items
+}
+
+/// A value longer than its `room`: its start and "…"; a path loses its
+/// middle instead, so that its end (the file name) stays.
+fn fit_value(v: &str, room: usize) -> String {
+    let b = v.as_bytes();
+    let path = v.starts_with('/') || v.starts_with('\\') || (b.len() > 2 && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'));
+    if path {
+        return crate::ui::short_path(v, room);
+    }
+    v.chars().take(room.saturating_sub(1)).chain(['…']).collect()
+}
+
+impl Form {
+    /// The form as a dialog box over the document (the 6.x look): the
+    /// same items, numbers and values, a Close button for F7.
+    fn draw_box(&self, wp: &Wp, g: &mut Grid) {
+        use crate::dlg;
+        // one line per label: (item, sub-row, value)
+        let mut lines: Vec<(usize, usize, String)> = Vec::new();
+        for (k, it) in self.items.iter().enumerate() {
+            let vals = (it.value)(wp);
+            for s in 0..it.labels.len() {
+                let mut v = vals.get(s).cloned().unwrap_or_default();
+                if let Some((ei, _, bufs, _)) = &self.editing {
+                    if *ei == k {
+                        v = bufs[s].clone();
+                    }
+                }
+                lines.push((k, s, v));
+            }
+        }
+        let lw = lines.iter().map(|&(k, s, _)| dlg::width(self.items[k].labels[s]) + 3).max().unwrap_or(0);
+        // (a box too wide for the screen takes the whole width, and one
+        // blank less between label and value)
+        // (a box of choices without values, the Format box, needs no room
+        // for them: the boxes it opens then cover it, not its frame)
+        let full = lines.iter().map(|l| l.2.chars().count()).max().unwrap_or(0);
+        let full = if full == 0 && self.items.iter().all(|it| matches!(it.edit, Edit::Sub(_) | Edit::Action(_) | Edit::None)) { 0 } else { full.max(8) };
+        let tight = lw + full + 8 > g.cols.saturating_sub(2);
+        let (max_w, gap) = if tight { (g.cols, 1) } else if full == 0 { (g.cols.saturating_sub(2), 0) } else { (g.cols.saturating_sub(2), 2) };
+        let vw = full.min(max_w.saturating_sub(lw + 6 + gap));
+        let w = (lw + vw + 6 + gap).max(dlg::width(&self.title) + 8).max(24).min(max_w.max(24));
+        let shown = lines.len().min(g.rows.saturating_sub(5));
+        let h = shown + 4;
+        let (x, y) = dlg::place(g, w, h);
+        dlg::frame(g, x, y, w, h, &self.title);
+        let vcol = x + 3 + lw + gap;
+        let mut cursor = None;
+        for (n, (k, s, v)) in lines.iter().take(shown).enumerate() {
+            let (it, row) = (&self.items[*k], y + 1 + n);
+            if *s == 0 {
+                g.text(x + 3, row, &format!("{}. ", it.key), dlg::MN);
+                wp.hit(row, x + 1, x + w - 1, crate::ui::HitAction::Input(Input::Char(it.key)));
+            }
+            g.text_mn(x + 6, row, it.labels[*s], dlg::BOX, dlg::MN);
+            let room = (x + w).saturating_sub(2 + vcol);
+            let editing = matches!(&self.editing, Some((ei, es, _, _)) if ei == k && es == s);
+            let n = v.chars().count();
+            let v: String = if n <= room {
+                v.clone()
+            } else if editing {
+                v.chars().skip(n - room).collect()
+            } else {
+                fit_value(v, room)
+            };
+            g.text(vcol, row, &v, dlg::BOX);
+            if let Some((ei, es, _, _)) = &self.editing {
+                if ei == k && es == s {
+                    cursor = Some(((vcol + v.chars().count()).min(x + w - 2), row));
+                }
+            }
+        }
+        let by = y + h - 2;
+        dlg::button(wp, g, x + w - 10, by, "Close", true, Input::Func(crate::keys::Func::Exit));
+        g.cursor = cursor.or(Some((x + w - 9, by)));
+        // the choices of one item: a small list on top
+        if let Some(ci) = self.choice {
+            if let Edit::Choice(opts, _) = &self.items[ci].edit {
+                let w2 = (opts.iter().map(|o| dlg::width(o)).max().unwrap_or(0) + 9).min(g.cols);
+                let h2 = opts.len() + 2;
+                let (x2, y2) = dlg::place(g, w2, h2);
+                dlg::frame(g, x2, y2, w2, h2, self.items[ci].labels[0]);
+                for (n, o) in opts.iter().enumerate() {
+                    let key = char::from_digit((n + 1) as u32 % 10, 10).unwrap_or('0');
+                    let c = g.text(x2 + 3, y2 + 1 + n, &format!("{}. ", (n + 1) % 10), dlg::MN);
+                    g.text_mn(c, y2 + 1 + n, o, dlg::BOX, dlg::MN);
+                    wp.hit(y2 + 1 + n, x2 + 1, x2 + w2 - 1, crate::ui::HitAction::Input(Input::Char(key)));
+                }
+                g.cursor = Some((x2 + 3, y2 + 1));
+            }
+        }
     }
 }
 
@@ -155,7 +293,7 @@ impl Screen for Form {
         crate::ui::ScreenKind::Menu(0)
     }
     fn full_screen(&self) -> bool {
-        true
+        !crate::dlg::on()
     }
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
@@ -273,7 +411,9 @@ impl Screen for Form {
                         }
                         Edit::YesNo(f) => {
                             let f = f.clone();
-                            return Outcome::Push(YesNo::new(&self.items[k].labels[0].trim_end_matches(':').replace('~', ""), false, move |wp, y| {
+                            // the value now is what Enter keeps: `Yes (No)` while it is Yes
+                            let now = (self.items[k].value)(wp).first().is_some_and(|v| v == "Yes");
+                            return Outcome::Push(YesNo::new(&self.items[k].labels[0].trim_end_matches(':').replace('~', ""), now, move |wp, y| {
                                 f(wp, y);
                                 wp.after_edit();
                                 None
@@ -286,7 +426,7 @@ impl Screen for Form {
                         }
                         Edit::Action(f) => {
                             let f = f.clone();
-                            wp.screens.clear();
+                            wp.close_menus();
                             f(wp);
                             return Outcome::Close;
                         }
@@ -299,13 +439,45 @@ impl Screen for Form {
         }
     }
 
+    #[cfg(test)]
+    fn is_form(&self) -> bool {
+        true
+    }
+
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() {
+            self.draw_box(wp, g);
+            return;
+        }
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         g.clear(st);
         g.text(0, 0, &self.title, st);
         let mut row = 2usize;
         let mut cursor = None;
+        #[cfg(test)]
+        DRAWN.with(|d| {
+            let mut d = d.borrow_mut();
+            d.0.clear();
+            d.1 = self.items.iter().filter(|it| matches!(it.edit, Edit::Sub(_))).map(|it| it.key).collect();
+            if self.footer.lines().any(|l| l.chars().count() >= g.cols) {
+                d.0.push(format!("{}: the bottom line is cut: {}", self.title, self.footer));
+            }
+        });
+        // the choices 5.1 does not have (letter keys, at the end) stand
+        // together, so they fit below the numbered ones
+        let gap = |k: usize| !(self.items[k].key.is_alphabetic() && self.items.get(k + 1).is_some_and(|n| n.key.is_alphabetic()));
+        // a menu longer than the screen loses empty lines, the last first
+        let n = self.items.len();
+        let need = 2 + self.items.iter().map(|it| it.labels.len()).sum::<usize>() + (0..n.saturating_sub(1)).filter(|k| gap(*k)).count();
+        let mut squeeze = need.saturating_sub(g.rows.saturating_sub(1));
+        let mut tight = vec![false; n];
+        for k in (0..n).rev() {
+            if squeeze > 0 && gap(k) && k + 1 < n {
+                tight[k] = true;
+                squeeze -= 1;
+            }
+        }
         for (k, it) in self.items.iter().enumerate() {
             let vals = (it.value)(wp);
             for (s, label) in it.labels.iter().enumerate() {
@@ -317,20 +489,38 @@ impl Screen for Form {
                     g.text_mn(9, row, label, st, hi);
                 }
                 let mut v = vals.get(s).cloned().unwrap_or_default();
+                // a value longer than the line: its start and "…"; while
+                // it is typed, its end
+                let room = g.cols.saturating_sub(self.value_col + 1);
+                let mut typed = false;
                 if let Some((ei, es, bufs, _)) = &self.editing {
                     if *ei == k {
                         v = bufs[s].clone();
+                        typed = true;
+                        let n = v.chars().count();
+                        if n > room {
+                            v = v.chars().skip(n - room).collect();
+                        }
                         if *es == s {
                             cursor = Some((self.value_col + v.chars().count(), row));
                         }
                     }
                 }
+                if !typed && v.chars().count() > room {
+                    v = fit_value(&v, room);
+                }
+                #[cfg(test)]
+                if !v.is_empty() && 9 + crate::dlg::width(label) >= self.value_col {
+                    DRAWN.with(|d| d.borrow_mut().0.push(format!("{}: \"{}\" runs into its value \"{v}\"", self.title, label)));
+                }
+                #[cfg(test)]
+                if 9 + crate::dlg::width(label) > g.cols {
+                    DRAWN.with(|d| d.borrow_mut().0.push(format!("{}: \"{}\" is cut", self.title, label)));
+                }
                 g.text(self.value_col, row, &v, st);
                 row += 1;
             }
-            if row + 2 < g.rows && it.labels.len() == 1 {
-                row += 1;
-            } else {
+            if gap(k) && !tight[k] {
                 row += 1;
             }
         }
@@ -339,7 +529,7 @@ impl Screen for Form {
             if let Edit::Choice(opts, _) = &self.items[ci].edit {
                 // a list longer than the screen is wide continues on a
                 // second line
-                let len = |o: &&str| o.chars().count() + 4;
+                let len = |o: &&str| o.chars().filter(|&ch| ch != '~').count() + 4;
                 let total: usize = opts.iter().map(len).sum::<usize>() + 3;
                 let mut row = if total > g.cols && fr > 0 { fr - 1 } else { fr };
                 g.fill_row(row, 0, g.cols, ' ', st);
@@ -351,7 +541,8 @@ impl Screen for Form {
                         c = 0;
                     }
                     c = g.text(c, row, &format!("{} ", n + 1), st);
-                    c = g.text(c, row, o, st);
+                    // (a `~` marks the letter of the 6.2 box; the 5.1 line has numbers only)
+                    c = g.text(c, row, &o.replace('~', ""), st);
                     if n + 1 < opts.len() {
                         c = g.text(c, row, "; ", st);
                     }
@@ -360,15 +551,49 @@ impl Screen for Form {
                 g.cursor = Some((c - 1, row));
             }
         } else {
-            let c = g.text(0, fr, &self.footer, st);
+            // (a bottom line of two lines: the legend above the selection)
+            let n = self.footer.lines().count().max(1);
+            let mut c = 1;
+            for (k, l) in self.footer.lines().enumerate() {
+                c = g.text(0, (fr + 1 + k).saturating_sub(n), l, st);
+            }
             g.cursor = cursor.or(Some((c - 1, fr)));
         }
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Of the Form drawn last (5.1 screen): its faults (a label that runs
+    /// into its value, a cut line) and the keys that open a further menu.
+    pub static DRAWN: std::cell::RefCell<(Vec<String>, Vec<char>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
 
 pub fn format_menu(wp: &mut Wp) {
+    // QuickFormat is on: Shift-F8 gives the Block the copied format
+    if wp.ed_ref().block_anchor.is_some() && crate::extras::quick_armed().is_some() {
+        crate::extras::quickformat(wp);
+        return;
+    }
     if crate::fmtmenu::block_protect(wp) {
+        return;
+    }
+    let sub = |key: char, label: &'static str, f: fn() -> Box<dyn Screen>| Item { key, labels: vec![label], value: Rc::new(|_| vec![]), edit: Edit::Sub(Rc::new(move |_| f())) };
+    if crate::dlg::on() {
+        // the Format box of 6.x, with its numbers
+        let items = vec![
+            sub('1', "~Line...", format_line),
+            sub('2', "~Margins...", crate::fmtmenu::format_margins),
+            sub('3', "~Page...", format_page),
+            sub('4', "~Document...", format_document),
+            sub('5', "~Header/Footer/Watermark...", crate::fmtmenu::format_header_footer),
+            sub('6', "~Character...", crate::fmtmenu::format_character),
+            sub('7', "~Other...", format_other),
+            Item { key: '8', labels: vec!["Make ~It Fit..."], value: Rc::new(|_| vec![]), edit: Edit::Sub(Rc::new(crate::extras::fit_screen)) },
+            Item { key: '9', labels: vec!["~QuickFormat..."], value: Rc::new(|_| vec![]), edit: Edit::Action(Rc::new(crate::extras::quickformat)) },
+        ];
+        wp.push(Box::new(FormatOverview { form: Form::new("Format", items) }));
         return;
     }
     let items = vec![
@@ -376,6 +601,9 @@ pub fn format_menu(wp: &mut Wp) {
         Item { key: '2', labels: vec!["~Page"], value: Rc::new(|_| vec![]), edit: Edit::Sub(Rc::new(|_| format_page())) },
         Item { key: '3', labels: vec!["~Document"], value: Rc::new(|_| vec![]), edit: Edit::Sub(Rc::new(|_| format_document())) },
         Item { key: '4', labels: vec!["~Other"], value: Rc::new(|_| vec![]), edit: Edit::Sub(Rc::new(|_| format_other())) },
+        // (not in 5.1: letters, so that its numbers stay)
+        Item { key: 'M', labels: vec!["~Make It Fit"], value: Rc::new(|_| vec![]), edit: Edit::Sub(Rc::new(crate::extras::fit_screen)) },
+        Item { key: 'Q', labels: vec!["~QuickFormat"], value: Rc::new(|_| vec![]), edit: Edit::Action(Rc::new(crate::extras::quickformat)) },
     ];
     let mut f = Form::new("Format", items);
     f.footer = "Selection: 0".into();
@@ -392,7 +620,7 @@ impl Screen for FormatOverview {
         crate::ui::ScreenKind::Menu(155)
     }
     fn full_screen(&self) -> bool {
-        true
+        !crate::dlg::on()
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match self.form.input(wp, i) {
@@ -401,6 +629,11 @@ impl Screen for FormatOverview {
         }
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() {
+            // the box shows the four choices; the summary of each belongs to the 5.1 screen
+            self.form.draw(wp, g);
+            return;
+        }
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         g.clear(st);
@@ -426,7 +659,10 @@ impl Screen for FormatOverview {
             let end = g.text_mn(9, row, name, st, hi);
             wp.hit(row, 5, end.max(40), crate::ui::HitAction::Input(Input::Char(k.chars().next().unwrap())));
             row += 1;
-            row += 1;
+            // (25 lines hold the four groups only without this blank line)
+            if g.rows > 30 {
+                row += 1;
+            }
             for pair in subs.chunks(2) {
                 if pair[0].is_empty() {
                     break;
@@ -441,6 +677,14 @@ impl Screen for FormatOverview {
             }
         }
         let fr = g.rows - 1;
+        // not in 5.1: two letters on the line above the selection
+        let xr = row.min(fr.saturating_sub(1));
+        // (the two choices from 6.x, unless Setup hides them)
+        for (col, key, name) in [(5, 'M', "~Make It Fit"), (39, 'Q', "~QuickFormat")].into_iter().filter(|_| crate::dlg::extras()) {
+            g.text(col, xr, &format!("{key} - "), st);
+            let end = g.text_mn(col + 4, xr, name, st, hi);
+            wp.hit(xr, col, end, crate::ui::HitAction::Input(Input::Char(key)));
+        }
         let c = g.text(0, fr, "Selection: 0", st);
         g.cursor = Some((c - 1, fr));
     }
@@ -504,7 +748,11 @@ pub const DAYS_DE: [&str; 7] = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Do
 /// 7 hour(24), 8 hour(12), 9 minute, 0 am/pm; `%` = leading zero,
 /// `$` = abbreviated (3 letters).
 pub fn format_date(fmt: &str, german: bool) -> String {
-    let (y, mo, d, h, mi, wd) = crate::sys::now_local();
+    format_date_of(fmt, german, crate::sys::now_local())
+}
+
+/// The same for a given (year, month, day, hour, minute, weekday 0=Sunday).
+pub fn format_date_of(fmt: &str, german: bool, (y, mo, d, h, mi, wd): (i64, u32, u32, u32, u32, u32)) -> String {
     let months = if german { MONTHS_DE } else { MONTHS_EN };
     let days = if german { DAYS_DE } else { DAYS_EN };
     let mut out = String::new();
@@ -541,8 +789,14 @@ pub fn format_date(fmt: &str, german: bool) -> String {
 }
 
 pub fn date_menu(wp: &mut Wp) {
+    // 6.x: the Date box has 1 to 3; what it has on Ctrl-F5 (Outline) keeps a letter
+    let items: [&str; 6] = if crate::dlg::on() {
+        ["Insert Date ~Text", "Insert Date ~Code", "Date ~Format...", "~Outline", "~Para Num", "~Define"]
+    } else {
+        ["Date ~Text", "Date ~Code", "Date ~Format", "~Outline", "~Para Num", "~Define"]
+    };
     wp.push(MenuLine::new(
-        &["Date ~Text", "Date ~Code", "Date ~Format", "~Outline", "~Para Num", "~Define"],
+        &items,
         |wp, k| match k {
             0 => {
                 let s = format_date(&wp.date_format(), crate::fmtmenu::german_dates(wp));
@@ -571,7 +825,26 @@ pub fn date_menu(wp: &mut Wp) {
             4 => Some(crate::styles_ui::para_num_prompt()),
             _ => Some(crate::styles_ui::define_screen(wp)),
         },
-    ));
+    )
+    .title62("Date")
+    .keys62("123   "));
+}
+
+/// Alt-F1 in the 6.x interface: the Writing Tools box (5.1: the Thesaurus).
+pub fn writing_tools(wp: &mut Wp) {
+    wp.push(
+        MenuLine::new(&["~Speller...", "~Thesaurus...", "~Grammar...", "~Document Information..."], |wp, k| {
+            match k {
+                0 => crate::spell::start(wp),
+                1 => crate::spell::thesaurus(wp),
+                2 => crate::grammar::start(wp),
+                _ => crate::docinfo::open(wp),
+            }
+            None
+        })
+        .title62("Writing Tools")
+        .keys62("1234"),
+    );
 }
 
 // =============================================================== Compose
@@ -581,6 +854,7 @@ pub struct Compose {
 }
 
 pub fn compose() -> Box<dyn Screen> {
+    if crate::dlg::on() { return crate::chargrid::screen(); } // (the box of the character sets)
     Box::new(Compose { first: None })
 }
 
@@ -615,7 +889,21 @@ impl Screen for Compose {
         match i {
             Input::Char(c) => {
                 if let Some(a) = self.first {
-                    // "set,number" form handled via digits
+                    // (not in 5.1: U+, u or x and a hexadecimal digit begin a code: `U+1E62`)
+                    if crate::chargrid::starts_hex(a, *c) {
+                        return Outcome::Replace(Prompt::new("Key =", &format!("{a}{c}"), |wp, s| {
+                            if let Some(s) = s {
+                                match crate::chargrid::hex_number(&s).and_then(crate::chargrid::insertable) {
+                                    Some(ch) => {
+                                        wp.ed().insert_char(ch);
+                                        wp.after_edit();
+                                    }
+                                    None => wp.flash("ERROR: Invalid entry"),
+                                }
+                            }
+                            None
+                        }).keep_text());
+                    }
                     if let Some(ch) = compose_pair(a, *c) {
                         wp.ed().insert_char(ch);
                         wp.after_edit();
@@ -642,6 +930,8 @@ impl Screen for Compose {
                 self.first = Some(*c);
                 Outcome::Keep
             }
+            // (from 6.x: the Compose key again opens the table of characters)
+            Input::Func(Func::Compose) if self.first.is_none() && crate::dlg::extras() => Outcome::Replace(crate::chargrid::screen()),
             _ => Outcome::Close,
         }
     }
@@ -651,6 +941,10 @@ impl Screen for Compose {
         let mut c = g.text(0, row, "Key = ", wp.theme.normal);
         if let Some(a) = self.first {
             c = g.text(c, row, &a.to_string(), wp.theme.normal);
+        }
+        let hint = crate::chargrid::hint();
+        if self.first.is_none() && c + hint.len() + 4 < g.cols {
+            g.text(g.cols - hint.len() - 1, row, hint, wp.theme.normal);
         }
         g.cursor = Some((c, row));
     }
@@ -676,9 +970,25 @@ pub fn print_file(wp: &mut Wp, p: &std::path::Path) {
 
 pub fn screen_menu(wp: &mut Wp) {
     wp.ed().relayout();
+    // after the three choices of 5.1: Page Mode / Text Mode (and Zoom)
+    let mut items = vec!["~Window", "~Line Draw", "~Rewrite"];
+    items.extend(crate::pagemode::screen_items(wp));
+    // 6.x: 1 Window, 2 Text, 4 Page, 5 Line Draw, 7 Zoom; Rewrite is a button there
+    let keys62: String = items.iter().map(|it| match *it {
+        "~Window" => '1',
+        "~Text Mode" => '2',
+        "~Graphics Mode" => '3',
+        "~Page Mode" => '4',
+        "~Line Draw" => '5',
+        "~Zoom" => '7',
+        _ => ' ',
+    }).collect();
     wp.push(
-        MenuLine::new(&["~Window", "~Line Draw", "~Rewrite"], |wp, k| {
+        MenuLine::new(&items, |wp, k| {
         match k {
+            3.. => return crate::pagemode::screen_pick(wp, k - 3),
+            // 6.2: the box Window (Minimize, Frame, Move, Size...); 5.1: the split screen
+            0 if crate::dlg::on() => return Some(crate::frames::window_box()),
             0 => {
                 let cur = wp.doc_rows();
                 return Some(Prompt::new("Number of lines in this window:", &cur.to_string(), |wp, s| {
@@ -693,30 +1003,48 @@ pub fn screen_menu(wp: &mut Wp) {
         }
         None
     })
-        .func_pick(Func::Screen, 2),
+        .func_pick(Func::Screen, 2)
+        .title62("Screen")
+        .keys62(&keys62),
     );
 }
 
 // ============================================================ Text In/Out
 
+/// The Block becomes a comment (Ctrl-F5 with Block on, Yes).
+fn block_to_comment(wp: &mut Wp) {
+    if let Some(els) = wp.ed_ref().block_els() {
+        let mut d = Document::new();
+        d.els = els;
+        let text = d.plain_text(0, d.len());
+        wp.ed().delete_block();
+        wp.ed().insert_code(Code::Comment(text));
+        wp.after_edit();
+    }
+}
+
 pub fn text_in_out(wp: &mut Wp) {
-    if wp.ed_ref().block_anchor.is_some() {
+    // Block on: 5.1 asks "Create a comment? No (Yes)", and No leaves.
+    // Here No goes on to the menu with the Block still on, for what this
+    // program does with a Block there (7 Document Info counts it, 8 makes
+    // a link of it); with the extras hidden No leaves, as in 5.1.  The box
+    // of the 6.x interface offers its choices at once, and asks under
+    // Comment.
+    if wp.ed_ref().block_anchor.is_some() && !crate::dlg::on() {
         wp.push(YesNo::new("Create a comment?", false, |wp, yes| {
             if yes {
-                if let Some(els) = wp.ed_ref().block_els() {
-                    let mut d = Document::new();
-                    d.els = els;
-                    let text = d.plain_text(0, d.len());
-                    wp.ed().delete_block();
-                    wp.ed().insert_code(Code::Comment(text));
-                    wp.after_edit();
-                }
+                block_to_comment(wp);
+                return None;
             }
-            None
+            if crate::dlg::extras() { Some(text_in_out_menu()) } else { None }
         }));
         return;
     }
-    wp.push(MenuLine::new(&["~Dos Text", "~Password", "Save ~As", "~Comment", "~Spreadsheet", "~Revisions", "Document ~Info", "~Link/Bookmark"], |wp, k| match k {
+    wp.push(text_in_out_menu());
+}
+
+fn text_in_out_menu() -> Box<dyn Screen> {
+    MenuLine::new(&["~Dos Text", "~Password", "Save ~As", "~Comment", "~Spreadsheet", "~Revisions", "Document ~Info", "~Link/Bookmark"], |wp, k| match k {
         5 => {
             crate::revisions::open(wp);
             None
@@ -736,12 +1064,19 @@ pub fn text_in_out(wp: &mut Wp) {
                     None
                 }) as Box<dyn Screen>)
             } else {
-                Some(Prompt::new("Document to be retrieved:", "", |wp, s| {
+                Some(Prompt::new("Document to be retrieved:", "", move |wp, s| {
                     let s = s?;
                     let p = wp.resolve_path(&s);
                     match std::fs::read(&p) {
                         Ok(b) => {
-                            let t = crate::fileio::decode_text(&b).replace("\r\n", "\n");
+                            let mut t = crate::fileio::decode_text(&b).replace("\r\n", "\n");
+                            if k == 2 {
+                                // 3: a line end inside the hyphenation zone is a soft return
+                                let e = wp.ed_ref();
+                                let f = e.format_state_at(e.cursor);
+                                let cols = ((e.doc.init.page_width - f.left - f.right) / crate::layout::COL_WPU).max(1) as usize;
+                                t = dos_text_soft(&t, cols, crate::fmt::state_at(&e.doc, e.cursor).hzone.0);
+                            }
                             let d = Document::from_text(&t);
                             wp.ed().insert_els(&d.els);
                         }
@@ -750,25 +1085,159 @@ pub fn text_in_out(wp: &mut Wp) {
                     None
                 }) as Box<dyn Screen>)
             }
-        }) as Box<dyn Screen>),
+        })
+        .title62("DOS Text") as Box<dyn Screen>),
         2 => Some(crate::docinfo::save_as_menu()),
         6 => {
             crate::docinfo::open(wp);
             None
         }
         7 => Some(crate::docinfo::link_menu()),
+        // (the 6.x box with a Block on: 5.1's question is asked here)
+        3 if crate::dlg::on() && wp.ed_ref().block_anchor.is_some() => Some(YesNo::new("Create a comment?", false, |wp, yes| {
+            if yes {
+                block_to_comment(wp);
+                return None;
+            }
+            Some(crate::comments::menu())
+        }) as Box<dyn Screen>),
         3 => Some(crate::comments::menu()),
         4 => Some(crate::sheet::spreadsheet_menu()),
         _ => {
             not_yet(wp, "This Text In/Out option");
             None
         }
-    }));
+    })
+    // (6.x has no such box: its numbers stay)
+    .title62("Text In/Out")
+}
+
+/// DOS text for "Retrieve (CR/LF to [SRt] in HZone)": the lines of a
+/// paragraph joined, so that they wrap as soft returns.  A line end stays
+/// a hard return when the line ends to the left of the hyphenation zone
+/// (the last `hzone_left` percent of a line of `cols` characters), when
+/// a blank line follows, or when the line is empty.
+pub fn dos_text_soft(text: &str, cols: usize, hzone_left: u8) -> String {
+    // (a tab counts up to the next multiple of 8, as DOS shows it)
+    let width = |l: &str| l.chars().fold(0usize, |w, c| if c == '\t' { (w / 8 + 1) * 8 } else { w + 1 });
+    let zone = cols.saturating_sub(cols * hzone_left as usize / 100).max(1);
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut out = String::with_capacity(text.len());
+    for (k, l) in lines.iter().enumerate() {
+        out.push_str(l);
+        let Some(next) = lines.get(k + 1) else { break };
+        let soft = !l.trim().is_empty() && !next.trim().is_empty() && !l.contains('\u{c}') && width(l.trim_end()) >= zone;
+        if !soft {
+            out.push('\n');
+        } else if !l.ends_with([' ', '-']) {
+            out.push(' ');
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dos_text_lines_in_the_hyphenation_zone_are_joined() {
+        // a line of 65 characters, zone = the last 10 %: from column 59 on
+        let long = "x".repeat(60);
+        let t = format!("{long}\n{long}\nshort line\nnext\n\n{long}\n\nlast");
+        let s = dos_text_soft(&t, 65, 10);
+        assert_eq!(s, format!("{long} {long} short line\nnext\n\n{long}\n\nlast"));
+        // a line that ends with a hyphen or a blank gets no further blank
+        assert_eq!(dos_text_soft(&format!("{long}-\nb"), 65, 10), format!("{long}-b"));
+        // choice 3 of the menu: one paragraph, soft returns only
+        let dir = std::env::temp_dir().join(format!("bsw51-dostext-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("in.txt");
+        std::fs::write(&f, format!("{long}\r\n{long}\r\nend.\r\n\r\nSecond.\r\n")).unwrap();
+        for (choice, hard) in [('2', 5), ('3', 3)] {
+            let mut wp = Wp::new(80, 25);
+            wp.input(Input::Func(Func::TextInOut));
+            for c in format!("1{choice}{}", f.display()).chars() {
+                wp.input(Input::Char(c));
+            }
+            wp.input(Input::Func(Func::Enter));
+            let n = wp.ed_ref().doc.els.iter().filter(|e| matches!(e, El::Code(Code::HRt))).count();
+            assert_eq!(n, hard, "choice {choice}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Draw the menu behind `path` on 80x25; its faults go to `out`, and
+    /// every menu a choice of it opens is drawn in turn.
+    fn walk_forms(path: &[Input], children: &str, out: &mut Vec<String>, count: &mut usize) {
+        let mut wp = Wp::new(80, 25);
+        for k in path {
+            wp.input(k.clone());
+        }
+        DRAWN.with(|d| *d.borrow_mut() = Default::default());
+        let mut g = Grid::new(80, 25, wp.theme.normal);
+        wp.draw(&mut g);
+        let (faults, subs) = DRAWN.with(|d| d.borrow().clone());
+        *count += 1;
+        out.extend(faults.into_iter().map(|f| format!("{path:?}: {f}")));
+        let keys: Vec<char> = if children.is_empty() { subs } else { children.chars().collect() };
+        if path.len() < 6 {
+            for k in keys {
+                let mut p = path.to_vec();
+                p.push(Input::Char(k));
+                walk_forms(&p, "", out, count);
+            }
+        }
+    }
+
+    /// Setup, Location of Files: a long path loses its middle, in both
+    /// interfaces; its end (the last folder) stays inside the screen or box.
+    #[test]
+    fn a_long_path_keeps_its_end() {
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            let mut wp = Wp::new(80, 25);
+            wp.settings.default_dir = Some(std::path::PathBuf::from("C:\\Users\\Somebody\\Documents\\Letters and Forms\\Archive 2026\\Correspondence\\Outgoing"));
+            wp.input(Input::Func(Func::Setup));
+            wp.input(Input::Char(if boxes { '5' } else { '6' }));
+            let mut g = Grid::new(80, 25, wp.theme.normal);
+            wp.draw(&mut g);
+            let t: Vec<String> = (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect()).collect();
+            let l = t.iter().find(|l| l.contains("Documents")).unwrap_or_else(|| panic!("{}", t.join("\n")));
+            assert!(l.contains("C:\\…\\") && l.contains("\\Outgoing"), "{boxes}: {}", t.join("\n"));
+            crate::dlg::set(false);
+        }
+        assert_eq!(fit_value("Some long text that does not fit", 10), "Some long…");
+    }
+
+    #[test]
+    fn no_label_of_a_5_1_menu_runs_into_its_value() {
+        crate::dlg::set(false);
+        crate::dlg::set_extras(true);
+        let (mut out, mut n) = (Vec::new(), 0);
+        walk_forms(&[Input::Func(Func::Setup)], "", &mut out, &mut n);
+        walk_forms(&[Input::Func(Func::Format)], "1234M", &mut out, &mut n);
+        // menus behind a question or another key
+        let f = |f: Func| Input::Func(f);
+        let c = Input::Char;
+        for path in [
+            vec![f(Func::Format), c('1'), c('5'), c('y')],
+            vec![f(Func::Format), c('2'), c('6')],
+            vec![f(Func::Format), c('2'), c('7')],
+            vec![f(Func::Footnote), c('1'), c('4')],
+            vec![f(Func::Footnote), c('2'), c('4')],
+            vec![f(Func::Font), c('5')],
+            vec![f(Func::Graphics), c('1'), c('4')],
+            // the Definition of a box: Caption Options, Content Options
+            vec![f(Func::Graphics), c('1'), c('1'), c('n')],
+            vec![f(Func::Graphics), c('1'), c('1'), c('p')],
+        ] {
+            walk_forms(&path, "", &mut out, &mut n);
+        }
+        assert!(n > 20, "only {n} menus drawn");
+        assert!(out.is_empty(), "{}", out.join("\n"));
+    }
+
     #[test]
     fn compose_works() {
         assert_eq!(compose_pair('a', '"'), Some('ä'));

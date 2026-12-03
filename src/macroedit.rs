@@ -461,6 +461,9 @@ impl Screen for MacroEdit {
     fn full_screen(&self) -> bool {
         true
     }
+    fn keeps_help_key(&self) -> bool {
+        true
+    }
     fn kind(&self) -> ScreenKind {
         ScreenKind::Menu(237)
     }

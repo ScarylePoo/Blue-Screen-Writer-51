@@ -21,6 +21,12 @@ pub enum Outcome {
 }
 
 /// A clickable area registered while drawing.
+/// Key codes of the Ribbon's five fields.
+pub const RIBBON_KEYS: u16 = 0xC130;
+
+/// Key codes for "go to document n" (a click on a title line).
+pub const TILE_KEYS: u16 = 0xC120;
+
 #[derive(Clone, Debug)]
 pub struct Hit {
     pub row: usize,
@@ -37,6 +43,9 @@ pub enum HitAction {
     Select(usize),
     /// Put the document cursor at element index n.
     Cursor(usize),
+    /// A code in Reveal Codes (element index n): a click puts the cursor
+    /// on it, a double-click opens its dialog.
+    Code(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,6 +98,15 @@ pub trait Screen {
     fn draw_pixels(&self, _wp: &Wp, _buf: &mut [u32], _w: usize, _h: usize, _cell_h: usize) -> bool {
         false
     }
+    /// A `Form` (tests that walk the menus press keys in those only).
+    #[cfg(test)]
+    fn is_form(&self) -> bool {
+        false
+    }
+    /// The Help key means something here (else it opens Help over the screen).
+    fn keeps_help_key(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -102,7 +120,7 @@ pub struct Theme {
     pub ruler: Style,
     pub screen_bg: u32,
     /// Per-attribute colours, indexed by `Attr as usize` (Setup: Colors).
-    pub attr: [Style; 16],
+    pub attr: [Style; Attr::ALL.len()],
     pub bold_underline: Style,
     pub other_combo: Style,
 }
@@ -117,13 +135,14 @@ impl Theme {
     /// WordPerfect 5.1's factory colour set.
     pub fn wp_blue() -> Theme {
         let n = Style::new(pal::LGRAY, pal::BLUE);
-        let mut attr = [n; 16];
+        let mut attr = [n; Attr::ALL.len()];
         attr[Attr::Bold as usize] = Style::new(pal::WHITE, pal::BLUE);
         attr[Attr::Underline as usize] = Style::new(pal::LCYAN, pal::BLUE);
         attr[Attr::DblUnderline as usize] = Style::new(pal::LCYAN, pal::BLUE);
         attr[Attr::Italic as usize] = Style::new(pal::LMAGENTA, pal::BLUE);
         attr[Attr::Redline as usize] = Style::new(pal::LRED, pal::BLUE);
         attr[Attr::Strikeout as usize] = Style::new(pal::LGREEN, pal::BLUE);
+        attr[Attr::Hidden as usize] = Style::new(pal::CYAN, pal::BLUE);
         Theme {
             normal: n,
             bold: Style::new(pal::WHITE, pal::BLUE),
@@ -144,7 +163,7 @@ impl Theme {
         let n = Style::new(pal::LGRAY, pal::BLACK);
         let b = Style::new(pal::WHITE, pal::BLACK);
         let r = Style::new(pal::BLACK, pal::LGRAY);
-        let mut attr = [n; 16];
+        let mut attr = [n; Attr::ALL.len()];
         attr[Attr::Bold as usize] = b;
         attr[Attr::Underline as usize] = n;
         Theme {
@@ -165,8 +184,8 @@ impl Theme {
     /// Her own colours, decoded from her WP{WP}.SET (table @0x6A5).
     pub fn hers() -> Theme {
         let n = attr_byte(0x1F);
-        let mut attr = [n; 16];
-        let set = |attr: &mut [Style; 16], a: Attr, b: u8| attr[a as usize] = attr_byte(b);
+        let mut attr = [n; Attr::ALL.len()];
+        let set = |attr: &mut [Style; Attr::ALL.len()], a: Attr, b: u8| attr[a as usize] = attr_byte(b);
         set(&mut attr, Attr::Underline, 0x70);
         set(&mut attr, Attr::Strikeout, 0x30);
         set(&mut attr, Attr::Bold, 0x1B);
@@ -183,6 +202,7 @@ impl Theme {
         set(&mut attr, Attr::Large, 0x04);
         set(&mut attr, Attr::VeryLarge, 0x03);
         set(&mut attr, Attr::ExtraLarge, 0x07);
+        set(&mut attr, Attr::Hidden, 0x13);
         Theme {
             normal: n,
             bold: attr_byte(0x1B),
@@ -217,6 +237,7 @@ impl Theme {
         set(&mut t, Attr::DblUnderline, 0x71);
         set(&mut t, Attr::Italic, 0x1E);
         set(&mut t, Attr::Redline, 0x34);
+        set(&mut t, Attr::Hidden, 0x31);
         t.bold = attr_byte(0x1F);
         t.bold_underline = attr_byte(0x20);
         t.other_combo = attr_byte(0x6F);
@@ -235,8 +256,14 @@ impl Theme {
         if a.has(Attr::Redline) && a.has(Attr::Underline) {
             return Style::new(pal::LGREEN, self.normal.bg).flags(F_UNDER);
         }
+        // hidden text (while shown) has a colour of its own only when it
+        // has no other attribute
+        let hidden = a.has(Attr::Hidden);
+        let mut a = a;
+        a.set(Attr::Hidden, false);
         let n = a.iter().count();
         let mut s = match n {
+            0 if hidden => self.attr[Attr::Hidden as usize],
             0 => self.normal,
             1 => self.attr[a.iter().next().unwrap() as usize],
             2 if a.has(Attr::Bold) && a.has(Attr::Underline) => self.bold_underline,
@@ -268,6 +295,9 @@ pub struct Wp {
     /// The document Shift-F3 Switch goes back to (never `cur`).
     pub prev: usize,
     pub(crate) screens: Vec<Box<dyn Screen>>,
+    /// The block last moved or copied (Ctrl-F4): one buffer for all the
+    /// documents, as in 5.1, so a block can be retrieved in another one.
+    pub block_buffer: Option<Vec<El>>,
     pub message: Option<String>,
     pub quit: bool,
     pub theme: Theme,
@@ -291,6 +321,8 @@ pub struct Wp {
     pub settings: crate::settings::Settings,
     /// The running macro, if any.
     pub macro_vm: Option<Box<crate::wpm::MacroVm>>,
+    /// The interpreter of 6.x command macros (its persistent variables stay).
+    pub mac6: Option<Box<crate::mac6_vm::Vm>>,
     pub print_copies: u32,
     pub last_backup: std::time::Instant,
     pub timers: crate::history::Timers,
@@ -299,6 +331,10 @@ pub struct Wp {
     drag_from: Option<usize>,
     /// Ctrl-F3, 1 Window: lines in the top (Doc 1) window when split.
     pub split: Option<usize>,
+    /// Window, Tile / Cascade (6.x): 1 = every open document in a window
+    /// of its own, one below the other; 2 = the other documents as title
+    /// lines above the current one.
+    pub tile_mode: u8,
     /// The physical key behind the input being processed (for screens
     /// that assign keys: Setup → Keyboard Layout → Edit).
     pub last_key: Option<crate::keys::KeyIn>,
@@ -307,6 +343,8 @@ pub struct Wp {
     pub last_list: Option<(PathBuf, String, String)>,
     /// `/ss=rows,columns` start-up switch: a fixed text screen of that size.
     pub screen_size: Option<(usize, usize)>,
+    /// Help, Coaches: the lesson that is running (coach.rs).
+    pub coach: Option<crate::coach::Run>,
 }
 
 /// Does the document have formatting a Markdown file can't hold (fonts,
@@ -376,6 +414,7 @@ impl Wp {
             cur: 0,
             prev: 1,
             screens: Vec::new(),
+            block_buffer: None,
             message: None,
             quit: false,
             theme: Theme::wp_blue(),
@@ -394,15 +433,18 @@ impl Wp {
             alternate_keys: true,
             settings: crate::settings::Settings::default(),
             macro_vm: None,
+            mac6: None,
             print_copies: 1,
             last_backup: std::time::Instant::now(),
             timers: Default::default(),
             hits: Default::default(),
             drag_from: None,
             split: None,
+            tile_mode: 0,
             last_key: None,
             last_list: None,
             screen_size: None,
+            coach: None,
         }
     }
 
@@ -571,6 +613,11 @@ impl Wp {
     }
 
     pub fn flash(&mut self, msg: &str) {
+        // Setup, Environment, Beep Options
+        let b = self.settings.beep;
+        if b[0] && msg.starts_with("ERROR") || b[2] && msg.starts_with("* Not found *") {
+            crate::sys::beep();
+        }
         self.message = Some(msg.to_string());
     }
 
@@ -580,6 +627,14 @@ impl Wp {
 
     pub fn has_screens(&self) -> bool {
         !self.screens.is_empty()
+    }
+
+    /// Leave all menus, back to the text being edited: the document, or
+    /// the sub-editor (header, note, Initial Codes, Delay Codes) that is
+    /// open — its screen holds the document and must stay.
+    pub fn close_menus(&mut self) {
+        let keep = self.screens.iter().rposition(|s| s.kind() == ScreenKind::SubEdit).map_or(0, |k| k + 1);
+        self.screens.truncate(keep);
     }
 
     /// The home directory (Setup → Location of Files → 7 Documents), if set
@@ -600,12 +655,36 @@ impl Wp {
 
     /// Process one input (from the keyboard or a macro).
     pub fn input(&mut self, i: Input) {
+        // (a running coach has four keys of its own)
+        if crate::coach::key(self, &i) {
+            return;
+        }
+        // (a graphics box picked with the mouse: Esc, Del)
+        if crate::gfxmouse::key(self, &i) {
+            return;
+        }
+        // (Help over a menu or box)
+        if crate::help_ctx::key(self, &i) {
+            return;
+        }
+        // (table cells: locked cells, number types, formula recognition)
+        let guard = crate::math::before_key(self);
+        // (a collapsed outline: the cursor stays out of what is folded away)
+        let moved = crate::outline::is_move(self, &i);
+        // (recording 6.x command macros: what the key did becomes a command)
+        let rec = crate::mac6_ui::rec_before(self, &i);
+        let key = rec.is_some().then(|| i.clone());
         self.input_inner(i);
+        if let Some(k) = key {
+            crate::mac6_ui::rec_after(self, rec, &k);
+        }
+        crate::math::after_key(self, guard);
+        crate::outline::after_key(self, moved);
         // keep the view in place after anything (a retrieved file, a closed
         // screen, a font change…), not just after typing
         if self.screens.is_empty() {
             let rows = self.doc_rows();
-            let cols = self.cols as i32;
+            let cols = self.doc_cols() as i32;
             let e = self.ed();
             e.ensure_layout();
             scroll_into_view(e, rows, cols);
@@ -657,7 +736,7 @@ impl Wp {
             match out {
                 Outcome::Keep => self.screens.insert(base, top),
                 Outcome::Close => {}
-                Outcome::CloseAll => self.screens.clear(),
+                Outcome::CloseAll => self.close_menus(),
                 Outcome::Replace(n) => self.screens.insert(base, n),
                 Outcome::Push(n) => {
                     self.screens.insert(base, top);
@@ -672,12 +751,93 @@ impl Wp {
 
     // ------------------------------------------------------- edit screen
 
+    /// Apply an attribute to the blocked text.  With Setup, Environment,
+    /// "Leave Block On" the block stays on for the next attribute.
+    pub fn attr_block(&mut self, a: Attr) {
+        let range = self.ed_ref().block_range();
+        self.ed().attr_block(a);
+        self.keep_block(range);
+    }
+
+    /// After formatting the block `range` (now turned off): turn it on
+    /// again if the Setup option says so.  The cursor is where the
+    /// operation left it, at or behind the end of the text.
+    pub fn keep_block(&mut self, range: Option<(usize, usize)>) {
+        if !self.settings.block_stays {
+            return;
+        }
+        if let Some((s, _)) = range {
+            let e = self.ed();
+            if e.block_anchor.is_none() && s < e.cursor {
+                e.block_anchor = Some(s);
+                e.block_kept = true;
+            }
+        }
+    }
+
+    /// A Ctrl-letter key of 6.2 on the edit screen (Setup, Work Like,
+    /// Ctrl-Letter Keys): what the menu item with this key does.
+    pub(crate) fn shortcut62(&mut self, c: char) {
+        let block = self.ed_ref().block_anchor.is_some();
+        let keys = |wp: &mut Wp, keys: &[Input]| {
+            for k in keys {
+                wp.input_one(k.clone());
+            }
+        };
+        match c {
+            'B' => crate::menus::apply_attr(self, Attr::Bold),
+            'I' => crate::menus::apply_attr(self, Attr::Italic),
+            'U' => crate::menus::apply_attr(self, Attr::Underline),
+            'N' if !block => {
+                crate::menus::normal_attrs(self);
+                self.after_edit();
+            }
+            // Cut and Copy work on the Block; Paste brings back what was cut or copied last
+            // (5.1's Move then waits for Enter to retrieve; 6.2's Cut and Copy do not)
+            'X' | 'C' if block => {
+                keys(self, &[Input::Func(Func::Move), Input::Char('1'), Input::Char(if c == 'X' { '1' } else { '2' }), Input::Func(Func::Cancel)]);
+                self.flash(if c == 'X' { "Cut: Ctrl-V pastes it" } else { "Copied: Ctrl-V pastes it" });
+            }
+            'X' | 'C' => self.flash("Block the text first (Alt-F4 or Shift with a cursor key)"),
+            'V' if !block => keys(self, &[Input::Func(Func::Move), Input::Char('4'), Input::Char('1')]),
+            'A' | 'W' => self.push(crate::menus::compose()),
+            'R' => self.edit_func(Func::Esc, 0),
+            'T' if !block => crate::outline::toggle_item(self),
+            'P' if !block => crate::fmtmenu::insert_page_number(self),
+            // the next document that is in use (6.2: the next window)
+            'Y' => match (1..self.docs.len()).map(|d| (self.cur + d) % self.docs.len()).find(|&k| self.doc_in_use(k)) {
+                Some(k) => self.switch_to(k),
+                None => self.flash("No other document is open"),
+            },
+            _ => {}
+        }
+    }
+
     pub(crate) fn edit_input(&mut self, i: Input) {
         let Some(i) = crate::aids::before_input(self, i) else {
             self.after_edit();
             return;
         };
         let home = std::mem::replace(&mut self.home_count, 0);
+        // the two Block options of 6.2 (Setup, Environment; both off as in 5.1)
+        if self.ed_ref().block_anchor.is_some() {
+            let kept = std::mem::take(&mut self.ed().block_kept);
+            use Func::*;
+            let moves = matches!(i, Input::Func(Left | Right | Up | Down | WordLeft | WordRight | Home | End | PgUp | PgDn | ScreenUp | ScreenDown | ParaUp | ParaDown | GoTo));
+            if kept && moves {
+                // a block left on after formatting ends with the next movement
+                self.ed().block_anchor = None;
+            } else if self.settings.typing_replaces_block && home == 0 && matches!(i, Input::Char(c) if !c.is_control()) {
+                // typing replaces the blocked text (it can be undeleted)
+                if self.ed_ref().doc.track {
+                    crate::track::delete_block_tracked(self.ed());
+                } else {
+                    self.ed().delete_block();
+                }
+            }
+        } else {
+            self.ed().block_kept = false;
+        }
         match i {
             Input::Char(c) => {
                 if home > 0 {
@@ -727,7 +887,7 @@ impl Wp {
 
     pub fn after_edit(&mut self) {
         let rows = self.doc_rows();
-        let cols = self.cols as i32;
+        let cols = self.doc_cols() as i32;
         let e = self.ed();
         e.ensure_layout();
         scroll_into_view(e, rows, cols);
@@ -741,6 +901,8 @@ impl Wp {
             ("mono", _) => Theme::mono(),
             // the custom set is the same in every document
             ("custom", _) => self.settings.custom.theme(),
+            // a colour scheme (Setup: Display, Color Schemes)
+            (c, _) if crate::schemes::is_extra(c) => self.settings.scheme.theme(),
             (_, k) if k % 2 == 1 => Theme::hers_doc2(),
             _ => Theme::hers(),
         }
@@ -748,14 +910,15 @@ impl Wp {
 
     /// Own RGB values of the 16 colours, when the custom set has any.
     pub fn palette(&self) -> Option<[u32; 16]> {
-        let c = &self.settings.custom;
-        (self.settings.colors == "custom" && c.palette.iter().any(|p| p.is_some())).then(|| c.rgb())
+        let c = if crate::schemes::is_extra(&self.settings.colors) { &self.settings.scheme } else { &self.settings.custom };
+        (self.settings.colors == "custom" || crate::schemes::is_extra(&self.settings.colors)).then_some(c).filter(|c| c.palette.iter().any(|p| p.is_some())).map(|c| c.rgb())
     }
 
     /// Doc 1 and Doc 2 have their own screen colours (her setup); the
     /// further documents alternate between the two.
     pub fn apply_doc_theme(&mut self) {
         self.theme = self.theme_for(self.cur);
+        crate::dlg::set_boxes(crate::schemes::boxes(&self.settings));
     }
 
     /// The window size changed: new grid dimensions.
@@ -776,21 +939,101 @@ impl Wp {
     }
 
     /// Rows of the (upper) document window.
+    /// The windows of Tile / Cascade: (document, title row, first text
+    /// row, text rows), top to bottom; None when the screen is not divided.
+    pub fn tiles(&self) -> Option<Vec<(usize, usize, usize, usize)>> {
+        // (the windows are frames now, see frames.rs: this only says
+        // whether the screen is a desktop of frames)
+        crate::frames::active(self).then(Vec::new)
+    }
+
+    /// Columns of the document window (a framed window is narrower).
+    pub fn doc_cols(&self) -> usize {
+        crate::frames::inner(self).map_or(self.cols - crate::bbar::side_cols(self), |r| r.2.max(1))
+    }
+
     pub fn doc_rows(&self) -> usize {
         let top = self.doc_top();
+        if let Some(r) = crate::frames::inner(self) {
+            return r.3.max(1);
+        }
         if self.ed_ref().reveal {
             return self.rows.saturating_sub(3 + top + self.reveal_window_rows());
         }
         match self.split {
             Some(n) if self.cur == self.pair().0 => n,
             Some(n) => self.rows.saturating_sub(n + 2 + top),
-            None => self.rows - 1 - top,
+            None => self.rows - 1 - top - crate::viewbars::rows(self) - crate::bbar::bottom_rows(self),
         }
     }
 
     /// First screen row of the document (1 or 2 when the menu bar stays visible).
     pub fn doc_top(&self) -> usize {
-        crate::menubar::bar_rows(self)
+        crate::menubar::bar_rows(self) + self.button_rows() + self.ribbon_rows() + crate::outline::rows(self) + self.ruler_rows()
+    }
+
+    /// View, Ribbon (6.x): a row under the bars that shows justification,
+    /// font and size at the cursor; a click opens the menu that sets it.
+    pub fn ribbon_rows(&self) -> usize {
+        usize::from(self.settings.ribbon && self.split.is_none())
+    }
+
+    fn draw_ribbon(&self, g: &mut Grid, row: usize) {
+        let (bar, field) = (Style::new(pal::BLACK, pal::LGRAY), Style::new(pal::WHITE, pal::BLUE));
+        g.fill_row(row, 0, g.cols, ' ', bar);
+        let e = self.ed_ref();
+        let fs = e.format_state_at(e.cursor);
+        let just = match fs.just {
+            Justify::Left => "Left",
+            Justify::Center => "Center",
+            Justify::Right => "Right",
+            Justify::Full => "Full",
+            Justify::FullAll => "Full, All",
+        };
+        let cols = if crate::columns::cursor_edges(e).is_some() { "Columns" } else { "1 Col" };
+        let fields = [just.to_string(), fs.font.name.clone(), format!("{}pt", fs.font.size_cpt as f32 / 100.0), "Styles".to_string(), cols.to_string()];
+        let mut c = 1;
+        for (k, f) in fields.iter().enumerate() {
+            if c + f.chars().count() + 5 > g.cols {
+                break;
+            }
+            let end = g.text(c, row, &format!(" {f} ▼ "), field);
+            self.hit(row, c, end, HitAction::Input(Input::Func(Func::Other(RIBBON_KEYS + k as u16))));
+            c = end + 1;
+        }
+    }
+
+    /// View, Button Bar (6.x): a row of buttons for the mouse under the
+    /// menu bar.
+    pub fn button_rows(&self) -> usize {
+        crate::bbar::top_rows(self)
+    }
+
+    /// The buttons: label and the key each one presses.
+    pub const BUTTONS: [(&'static str, Func); 11] = [
+        ("Files", Func::List),
+        ("Save", Func::Save),
+        ("Print", Func::Print),
+        ("Font", Func::Font),
+        ("Format", Func::Format),
+        ("Spell", Func::Spell),
+        ("Table", Func::ColumnsTable),
+        ("Search", Func::SearchFwd),
+        ("Codes", Func::RevealCodes),
+        ("Switch", Func::Switch),
+        ("Undo", Func::CtrlLetter('Z')),
+    ];
+
+    fn draw_button_bar(&self, g: &mut Grid, row: usize) {
+        // (the bar in use, see bbar.rs: all eleven buttons of the built-in
+        // one fit on 80 columns)
+        crate::bbar::draw_row(self, g, row);
+    }
+
+    /// View, Ruler (6.x): the tab ruler stays on top of the document
+    /// (Reveal Codes has its own).
+    pub fn ruler_rows(&self) -> usize {
+        usize::from(self.settings.ruler && !self.ed_ref().reveal && self.split.is_none())
     }
 
     /// Screen row of the status line below the document window.
@@ -798,7 +1041,10 @@ impl Wp {
         if self.split.is_some() && !self.ed_ref().reveal {
             return self.rows - 1;
         }
-        self.doc_top() + self.doc_rows()
+        if crate::frames::active(self) {
+            return self.rows - 1;
+        }
+        self.doc_top() + self.doc_rows() + crate::viewbars::rows(self) + crate::bbar::bottom_rows(self)
     }
 
     /// Ctrl-F3, 1 Window: "Number of lines in this window:" — split or
@@ -829,6 +1075,8 @@ impl Wp {
         let mut e = Editor::new();
         e.doc.id = new_doc_id();
         e.doc.initial_codes = self.settings.initial_code_els();
+        e.doc.init.font = self.settings.font.new_doc_font();
+        e.doc.init.justify = crate::compat::new_doc_justify(&self.settings);
         e.relayout();
         e
     }
@@ -907,7 +1155,7 @@ impl Wp {
                     crate::history::record(&self.docs[k].doc, Some(&p), "unsaved");
                     if !e.save_warned {
                         self.docs[k].save_warned = true;
-                        self.flash(&format!("Note: {name} is not autosaved — the file on disk is a different version. Save with F10."));
+                        self.flash(&format!("Note: {name} is not autosaved (the file on disk differs). Save with F10."));
                     }
                     continue;
                 }
@@ -1103,6 +1351,7 @@ impl Wp {
             PgDn => self.ed().page_move(1),
             GoTo => self.push(goto_prompt()),
             Enter if crate::links::enter_on_link(self) => {}
+            Enter if crate::hyper62::enter(self) => {}
             Enter if crate::styles_ui::enter(self) => {}
             Enter => {
                 if self.ed().block_anchor.is_some() {
@@ -1258,7 +1507,7 @@ impl Wp {
             Bold | Underline => {
                 let a = if f == Bold { Attr::Bold } else { Attr::Underline };
                 if self.ed().block_anchor.is_some() {
-                    self.ed().attr_block(a);
+                    self.attr_block(a);
                 } else {
                     self.ed().toggle_attr(a);
                 }
@@ -1283,15 +1532,15 @@ impl Wp {
             Save => self.save_flow(false),
             Retrieve => self.retrieve_prompt(),
             List => crate::filelist::open_dir_prompt(self),
+            // Home first: extended search, also inside notes, headers …
+            SearchFwd | SearchBack if home > 0 => crate::extsearch::prompt(self, f == SearchFwd),
+            Replace if home > 0 => crate::extsearch::replace(self),
             SearchFwd => self.search_prompt(true),
             SearchBack => self.search_prompt(false),
             Replace => self.replace_flow(),
             Switch => {
                 if self.ed().block_anchor.is_some() {
-                    self.push(MenuLine::new(&["~Uppercase", "~Lowercase"], |wp, k| {
-                        wp.ed().block_case(k == 0);
-                        None
-                    }));
+                    self.push(crate::blockextra::case_menu());
                 } else if home > 0 {
                     // Home, Shift-F3: the list of documents
                     crate::doclist::open(self);
@@ -1321,6 +1570,8 @@ impl Wp {
             DateOutline => crate::menus::date_menu(self),
             Print => crate::menus::print_menu(self),
             Spell => crate::spell::start(self),
+            // 6.x: Alt-F1 is the Writing Tools box
+            Thesaurus if crate::dlg::on() => crate::menus::writing_tools(self),
             Thesaurus => crate::spell::thesaurus(self),
             Screen => crate::menus::screen_menu(self),
             TextInOut => crate::menus::text_in_out(self),
@@ -1339,12 +1590,56 @@ impl Wp {
                     self.flash("Nothing to undo");
                 }
             }
+            // the Ctrl-letter keys of 6.2 (Setup, Work Like)
+            CtrlLetter(c @ ('B' | 'I' | 'U' | 'N' | 'C' | 'X' | 'V' | 'A' | 'W' | 'R' | 'T' | 'P' | 'Y')) if crate::compat::is62("shortcuts") => {
+                self.shortcut62(c);
+                return;
+            }
+            // the 5.1 way: ^B, the page number (in text, headers and footers)
+            CtrlLetter('B') => self.ed().insert_char('\u{2}'),
             CtrlLetter('Y') => {
                 if !self.ed().redo() {
                     self.flash("Nothing to redo");
                 }
             }
+            // QuickMark of 6.x: Ctrl-Q sets it, Ctrl-F goes back to it
+            CtrlLetter('Q') => crate::links::set_quickmark(self),
+            CtrlLetter('F') => crate::links::find_quickmark(self),
+            // Outline Edit of 6.x (free in 5.1)
+            CtrlLetter('O') => crate::outline::edit_mode(self),
             CtrlLetter(_) => {}
+            // Shift + cursor key: block while moving; the next plain movement ends the block
+            Other(code) if (crate::keys::SEL_KEYS..crate::keys::SEL_KEYS + 9).contains(&code) => {
+                let mv = [Left, Right, Up, Down, WordLeft, WordRight, End, PgUp, PgDn][(code - crate::keys::SEL_KEYS) as usize];
+                if self.ed_ref().block_anchor.is_none() {
+                    let c = self.ed_ref().cursor;
+                    self.ed().block_anchor = Some(c);
+                }
+                self.edit_input(Input::Func(mv));
+                let e = self.ed();
+                if e.block_anchor == Some(e.cursor) {
+                    e.block_anchor = None;
+                } else if e.block_anchor.is_some() {
+                    e.block_kept = true;
+                }
+            }
+            // a click on the Ribbon: the menu that sets what the field shows
+            Other(code) if (RIBBON_KEYS..RIBBON_KEYS + 5).contains(&code) => {
+                let font_key = if crate::dlg::on() { '1' } else { '4' };
+                let keys: Vec<Input> = match code - RIBBON_KEYS {
+                    0 => vec![Input::Func(Format), Input::Char('1'), Input::Char('j')],
+                    1 | 2 => vec![Input::Func(Font), Input::Char(font_key)],
+                    3 => vec![Input::Func(Style)],
+                    _ => vec![Input::Func(ColumnsTable), Input::Char('1')],
+                };
+                for k in keys {
+                    self.input(k);
+                }
+            }
+            // a click on a window's title line in Tile / Cascade
+            Other(code) if (TILE_KEYS..TILE_KEYS + 9).contains(&code) => self.switch_to((code - TILE_KEYS) as usize),
+            Other(code) if crate::outline::handle(self, code) => {}
+            Other(code) if crate::bbar::handle(self, code) => {}
             Other(code) if crate::clipboard::handle(self, code) => {}
             Other(code) => self.flash(&format!("Key {code:#06x} not available yet")),
         }
@@ -1425,24 +1720,24 @@ impl Wp {
 
     fn move_menu(&mut self) {
         if self.ed_ref().block_anchor.is_some() {
-            let m = MenuLine::new(&["~Block", "~Tabular Column", "~Rectangle"], |_wp, k| {
+            let m = MenuLine::new(&["~Block", "~Tabular Column", "~Rectangle"], |wp, k| {
                 if k != 0 {
-                    return None;
+                    return crate::colmove::menu(wp, if k == 1 { crate::colmove::Shape::Column } else { crate::colmove::Shape::Rect });
                 }
-                Some(MenuLine::new(&["~Move", "~Copy", "~Delete", "~Append"], |wp, k| {
+                Some(MenuLine::new(crate::blockextra::move_items(), |wp, k| {
                     let els = wp.ed_ref().block_els().unwrap_or_default();
                     match k {
                         0 => {
                             wp.ed().delete_block();
                             crate::clipboard::export_block(wp, &els);
-                            wp.ed().clipboard = Some(els);
+                            wp.block_buffer = Some(els);
                             wp.flash("Move cursor; press Enter to retrieve.");
                             Some(Box::new(RetrievePending) as Box<dyn Screen>)
                         }
                         1 => {
                             wp.ed().block_anchor = None;
                             crate::clipboard::export_block(wp, &els);
-                            wp.ed().clipboard = Some(els);
+                            wp.block_buffer = Some(els);
                             wp.flash("Move cursor; press Enter to retrieve.");
                             Some(Box::new(RetrievePending) as Box<dyn Screen>)
                         }
@@ -1450,32 +1745,36 @@ impl Wp {
                             wp.ed().delete_block();
                             None
                         }
+                        4 => {
+                            crate::blockextra::append_clip(wp, &els);
+                            None
+                        }
                         _ => {
                             wp.ed().block_anchor = None;
-                            Some(Prompt::new("Append to:", "", move |wp, s| {
-                                if let Some(s) = s {
-                                    let p = wp.resolve_path(&s);
-                                    match fileio::append(&p, &els) {
-                                        Ok(()) => {}
-                                        Err(e) => wp.flash(&format!("ERROR: {e}")),
-                                    }
-                                }
-                                None
-                            }) as Box<dyn Screen>)
+                            Some(crate::colmove::append_prompt(els))
                         }
                     }
-                }) as Box<dyn Screen>)
+                })
+                .title62("Move") as Box<dyn Screen>)
             });
-            self.push(m.prefix(""));
+            self.push(m.prefix("").title62("Move"));
         } else {
             let m = MenuLine::new(&["~Sentence", "~Paragraph", "~Page", "~Retrieve"], |wp, k| {
                 if k == 3 {
-                    return Some(MenuLine::new(&["~Block", "~Tabular Column", "~Rectangle"], |wp, _| {
-                        if let Some(c) = wp.ed_ref().clipboard.clone() {
-                            wp.ed().insert_els(&c);
+                    return Some(MenuLine::new(&["~Block", "~Tabular Column", "~Rectangle"], |wp, k| {
+                        match k {
+                            0 => {
+                                if let Some(c) = wp.block_buffer.clone() {
+                                    wp.ed().insert_els(&c);
+                                }
+                            }
+                            1 => crate::colmove::retrieve(wp, crate::colmove::Shape::Column),
+                            _ => crate::colmove::retrieve(wp, crate::colmove::Shape::Rect),
                         }
                         None
-                    }) as Box<dyn Screen>);
+                    })
+                    .prefix("Retrieve: ")
+                    .title62("Retrieve") as Box<dyn Screen>);
                 }
                 let e = wp.ed();
                 let (s, t) = match k {
@@ -1485,7 +1784,7 @@ impl Wp {
                 };
                 e.block_anchor = Some(s);
                 e.cursor = t;
-                Some(MenuLine::new(&["~Move", "~Copy", "~Delete", "~Append"], |wp, k| {
+                Some(MenuLine::new(crate::blockextra::move_items(), |wp, k| {
                     let els = wp.ed_ref().block_els().unwrap_or_default();
                     match k {
                         0 | 1 => {
@@ -1495,7 +1794,7 @@ impl Wp {
                                 wp.ed().block_anchor = None;
                             }
                             crate::clipboard::export_block(wp, &els);
-                            wp.ed().clipboard = Some(els);
+                            wp.block_buffer = Some(els);
                             wp.flash("Move cursor; press Enter to retrieve.");
                             Some(Box::new(RetrievePending) as Box<dyn Screen>)
                         }
@@ -1503,14 +1802,19 @@ impl Wp {
                             wp.ed().delete_block();
                             None
                         }
-                        _ => {
-                            wp.ed().block_anchor = None;
+                        4 => {
+                            crate::blockextra::append_clip(wp, &els);
                             None
                         }
+                        _ => {
+                            wp.ed().block_anchor = None;
+                            Some(crate::colmove::append_prompt(els))
+                        }
                     }
-                }) as Box<dyn Screen>)
+                })
+                .title62("Move") as Box<dyn Screen>)
             });
-            self.push(m);
+            self.push(m.title62("Move"));
         }
     }
 
@@ -1525,6 +1829,7 @@ impl Wp {
 
     /// F10 (and the save step of F7).  `then_exit` continues the Exit flow.
     pub fn save_flow(&mut self, then_exit: bool) {
+        if crate::summary62::before_save(self, then_exit) { return; } // (Document Summary Setup: Create Summary on Exit/Save)
         if self.ed_ref().block_anchor.is_some() {
             // Block save: "Block name:"
             let els = self.ed_ref().block_els().unwrap_or_default();
@@ -1542,6 +1847,7 @@ impl Wp {
             }));
             return;
         }
+        if crate::dlg::on() { return crate::save62::open(self, then_exit); } // (the box Save Document)
         let label = save_label(self.ed_ref().path.as_deref());
         self.push(Prompt::new("Document to be saved:", &label, move |wp, s| {
             let s = s?;
@@ -1549,6 +1855,14 @@ impl Wp {
                 return None;
             }
             let p = fileio::with_default_ext(&wp.resolve_path(&s));
+            wp.save_to(p, then_exit)
+        }));
+    }
+
+    /// Save into `p` (asked about first when the file is there); `then_exit` continues the Exit flow.
+    pub fn save_to(&mut self, p: PathBuf, then_exit: bool) -> Next {
+        {
+            let wp = self;
             let same = wp.ed_ref().path.as_ref() == Some(&p);
             if p.exists() {
                 // warn when the file was saved by another window or program
@@ -1556,6 +1870,10 @@ impl Wp {
                 let elsewhere = same && crate::history::file_stamp(&p) != wp.ed_ref().disk_stamp;
                 let q = if elsewhere {
                     format!("Replace {}? (it was changed elsewhere since opened here)", p.display())
+                } else if let Some(loss) = format_loss(&p, &wp.ed_ref().doc, same) {
+                    // a WordPerfect file cannot hold everything: say so before the old file is replaced
+                    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    format!("Replace {name}? ({loss})")
                 } else {
                     format!("Replace {}?", p.display())
                 };
@@ -1580,10 +1898,11 @@ impl Wp {
                 return wp.exit_question();
             }
             None
-        }));
+        }
     }
 
     pub fn do_save(&mut self, p: &Path) {
+        crate::bookmarks::before_save(self);
         self.flash(&format!("Saving {}", p.display()));
         // Saved under another name: from now on a separate document with
         // its own history (and crash-recovery copy).
@@ -1594,6 +1913,8 @@ impl Wp {
             crate::history::clear_recovery(&self.docs[cur], cur);
             self.ed().doc.id = new_doc_id();
         }
+        // (a [Filename] code is saved with the new name)
+        self.ed().doc.file_path = p.display().to_string();
         let res = fileio::save(p, &self.ed_ref().doc);
         match res {
             Ok(()) => {
@@ -1607,6 +1928,9 @@ impl Wp {
                 let e = self.ed();
                 e.path = Some(p.to_path_buf());
                 e.modified = false;
+                if old_path.as_deref() != Some(p) {
+                    e.relayout();
+                }
                 crate::recent::remember(self, p);
                 let e = self.ed();
                 crate::history::record(&e.doc, Some(p), "save");
@@ -1621,13 +1945,16 @@ impl Wp {
                 // Markdown has no place for most formatting
                 let is_md = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("md") || x.eq_ignore_ascii_case("markdown"));
                 if is_md && markdown_loses(&self.docs[cur].doc) {
-                    self.flash("Note: Markdown keeps text, headings, lists, links and tables — other formatting is not saved");
+                    self.flash("Note: Markdown keeps text, headings, lists, links, tables; no other formatting");
                 }
-                // a WordPerfect 5.1 file cannot hold everything either
-                if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("wp5")) {
-                    let lost = crate::wp5w::report(&self.docs[cur].doc).1;
-                    if !lost.is_empty() {
-                        self.flash(&format!("Note: not kept in the 5.1 file: {}", lost.join(", ")));
+                // a WordPerfect file cannot hold everything either: say which
+                // format was written (it follows the file that was there) and what was left out
+                if let Some(v) = fileio::wp_version(p) {
+                    let (name, lost) = if v == 5 { ("WordPerfect 5.1", crate::wp5w::report(&self.docs[cur].doc).1) } else { ("WordPerfect 6", crate::fmt_wp6w::report(&self.docs[cur].doc).1) };
+                    if lost.is_empty() {
+                        self.flash(&format!("Saved in {name} format"));
+                    } else {
+                        self.flash(&format!("Saved in {name} format — not kept: {}", lost.join(", ")));
                     }
                 }
             }
@@ -1651,7 +1978,7 @@ impl Wp {
         }));
     }
 
-    fn exit_question(&mut self) -> Next {
+    pub(crate) fn exit_question(&mut self) -> Next {
         let others = (0..self.docs.len()).any(|k| k != self.cur && self.doc_in_use(k));
         let q = if !others {
             "Exit Blue Screen Writer 51?".to_string()
@@ -1695,6 +2022,7 @@ impl Wp {
     }
 
     pub fn retrieve_prompt(&mut self) {
+        if crate::dlg::on() { return crate::open62::open(self); } // (the box Open Document)
         let p = Prompt::new("Document to be retrieved:", "", |wp, s| {
             let s = s?;
             if s.trim().is_empty() {
@@ -1759,11 +2087,12 @@ impl Wp {
     // -------------------------------------------------------------- search
 
     fn search_prompt(&mut self, forward: bool) {
+        if crate::dlg::on() { return crate::search62_box::open(self, false, !forward, false); } // (the box Search)
         let label = if forward { "-> Srch:" } else { "<- Srch:" };
         let init = els_to_prompt(&self.last_search);
         let mut p = Prompt::new(label, &init, move |wp, s| {
             let s = s?;
-            let needle = prompt_to_els(&s);
+            let needle = crate::search62::parse(&s);
             if needle.is_empty() {
                 // nothing to look for: nothing found (macros rely on this)
                 wp.flash("* Not found *");
@@ -1781,7 +2110,7 @@ impl Wp {
         let needle = self.last_search.clone();
         let e = self.ed();
         let from = if forward { e.cursor } else { e.cursor.saturating_sub(1) };
-        let found = e.find(&needle, from, forward, false);
+        let found = crate::search62::find_with(&e.doc.els, &needle, from, forward, crate::search62::opts());
         match found {
             Some(i) => {
                 // WP leaves the cursor *after* the match when searching forward
@@ -1796,41 +2125,26 @@ impl Wp {
     }
 
     fn replace_flow(&mut self) {
+        if crate::dlg::on() { return crate::search62_box::open(self, true, false, false); } // (the box Search and Replace)
         self.push(YesNo::new("w/Confirm?", false, |_wp, confirm| {
             Some(Prompt::new("-> Srch:", "", move |wp, s| {
                 let s = s?;
-                let needle = prompt_to_els(&s);
+                let needle = crate::search62::parse(&s);
                 if needle.is_empty() {
                     return None;
                 }
                 wp.last_search = needle;
                 Some(Prompt::new("Replace with:", "", move |wp, r| {
                     let r = r?;
-                    wp.last_replace = prompt_to_els(&r);
+                    wp.last_replace = crate::search62::parse_rep(wp, &r)?;
+                    crate::search62::begin(true);
                     if confirm {
                         if wp.do_search(true) {
                             return Some(Box::new(ReplaceConfirm) as Box<dyn Screen>);
                         }
                         None
                     } else {
-                        let mut n = 0;
-                        let start = wp.ed_ref().cursor;
-                        let rep = wp.last_replace.clone();
-                        let needle = wp.last_search.clone();
-                        let e = wp.ed();
-                        let mut from = e.cursor;
-                        while let Some(i) = e.find(&needle, from, true, false) {
-                            e.delete_range(i, i + needle.len(), false);
-                            e.cursor = i;
-                            e.insert_els(&rep);
-                            from = i + rep.len();
-                            n += 1;
-                            if n > 1_000_000 {
-                                break;
-                            }
-                        }
-                        let _ = start;
-                        let _ = n;
+                        crate::search62::replace_all(wp, true);
                         None
                     }
                 }).with_codes())
@@ -2003,7 +2317,7 @@ impl Screen for RetrievePending {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match i {
             Input::Func(Func::Enter) => {
-                if let Some(c) = wp.ed_ref().clipboard.clone() {
+                if let Some(c) = wp.block_buffer.clone() {
                     wp.ed().insert_els(&c);
                 }
                 wp.message = None;
@@ -2040,7 +2354,10 @@ fn is_motion(f: Func) -> bool {
 }
 
 /// Replace with confirmation: "Confirm? No (Yes)".
-struct ReplaceConfirm;
+pub(crate) struct ReplaceConfirm;
+pub fn replace_confirm() -> Box<dyn Screen> {
+    Box::new(ReplaceConfirm)
+}
 impl Screen for ReplaceConfirm {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let yes = match i {
@@ -2048,16 +2365,11 @@ impl Screen for ReplaceConfirm {
             Input::Func(Func::Cancel) | Input::Func(Func::Exit) => return Outcome::Close,
             _ => false,
         };
-        let n = wp.last_search.len();
         if yes {
-            let rep = wp.last_replace.clone();
-            let e = wp.ed();
-            let start = e.cursor - n;
-            e.delete_range(start, start + n, false);
-            e.cursor = start;
-            e.insert_els(&rep);
+            crate::search62::replace_here(wp);
         }
-        if wp.do_search(true) {
+        // (the limit on the number of matches counts those not replaced too)
+        if crate::search62::more() && wp.do_search(crate::search62::forward()) {
             wp.after_edit();
             Outcome::Keep
         } else {
@@ -2145,6 +2457,40 @@ fn top_line_of(e: &Editor) -> usize {
 
 fn display_row_of_line(e: &Editor, li: usize) -> usize {
     e.layout.drow_of_line(li)
+}
+
+/// What the status line shows of `text` in `room` cells: a message keeps
+/// its start and ends with "…" (its start says what happened); the name
+/// of the document keeps its end (the file name).
+pub fn status_text(text: &str, message: bool, room: usize) -> String {
+    let n = text.chars().count();
+    if n <= room {
+        text.to_string()
+    } else if message {
+        text.chars().take(room.saturating_sub(1)).chain(['…']).collect()
+    } else {
+        text.chars().skip(n - room).collect()
+    }
+}
+
+/// A path in `room` cells: one too long loses its middle ("C:\…\dir\name"),
+/// so that its start and its end (the file name) stay.
+pub fn short_path(path: &str, room: usize) -> String {
+    let c: Vec<char> = path.chars().collect();
+    if c.len() <= room || room == 0 {
+        return path.to_string();
+    }
+    // the start: the drive or the root ("C:\", "/"); in a narrow room only "…"
+    let sep = |ch: &char| *ch == '\\' || *ch == '/';
+    let head = c.iter().position(sep).map_or(0, |i| i + 1);
+    let head = if head + 12 <= room { head } else { 0 };
+    let t = &c[c.len() - (room - head - 1)..];
+    // (the end starts at a separator; a last name longer than the room
+    // keeps its end only)
+    match t.iter().position(sep) {
+        Some(k) => c[..head].iter().chain(['…'].iter()).chain(&t[k..]).collect(),
+        None => ['…'].iter().chain(&c[c.len() - (room - 1)..]).collect(),
+    }
 }
 
 pub fn scroll_into_view(e: &mut Editor, rows: usize, cols: i32) {
@@ -2242,11 +2588,23 @@ impl Wp {
         }
         if kind == MouseKind::Right {
             if self.screens.is_empty() {
+                // (Setup, Work Like: the QuickMenu of 6.2 instead)
+                if crate::quickmenu::right_click(self, col, row) {
+                    return;
+                }
                 // WP 5.1: the right mouse button brings up the menu bar
                 crate::menubar::open(self, None);
             } else {
                 self.input(Input::Func(Func::Cancel));
             }
+            return;
+        }
+        // the horizontal scroll bar and the frames of the windows
+        if self.screens.is_empty() && (crate::viewbars::mouse(self, kind, col, row) || crate::frames::mouse(self, kind, col, row)) {
+            return;
+        }
+        // a graphics box picked, moved or sized (Page Mode, Graphics Mode)
+        if crate::gfxmouse::mouse(self, kind, col, row) {
             return;
         }
         let hit = self.hits.borrow().iter().rev().find(|h| h.row == row && col >= h.c0 && col < h.c1).cloned();
@@ -2264,7 +2622,7 @@ impl Wp {
                     match out {
                         Outcome::Keep => self.screens.insert(base, top),
                         Outcome::Close => {}
-                        Outcome::CloseAll => self.screens.clear(),
+                        Outcome::CloseAll => self.close_menus(),
                         Outcome::Replace(s) => self.screens.insert(base, s),
                         Outcome::Push(s) => {
                             self.screens.insert(base, top);
@@ -2274,6 +2632,12 @@ impl Wp {
                 }
             }
             (_, Some(Hit { action: HitAction::Cursor(i), .. })) if self.screens.is_empty() => {
+                self.click_cursor(i, kind);
+            }
+            (MouseKind::Double, Some(Hit { action: HitAction::Code(i), .. })) if self.screens.is_empty() => {
+                self.edit_code_at(i);
+            }
+            (_, Some(Hit { action: HitAction::Code(i), .. })) if self.screens.is_empty() => {
                 self.click_cursor(i, kind);
             }
             (MouseKind::Down, None) if self.screens.is_empty() && row < self.doc_top() => {
@@ -2300,10 +2664,162 @@ impl Wp {
         }
         if kind == MouseKind::Up {
             self.drag_from = None;
+            crate::dragblock::release();
         }
     }
 
+    /// Reveal Codes, double-click on a code (as in 6.2): open the dialog
+    /// that sets it, with the cursor right behind the code so that a new
+    /// setting replaces it; a header, footer, note or comment opens for
+    /// editing.
+    pub fn edit_code_at(&mut self, i: usize) {
+        let Some(El::Code(code)) = self.ed_ref().doc.els.get(i).cloned() else { return };
+        {
+            let e = self.ed();
+            e.block_anchor = None;
+            e.cursor = i + 1;
+        }
+        use crate::fmt::Fmt;
+        const NO_DIALOG: &str = "This code has no dialog — delete it and insert it again to change it";
+        // the text inside a code: edit it and put it back
+        let put_back = |wp: &mut Wp, make: Box<dyn FnOnce(Vec<El>) -> Code>, title: &str, els: Vec<El>| {
+            crate::subedit::open(wp, title, els, false, move |wp, new| {
+                let e = wp.ed();
+                if i < e.doc.els.len() {
+                    e.snapshot();
+                    e.doc.els[i] = El::Code(make(new));
+                    e.dirty();
+                }
+                wp.after_edit();
+            });
+        };
+        match code {
+            Code::Note { kind, els } => {
+                let title = if matches!(kind, NoteKind::Foot) { "Footnote" } else { "Endnote" };
+                put_back(self, Box::new(move |els| Code::Note { kind, els }), title, els);
+            }
+            Code::HeadFoot { which, occ, els } => {
+                let title = if which < 2 { "Header" } else if which < 4 { "Footer" } else { "Watermark" };
+                put_back(self, Box::new(move |els| Code::HeadFoot { which, occ, els }), title, els);
+            }
+            Code::Comment(_) => {
+                self.ed().cursor = i;
+                crate::comments::edit(self);
+            }
+            Code::AttrOn(_) | Code::AttrOff(_) | Code::Font(_) => crate::menus::font_menu(self),
+            Code::LRMargin { .. } | Code::LineSpacing(_) | Code::Just(_) | Code::TabSet(_) | Code::Hyphenation(_) => self.push(crate::fmtmenu::format_line()),
+            Code::Fmt(Fmt::HZone { .. } | Fmt::LnHeight(..) | Fmt::LnNum(..)) => self.push(crate::fmtmenu::format_line()),
+            // (Widow/Orphan Protection: Format: Line in 5.1, Other Format in 6.x)
+            Code::WidowOrphan(_) => self.push(if crate::dlg::on() { crate::fmtmenu::format_other() } else { crate::fmtmenu::format_line() }),
+            Code::TBMargin { .. } | Code::CenterPage | Code::PageNumber(_) | Code::PageNumberPos(_) | Code::Suppress(_) => self.push(crate::fmtmenu::format_page()),
+            Code::Fmt(Fmt::Force { .. } | Fmt::PgNumRoman(..) | Fmt::PgNumStyle { .. } | Fmt::Paper(..)) => self.push(crate::fmtmenu::format_page()),
+            // an overstrike: Edit Overstrike, for this one
+            Code::Fmt(Fmt::Ovrstk(_)) => {
+                self.ed().cursor = i;
+                if let Some(s) = crate::fmtmenu::overstrike_do(self, 1) {
+                    self.push(s);
+                }
+            }
+            // (6.x has this in Character Format)
+            Code::Fmt(Fmt::DecAlign { .. }) if crate::dlg::on() => self.push(crate::fmtmenu::format_character()),
+            // every other code of Format and its neighbours: the screen that sets it
+            Code::Fmt(f) => match f {
+                Fmt::InsertPgNum(_) | Fmt::Subdivide(_) | Fmt::Duplex(_) | Fmt::CenterPages(_) => self.push(crate::fmtmenu::format_page()),
+                Fmt::PgNum { .. } => self.push(crate::fmtmenu::page_numbering()),
+                Fmt::HfSep { .. } => self.push(crate::fmtmenu::hf_distance()),
+                Fmt::CndlEop(_) | Fmt::DecAlign { .. } | Fmt::Lang(_) | Fmt::Ovrstk(_) | Fmt::Undrln { .. } => self.push(crate::fmtmenu::format_other()),
+                Fmt::Adv(..) => self.push(crate::fmtmenu::advance_menu()),
+                // (6.x has Baseline Placement in Document Format)
+                Fmt::Bline(_) if crate::dlg::on() => self.push(crate::fmtmenu::format_document()),
+                Fmt::Kern(_) | Fmt::PtrCmnd(_) | Fmt::WrdLtr { .. } | Fmt::JustLim { .. } | Fmt::LeadingAdj { .. } | Fmt::Bline(_) => self.push(crate::fmtmenu::printer_functions()),
+                Fmt::BrdrOpt(_) => {
+                    let s = crate::fmtmenu::border_options(self);
+                    self.push(s);
+                }
+                Fmt::ParaBorder(_) | Fmt::PageBorder(_) => {
+                    let s = crate::borders::form(self, matches!(f, Fmt::PageBorder(_)));
+                    self.push(s);
+                }
+                Fmt::ColBorder(_) => {
+                    let s = crate::borders::col_form(self);
+                    self.push(s);
+                }
+                Fmt::DropCap { .. } | Fmt::DropCapOpt(_) => crate::extras::drop_cap(self),
+                // (6.x has the paragraph margins in its Margins box)
+                Fmt::ParaLeft(_) | Fmt::ParaRight(_) | Fmt::FirstIndent(_) | Fmt::ParaSpacing(_) => self.push(crate::fmtmenu::para_margins()),
+                Fmt::EndCenter => self.push(crate::fmtmenu::format_other()),
+                Fmt::DotLeader { .. } => self.push(if crate::dlg::on() { crate::fmtmenu::format_character() } else { crate::fmtmenu::format_other() }),
+                Fmt::Color(..) => crate::pcolor::open(self),
+                // Print, Binding Offset
+                Fmt::Binding(_) => crate::print::print_menu(self),
+                Fmt::NoteNum { end, .. } => self.push(crate::notes::new_number(if end { NoteKind::End } else { NoteKind::Foot })),
+                Fmt::NoteOpt(o) => {
+                    let s = crate::notes::options(self, if o.end { NoteKind::End } else { NoteKind::Foot });
+                    self.push(s);
+                }
+                Fmt::EndPlace => self.push(crate::notes::placement()),
+                Fmt::BarCode(_) => {
+                    let s = crate::barcode::prompt(self, Some(i));
+                    self.push(s);
+                }
+                Fmt::Counter { name, level, .. } => {
+                    let s = crate::counters::screen_at(self, &name, level);
+                    self.push(s);
+                }
+                Fmt::FileName { .. } => self.push(crate::counters::filename_menu()),
+                // the codes that wait in it, in the Delay Codes editor
+                Fmt::Delay(n, els) => crate::subedit::open(self, "Delay Codes", els, true, move |wp, new| {
+                    let e = wp.ed();
+                    if matches!(e.doc.els.get(i), Some(El::Code(Code::Fmt(Fmt::Delay(..))))) {
+                        e.snapshot();
+                        e.doc.els[i] = El::Code(Code::Fmt(Fmt::Delay(n, new.into_iter().filter(crate::pagex::delayable).collect())));
+                        e.dirty();
+                    }
+                    wp.after_edit();
+                }),
+                Fmt::HZone { .. } | Fmt::LnHeight(..) | Fmt::LnNum(..) => self.push(crate::fmtmenu::format_line()),
+                Fmt::Force { .. } | Fmt::PgNumRoman(..) | Fmt::PgNumStyle { .. } | Fmt::Paper(..) => self.push(crate::fmtmenu::format_page()),
+                // (typed or made by a key: nothing to set)
+                Fmt::CancelHyph | Fmt::BlockPro(_) | Fmt::HardTab(_) | Fmt::DecTab | Fmt::ISRt | Fmt::Nop => self.flash(NO_DIALOG),
+            },
+            // a formula in the text: its prompt
+            Code::FltCell(_) | Code::FltCellEnd => {
+                self.ed().cursor = if matches!(code, Code::FltCell(_)) { i + 1 } else { i };
+                let s = crate::math::floating_cell(self);
+                self.push(s);
+            }
+            Code::TblDef { .. }
+            | Code::Row
+            | Code::Cell
+            | Code::Join { .. }
+            | Code::TblOpt(_)
+            | Code::CellFmt(_)
+            | Code::NumType { .. }
+            | Code::CellOpt(_) | Code::TblX(_)
+            | Code::NumVal { .. }
+            | Code::Formula(_)
+            | Code::TblName { .. }
+            | Code::TblOff => {
+                // into the table, then Table Edit
+                let e = self.ed();
+                e.cursor = if matches!(code, Code::TblOff) { i } else { (i + 1).min(e.doc.els.len()) };
+                e.settle();
+                if crate::tables::table_at(&self.ed_ref().doc.els, self.ed_ref().cursor).is_some() {
+                    self.push(Box::new(crate::tables::TableEdit::default()));
+                } else {
+                    self.flash(NO_DIALOG);
+                }
+            }
+            _ => self.flash(NO_DIALOG),
+        }
+        self.after_edit();
+    }
+
     fn click_cursor(&mut self, i: usize, kind: MouseKind) {
+        // (the Block dragged to another place)
+        if crate::dragblock::mouse(self, i, kind) {
+            return;
+        }
         let drag_from = self.drag_from;
         let e = &mut self.docs[self.cur];
         match kind {
@@ -2340,11 +2856,19 @@ impl Wp {
             }
             _ => {}
         }
+        crate::outline::keep_out(e);
         self.after_edit();
     }
 
     /// Element index under a screen cell of the document window.
     pub(crate) fn doc_index_at(&self, col: usize, row: usize) -> Option<usize> {
+        if crate::pagemode::active(self) {
+            return crate::pagemode::index_at_cell(self, col, row);
+        }
+        // (a framed window: the cell inside its frame)
+        let (col, row) = crate::frames::to_doc(self, col, row)?;
+        // (a Button Bar at a side)
+        let col = col.checked_sub(crate::bbar::doc_x(self)).filter(|&c| c < self.doc_cols())?;
         let row = row.checked_sub(self.doc_top())?;
         if row >= self.doc_rows() {
             return None;
@@ -2367,23 +2891,46 @@ impl Wp {
     pub fn draw(&self, g: &mut Grid) {
         self.hits.borrow_mut().clear();
         g.clear(self.theme.normal);
-        let full = self.screens.iter().any(|s| s.full_screen());
+        // a sub-editor (header, note, Initial Codes…) is an editing screen
+        // of its own: the menus that opened it wait below it, unseen
+        let base = self.screens.iter().rposition(|s| s.kind() == ScreenKind::SubEdit).unwrap_or(0);
+        let full = self.screens[base..].iter().any(|s| s.full_screen());
         if !full {
             self.draw_editor(g);
         }
         // draw screens bottom-up (only from the last full screen)
-        let start = self.screens.iter().rposition(|s| s.full_screen()).unwrap_or(0);
+        let start = self.screens[base..].iter().rposition(|s| s.full_screen()).map_or(base, |k| base + k);
         for s in &self.screens[start..] {
             s.draw(self, g);
         }
+        // the box of a running coach floats over it all
+        crate::coach::draw(self, g);
     }
 
     fn draw_editor(&self, g: &mut Grid) {
         let doc_rows = self.doc_rows();
         // the menu bar (when it stays visible) takes the top row(s)
         let top = self.doc_top();
-        if top > 0 {
+        if crate::menubar::bar_rows(self) > 0 {
             crate::menubar::draw_bar(self, g, None);
+        }
+        if self.button_rows() > 0 {
+            self.draw_button_bar(g, crate::menubar::bar_rows(self));
+        }
+        if self.ribbon_rows() > 0 {
+            self.draw_ribbon(g, crate::menubar::bar_rows(self) + self.button_rows());
+        }
+        if crate::outline::rows(self) > 0 {
+            crate::outline::draw_bar(self, g, crate::menubar::bar_rows(self) + self.button_rows() + self.ribbon_rows());
+        }
+        if self.ruler_rows() > 0 {
+            self.draw_ruler(g, top - 1);
+        }
+        if crate::frames::active(self) {
+            // every framed window, the current one on top
+            crate::frames::draw(self, g);
+            self.draw_status(g, self.rows - 1);
+            return;
         }
         if let Some(n) = self.split.filter(|_| !self.ed_ref().reveal) {
             // split screen: Doc 1 on top, a ruler, Doc 2 below
@@ -2398,10 +2945,29 @@ impl Wp {
             return;
         }
         let e = self.ed_ref();
-        g.cursor = self.draw_doc(g, self.cur, top, doc_rows, true);
+        // Page Mode: marker cells here, the pages are painted over them
+        g.cursor = if crate::pagemode::active(self) {
+            crate::pagemode::mark(g, top, doc_rows)
+        } else if crate::bbar::side_cols(self) > 0 {
+            // a Button Bar at a side: the document beside it
+            crate::bbar::draw_doc_beside(self, g, top, doc_rows)
+        } else {
+            self.draw_doc(g, self.cur, top, doc_rows, true)
+        };
+        // View, Vertical Scroll Bar (6.x): in the last column, the thumb
+        // where the cursor is in the document; a click goes there
+        if self.settings.scroll_bar && g.cols > 1 {
+            self.draw_vscroll(g, crate::bbar::doc_x(self) + self.doc_cols() - 1, top, doc_rows);
+        }
+        crate::viewbars::draw(self, g);
+        crate::bbar::draw_side(self, g, top, doc_rows);
+        if crate::bbar::bottom_rows(self) > 0 {
+            crate::bbar::draw_row(self, g, top + doc_rows + crate::viewbars::rows(self));
+        }
         // ---- status line
-        let status_row = top + doc_rows;
+        let status_row = top + doc_rows + crate::viewbars::rows(self) + crate::bbar::bottom_rows(self);
         self.draw_status(g, status_row);
+        crate::outline::draw_mark(self, g, status_row);
 
         // ---- reveal codes
         if e.reveal {
@@ -2410,9 +2976,27 @@ impl Wp {
         }
     }
 
+    /// The vertical scroll bar in column `col`, rows `top..top+rows`.
+    pub(crate) fn draw_vscroll(&self, g: &mut Grid, col: usize, top: usize, rows: usize) {
+        if rows < 3 {
+            return;
+        }
+        let e = self.ed_ref();
+        let len = e.doc.els.len().max(1);
+        let track = rows - 2;
+        let thumb = (e.cursor * (track - 1).max(1) / len).min(track - 1);
+        let st = self.theme.block;
+        g.put(col, top, '▲', st);
+        g.put(col, top + rows - 1, '▼', st);
+        for r in 0..track {
+            g.put(col, top + 1 + r, if r == thumb { '█' } else { '░' }, st);
+            self.hit(top + 1 + r, col, col + 1, HitAction::Cursor(r * len / track.max(1)));
+        }
+    }
+
     /// Draw document `k` into screen rows `top..top+height`; returns the
     /// cursor position if `with_cursor`.
-    fn draw_doc(&self, g: &mut Grid, k: usize, top: usize, height: usize, with_cursor: bool) -> Option<(usize, usize)> {
+    pub(crate) fn draw_doc(&self, g: &mut Grid, k: usize, top: usize, height: usize, with_cursor: bool) -> Option<(usize, usize)> {
         let e = &self.docs[k];
         let th_owned = self.theme_for(k);
         let th = &th_owned;
@@ -2524,7 +3108,7 @@ impl Wp {
             }
         }
         if top == self.doc_top() {
-            crate::gfx::draw_outlines(g, e, height, th.normal);
+            crate::gfx::draw_outlines(g, e, top, height, th.normal);
         }
 
         cursor_screen
@@ -2532,14 +3116,25 @@ impl Wp {
 
     fn draw_line(&self, g: &mut Grid, e: &Editor, l: &crate::layout::Line, row: usize, left: i32, block: Option<(usize, usize)>, th: &Theme) {
         let mut jp: Option<bool> = None;
+        // a tabular column or rectangle is highlighted in place of the block
+        let pieces = if block.is_some() && std::ptr::eq(e, self.ed_ref()) { crate::colmove::highlight() } else { None };
+        let in_block = |el: usize, bs: usize, be: usize| match &pieces {
+            Some(p) => p.iter().any(|&(a, b)| el >= a && el < b),
+            None => el >= bs && el < be,
+        };
+        // [Color]: text without an attribute in the nearest screen colour
+        let colors = crate::pcolor::colors_for(e, l.start, l.end);
         for c in &l.cells {
             let x = c.col - left;
             if x < 0 || x as usize >= g.cols {
                 continue;
             }
             let mut st = th.for_attrs(c.attrs);
+            if let Some(cs) = &colors {
+                st = crate::pcolor::on_screen(st, c.attrs, crate::pcolor::color_of(cs, c.el), th.normal);
+            }
             if let Some((bs, be)) = block {
-                if c.el >= bs && c.el < be {
+                if in_block(c.el, bs, be) {
                     st = th.block.flags(st.flags & (F_UNDER | F_BOLD | F_ITALIC));
                 }
             }
@@ -2550,6 +3145,24 @@ impl Wp {
             // right half of a double-width character: same colours, no glyph
             if crate::cjk::is_wide(c.ch) && (x as usize) + 1 < g.cols {
                 g.put(x as usize + 1, row, '\0', st);
+            }
+        }
+        // Display Characters (Setup): a sign for every space and hard return
+        let (space, ret) = crate::envx::display_chars(self);
+        if space.is_some() || ret.is_some() {
+            for c in l.cells.iter().filter(|c| c.ch == ' ' && matches!(e.doc.els.get(c.el), Some(El::Ch(' ')))) {
+                let x = c.col - left;
+                if let (Some(s), true) = (space, x >= 0) {
+                    if let Some(cell) = g.get_mut(x as usize, row) {
+                        cell.ch = s;
+                    }
+                }
+            }
+            if let Some(r) = ret.filter(|_| l.term == LineEnd::Hard && l.end > l.start) {
+                let x = l.caret_of(l.end - 1).0 - left;
+                if matches!(e.doc.els.get(l.end - 1), Some(El::Code(Code::HRt))) && x >= 0 && (x as usize) < g.cols {
+                    g.put(x as usize, row, r, th.normal);
+                }
             }
         }
         // spell check as you type: red wavy underline
@@ -2566,7 +3179,7 @@ impl Wp {
         // block highlight across tab gaps / line ends
         if let Some((bs, be)) = block {
             for idx in l.start..l.end {
-                if idx >= bs && idx < be {
+                if in_block(idx, bs, be) {
                     if let El::Code(Code::Tab | Code::Indent | Code::DblIndent | Code::HRt) = e.doc.els[idx] {
                         let (c0, _) = l.caret_of(idx);
                         let (c1, _) = if idx + 1 <= l.end { l.caret_of(idx + 1) } else { (c0 + 1, 0) };
@@ -2586,6 +3199,16 @@ impl Wp {
                 }
             }
         }
+    }
+
+    /// The room of the status line to the left of "Doc n Pg n Ln n Pos n".
+    pub fn status_room(&self, cols: usize) -> usize {
+        let e = self.ed_ref();
+        let l = &e.layout.lines[e.layout.line_of(e.cursor)];
+        let (_, pos) = l.caret_of(e.cursor);
+        let col = crate::columns::status_col(e).map(|c| format!("Col {c} ")).unwrap_or_default();
+        let right = format!("{col}Doc {} Pg {} Ln {} Pos {}", self.cur + 1, l.page, fmt_status(l.y), fmt_status(pos));
+        cols.saturating_sub(right.chars().count() + 3)
     }
 
     fn draw_status(&self, g: &mut Grid, row: usize) {
@@ -2609,19 +3232,20 @@ impl Wp {
             String::new()
         };
         let left_text = if e.doc.track && self.message.is_none() { format!("[Track] {left_text}") } else { left_text };
+        let mut long = false;
         if e.block_anchor.is_some() && self.message.is_none() {
             g.text(0, row, "Block on", th.normal.flags(F_BLINK));
         } else if self.recording.is_some() && self.message.is_none() {
             g.text(0, row, "Macro Def", th.normal.flags(F_BLINK));
         } else {
-            let maxw = (g.cols / 2).max(42);
-            let shown: String = if left_text.chars().count() > maxw {
-                let n = left_text.chars().count();
-                left_text.chars().skip(n - maxw).collect()
-            } else {
-                left_text
-            };
-            g.text(0, row, &shown, th.normal);
+            // a message longer than the room beside the position has
+            // the whole line; one longer than the line ends with "…"
+            let room = self.status_room(g.cols);
+            long = self.message.is_some() && left_text.chars().count() > room;
+            g.text(0, row, &status_text(&left_text, self.message.is_some(), if long { g.cols } else { room }), th.normal);
+        }
+        if long {
+            return;
         }
         // right part: Doc 1 Pg 1 Ln 1" Pos 1"
         let li = e.layout.line_of(e.cursor);
@@ -2715,6 +3339,7 @@ impl Wp {
                 let mut t = match el {
                     // a typed hyphen is WP's "hyphen character" [-]
                     El::Ch('-') => Tok { text: "[-]".into(), st: th.code, idx: Some(idx) },
+                    El::Ch('\u{2}') => Tok { text: "^B".into(), st: th.normal, idx: Some(idx) },
                     El::Ch(c) => Tok { text: c.to_string(), st: th.normal, idx: Some(idx) },
                     El::Code(Code::Tab) => Tok { text: crate::reveal::tab_text(l.tab_kind(idx)).into(), st: th.code, idx: Some(idx) },
                     El::Code(c @ Code::Note { .. }) => {
@@ -2725,7 +3350,7 @@ impl Wp {
                         let n = crate::gfx::box_number(&e.layout, idx);
                         Tok { text: code_text(c).replacen('#', &n, 1), st: th.code, idx: Some(idx) }
                     }
-                    El::Code(c) => Tok { text: code_text(c), st: th.code, idx: Some(idx) },
+                    El::Code(c) => Tok { text: crate::reveal::doc_code_text(&e.doc, c), st: th.code, idx: Some(idx) },
                 };
                 if let Some((bs, be)) = block {
                     if idx >= bs && idx < be {
@@ -2790,11 +3415,43 @@ impl Wp {
                 let c0 = c;
                 c = g.text(c, top + r, &t.text, st);
                 if let Some(i) = t.idx {
-                    self.hit(top + r, c0, c, HitAction::Cursor(i));
+                    let code = matches!(e.doc.els.get(i), Some(El::Code(_)));
+                    self.hit(top + r, c0, c, if code { HitAction::Code(i) } else { HitAction::Cursor(i) });
                 }
             }
         }
     }
+}
+
+/// What is lost when the document replaces the WordPerfect file `p`: the
+/// things the format cannot hold (as its writer reports them) and, for a
+/// file this document was opened from, whatever the reader could not
+/// take in (pictures of a 6.x file, codes that were skipped).  None for
+/// other formats and when nothing is lost.
+pub fn format_loss(p: &std::path::Path, doc: &Document, same_file: bool) -> Option<String> {
+    let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let version = fileio::wp_version(p)?;
+    let mut lost = if version == 5 { crate::wp5w::report(doc).1 } else { crate::fmt_wp6w::report(doc).1 };
+    let _ = ext;
+    if same_file && version != 5 {
+        lost.push("what was not read from this file".into());
+    }
+    if lost.is_empty() {
+        return None;
+    }
+    // one line of the screen: the first few, then how many more
+    let mut text = String::from("not kept: ");
+    for (k, l) in lost.iter().enumerate() {
+        if k > 0 && text.chars().count() + l.chars().count() > 46 {
+            text.push_str(&format!(" and {} more", lost.len() - k));
+            break;
+        }
+        if k > 0 {
+            text.push_str(", ");
+        }
+        text.push_str(l);
+    }
+    Some(text)
 }
 
 /// The name F10 offers.  A document opened from an old or foreign format
@@ -2804,7 +3461,7 @@ impl Wp {
 pub fn save_label(path: Option<&std::path::Path>) -> String {
     let Some(p) = path else { return String::new() };
     let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    const WRITTEN: [&str; 13] = ["docx", "txt", "asc", "bsw", "rtf", "odt", "ott", "fodt", "htm", "html", "md", "markdown", "wp5"];
+    const WRITTEN: [&str; 15] = ["docx", "txt", "asc", "bsw", "rtf", "odt", "ott", "fodt", "htm", "html", "md", "markdown", "wp5", "wpd", "wp6"];
     if WRITTEN.contains(&ext.as_str()) {
         p.display().to_string()
     } else {
@@ -2816,10 +3473,31 @@ pub fn save_label(path: Option<&std::path::Path>) -> String {
 mod save_label_tests {
     use std::path::Path;
     #[test]
+    fn replacing_a_wordperfect_file_says_what_is_lost() {
+        use crate::doc::{Code, Document, El};
+        let mut d = Document::default();
+        d.els = "text".chars().map(El::Ch).collect();
+        // nothing lost, another format: the plain question
+        assert_eq!(super::format_loss(Path::new("a.docx"), &d, true), None);
+        assert_eq!(super::format_loss(Path::new("a.wp5"), &d, true), None);
+        // a WordPerfect 6 file this document came from
+        assert_eq!(super::format_loss(Path::new("a.wpd"), &d, true).as_deref(), Some("not kept: what was not read from this file"));
+        assert_eq!(super::format_loss(Path::new("a.wpd"), &d, false), None);
+        // things the format cannot hold are named, and the line stays short
+        d.els.push(El::Code(Code::Link("https://example.org".into())));
+        d.els.push(El::Code(Code::LinkEnd));
+        let t = super::format_loss(Path::new("a.wp5"), &d, false).unwrap();
+        assert!(t.starts_with("not kept: ") && t.contains("hyperlink") && t.chars().count() < 70, "{t}");
+    }
+
+    #[test]
     fn old_formats_become_docx() {
         assert_eq!(super::save_label(Some(Path::new("C:\\x\\BRIEF.WP"))), "C:\\x\\BRIEF.docx");
         // .wp5 is written as a real 5.1 file, so it keeps its name
         assert_eq!(super::save_label(Some(Path::new("C:\\x\\BRIEF.WP5"))), "C:\\x\\BRIEF.WP5");
+        // .wpd and .wp6 are written as WordPerfect 6 files
+        assert_eq!(super::save_label(Some(Path::new("C:\\x\\BRIEF.WPD"))), "C:\\x\\BRIEF.WPD");
+        assert_eq!(super::save_label(Some(Path::new("brief.wp6"))), "brief.wp6");
         assert_eq!(super::save_label(Some(Path::new("LETTER.DOC"))), "LETTER.docx");
         assert_eq!(super::save_label(Some(Path::new("BRIEF"))), "BRIEF.docx");
         assert_eq!(super::save_label(Some(Path::new("Vertrag.docx"))), "Vertrag.docx");

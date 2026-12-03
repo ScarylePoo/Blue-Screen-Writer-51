@@ -6,7 +6,7 @@ use crate::page::Page;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-static FALLBACK: &[u8] = include_bytes!("../assets/fonts/DejaVuSansMono.ttf");
+pub(crate) static FALLBACK: &[u8] = include_bytes!("../assets/fonts/DejaVuSansMono.ttf");
 
 struct Face {
     font: fontdue::Font,
@@ -42,6 +42,26 @@ fn face(family: &str, bold: bool, italic: bool) -> std::rc::Rc<Face> {
         let rc = std::rc::Rc::new(face);
         f.borrow_mut().insert(key, rc.clone());
         rc
+    })
+}
+
+type Bitmap = std::rc::Rc<(fontdue::Metrics, Vec<u8>)>;
+
+thread_local! {
+    /// Rasterised glyphs by face, character and size (Page Mode draws the
+    /// same page again after every key).
+    static GLYPHS: RefCell<HashMap<(usize, char, u32), Bitmap>> = RefCell::new(HashMap::new());
+}
+
+fn glyph(f: &std::rc::Rc<Face>, ch: char, px: f32) -> Bitmap {
+    // faces are never dropped (FACES), so the address names the face
+    let key = (std::rc::Rc::as_ptr(f) as usize, ch, px.to_bits());
+    GLYPHS.with(|g| {
+        let mut g = g.borrow_mut();
+        if g.len() > 20_000 {
+            g.clear();
+        }
+        g.entry(key).or_insert_with(|| std::rc::Rc::new(f.font.rasterize(ch, px))).clone()
     })
 }
 
@@ -101,7 +121,7 @@ pub fn render_page(page: &Page, buf: &mut [u32], bw: usize, bh: usize, ox: i32, 
         if px < 1.0 {
             continue;
         }
-        let color: u32 = if run.attrs.has(Attr::Redline) { 0xC00000 } else { 0x000000 };
+        let color: u32 = if run.gray > 0 { run.gray as u32 * 0x010101 } else if run.attrs.has(Attr::Redline) { 0xC00000 } else { run.color };
         let base_y = oy as f64 + run.y as f64 * scale;
         let mut x = ox as f64 + run.x as f64 * scale;
         let x_start = x;
@@ -109,7 +129,8 @@ pub fn render_page(page: &Page, buf: &mut [u32], bw: usize, bh: usize, ox: i32, 
             let shown = if run.attrs.has(Attr::SmallCaps) { ch.to_uppercase().next().unwrap_or(*ch) } else { *ch };
             let gpx = if run.attrs.has(Attr::SmallCaps) && ch.is_lowercase() { px * 0.8 } else { px };
             if *ch != ' ' {
-                let (m, bmp) = f.font.rasterize(shown, gpx as f32);
+                let g = glyph(&f, shown, gpx as f32);
+                let (m, bmp) = (&g.0, &g.1);
                 let gx0 = (x + m.xmin as f64).round() as i32;
                 let gy0 = (base_y - m.height as f64 - m.ymin as f64).round() as i32;
                 let passes = if f.synth_bold { 2 } else { 1 };

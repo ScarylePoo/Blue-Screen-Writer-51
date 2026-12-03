@@ -187,7 +187,7 @@ fn attr_ix(a: Attr) -> u8 {
 fn just_code(j: Justify) -> u8 {
     match j {
         Justify::Left => 0,
-        Justify::Full => 1,
+        Justify::Full | Justify::FullAll => 1,
         Justify::Center => 2,
         Justify::Right => 3,
     }
@@ -213,6 +213,9 @@ struct St {
     /// Tabs so far on the line.
     line_tabs: usize,
     in_table: bool,
+    /// Paragraph margin adjustments, which 5.1 has not: they are part of
+    /// `left` and `right`.
+    adj: (i32, i32),
 }
 
 impl St {
@@ -230,6 +233,7 @@ impl St {
             wp_just: Justify::Full,
             line_tabs: 0,
             in_table: false,
+            adj: (0, 0),
         }
     }
 
@@ -259,13 +263,15 @@ fn c1(o: &mut Vec<u8>, flags: u8, pos: i32) {
 /// of its tab stop.
 fn tab(o: &mut Vec<u8>, st: &mut St, hard: Option<TabKind>) {
     let (pos, kind, dot) = st.stop();
-    let (kind, soft) = match hard {
-        Some(k) => (k, 0),
-        None => (kind, 2),
+    // (a hard tab does not take the dot leader of its stop)
+    let (kind, soft, dot) = match hard {
+        Some(k) => (k, 0, false),
+        None => (kind, 2, dot),
     };
+    // as real 5.1 files have them: a right tab is an "align" code
     let f = match kind {
         TabKind::Left => 0x00,
-        TabKind::Right => 0x08,
+        TabKind::Right => 0x48,
         TabKind::Center => 0xC8,
         TabKind::Decimal => 0x40,
     };
@@ -307,6 +313,8 @@ struct Writer {
     lost: BTreeMap<&'static str, usize>,
     /// Footnotes, endnotes, tables and boxes so far (they are numbered).
     notes: [i32; 2],
+    /// The footnote and endnote options in effect.
+    note_opt: [crate::notes::NoteOpts; 2],
     tables: i32,
     boxes: [i32; 5],
     /// The format a text field (header, note, box) starts with.
@@ -382,7 +390,7 @@ impl Writer {
                     }
                 }
                 if t.len() > before {
-                    Pay::new(6).w(4, 1).tail(&t).put(o, 0xD8, 2);
+                    Pay::new(6).b(5, 1).tail(&t).put(o, 0xD8, 2);
                 } else {
                     o.extend_from_slice(&t);
                 }
@@ -443,6 +451,9 @@ impl Writer {
             Code::HardSpace => o.push(0xA0),
             Code::HardHyphen => o.push(b'-'),
             Code::SoftHyphen => o.push(0xAC),
+            // 5.1 has no hidden text: it goes out as ordinary text
+            Code::AttrOn(Attr::Hidden) => self.lose("hidden text"),
+            Code::AttrOff(Attr::Hidden) => {}
             Code::AttrOn(a) => o.extend_from_slice(&[0xC3, attr_ix(*a), 0xC3]),
             Code::AttrOff(a) => o.extend_from_slice(&[0xC4, attr_ix(*a), 0xC4]),
             // tracked changes: 5.1 marks them with redline and strikeout
@@ -457,8 +468,9 @@ impl Writer {
                 Pay::new(35).s(5, &d, 24).b(29, k as u8).w(30, font_hash(&d[..24])).w(32, (f.size_cpt / 2) as i32).b(34, d[26]).put(o, 0xD1, 1);
             }
             Code::LRMargin { left, right } => {
-                Pay::new(12).w(4, st.left).w(6, st.right).w(8, *left).w(10, *right).put(o, 0xD0, 1);
-                (st.left, st.right) = (*left, *right);
+                let (left, right) = ((*left + st.adj.0).max(0), (*right + st.adj.1).max(0));
+                Pay::new(12).w(4, st.left).w(6, st.right).w(8, left).w(10, right).put(o, 0xD0, 1);
+                (st.left, st.right) = (left, right);
             }
             Code::TBMargin { top, bottom } => {
                 Pay::new(12).w(4, st.top).w(6, st.bottom).w(8, *top).w(10, *bottom).put(o, 0xD0, 5);
@@ -472,6 +484,9 @@ impl Writer {
             }
             Code::Just(j) => {
                 st.just = *j;
+                if *j == Justify::FullAll {
+                    self.lose("Full, All Lines justification (written as Full)");
+                }
                 if !st.in_table && *j != st.wp_just {
                     pair(o, 0xD0, 6, just_code(st.wp_just), just_code(*j));
                     st.wp_just = *j;
@@ -512,19 +527,35 @@ impl Writer {
             Code::WidowOrphan(on) => o.push(if *on { 0x8A } else { 0x8B }),
             Code::PageNumber(n) => Pay::new(10).w(6, (*n).min(0x7FFF) as i32).put(o, 0xD3, 4),
             Code::PageNumberPos(p) => Pay::new(10).b(7, *p).put(o, 0xD0, 8),
-            Code::Suppress(b) => pair(o, 0xD0, 7, 0, *b),
-            Code::Note { kind, els } => {
-                // the number in the note is superscript, 5.1's standard
-                let k = (*kind == NoteKind::End) as usize;
-                self.notes[k] += 1;
-                let mut t = vec![0xC3, 5, 0xC3, 0x8D, 0xC4, 5, 0xC4];
-                t.extend(self.nested(els, depth));
-                match kind {
-                    // flags, number, no further pages, then the formatter's work area
-                    NoteKind::Foot => Pay::new(19).w(5, self.notes[0]).w(8, 200 * lines(els)).tail(&t).put(o, 0xD6, 0),
-                    NoteKind::End => Pay::new(11).w(5, self.notes[1]).tail(&t).put(o, 0xD6, 1),
+            Code::Suppress(b) => {
+                if *b & 0xC0 != 0 {
+                    self.lose("Suppress for watermarks");
+                }
+                if *b & 0x3F != 0 {
+                    pair(o, 0xD0, 7, 0, *b & 0x3F)
                 }
             }
+            Code::Note { kind, els } => {
+                // the text starts with the place of the number and no
+                // more: its style comes from the note options
+                let k = (*kind == NoteKind::End) as usize;
+                self.notes[k] += 1;
+                let mut t = vec![0x8D];
+                t.extend(self.nested(els, depth));
+                // numbered with letters or characters: 0x80 + how many,
+                // and the character in place of the number
+                let label = self.note_opt[k].label(self.notes[k] as u32);
+                let (fl, num) = match (self.note_opt[k].method, label.chars().next().and_then(unicode_to_wp)) {
+                    (1 | 2, Some((set, idx))) => (0x80 | label.chars().count().min(15) as u8, (set as i32) << 8 | idx as i32 & 0xFF),
+                    _ => (0, self.notes[k]),
+                };
+                match kind {
+                    // flags, number, no further pages, then the formatter's work area
+                    NoteKind::Foot => Pay::new(19).b(4, fl).w(5, num).w(8, 0xFFFF).tail(&t).put(o, 0xD6, 0),
+                    NoteKind::End => Pay::new(11).b(4, fl).w(5, num).tail(&t).put(o, 0xD6, 1),
+                }
+            }
+            Code::HeadFoot { which, .. } if *which >= HF_WATERMARK => self.lose("watermarks"),
             Code::HeadFoot { which, occ, els } => {
                 let (n, t) = match occ {
                     Occurrence::Discontinue => (0, Vec::new()),
@@ -532,12 +563,17 @@ impl Writer {
                     Occurrence::Odd => (2, self.nested(els, depth)),
                     Occurrence::Even => (4, self.nested(els, depth)),
                 };
-                Pay::new(22).b(11, n).w(12, if n == 0 { 0 } else { 200 * lines(els) }).w(14, 1).tail(&t).put(o, 0xD5, (*which).min(3));
+                Pay::new(22).b(11, n).w(12, if n == 0 { 0 } else { 200 * lines(els) }).tail(&t).put(o, 0xD5, (*which).min(3));
             }
             Code::ColDef { kind, cols } => {
                 let n = cols.len().min(24);
                 let k = match kind {
                     ColKind::Newspaper => 0,
+                    // (5.1 has no balanced columns: plain newspaper columns)
+                    ColKind::Balanced => {
+                        self.lose("balanced newspaper columns (written as newspaper columns)");
+                        0
+                    }
                     ColKind::Parallel => 0x40,
                     ColKind::ParallelProtect => 0xC0,
                 };
@@ -568,12 +604,21 @@ impl Writer {
             Code::Outline(true) => Pay::new(20).put(o, 0xD9, 4),
             Code::Outline(false) => o.push(0xB2),
             Code::BoxNum => o.push(0x8E),
-            Code::BoxNewNum(kind, n) => Pay::new(8).w(6, ((*n).min(2047) << 5 | 1) as i32).put(o, 0xD3, 0x0C + kind.idx() as u8),
+            // 5.1 keeps the number of the box before (level 1 in bits 5–15)
+            Code::BoxNewNum(kind, n) => Pay::new(8).w(6, (((*n).clamp(1, 2047) - 1) << 5) as i32).put(o, 0xD3, 0x0C + kind.idx() as u8),
             Code::GLine(l) => {
                 let (w, h) = if l.vertical { (l.width, l.length) } else { (l.length, l.width) };
-                Pay::new(121).b(6, l.valign << 2).b(7, l.halign).w(8, w).w(10, h).w(12, l.x).w(14, l.y).b(36, l.gray).w(44, 100).w(46, 100).w(103, 1).put(o, 0xDA, if l.vertical { 6 } else { 5 });
+                if l.pen != crate::linefill::Pen::default() || l.space != 0 {
+                    self.lose("line styles, colours and spacing of graphics lines (written as plain lines)");
+                }
+                Pay::new(121).b(6, l.valign << 2).b(7, l.halign).w(8, w).w(10, h).w(12, l.x).w(14, l.y).b(36, l.gray).w(44, 100).w(46, 100).put(o, 0xDA, if l.vertical { 6 } else { 5 });
             }
             Code::GBox(b) => self.gbox(b, st, depth, o),
+            // (5.1 has no reference to these numbers: the number as it stands)
+            Code::Mark(Mark::Ref { kind: 9..=11, text, .. }) => {
+                self.lose("cross-references to secondary page, chapter and volume numbers (written as text)");
+                o.extend(wps(text));
+            }
             Code::Mark(m) => mark(m, o),
             Code::Fmt(f) => self.fmt(f, st, o),
             Code::Unknown { name, data } => {
@@ -621,6 +666,14 @@ impl Writer {
                 p.put(o, 0xD2, 5 + b.kind.idx() as u8);
             }
             Code::Formula(_) => self.lose("table formulas (the result is kept)"),
+            Code::FltCell(_) => self.lose("floating cell formulas (the result is kept)"),
+            Code::TblName { .. } => self.lose("names of table cells"),
+            Code::NumType { .. } => self.lose("number types of table cells (the numbers stay as shown)"),
+            Code::CellOpt(_) => self.lose("locked and ignored table cells, vertical alignment in cells"),
+            Code::NumVal { .. } => {}
+            // (inside a table they are written with the table, see `table`)
+            Code::TblX(_) => {}
+            Code::FltCellEnd => {}
             Code::SsLink { .. } => self.lose("spreadsheet links (the text is kept)"),
             Code::Link(_) => self.lose("hyperlinks (the text is kept)"),
             Code::Bookmark(_) => self.lose("bookmarks"),
@@ -641,19 +694,19 @@ impl Writer {
         };
         match f {
             Fmt::HZone { left, right } => {
-                let z = |p: u8| ((p as u32 * 256 + 50) / 100).min(255) as u8;
+                let z = |p: u8| (p as u32 * 256 / 100).min(255) as u8;
                 Pay::new(8).b(6, z(*left)).b(7, z(*right)).put(o, 0xD0, 3);
             }
             Fmt::CancelHyph => o.push(0x9A),
             Fmt::LnHeight(h) => Pay::new(8).w(6, h.unwrap_or(0)).put(o, 0xD0, 0),
             Fmt::LnNum(None) => Pay::new(14).put(o, 0xD3, 5),
             Fmt::LnNum(Some(l)) => {
-                let fl = 0x80 | l.every.clamp(1, 31) as u8 | if l.restart { 0x20 } else { 0 } | if l.count_blank { 0x40 } else { 0 };
+                let fl = 0x80 | l.every.clamp(1, 31) as u8 | if l.restart { 0x20 } else { 0 } | if l.count_blank { 0 } else { 0x40 };
                 Pay::new(14).b(9, fl).w(10, l.pos).w(12, l.start as i32).put(o, 0xD3, 5);
             }
             Fmt::JustLim { compress, expand } => Pay::new(12).w(8, *compress as i32).w(10, *expand as i32).put(o, 0xD3, 0x0B),
             Fmt::Force { odd } => Pay::new(7).b(6, *odd as u8).put(o, 0xD3, 7),
-            Fmt::PgNumRoman(n) => Pay::new(10).w(6, (*n).min(0x7FFF) as i32).b(9, 1).put(o, 0xD3, 4),
+            Fmt::PgNumRoman(n) => Pay::new(10).w(6, 0x8000 | (*n).min(0x7FFF) as i32).b(9, 1).put(o, 0xD3, 4),
             Fmt::PgNumStyle(s) => Pay::new(64).s(34, &wps(s), 29).put(o, 0xD3, 0x12),
             Fmt::InsertPgNum(s) => Pay::new(4).tail(&wps(s)).tail(&[0]).put(o, 0xD8, 3),
             Fmt::Paper(p) => {
@@ -681,23 +734,144 @@ impl Writer {
                     Pay::new(8).s(4, b"US", 2).s(6, &b, 2).put(o, 0xD3, 0x11);
                 }
             }
-            Fmt::Ovrstk(s) => Pay::new(6).w(4, 1).tail(&wps(s)).put(o, 0xD8, 2),
+            Fmt::Ovrstk(s) => {
+                // the characters, and the attribute codes as in text
+                let mut t = vec![];
+                for i in crate::ovrstk::items(s) {
+                    match i {
+                        crate::ovrstk::Item::Ch(c) => t.extend(wps(&spacing(c).unwrap_or(c).to_string())),
+                        crate::ovrstk::Item::On(Attr::Hidden) | crate::ovrstk::Item::Off(Attr::Hidden) => {}
+                        crate::ovrstk::Item::On(a) => t.extend_from_slice(&[0xC3, attr_ix(a), 0xC3]),
+                        crate::ovrstk::Item::Off(a) => t.extend_from_slice(&[0xC4, attr_ix(a), 0xC4]),
+                    }
+                }
+                Pay::new(6).b(5, 1).tail(&t).put(o, 0xD8, 2)
+            }
             Fmt::Kern(on) => pair(o, 0xD9, 3, *on as u8),
             Fmt::PtrCmnd(s) => {
                 let (file, s) = match s.strip_prefix("File=") {
                     Some(f) => (1, f),
                     None => (0, s.as_str()),
                 };
-                Pay::new(5).b(4, file).tail(&wps(s)).tail(&[0]).put(o, 0xD9, 0);
+                if file == 1 {
+                    Pay::new(5).b(4, 1).tail(&wps(s)).tail(&[0]).put(o, 0xD9, 0);
+                } else {
+                    // the bytes themselves: `<27>` is one control character
+                    let mut v = Vec::new();
+                    let mut rest = s;
+                    while let Some(c) = rest.chars().next() {
+                        let num = rest.strip_prefix('<').and_then(|t| t.split_once('>')).and_then(|(n, r)| Some((n.parse::<u8>().ok()?, r)));
+                        match num {
+                            Some((n, r)) => {
+                                v.push(n);
+                                rest = r;
+                            }
+                            None => {
+                                v.push(if c.is_ascii() { c as u8 } else { b'?' });
+                                rest = &rest[c.len_utf8()..];
+                            }
+                        }
+                    }
+                    Pay::new(5).tail(&v).put(o, 0xD9, 0);
+                }
             }
-            Fmt::WrdLtr { word, letter } => Pay::new(12).w(8, pct(*word)).w(10, pct(*letter)).put(o, 0xD3, 0x0A),
+            Fmt::WrdLtr { word, letter } => Pay::new(12).w(8, pct(*letter)).w(10, pct(*word)).put(o, 0xD3, 0x0A),
             Fmt::Bline(on) => pair(o, 0xD3, 8, *on as u8),
             Fmt::LeadingAdj { primary, secondary } => Pay::new(12).w(8, *primary).w(10, *secondary).put(o, 0xD9, 5),
             Fmt::Undrln { spaces, tabs } => pair(o, 0xD3, 1, *spaces as u8 | (*tabs as u8) << 1),
             Fmt::BrdrOpt(_) => self.lose("border options"),
+            Fmt::ParaBorder(_) | Fmt::PageBorder(_) => self.lose("paragraph and page borders"),
+            Fmt::ColBorder(_) => self.lose("column borders"),
             Fmt::HardTab(k) => tab(o, st, Some(*k)),
             Fmt::DecTab => tab(o, st, Some(TabKind::Decimal)),
             Fmt::ISRt => o.push(0x93),
+            // paragraph margins: 5.1 has the left and right margin only
+            Fmt::ParaLeft(v) | Fmt::ParaRight(v) => {
+                let (l, r) = if matches!(f, Fmt::ParaLeft(_)) { ((st.left - st.adj.0 + v).max(0), st.right) } else { (st.left, (st.right - st.adj.1 + v).max(0)) };
+                if matches!(f, Fmt::ParaLeft(_)) { st.adj.0 = *v } else { st.adj.1 = *v }
+                Pay::new(12).w(4, st.left).w(6, st.right).w(8, l).w(10, r).put(o, 0xD0, 1);
+                (st.left, st.right) = (l, r);
+                self.lose("paragraph margin adjustments (written as left and right margins)");
+            }
+            Fmt::FirstIndent(_) => self.lose("first line indent"),
+            Fmt::ParaSpacing(_) => self.lose("paragraph spacing"),
+            Fmt::EndCenter => self.lose("end of centering/alignment"),
+            Fmt::DotLeader { .. } => self.lose("dot leader character"),
+            Fmt::DropCap { .. } | Fmt::DropCapOpt(_) => self.lose("drop cap"),
+            Fmt::Subdivide(_) => self.lose("subdivided pages"),
+            Fmt::Delay(..) => self.lose("delayed codes"),
+            Fmt::Duplex(_) => self.lose("double-sided printing"),
+            Fmt::Binding(_) => self.lose("binding width"),
+            // print colour: the colour before (not kept: black), then
+            // red, green and blue as bytes
+            Fmt::Color(r, g, b) => {
+                let c = crate::pcolor::rgb(*r, *g, *b);
+                Pay::new(10).b(7, (c >> 16) as u8).b(8, (c >> 8) as u8).b(9, c as u8).put(o, 0xD1, 0);
+            }
+            // 5.1 keeps the number of the note before
+            Fmt::NoteNum { end, n } => {
+                let k = *end as usize;
+                Pay::new(8).w(4, self.notes[k]).w(6, (*n).clamp(1, 0x7FFF) as i32 - 1).put(o, 0xD3, 2 + k as u8);
+                self.notes[k] = (*n).clamp(1, 0x7FFF) as i32 - 1;
+            }
+            Fmt::NoteOpt(n) => {
+                let k = n.end as usize;
+                let mut p = Pay::new(160);
+                for (base, x) in [(4, self.note_opt[k].clone()), (82, (**n).clone())] {
+                    let sp = ((x.within / 100).min(255) << 8 | ((x.within % 100) * 256 + 50) / 100) as i32;
+                    let fl = [0, 2, 1][x.method.min(2) as usize] | if x.per_page { 4 } else { 0 } | if x.continued { 8 } else { 0 } | if !x.end && x.bottom { 0x10 } else { 0 } | if x.end { 0 } else { x.line.min(2) << 5 };
+                    p = p.w(base, sp).w(base + 2, x.between).w(base + 4, x.keep).b(base + 6, fl);
+                    if x.method == 2 {
+                        let cs: Vec<(u8, u16)> = x.chars.chars().filter_map(unicode_to_wp).take(5).collect();
+                        p = p.b(base + 7, cs.len() as u8);
+                        for (j, (set, idx)) in cs.iter().enumerate() {
+                            p = p.w(base + 8 + 2 * j, (*set as i32) << 8 | *idx as i32 & 0xFF);
+                        }
+                    }
+                    // the styles for the number: text and attribute
+                    // codes around the place of the number (19 bytes
+                    // and a NUL; what is longer is cut at a code)
+                    for (at, style) in [(base + 18, &x.text_style), (base + 38, &x.note_style)] {
+                        let mut v: Vec<u8> = Vec::new();
+                        for (j, part) in style.split("[Note Num]").enumerate() {
+                            if j > 0 {
+                                v.push(0x8D);
+                            }
+                            for e in crate::ui::prompt_to_els(part) {
+                                let mut one = Vec::new();
+                                match e {
+                                    El::Ch(c) => {
+                                        put_char(&mut one, c);
+                                    }
+                                    El::Code(Code::AttrOn(a)) => one.extend_from_slice(&[0xC3, attr_ix(a), 0xC3]),
+                                    El::Code(Code::AttrOff(a)) => one.extend_from_slice(&[0xC4, attr_ix(a), 0xC4]),
+                                    El::Code(Code::HardSpace) => one.push(0xA0),
+                                    // (5.1's own style has five spaces where ours has a tab)
+                                    El::Code(Code::Tab) => one.extend_from_slice(b"     "),
+                                    _ => {}
+                                }
+                                if v.len() + one.len() <= 19 {
+                                    v.extend(one);
+                                }
+                            }
+                        }
+                        p = p.s(at, &v, 19);
+                    }
+                }
+                p.put(o, 0xD2, 3 + k as u8);
+                self.note_opt[k] = (**n).clone();
+            }
+            Fmt::EndPlace => Pay::new(19).b(6, 1).put(o, 0xD7, 5),
+            // the page number shown in the text is the ^B of 5.1
+            Fmt::PgNum { which: 0, op: crate::fmt::NumOp::Disp } => Pay::new(4).tail(&[2, 0]).put(o, 0xD8, 3),
+            Fmt::PgNum { which: 0, .. } => self.lose("page numbering in letters or capital roman numerals, increase and decrease of the page number"),
+            Fmt::PgNum { .. } => self.lose("secondary page, chapter and volume numbers"),
+            Fmt::CenterPages(_) => self.lose("Center Pages (every page; Center Page of one page is kept)"),
+            Fmt::HfSep { .. } => self.lose("distance between header or footer and text"),
+            Fmt::BarCode(_) => self.lose("POSTNET bar codes"),
+            // (written as their text before: counters::flatten in `report`)
+            Fmt::Counter { .. } | Fmt::FileName { .. } => {}
+            Fmt::Nop => {}
         }
     }
 
@@ -707,6 +881,24 @@ impl Writer {
         use crate::gfx::*;
         let k = b.kind.idx();
         self.boxes[k] += 1;
+        // what 6.x adds to a box is not in a 5.1 file
+        if !b.x.is_plain() || b.img.bright != 0 || b.img.contrast != 0 || b.img.fill != 0 {
+            if b.wrap && (b.x.flow != crate::gbox::Flow::Larger || b.x.contour) {
+                self.lose("text flow around a box on one side, both sides, neither, along the contour (written as wrap on)");
+            }
+            if b.x.fixed {
+                self.lose("boxes at a fixed page position (written as page boxes at a set position)");
+            }
+            if b.x.deco.is_some() || !b.x.style.is_empty() {
+                self.lose("box styles and borders, fills, shadows and round corners of single boxes (the box options of the kind count)");
+            }
+            if b.x.cap.is_some() || b.x.counter != 0 || b.x.ch != 0 || b.x.cv != 0 || b.x.stretch || b.x.hoff != 0 || b.x.voff != 0 {
+                self.lose("caption options, content options and position offsets of boxes");
+            }
+            if b.img.bright != 0 || b.img.contrast != 0 || b.img.fill != 0 {
+                self.lose("brightness, contrast and fill of pictures");
+            }
+        }
         let pos = match (b.anchor, b.vpos) {
             (Anchor::Para, _) => 0,
             (Anchor::Char, _) => 2,
@@ -773,7 +965,6 @@ impl Writer {
             .w(46, b.img.sy)
             .b(52, ty)
             .s(53, &wps(&b.file), 20)
-            .w(103, 1)
             .w(107, b.width)
             .w(109, b.height)
             .w(113, image as i32)
@@ -795,6 +986,30 @@ impl Writer {
         let opt = crate::tables::opt_at(els, def);
         let slots = t.slots(els);
         let nrows = t.rows.len();
+        // attributes and decimal alignment of columns and cells, row
+        // heights: 5.1 has them; the rest of what 6.x added is reported
+        use crate::tables::tblx;
+        let fx = tblx::Info::of(els, &t);
+        if fx.cols.iter().any(|c| c.fixed) {
+            self.lose("fixed width of table columns");
+        }
+        if fx.cols.iter().any(|c| matches!(c.pos, tblx::DecPos::Dist(_))) {
+            self.lose("decimal align position as a distance (two digits are written)");
+        }
+        if fx.rows.iter().any(|r| r.mar.is_some()) {
+            self.lose("margins of single table rows");
+        }
+        if fx.looks.iter().flatten().any(|l| *l != tblx::LookX::default()) {
+            self.lose("colours and styles of table lines and fills");
+        }
+        if fx.table != tblx::TableX::default() {
+            self.lose("default line, border and fill of a whole table");
+        }
+        let attr_word = |bits: u32| ATTRS.iter().enumerate().filter(|(_, a)| bits & a.bit() != 0).fold(0i32, |m, (k, _)| m | 1 << k);
+        let digits = |c: usize| match fx.col(c).pos {
+            tblx::DecPos::Digits(n) => n.clamp(1, 15),
+            tblx::DecPos::Dist(_) => 2,
+        };
         // the cell a place in the grid belongs to: row, column, columns, rows
         let owner = |r: usize, c: usize| match slots.get(r).and_then(|x| x.get(c)) {
             Some(Slot::Anchor { cols, rows }) => (r, c, *cols, *rows),
@@ -840,8 +1055,9 @@ impl Writer {
             .w(base + 20, 1)
             .w(base + 22, if pos == 4 { edge } else { 0 });
         for (k, w) in t.cols.iter().take(n).enumerate() {
-            // column: width, attributes (none), left justified with 2 decimals
-            p = p.w(base + 24 + 2 * k, *w).b(base + 24 + 4 * n + k, 0x20);
+            // column: width, attributes, justification (4 = decimal
+            // align) with the digits behind the decimal point
+            p = p.w(base + 24 + 2 * k, *w).w(base + 24 + 2 * n + 2 * k, attr_word(fx.col(k).attrs)).b(base + 24 + 4 * n + k, digits(k) << 4 | if fx.col(k).dec { 4 } else { 0 });
         }
         p.put(o, 0xD2, 0x0B);
 
@@ -900,9 +1116,12 @@ impl Writer {
                 }
                 // flags (several lines, automatic height), a height 5.1
                 // works out again, 0x80 + length, the lines
-                let tall = (0..t.rows[r].len()).map(|c| t.cell_range(els, r, c)).map(|(a, b)| lines(&els[a..b])).max().unwrap_or(1);
-                let h = 185 + 200 * tall;
-                let mut blk = vec![0x03, h as u8, (h >> 8) as u8, 0x80 | d.len() as u8];
+                let rx = fx.row(r);
+                let tall = if rx.single { 1 } else { (0..t.rows[r].len()).map(|c| t.cell_range(els, r, c)).map(|(a, b)| lines(&els[a..b])).max().unwrap_or(1) };
+                let h = rx.height.map_or(185 + 200 * tall, |h| h.clamp(1, 0xFFFF));
+                // (1 = several lines of text, 2 = as high as its text)
+                let flags = u8::from(!rx.single) | if rx.height.is_none() { 2 } else { 0 };
+                let mut blk = vec![flags, h as u8, (h >> 8) as u8, 0x80 | d.len() as u8];
                 blk.extend(d);
                 blk
             })
@@ -931,7 +1150,7 @@ impl Writer {
                 }
                 // codes at the start of the cell: its justification and the
                 // attributes that run to its end go into the [Cell] code
-                let lead = els[a..b].iter().take_while(|e| matches!(e, El::Code(Code::Join { .. } | Code::CellFmt(_) | Code::TblOpt(_) | Code::Just(_) | Code::AttrOn(_)))).count();
+                let lead = els[a..b].iter().take_while(|e| matches!(e, El::Code(Code::Join { .. } | Code::CellFmt(_) | Code::TblOpt(_) | Code::NumType { .. } | Code::CellOpt(_) | Code::TblX(_) | Code::NumVal { .. } | Code::Just(_) | Code::AttrOn(_)))).count();
                 let trail = els[a + lead..b].iter().rev().take_while(|e| matches!(e, El::Code(Code::AttrOff(_)))).count();
                 let closed = |x: Attr| els[b - trail..b].contains(&El::Code(Code::AttrOff(x)));
                 let mut attrs = 0i32;
@@ -939,7 +1158,7 @@ impl Writer {
                 for e in &els[a..a + lead] {
                     match e {
                         El::Code(Code::Just(j)) => st.just = *j,
-                        El::Code(Code::AttrOn(x)) if closed(*x) => attrs |= 1 << attr_ix(*x),
+                        El::Code(Code::AttrOn(x)) if closed(*x) && *x != Attr::Hidden => attrs |= 1 << attr_ix(*x),
                         El::Code(Code::AttrOn(_)) => body.push(e.clone()),
                         _ => {}
                     }
@@ -947,8 +1166,11 @@ impl Writer {
                 body.extend_from_slice(&els[a + lead..b - trail]);
                 body.extend(els[b - trail..b].iter().filter(|e| !matches!(e, El::Code(Code::AttrOff(x)) if attrs & 1 << attr_ix(*x) != 0)).cloned());
                 // flags: 1 = own justification, 2 = own attributes
-                let j = just_code(st.just);
-                Pay::new(15).b(4, (j != 0) as u8 | if attrs != 0 { 2 } else { 0 }).b(5, c as u8).b(6, if hidden { 0x80 | cs.min(63) as u8 } else { cs.min(63) as u8 }).b(7, if hidden { 1 } else { rs.min(255) as u8 }).w(12, attrs).b(14, 0x20 | j).put(o, 0xDC, 0);
+                // (those of a decimal aligned cell: justification 4)
+                let dec = fx.dec(r, c).is_some();
+                let j = if dec { 4 } else { just_code(st.just) };
+                let own_j = j != 0 || fx.col(c).dec;
+                Pay::new(15).b(4, own_j as u8 | if attrs != attr_word(fx.col(c).attrs) { 2 } else { 0 }).b(5, c as u8).b(6, if hidden { 0x80 | cs.min(63) as u8 } else { cs.min(63) as u8 }).b(7, if hidden { 1 } else { rs.min(255) as u8 }).w(12, attrs).b(14, digits(c) << 4 | j).put(o, 0xDC, 0);
                 st.line_tabs = 0;
                 o.extend(self.stream(&body, st, depth));
                 // the reader takes one hard return at the end of a cell
@@ -1024,7 +1246,9 @@ fn mark(m: &Mark, o: &mut Vec<u8>) {
         Mark::Begin { list, n } => Pay::new(5).b(4, level(*list, *n)).put(o, 0xD7, 0),
         Mark::End { list, n } => Pay::new(5).b(4, level(*list, *n)).put(o, 0xD7, 1),
         Mark::Index { heading, sub } => Pay::new(4).tail(&two(heading, sub)).put(o, 0xD7, 3),
-        Mark::ToA { section, short, full } => Pay::new(5).b(4, if *section == 0 { 0x20 } else { *section }).tail(&two(short, full)).put(o, 0xD7, 4),
+        // the section counts from 0 (0x20: a short form only); a
+        // byte, then the short form and the full form
+        Mark::ToA { section, short, full } => Pay::new(6).b(4, if *section == 0 { 0x20 } else { (*section - 1).min(15) }).tail(&two(short, full)).put(o, 0xD7, 4),
         // definitions: kind and level, then the page number style of five levels
         Mark::DefToc { levels, styles, .. } => Pay::new(10).b(4, levels.clamp(&1, &5) - 1).s(5, styles, 5).put(o, 0xD7, 2),
         Mark::DefList { n, style } => Pay::new(10).b(4, 0x20 | n.clamp(&1, &16) - 1).s(5, &[*style; 5], 5).put(o, 0xD7, 2),
@@ -1058,7 +1282,7 @@ fn summary(s: &Summary) -> Vec<u8> {
     };
     let mut p = pad("", 26);
     p.extend(pad(&s.descriptive_name, 68));
-    p.extend(pad("", 21));
+    p.extend(pad(&s.doc_type, 21));
     for t in [s.subject.as_str(), s.author.as_str(), s.typist.as_str(), s.comments.as_str(), "", ""] {
         p.extend(wps(t));
         p.push(0);
@@ -1119,9 +1343,28 @@ pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
     // styles and paragraph numbers as the codes and text they stand for
     let flat = crate::styles::flat_document(doc);
     let els = flat.as_ref().map_or(&doc.els, |d| &d.els);
-    let mut w = Writer { fonts: vec![doc.init.font.clone()], images: vec![], lost: BTreeMap::new(), notes: [0; 2], tables: 0, boxes: [0; 5], base: St::wp_default() };
+    // (attributes of table cells and columns: around the text of the cells,
+    // from where `table` takes them into the cell codes)
+    let baked = crate::tables::tblx::baked(els);
+    let els = baked.as_ref().unwrap_or(els);
+    // counters and file names: the text they show, the other counter codes left out
+    let counter_losses = crate::counters::losses(els);
+    let counted = (!counter_losses.is_empty()).then(|| crate::counters::flatten(doc, els).0);
+    let els = counted.as_ref().unwrap_or(els);
+    let mut w = Writer { fonts: vec![doc.init.font.clone()], images: vec![], lost: BTreeMap::new(), notes: [0; 2], note_opt: [crate::notes::NoteOpts::new(false), crate::notes::NoteOpts::new(true)], tables: 0, boxes: [0; 5], base: St::wp_default() };
+    for l in counter_losses {
+        w.lose(l);
+    }
     if flat.is_some() {
         w.lose("styles and paragraph numbers (written as their codes and text)");
+    }
+    // settings of the document the file has no place for
+    let o = &doc.opts;
+    if o.redline != 0 || o.redline_char != crate::fmt::DocOpts::default().redline_char {
+        w.lose("the redline method");
+    }
+    if o.merge_kind != 0 {
+        w.lose("the merge file kind (form, data file or data table)");
     }
 
     // Document initial codes (packet 3).  What else the initial format
@@ -1186,7 +1429,7 @@ pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
     printer.extend_from_slice(&d0[24..]);
     let mut packets: Vec<(u16, Vec<u8>)> = vec![(6, vec![0x08, 0x23, 0x7C, 0x00, 0x78, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), (7, names), (12, printer), (15, recs)];
     let s = &doc.summary;
-    if [&s.descriptive_name, &s.subject, &s.author, &s.typist, &s.comments].iter().any(|t| !t.trim().is_empty()) {
+    if [&s.descriptive_name, &s.subject, &s.author, &s.typist, &s.comments, &s.doc_type].iter().any(|t| !t.trim().is_empty()) {
         packets.push((1, summary(s)));
     }
     if !initial.is_empty() {
@@ -1205,7 +1448,7 @@ pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
     // a password: the check value in the header, the rest encrypted
     let mut file = file;
     if let Some(pw) = doc.password.as_deref().filter(|p| crate::wp5::pw_key(p) != 0) {
-        file[12..14].copy_from_slice(&crate::wp5::pw_key(pw).to_le_bytes());
+        file[12..14].copy_from_slice(&crate::wp5::pw_stored(pw));
         crate::wp5::pw_crypt(&mut file, pw);
     }
     (file, w.lost.iter().map(|(k, n)| if *n > 1 { format!("{k} \u{d7}{n}") } else { k.to_string() }).collect())
@@ -1337,9 +1580,14 @@ mod tests {
         // no WP character: base letter, or ?; a letter and a combining
         // accent with no WP character of their own: overstrike
         let b = back(&doc(text("ő\u{1ee5}\u{4e2d}q\u{303}x\u{2011}y\u{2009}z")));
-        assert_eq!(b.plain_text(0, usize::MAX), "ő??q\u{303}x-y z");
+        assert_eq!(b.plain_text(0, usize::MAX), "ő??x-y z");
+        assert_eq!(b.els[3], c(Code::Fmt(Fmt::Ovrstk("q~".into()))));
         let (_, lost) = report(&doc(text("\u{4e2d}\u{4e2d}")));
         assert_eq!(lost, ["characters (written as ?) \u{d7}2"]);
+        // a watermark is not in 5.1: no header or footer is written for it
+        let (f, lost) = report(&doc([vec![c(Code::HeadFoot { which: 4, occ: Occurrence::Every, els: text("Mark") })], text("y")].concat()));
+        assert_eq!(lost, ["watermarks"]);
+        assert!(!read(&f).unwrap().els.iter().any(|e| matches!(e, El::Code(Code::HeadFoot { .. }))));
         assert!(report(&doc(text("ä"))).1.is_empty());
     }
 
@@ -1350,9 +1598,9 @@ mod tests {
         let mut els = text("vor");
         els.extend([c(Code::HRt), c(Code::TblDef { cols: vec![1800, 2400, 3000] }), c(Code::TblOpt(TblOpt { pos: TblPos::Center, header_rows: 1, gray: 20, ..Default::default() }))]);
         // row 1: a cell joined over two columns, then one with its own lines and shading
-        els.extend([c(Code::Row), c(Code::Cell), c(Code::Join { cols: 2, rows: 1 }), c(Code::Just(Justify::Center)), c(Code::AttrOn(Attr::Bold))]);
+        els.extend([c(Code::Row), c(Code::Cell), c(Code::Join { cols: 2, rows: 1 }), c(Code::Just(Justify::Center)), c(Code::TblX(crate::tables::tblx::TblX::Cell(crate::tables::tblx::CellX { attrs: Some(Attr::Bold.bit()), dec: None })))]);
         els.extend(text("Kopf"));
-        els.extend([c(Code::AttrOff(Attr::Bold)), c(Code::Cell), c(Code::Cell), c(Code::CellFmt(CellFmt { lines: [None, Some(L::Thick), Some(L::Dashed), None], shade: true })), c(Code::Just(Justify::Left))]);
+        els.extend([c(Code::Cell), c(Code::Cell), c(Code::CellFmt(CellFmt { lines: [None, Some(L::Thick), Some(L::Dashed), None], shade: true })), c(Code::Just(Justify::Left))]);
         els.extend(text("B1"));
         // row 2: a cell joined over two rows; a double line below the middle cell
         els.extend([c(Code::Row), c(Code::Cell), c(Code::Join { cols: 1, rows: 2 })]);
@@ -1389,22 +1637,31 @@ mod tests {
 
     #[test]
     fn unknown_codes_are_written_back() {
-        // real 5.1 functions the reader keeps raw: a footnote option
-        // code, a reserved fixed-length function and an old merge code
-        let mut opt = vec![0xD2, 0x03, 160, 0];
+        // real 5.1 functions the reader keeps raw: a DDE link code, a
+        // reserved fixed-length function and an old merge code
+        let mut opt = vec![0xD2, 0x0F, 160, 0];
         opt.extend((0..156).map(|k| (k * 7 % 251) as u8));
-        opt.extend_from_slice(&[160, 0, 0x03, 0xD2]);
+        opt.extend_from_slice(&[160, 0, 0x0F, 0xD2]);
         let fixed = vec![0xC8, 0x12, 0x34, 0xC8];
         let raw = [b"ab".to_vec(), opt.clone(), b"cd".to_vec(), fixed.clone(), vec![0x12], b"e".to_vec()].concat();
         let mut file = vec![0xFF, b'W', b'P', b'C', 16, 0, 0, 0, 1, 10, 0, 1, 0, 0, 0, 0];
         file.extend_from_slice(&raw);
         let d = read(&file).unwrap();
-        assert!(d.els.contains(&c(Code::Unknown { name: "Ftn Opt".into(), data: opt })), "{:?}", d.els);
+        assert!(d.els.contains(&c(Code::Unknown { name: "DDE Link".into(), data: opt })), "{:?}", d.els);
         let f = write(&d);
         assert!(f.ends_with(&raw), "written back byte for byte");
         assert_eq!(back(&d).els, d.els);
         // codes of other formats are not put into the file
-        let (f, lost) = report(&doc(vec![c(Code::Unknown { name: "x".into(), data: vec![0xD2, 0x03, 9, 0, 1] }), El::Ch('y')]));
+        // the redline method and the merge file kind are named
+        let mut d = doc(text("y"));
+        assert!(report(&d).1.is_empty());
+        d.opts.redline = 1;
+        d.opts.merge_kind = 2;
+        assert_eq!(report(&d).1, ["the merge file kind (form, data file or data table)", "the redline method"]);
+        d.opts = crate::fmt::DocOpts::default();
+        d.opts.redline_char = '#';
+        assert_eq!(report(&d).1, ["the redline method"]);
+        let (f, lost) = report(&doc(vec![c(Code::Unknown { name: "x".into(), data: vec![0xD2, 0x0F, 9, 0, 1] }), El::Ch('y')]));
         assert!(f.ends_with(b"y") && !f.ends_with(&[1, b'y']) && lost == ["codes of other file formats"]);
     }
 
@@ -1439,7 +1696,7 @@ mod tests {
         let mut d = doc(text("Initial codes: margins 0.5 and 2 inches, left justified."));
         d.initial_codes = vec![c(Code::LRMargin { left: 600, right: 2400 }), c(Code::Just(Justify::Left))];
         (d.init.left, d.init.right, d.init.justify) = (600, 2400, Justify::Left);
-        d.summary = Summary { descriptive_name: "Ein Name".into(), subject: "Betreff".into(), author: "Autorin".into(), typist: "T".into(), comments: "Ü".into() };
+        d.summary = Summary { descriptive_name: "Ein Name".into(), subject: "Betreff".into(), author: "Autorin".into(), typist: "T".into(), comments: "Ü".into(), ..Summary::default() };
         std::fs::write(out.join("initial.wp5"), write(&d)).unwrap();
         for (name, to) in [("I:\\Claude Space\\wp51\\PRINTER.TST", "printer.wp5"), ("I:\\Claude Space\\wp51\\KEYBRDS.WP", "keybrds.wp5"), ("test-out/issue2b/TABLE.WP5", "table5.wp5")] {
             if let Ok(b) = std::fs::read(name) {
@@ -1456,7 +1713,7 @@ mod tests {
         let file = write(&d);
         // header in clear with the check value, the rest different
         assert_eq!(file[..12], plain[..12]);
-        assert_eq!(u16::from_le_bytes([file[12], file[13]]), crate::wp5::pw_key("SESAME1"));
+        assert_eq!(u16::from_be_bytes([file[12], file[13]]), crate::wp5::pw_key("SESAME1"));
         assert_ne!(file[16..], plain[16..]);
         assert!(crate::wp5::is_protected(&file) && !crate::wp5::is_protected(&plain));
         assert_eq!(read(&file).unwrap_err(), "Document is password protected");
@@ -1470,4 +1727,343 @@ mod tests {
         assert_eq!(crate::wp5::pw_key("AB"), 0x2080 ^ 0x4200);
     }
 
+    /// A whole function as it stands in a file.
+    fn func(c: u8, sub: u8, pay: &[u8]) -> Vec<u8> {
+        let ln = (pay.len() as u16 + 4).to_le_bytes();
+        [&[c, sub][..], &ln, pay, &ln, &[sub, c]].concat()
+    }
+
+    /// The body of a written document, behind the paper size code.
+    fn body(d: &Document) -> Vec<u8> {
+        let f = write(d);
+        let at = u32::from_le_bytes([f[4], f[5], f[6], f[7]]) as usize;
+        f[at + 251..].to_vec()
+    }
+
+    /// A 5.1 file with this body and no prefix.
+    fn file(body: &[u8]) -> Vec<u8> {
+        [&[0xFF, b'W', b'P', b'C', 16, 0, 0, 0, 1, 10, 0, 1, 0, 0, 0, 0][..], body].concat()
+    }
+
+    /// Byte sequences from 5.1 files made by WordPerfect 6.2 (Save As
+    /// WordPerfect 5.1/5.2) of documents typed there: we write the same,
+    /// and read them as the codes that were typed.
+    #[test]
+    fn the_bytes_of_a_real_wordperfect() {
+        let f = |x: Fmt| c(Code::Fmt(x));
+        // hard tabs: left, centre, right, decimal (the flag byte)
+        let b = body(&doc(vec![f(Fmt::HardTab(TabKind::Left)), f(Fmt::HardTab(TabKind::Center)), f(Fmt::HardTab(TabKind::Right)), f(Fmt::HardTab(TabKind::Decimal))]));
+        assert_eq!([b[1], b[10], b[19], b[28]], [0x00, 0xC8, 0x48, 0x40]);
+        let real = [0xC1, 0x00, 0x60, 0x09, 0x60, 0x09, 0x14, 0x00, 0xC1, b'a', 0xC1, 0xC8, 0x7C, 0x0B, 0xB8, 0x0B, 0x18, 0x00, 0xC1, b'b', 0x83, 0xC1, 0x48, 0x98, 0x0D, 0x10, 0x0E, 0x1D, 0x00, 0xC1, b'c', 0x83, 0xC1, 0x40, 0xF0, 0x0F, 0x68, 0x10, 0x22, 0x00, 0xC1, b'd', 0x83];
+        assert_eq!(read(&file(&real)).unwrap().els, [f(Fmt::HardTab(TabKind::Left)), El::Ch('a'), f(Fmt::HardTab(TabKind::Center)), El::Ch('b'), f(Fmt::HardTab(TabKind::Right)), El::Ch('c'), f(Fmt::HardTab(TabKind::Decimal)), El::Ch('d')]);
+        // a soft right tab is `4A`
+        let tabs = TabSet { stops: vec![TabStop { pos: 2400, kind: TabKind::Right, dot_leader: true }], relative: false };
+        let b = body(&doc(vec![c(Code::TabSet(tabs)), c(Code::Tab)]));
+        assert_eq!(b[b.len() - 9..b.len() - 7], [0xC1, 0x5A]);
+
+        // codes that are the same byte for byte (the values before are 0)
+        let same: [(Fmt, Vec<u8>); 8] = [
+            (Fmt::Color(67, 0, 0), func(0xD1, 0, &[0, 0, 0, 0xAB, 0, 0])),
+            (Fmt::WrdLtr { word: Spacing::Percent(120), letter: Spacing::Percent(110) }, func(0xD3, 0x0A, &[0, 0, 0, 0, 0x6E, 0, 0x78, 0])),
+            (Fmt::PtrCmnd("<27>e".into()), func(0xD9, 0, &[0, 0x1B, b'e'])),
+            (Fmt::Kern(true), func(0xD9, 3, &[0, 1])),
+            (Fmt::LeadingAdj { primary: 24, secondary: 24 }, func(0xD9, 5, &[0, 0, 0, 0, 0x18, 0, 0x18, 0])),
+            (Fmt::JustLim { compress: 70, expand: 300 }, func(0xD3, 0x0B, &[0, 0, 0, 0, 0x46, 0, 0x2C, 1])),
+            (Fmt::Adv(Adv::Right, 480), func(0xD3, 6, &[2, 0, 0, 0xE0, 1])),
+            (Fmt::LnHeight(Some(300)), func(0xD0, 0, &[0, 0, 0x2C, 1])),
+        ];
+        for (x, bytes) in same {
+            assert_eq!(body(&doc(vec![f(x.clone())])), bytes, "{x:?}");
+            assert_eq!(read(&file(&bytes)).unwrap().els, [f(x)]);
+        }
+        // values before that 6.2 fills in: read only
+        let hz = func(0xD0, 3, &[0x1C, 0, 0x1E, 0x0C]);
+        assert_eq!(read(&file(&hz)).unwrap().els, [f(Fmt::HZone { left: 12, right: 5 })]);
+        assert_eq!(body(&doc(vec![f(Fmt::HZone { left: 12, right: 5 })]))[6..8], [0x1E, 0x0C]);
+        // line numbering: every 2nd line from 5, at 0.6", again on each
+        // page, blank lines counted (A2), then not counted (E1)
+        let ln = |count_blank, every, start| f(Fmt::LnNum(Some(crate::fmt::LineNum { count_blank, every, pos: 720, start, restart: true })));
+        for (fl, x) in [(0xA2, ln(true, 2, 5)), (0xE1, ln(false, 1, 1))] {
+            let start = if fl == 0xA2 { 5 } else { 1 };
+            assert_eq!(read(&file(&func(0xD3, 5, &[0, 0xD0, 2, 1, 0, fl, 0xD0, 2, start, 0]))).unwrap().els, [x.clone()]);
+            assert_eq!(body(&doc(vec![x]))[9..14], [fl, 0xD0, 2, start, 0]);
+        }
+
+        // footnotes: the text starts with the place of the number;
+        // [New Ftn Num:5] holds 4; a note numbered with a character
+        let note = |t: &str, kind| c(Code::Note { kind, els: text(t) });
+        let foot = |fl: u8, n: u8, t: &str| func(0xD6, 0, &[&[fl, n, 0, 0, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x8D][..], t.as_bytes()].concat());
+        let endn = |fl: u8, n: u8, t: &str| func(0xD6, 1, &[&[fl, n, 0, 0, 0, 0, 0, 0x8D][..], t.as_bytes()].concat());
+        let place = func(0xD7, 5, &[0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let real = [foot(0, 1, "note one"), func(0xD3, 2, &[1, 0, 4, 0]), foot(0, 5, "note two"), endn(0, 1, "endnote one"), func(0xD3, 3, &[1, 0, 8, 0]), endn(0, 9, "endnote two"), place, vec![0x0C], func(0xD3, 3, &[1, 0, 0, 0])].concat();
+        let els = vec![note("note one", NoteKind::Foot), f(Fmt::NoteNum { end: false, n: 5 }), note("note two", NoteKind::Foot), note("endnote one", NoteKind::End), f(Fmt::NoteNum { end: true, n: 9 }), note("endnote two", NoteKind::End), f(Fmt::EndPlace), c(Code::HPg), f(Fmt::NoteNum { end: true, n: 1 })];
+        assert_eq!(read(&file(&real)).unwrap().els, els);
+        // (the last code: 6.2 writes the 1 that stood before the first
+        // [New End Num], we the number of the endnote before)
+        let b = body(&doc(els));
+        assert_eq!(b[..b.len() - 12], real[..real.len() - 12]);
+        assert_eq!(b[b.len() - 12..], func(0xD3, 3, &[9, 0, 0, 0]));
+
+        // [Ftn Opt]: 0.2" between notes, 0.75" kept together, numbers
+        // start again on each page, a "continued" message, notes below
+        // the text, a 2-inch line; then numbered with the character *
+        let mut o = crate::notes::NoteOpts::new(false);
+        (o.between, o.keep, o.per_page, o.continued, o.bottom) = (240, 900, true, true, false);
+        o.text_style = "[SUPRSCPT][Note Num][suprscpt]".into();
+        o.note_style = "     [SUPRSCPT][Note Num][suprscpt]".into();
+        let new = |fl: u8, chars: &[u8]| {
+            let mut v = vec![0u8; 78];
+            v[..7].copy_from_slice(&[0, 1, 0xF0, 0, 0x84, 3, fl]);
+            v[7..7 + chars.len()].copy_from_slice(chars);
+            v[18..25].copy_from_slice(&[0xC3, 5, 0xC3, 0x8D, 0xC4, 5, 0xC4]);
+            v[38..50].copy_from_slice(&[b' ', b' ', b' ', b' ', b' ', 0xC3, 5, 0xC3, 0x8D, 0xC4, 5, 0xC4]);
+            v
+        };
+        let real = func(0xD2, 3, &[new(0x2C, &[]), new(0x2C, &[])].concat());
+        assert_eq!(read(&file(&real)).unwrap().els, [f(Fmt::NoteOpt(Box::new(o.clone())))]);
+        assert_eq!(body(&doc(vec![f(Fmt::NoteOpt(Box::new(o.clone())))]))[4 + 78..4 + 156], new(0x2C, &[]));
+        (o.method, o.chars) = (2, "*".into());
+        let real = [func(0xD2, 3, &[new(0x2C, &[]), new(0x2D, &[1, 0x2A, 0])].concat()), foot(0x81, 0x2A, "a"), foot(0x82, 0x2A, "b")].concat();
+        let els = vec![f(Fmt::NoteOpt(Box::new(o))), note("a", NoteKind::Foot), note("b", NoteKind::Foot)];
+        assert_eq!(read(&file(&real)).unwrap().els, els);
+        assert_eq!(body(&doc(els))[164..], real[164..]);
+        // endnotes numbered with letters: flags 02, the note has its letter
+        let mut o = crate::notes::NoteOpts::new(true);
+        o.method = 1;
+        let b = body(&doc(vec![f(Fmt::NoteOpt(Box::new(o))), note("x", NoteKind::End)]));
+        assert_eq!((b[4 + 78 + 6], &b[164..]), (2, &endn(0x81, b'a', "x")[..]));
+
+        // a note as 6.2 writes it for a 5.1 file it has read: the style
+        // of the number is in the note
+        let six = [func(0xD6, 0, &[&[0, 1, 0, 0, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xC3, 5, 0xC3, b' ', b' ', b' ', b' ', b' ', 0x8D, 0xC4, 5, 0xC4][..], b"First"].concat()), func(0xD6, 1, &[&[0, 1, 0, 0, 0, 0, 0, 0xC3, 5, 0xC3, 0x8D, b'.', 0xC4, 5, 0xC4][..], b"An end"].concat())].concat();
+        assert_eq!(read(&file(&six)).unwrap().els, [note("First", NoteKind::Foot), note("An end", NoteKind::End)]);
+
+        // table of authorities: the section counts from 0, a byte, the
+        // short form; a new box number holds the number before
+        let b = body(&doc(vec![c(Code::Mark(Mark::ToA { section: 2, short: "Roe".into(), full: "Roe v. Wade".into() })), c(Code::BoxNewNum(crate::gfx::BoxKind::Figure, 6))]));
+        assert_eq!(b, [func(0xD7, 4, b"\x01\x00Roe\x00Roe v. Wade"), func(0xD3, 0x0C, &[0, 0, 0xA0, 0])].concat());
+    }
+
+    /// The password of a real file: `sesame`, typed in WordPerfect 6.2.
+    #[test]
+    fn password_of_a_real_wordperfect() {
+        use crate::wp5::{pw_crypt, pw_stored, read_protected};
+        // header bytes 12–13, and the first bytes behind the header
+        assert_eq!(pw_stored("sesame"), [0x7F, 0x68]);
+        assert_eq!(pw_stored("Pass123"), [0x2A, 0x58]);
+        let mut f = file(&[0xFB, 0xFF, 0x05, 0x00, 0x32, 0x00, 0x53, 0x01, 0x00, 0x00, 0x0C, 0x00, 0x5A, 0x00, 0x00, 0x00]);
+        pw_crypt(&mut f, "sesame");
+        assert_eq!(f[16..], [0xAF, 0xB2, 0x5F, 0x4B, 0x74, 0x49, 0x0D, 0x4A, 0x5C, 0x51, 0x50, 0x57, 0x1A, 0x51, 0x46, 0x57]);
+        // only the first 23 characters count
+        assert_eq!(pw_stored("abcdefghijklmnopqrstuvwx90"), [0x8B, 0x15]);
+        assert_eq!(pw_stored("abcdefghijklmnopqrstuvw"), [0x8B, 0x15]);
+        let mut d = doc(text("x"));
+        d.password = Some("abcdefghijklmnopqrstuvwx90".into());
+        assert!(read_protected(&write(&d), "ABCDEFGHIJKLMNOPQRSTUVW").is_ok());
+    }
+
+    /// Feature-group files for a look in a real WordPerfect (Reveal
+    /// Codes): `cargo test --release wp5w_verify -- --ignored`.
+    #[test]
+    #[ignore]
+    fn wp5w_verify() {
+        use crate::fmt::{LineNum, Paper};
+        let out = std::path::Path::new("test-out/v51");
+        std::fs::create_dir_all(out).unwrap();
+        let save = |name: &str, d: &Document| std::fs::write(out.join(name), write(d)).unwrap();
+        let line = |els: &mut Vec<El>, s: &str| {
+            els.extend(text(s));
+            els.push(c(Code::HRt));
+        };
+        let f = |x: Fmt| c(Code::Fmt(x));
+        // characters
+        let mut e = vec![];
+        line(&mut e, "Latin: äöüß ÄÖÜ é è ê ë ç ñ å ø æ œ Š ž ł ő ű ğ ş ı");
+        line(&mut e, "Greek: α β γ δ ε Ω Σ π μ λ");
+        line(&mut e, "Cyrillic: Привет мир Жук");
+        line(&mut e, "Typographic: “quoted” ‘single’ – — … • § ¶ © ® ™ £ ¥ ¢ ½ ¼ ° ± × ÷ « »");
+        line(&mut e, "Math: ≤ ≥ ≠ ∞ ∑ √ ∫ ≈ → ← ↑ ↓");
+        line(&mut e, "Box: ─ │ ┌ ┐ └ ┘ ═ ║ █ ░");
+        line(&mut e, "Hebrew: א ב ג");
+        e.extend(text("hard"));
+        e.push(c(Code::HardSpace));
+        e.extend(text("space soft"));
+        e.push(c(Code::SoftHyphen));
+        e.extend(text("hyphen hard"));
+        e.push(c(Code::HardHyphen));
+        e.extend(text("hyphen typed-hyphen q\u{303} over"));
+        e.push(f(Fmt::Ovrstk("o/".into())));
+        e.push(c(Code::HRt));
+        save("O1.WP5", &doc(e));
+        // attributes and fonts
+        let mut e = vec![];
+        for a in ATTRS {
+            e.push(c(Code::AttrOn(a)));
+            e.extend(text(a.mnemonic()));
+            e.push(c(Code::AttrOff(a)));
+            e.push(c(Code::HRt));
+        }
+        e.push(c(Code::Font(FontSpec { name: "Helvetica".into(), size_cpt: 1400 })));
+        line(&mut e, "Helvetica 14");
+        e.push(c(Code::Font(FontSpec { name: "Times Roman Bold".into(), size_cpt: 1000 })));
+        line(&mut e, "Times bold 10");
+        e.push(c(Code::Font(FontSpec { name: "Courier 10cpi".into(), size_cpt: 1200 })));
+        line(&mut e, "Courier 12");
+        save("O2.WP5", &doc(e));
+        // line format
+        let tabs = TabSet { stops: vec![TabStop { pos: 600, kind: TabKind::Left, dot_leader: false }, TabStop { pos: 2400, kind: TabKind::Decimal, dot_leader: true }, TabStop { pos: 3600, kind: TabKind::Center, dot_leader: false }, TabStop { pos: 4800, kind: TabKind::Right, dot_leader: false }], relative: true };
+        let abs = TabSet { stops: vec![TabStop { pos: 2400, kind: TabKind::Left, dot_leader: false }, TabStop { pos: 6000, kind: TabKind::Right, dot_leader: true }], relative: false };
+        let mut e = vec![c(Code::LRMargin { left: 1800, right: 900 }), c(Code::Just(Justify::Left)), c(Code::LineSpacing(150)), c(Code::TabSet(tabs))];
+        e.push(c(Code::Tab));
+        e.extend(text("a"));
+        e.push(c(Code::Tab));
+        e.extend(text("1.5"));
+        e.push(c(Code::Tab));
+        e.extend(text("mid"));
+        e.push(c(Code::Tab));
+        line(&mut e, "right");
+        e.push(c(Code::Indent));
+        line(&mut e, "indented");
+        e.push(c(Code::DblIndent));
+        line(&mut e, "both");
+        e.extend([c(Code::Indent), c(Code::MarRel)]);
+        line(&mut e, "hanging");
+        e.push(c(Code::Center));
+        line(&mut e, "centre");
+        e.push(c(Code::FlushRight));
+        line(&mut e, "flush");
+        e.extend(text("left"));
+        e.push(c(Code::FlushRightDot));
+        line(&mut e, "dots");
+        e.extend(text("left"));
+        e.push(c(Code::Center));
+        e.extend(text("mid"));
+        e.push(c(Code::FlushRight));
+        line(&mut e, "right");
+        e.push(c(Code::TabSet(abs)));
+        e.push(c(Code::Tab));
+        e.extend(text("abs"));
+        e.push(c(Code::Tab));
+        line(&mut e, "tab");
+        e.extend([f(Fmt::HardTab(TabKind::Left)), El::Ch('a'), f(Fmt::HardTab(TabKind::Center)), El::Ch('b'), f(Fmt::HardTab(TabKind::Right)), El::Ch('c'), f(Fmt::HardTab(TabKind::Decimal)), El::Ch('d'), f(Fmt::DecTab), El::Ch('e'), c(Code::HRt)]);
+        for j in [Justify::Center, Justify::Right, Justify::Full, Justify::Left] {
+            e.push(c(Code::Just(j)));
+            line(&mut e, "justified");
+        }
+        e.extend([c(Code::LineSpacing(200)), f(Fmt::LnHeight(Some(300))), f(Fmt::LnHeight(None)), f(Fmt::HZone { left: 10, right: 4 }), c(Code::Hyphenation(true)), c(Code::Hyphenation(false)), f(Fmt::JustLim { compress: 60, expand: 400 }), f(Fmt::WrdLtr { word: Spacing::Percent(120), letter: Spacing::Percent(110) }), f(Fmt::Kern(true)), f(Fmt::Kern(false))]);
+        e.extend([f(Fmt::LeadingAdj { primary: 20, secondary: 40 }), f(Fmt::Undrln { spaces: true, tabs: true }), f(Fmt::DecAlign { dec: ',', thou: '.' }), f(Fmt::Lang("DE".into())), f(Fmt::LnNum(Some(LineNum { count_blank: true, every: 2, pos: 720, start: 5, restart: true }))), f(Fmt::LnNum(None)), f(Fmt::Bline(true))]);
+        e.extend([f(Fmt::Adv(Adv::Up, 120)), f(Fmt::Adv(Adv::Down, 240)), f(Fmt::Adv(Adv::Left, 360)), f(Fmt::Adv(Adv::Right, 480)), f(Fmt::Adv(Adv::ToLine, 6000)), f(Fmt::Adv(Adv::ToPos, 3600)), f(Fmt::PtrCmnd("<27>E".into())), f(Fmt::ISRt), f(Fmt::CancelHyph)]);
+        line(&mut e, "end");
+        save("O3.WP5", &doc(e));
+        // page format
+        let mut e = vec![f(Fmt::Paper(Paper { w: 9921, h: 14031, ty: "Standard".into(), labels: None })), c(Code::TBMargin { top: 600, bottom: 1500 }), c(Code::CenterPage), c(Code::PageNumberPos(6)), f(Fmt::PgNumStyle("Page \u{2}".into()))];
+        e.push(c(Code::HeadFoot { which: 0, occ: Occurrence::Every, els: [vec![c(Code::Center)], text("Header A page \u{2}")].concat() }));
+        e.push(c(Code::HeadFoot { which: 1, occ: Occurrence::Odd, els: text("Header B odd") }));
+        e.push(c(Code::HeadFoot { which: 2, occ: Occurrence::Even, els: [text("Footer A "), vec![c(Code::AttrOn(Attr::Bold))], text("even"), vec![c(Code::AttrOff(Attr::Bold)), c(Code::HRt)], text("line 2")].concat() }));
+        e.push(c(Code::HeadFoot { which: 3, occ: Occurrence::Every, els: text("Footer B") }));
+        line(&mut e, "page one");
+        e.extend([f(Fmt::CndlEop(4)), f(Fmt::BlockPro(true))]);
+        line(&mut e, "protected");
+        e.extend([f(Fmt::BlockPro(false)), c(Code::WidowOrphan(true)), c(Code::HPg), c(Code::Suppress(5)), c(Code::PageNumber(7)), f(Fmt::Force { odd: true })]);
+        line(&mut e, "page two");
+        e.extend([c(Code::HPg), f(Fmt::PgNumRoman(3)), c(Code::PageNumberPos(0)), c(Code::HeadFoot { which: 0, occ: Occurrence::Discontinue, els: vec![] }), c(Code::WidowOrphan(false)), f(Fmt::InsertPgNum("\u{2}".into()))]);
+        line(&mut e, "page three");
+        save("O4.WP5", &doc(e));
+        // notes
+        let mut e = text("Text");
+        e.push(c(Code::Note { kind: NoteKind::Foot, els: [text("First "), vec![c(Code::AttrOn(Attr::Underline))], text("note"), vec![c(Code::AttrOff(Attr::Underline))]].concat() }));
+        e.extend(text(" more"));
+        e.push(c(Code::Note { kind: NoteKind::End, els: text("An endnote") }));
+        e.extend(text(" and"));
+        e.push(c(Code::Note { kind: NoteKind::Foot, els: [text("Second note"), vec![c(Code::HRt)], text("with two lines")].concat() }));
+        e.push(c(Code::HRt));
+        save("O5.WP5", &doc(e));
+        save("O6.WP5", &table());
+        // columns, lines, boxes
+        use crate::gfx::*;
+        let mut e = vec![c(Code::GLine(GLine { vertical: false, halign: 3, x: 0, valign: 0, y: 0, length: 7800, width: 16, gray: 100, ..GLine::new(false, 0) })), c(Code::HRt), c(Code::GLine(GLine { vertical: false, halign: 2, x: 0, valign: 0, y: 0, length: 3600, width: 60, gray: 50, ..GLine::new(false, 0) })), c(Code::HRt), c(Code::GLine(GLine { vertical: true, halign: 0, x: 0, valign: 0, y: 0, length: 0, width: 16, gray: 100, ..GLine::new(false, 0) }))];
+        let mut b = GBox::new(BoxKind::Text);
+        b.text = text("Text in a box");
+        b.caption = [vec![c(Code::BoxNum)], text(" caption")].concat();
+        b.width = 3000;
+        e.push(c(Code::GBox(Box::new(b))));
+        let mut b = GBox::new(BoxKind::Figure);
+        b.width = 2400;
+        b.height = 1800;
+        b.auto = 0;
+        b.hpos = HPos::Left;
+        e.push(c(Code::GBox(Box::new(b))));
+        let mut b = GBox::new(BoxKind::Equation);
+        b.equation = "x = {a + b} over c".into();
+        e.push(c(Code::GBox(Box::new(b))));
+        let mut b = GBox::new(BoxKind::User);
+        b.anchor = Anchor::Page;
+        b.vpos = VPos::Bottom;
+        b.hpos = HPos::Center;
+        b.text = text("user box");
+        b.contents = Contents::Text;
+        e.push(c(Code::GBox(Box::new(b))));
+        e.push(c(Code::BoxNewNum(BoxKind::Figure, 5)));
+        e.push(c(Code::BoxOpt(Box::new(BoxOpts::default_for(BoxKind::Figure)))));
+        line(&mut e, "after boxes");
+        e.extend([c(Code::ColDef { kind: ColKind::Newspaper, cols: vec![(1200, 4800), (5400, 9000)] }), c(Code::ColOn)]);
+        line(&mut e, "column one");
+        e.push(c(Code::HPg));
+        line(&mut e, "column two");
+        e.push(c(Code::ColOff));
+        e.extend([c(Code::ColDef { kind: ColKind::Parallel, cols: vec![(1200, 3000), (3600, 6000), (6600, 9000)] }), c(Code::ColOn)]);
+        e.extend(text("p1"));
+        e.push(c(Code::HPg));
+        e.extend(text("p2"));
+        e.push(c(Code::HPg));
+        e.extend(text("p3"));
+        e.push(c(Code::ColOff));
+        line(&mut e, "after columns");
+        save("O7.WP5", &doc(e));
+        // date, merge, mark text, comments, outline, math
+        let mut e = vec![c(Code::DateCode("3 1, 4".into())), c(Code::HRt), c(Code::Comment("A comment\nsecond line".into()))];
+        for m in ["FIELD", "END FIELD", "END RECORD", "DATE", "NEXT RECORD", "IF", "END IF", "KEYBOARD", "PAGE OFF", "COMMENT"] {
+            e.push(c(Code::Merge(m.into())));
+            if matches!(m, "FIELD" | "IF" | "COMMENT") {
+                e.extend(text("1~"));
+            }
+        }
+        e.push(c(Code::HRt));
+        e.extend([c(Code::Mark(Mark::Begin { list: false, n: 2 }))]);
+        e.extend(text("Heading"));
+        e.extend([c(Code::Mark(Mark::End { list: false, n: 2 })), c(Code::Mark(Mark::Begin { list: true, n: 3 }))]);
+        e.extend(text("listed"));
+        e.extend([c(Code::Mark(Mark::End { list: true, n: 3 })), c(Code::Mark(Mark::Index { heading: "Apples".into(), sub: "red".into() })), c(Code::Mark(Mark::ToA { section: 2, short: "Roe".into(), full: "Roe v. Wade".into() })), c(Code::Mark(Mark::ToA { section: 0, short: "Roe".into(), full: String::new() }))]);
+        e.extend([c(Code::Mark(Mark::Target { name: "TGT".into() })), c(Code::Mark(Mark::Ref { name: "TGT".into(), kind: 0, text: "?".into() })), c(Code::Mark(Mark::Ref { name: "TGT".into(), kind: 2, text: "?".into() })), c(Code::Mark(Mark::Subdoc("CHAP1.WP".into()))), c(Code::HRt)]);
+        e.extend([c(Code::Mark(Mark::DefToc { levels: 3, wrap_last: false, styles: [4, 3, 2, 1, 0] })), c(Code::Mark(Mark::EndDef)), c(Code::Mark(Mark::DefList { n: 3, style: 2 })), c(Code::Mark(Mark::EndDef)), c(Code::Mark(Mark::DefIndex { style: 1, concordance: "CONC.WP".into() })), c(Code::Mark(Mark::EndDef)), c(Code::Mark(Mark::DefToA { section: 2, dots: true, underline: false, blank: true })), c(Code::Mark(Mark::EndDef)), c(Code::HRt)]);
+        e.extend([c(Code::Outline(true)), c(Code::Outline(false)), c(Code::Math(true)), c(Code::MathOp('+')), c(Code::MathOp('=')), c(Code::MathOp('*')), c(Code::MathOp('t')), c(Code::MathOp('T')), c(Code::MathOp('N')), c(Code::MathOp('!')), c(Code::Math(false))]);
+        line(&mut e, "end");
+        save("O8.WP5", &doc(e));
+        // summary and initial codes
+        let mut d = doc(text("Initial codes: margins 0.5 and 2 inches, left justified."));
+        d.initial_codes = vec![c(Code::LRMargin { left: 600, right: 2400 }), c(Code::Just(Justify::Left)), c(Code::LineSpacing(200))];
+        (d.init.left, d.init.right, d.init.justify, d.init.line_spacing) = (600, 2400, Justify::Left, 200);
+        d.init.font = FontSpec { name: "Times Roman".into(), size_cpt: 1000 };
+        d.summary = Summary { descriptive_name: "A name".into(), subject: "The subject".into(), author: "An author".into(), typist: "T".into(), comments: "An abstract".into(), ..Summary::default() };
+        save("O9.WP5", &d);
+        // the newest codes
+        let mut e = vec![f(Fmt::Color(67, 0, 0))];
+        e.extend(text("red "));
+        e.push(f(Fmt::Color(50, 20, 10)));
+        e.extend(text("mixed "));
+        e.push(f(Fmt::Color(0, 0, 0)));
+        e.extend([f(Fmt::NoteNum { end: false, n: 5 }), f(Fmt::NoteNum { end: true, n: 9 })]);
+        let mut o = crate::notes::NoteOpts::new(false);
+        (o.within, o.between, o.keep, o.method, o.per_page, o.line, o.continued, o.bottom) = (200, 120, 900, 2, true, 2, true, false);
+        o.chars = "*+".into();
+        e.push(f(Fmt::NoteOpt(Box::new(o))));
+        let mut o = crate::notes::NoteOpts::new(true);
+        o.method = 1;
+        e.push(f(Fmt::NoteOpt(Box::new(o))));
+        e.push(c(Code::Note { kind: NoteKind::Foot, els: text("note") }));
+        e.push(c(Code::Note { kind: NoteKind::End, els: text("endnote") }));
+        e.extend([c(Code::HRt), f(Fmt::EndPlace)]);
+        line(&mut e, "end");
+        save("OA.WP5", &doc(e));
+    }
 }

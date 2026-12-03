@@ -217,6 +217,10 @@ fn cleanup(e: &mut Editor) {
 /// Accept (true) or reject (false) the changes in `from..to` (element range,
 /// whole runs that overlap it).
 fn resolve(e: &mut Editor, from: usize, to: usize, accept: bool) -> usize {
+    // one undo step of its own: Undo brings the marks back, nothing more
+    if e.doc.els.iter().any(|el| matches!(el, El::Code(Code::RevOn { .. }))) {
+        e.snapshot();
+    }
     let els = std::mem::take(&mut e.doc.els);
     // find runs
     let mut runs: Vec<(usize, usize, bool)> = vec![];
@@ -525,6 +529,134 @@ mod tests {
         assert_eq!(e.doc.plain_text(0, e.doc.len()), "acde");
         assert_eq!(count_changes(&e.doc), 0);
     }
+    use crate::keys::{Func, Input};
+    use crate::ui::Wp;
+
+    fn keys(wp: &mut Wp, s: &str) {
+        for c in s.chars() {
+            wp.input(Input::Char(c));
+        }
+    }
+
+    fn screen(wp: &Wp) -> String {
+        let mut g = crate::grid::Grid::new(80, 25, wp.theme.normal);
+        wp.draw(&mut g);
+        (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>().trim_end().to_string() + "\n").collect()
+    }
+
+    /// Undo after Accept or Reject brings back the marks and nothing else:
+    /// not the word typed before, and typing after it is a step of its own.
+    #[test]
+    fn accept_and_reject_are_one_undo_step() {
+        for (all, accept) in [(true, false), (true, true), (false, true)] {
+            let mut wp = Wp::new(80, 25);
+            keys(&mut wp, "old words ");
+            wp.input(Input::Func(Func::MarkText));
+            keys(&mut wp, "71");
+            assert!(wp.ed_ref().doc.track);
+            keys(&mut wp, "new text here");
+            let before = wp.ed_ref().doc.els.clone();
+            assert_eq!(count_changes(&wp.ed_ref().doc), 1);
+            wp.input(Input::Func(Func::MarkText));
+            // 5 Accept All, 6 Reject All (Yes), 3 Accept at the cursor
+            keys(&mut wp, match (all, accept) {
+                (true, false) => "76y",
+                (true, true) => "75y",
+                _ => "73",
+            });
+            assert_eq!(count_changes(&wp.ed_ref().doc), 0, "{all} {accept}");
+            assert_eq!(wp.ed_ref().doc.plain_text(0, 99), if accept { "old words new text here" } else { "old words " });
+            let after = wp.ed_ref().doc.els.clone();
+            wp.input(Input::Func(Func::CtrlLetter('Z')));
+            assert_eq!(wp.ed_ref().doc.els, before, "{all} {accept}");
+            // again, then text typed after it: Undo takes the typing only
+            wp.input(Input::Func(Func::MarkText));
+            keys(&mut wp, if accept { "75y" } else { "76y" });
+            wp.ed().doc.track = false;
+            assert_eq!(wp.ed_ref().doc.els, after);
+            keys(&mut wp, "x");
+            wp.input(Input::Func(Func::CtrlLetter('Z')));
+            assert_eq!(wp.ed_ref().doc.els, after, "{all} {accept}");
+            wp.input(Input::Func(Func::CtrlLetter('Z')));
+            assert_eq!(wp.ed_ref().doc.els, before, "{all} {accept}");
+        }
+    }
+
+    /// With Block on, Alt-F5 and Ctrl-F5 still reach what this program
+    /// does with a Block there; with the extras hidden they are as in 5.1.
+    #[test]
+    fn block_reaches_track_changes_document_info_and_links() {
+        fn tracked() -> Wp {
+            let mut wp = Wp::new(80, 25);
+            keys(&mut wp, "one ");
+            wp.ed().doc.track = true;
+            keys(&mut wp, "two");
+            wp.ed().doc.track = false;
+            wp.input(Input::Func(Func::Right));
+            keys(&mut wp, " three ");
+            wp.ed().doc.track = true;
+            keys(&mut wp, "four");
+            assert_eq!(count_changes(&wp.ed_ref().doc), 2);
+            // Block: the first change
+            wp.ed().cursor = 0;
+            wp.ed().block_anchor = Some(0);
+            wp.ed().cursor = 6;
+            wp
+        }
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            // Alt-F5, 5 Track Changes, 4 Reject: the change in the Block only
+            let mut wp = tracked();
+            wp.input(Input::Func(Func::MarkText));
+            let s = screen(&wp);
+            assert!(s.contains("ToA") && s.contains("Track Changes") && s.contains("Bookmark/Link"), "{boxes}: {s}");
+            keys(&mut wp, "54");
+            assert_eq!(wp.ed_ref().doc.plain_text(0, 99), "one  three four", "{boxes}");
+            assert_eq!(count_changes(&wp.ed_ref().doc), 1);
+            assert!(!wp.has_screens() && wp.ed_ref().block_anchor.is_none());
+            // Alt-F5, 6 Bookmark/Link, 1 Hyperlink: the Block is the link's text
+            let mut wp = tracked();
+            wp.input(Input::Func(Func::MarkText));
+            keys(&mut wp, "61example.org");
+            wp.input(Input::Func(Func::Enter));
+            assert!(matches!(wp.ed_ref().doc.els.first(), Some(El::Code(Code::Link(u))) if u.contains("example.org")), "{boxes}: {:?}", wp.ed_ref().doc.els);
+            assert_eq!(wp.ed_ref().doc.plain_text(0, 99), "one two three four");
+            // Ctrl-F5: Document Info with its Block column
+            let mut wp = tracked();
+            wp.input(Input::Func(Func::TextInOut));
+            let s = screen(&wp);
+            assert_eq!(s.contains("Create a comment?"), !boxes, "{s}");
+            if !boxes {
+                keys(&mut wp, "n");
+            }
+            assert!(screen(&wp).contains("Document Info") && wp.ed_ref().block_anchor.is_some(), "{boxes}: {}", screen(&wp));
+            keys(&mut wp, "7");
+            assert!(screen(&wp).contains("Block"), "{boxes}: {}", screen(&wp));
+            // Ctrl-F5, the comment of 5.1 (6.x: under 4 Comment)
+            let mut wp = tracked();
+            wp.input(Input::Func(Func::TextInOut));
+            keys(&mut wp, if boxes { "4y" } else { "y" });
+            assert!(wp.ed_ref().doc.els.iter().any(|e| matches!(e, El::Code(Code::Comment(_)))), "{boxes}");
+            assert!(!wp.has_screens());
+        }
+        crate::dlg::set(false);
+        // extras hidden: 5.1's four marks, and No leaves
+        crate::dlg::set_extras(false);
+        let mut wp = tracked();
+        wp.input(Input::Func(Func::MarkText));
+        let s = screen(&wp);
+        assert!(s.contains("ToA") && !s.contains("Track Changes") && !s.contains("Bookmark/Link"), "{s}");
+        keys(&mut wp, "5");
+        assert_eq!(count_changes(&wp.ed_ref().doc), 2);
+        while wp.has_screens() {
+            wp.input(Input::Func(Func::Cancel));
+        }
+        wp.input(Input::Func(Func::TextInOut));
+        keys(&mut wp, "n");
+        assert!(!wp.has_screens() && wp.ed_ref().block_anchor.is_some());
+        crate::dlg::set_extras(true);
+    }
+
     #[test]
     fn backspace_builds_one_run() {
         let mut e = ed("abcdef");
