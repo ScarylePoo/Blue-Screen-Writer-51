@@ -295,6 +295,8 @@ The bottom line shows:
 | **Arrow keys** | Scroll the enlarged page. In Thumbnails: go to the next or previous page. |
 | grey **+** / **-** | Scroll down / up by a larger step |
 | **Home** | Back to the top left corner of the page |
+| **Home**, **Up** / **Home**, **Down** | The top / bottom of the page |
+| **Home**, **Home**, **Up** / **Home**, **Home**, **Down** | The first / last page |
 | **F7** | Back to the document |
 | **Esc**, **Enter**, **Space**, **0** | Back to the Print screen |
 

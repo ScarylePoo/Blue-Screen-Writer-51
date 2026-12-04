@@ -185,6 +185,79 @@ pub fn build_pages(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metri
     build_pages_flat(doc, layout, m, only)
 }
 
+/// Ink of the shadow copy behind [Shadow] text: half black.
+pub const SHADOW_GRAY: u8 = 128;
+
+/// Attributes the way the printer gets them, alike for every way out
+/// (Windows printing and PDF, the built-in PDF writer, the Mac, View
+/// Document): `[SM CAP]` text as capitals, the small letters as smaller
+/// capitals; `[SHADW]` text with a gray copy of itself a little to the
+/// right and below, behind it (as WordPerfect prints shadow on a printer
+/// that has no shadow of its own).
+pub fn print_effects(pages: &mut [Page]) {
+    for p in pages {
+        if !p.runs.iter().any(|r| r.attrs.has(Attr::SmallCaps) || r.attrs.has(Attr::Shadow)) {
+            continue;
+        }
+        let mut out = Vec::with_capacity(p.runs.len() + 4);
+        for r in std::mem::take(&mut p.runs) {
+            for r in small_caps(r) {
+                if r.attrs.has(Attr::Shadow) {
+                    // (about 1/16 of the size: 0.01" at 12 point)
+                    let off = (r.size_cpt as i32 / 6 / 16).max(3);
+                    let mut sh = r.clone();
+                    sh.x += off;
+                    sh.y += off;
+                    sh.gray = SHADOW_GRAY;
+                    for a in [Attr::Shadow, Attr::Underline, Attr::DblUnderline, Attr::Strikeout, Attr::Redline] {
+                        sh.attrs.set(a, false);
+                    }
+                    sh.els = vec![NO_EL; sh.text.len()];
+                    out.push(sh);
+                }
+                out.push(r);
+            }
+        }
+        p.runs = out;
+    }
+}
+
+/// A run in small capitals cut into pieces of capitals at the full size
+/// and of small letters made capitals at 4/5 of it; each piece keeps its
+/// characters where they were.
+fn small_caps(r: Run) -> Vec<Run> {
+    if !r.attrs.has(Attr::SmallCaps) {
+        return vec![r];
+    }
+    let mut out: Vec<Run> = vec![];
+    let mut x = r.x;
+    for (k, &ch) in r.text.iter().enumerate() {
+        let small = ch.is_lowercase();
+        let adv = r.adv.get(k).copied().unwrap_or(0);
+        let size = if small { r.size_cpt * 4 / 5 } else { r.size_cpt };
+        let el = r.els.get(k).copied();
+        let up: Vec<char> = if small { ch.to_uppercase().collect() } else { vec![ch] };
+        let same = out.last().is_some_and(|l| l.size_cpt == size);
+        if !same {
+            let mut n = r.clone();
+            n.attrs.set(Attr::SmallCaps, false);
+            (n.x, n.size_cpt, n.text, n.adv, n.els) = (x, size, vec![], vec![], vec![]);
+            out.push(n);
+        }
+        let l = out.last_mut().unwrap();
+        // (a letter that is two capitals: the second takes no room)
+        for (j, u) in up.iter().enumerate() {
+            l.text.push(*u);
+            l.adv.push(if j == 0 { adv } else { 0 });
+            if let Some(e) = el.filter(|_| !r.els.is_empty()) {
+                l.els.push(e);
+            }
+        }
+        x += adv;
+    }
+    out
+}
+
 /// `only`: the pages (first, last; 1-based) whose text is wanted — the
 /// others come out with their size, lines and numbers but without the text.
 fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metrics, only: Option<(u32, u32)>) -> Vec<Page> {
@@ -309,18 +382,22 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
         let first_el = line.cells.first().map_or(line.start, |c| c.el).clamp(line.start, line.end);
         let line_just = doc.els[line.start..first_el].iter().rev().find_map(|e| if let El::Code(Code::Just(j)) = e { Some(*j) } else { None }).unwrap_or(just);
         let all_lines = line_just == Justify::FullAll && matches!(line.term, LineEnd::Hard | LineEnd::HardPage | LineEnd::Eof);
-        if (matches!(line_just, Justify::Full | Justify::FullAll) && line.term == LineEnd::Soft || all_lines) && !rtl_line {
+        // (the last line of a paragraph only shrinks, when it took in
+        // more than fits)
+        let soft = line.term == LineEnd::Soft || all_lines;
+        if matches!(line_just, Justify::Full | Justify::FullAll) && !rtl_line {
             let last_nonspace = line.cells.iter().rposition(|c| c.ch != ' ');
             if let Some(ln) = last_nonspace {
                 let last = &line.cells[ln];
                 let (_, xpos) = line.caret_of(last.el);
                 let end = xpos + m.width(&font, scaled(last.attrs, font.size_cpt), last.ch);
                 let spaces = line.cells[..ln].iter().filter(|c| c.ch == ' ').count();
-                if spaces > 0 && end < rm {
+                // (a line that took in more than fits: its spaces shrink)
+                if spaces > 0 && (end > rm || soft && end < rm) {
                     extra_per_space = (rm - end) as f64 / spaces as f64;
                     // [Just Lim]: spaces stretch at most to expand %
                     let (_, expand) = fxs.just_lim;
-                    if expand > 100 && !all_lines {
+                    if expand > 100 && !all_lines && extra_per_space > 0.0 {
                         let sw = m.width(&font, font.size_cpt, ' ') as f64;
                         extra_per_space = extra_per_space.min(sw * (expand as f64 - 100.0) / 100.0);
                     }
@@ -430,8 +507,8 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                         k += 1;
                         continue;
                     }
-                    if matches!(c, Code::Mark(Mark::Ref { .. }) | Code::FlushRightDot | Code::Tab) {
-                        // cross-reference values and dot leaders
+                    if matches!(c, Code::Mark(Mark::Ref { .. }) | Code::DateCode(_) | Code::FlushRightDot | Code::Tab) {
+                        // cross-reference values, dates and dot leaders
                         if let Some(r) = run.take() {
                             page.runs.push(r);
                         }
@@ -440,7 +517,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                             let a = first.attrs;
                             let size = scaled(a, cur_font.size_cpt);
                             let (_, x0) = line.caret_of(k);
-                            if matches!(c, Code::Mark(_)) {
+                            if matches!(c, Code::Mark(_) | Code::DateCode(_)) {
                                 let text: Vec<char> = cells.iter().map(|x| x.ch).collect();
                                 let adv: Vec<i32> = text.iter().map(|ch| m.width(&cur_font, size, *ch)).collect();
                                 let els = vec![k as u32; text.len()];
@@ -587,11 +664,14 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
             let run_font = if crate::cjk::is_cjk(cell.ch) {
                 let jp = *line_jp.get_or_insert_with(|| crate::cjk::para_japanese(&doc.els, line.start));
                 crate::fonts::font_for_char(&cur_font.name, cell.ch, jp)
+            } else if crate::fonts::needs_fallback_check(cell.ch) {
+                // (symbols the font lacks: a font that has them)
+                crate::fonts::font_for_char(&cur_font.name, cell.ch, false)
             } else {
                 cur_font.name.clone()
             };
             let mut x = xpos + acc.round() as i32;
-            if cell.ch == ' ' && extra_per_space > 0.0 {
+            if cell.ch == ' ' && extra_per_space != 0.0 {
                 acc += extra_per_space;
             }
             let dy = if cur_attrs.has(Attr::Superscript) {
@@ -624,7 +704,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                 let _ = x;
             }
             let r = run.as_mut().unwrap();
-            let extra = if cell.ch == ' ' && extra_per_space > 0.0 { extra_per_space.round() as i32 } else { 0 };
+            let extra = if cell.ch == ' ' && extra_per_space != 0.0 { extra_per_space.round() as i32 } else { 0 };
             r.text.push(cell.ch);
             r.adv.push(w + extra);
             r.els.push(k as u32);
@@ -669,11 +749,15 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
     // headers, footers and footnotes
     let hf_seps = crate::fmtpage::hf_seps(doc, layout);
     let note_ctx = crate::notes::Ctx::new(doc);
+    // (the top and bottom margins in effect on each page: a [T/B Mar] in
+    // the text moves headers, footers and footnotes too)
+    let page_margins = crate::fmtpage::margins_per_page(doc, layout);
     for p in pages.iter_mut() {
         if only.is_some_and(|(a, b)| p.number < a || p.number > b) {
             continue;
         }
         let pi = p.number as usize - 1;
+        let (m_top, m_bottom) = page_margins.get(pi).map_or((init.top, init.bottom), |x| (x.2, x.3));
         let mut wm: Vec<Run> = vec![];
         if let Some(hf) = layout.page_hf.get(pi) {
             for (w, idx) in hf.iter().enumerate() {
@@ -689,7 +773,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                             continue;
                         }
                         let els = substitute_page_number(&crate::counters::flatten_at(doc, *idx, els), &info);
-                        let (mut runs, _) = nested_runs(doc, &els, m, init.top);
+                        let (mut runs, _) = nested_runs(doc, &els, m, m_top);
                         runs.iter_mut().for_each(|r| r.gray = WATERMARK_GRAY);
                         wm.extend(runs);
                         continue;
@@ -699,11 +783,11 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     }
                     let els = substitute_page_number(&crate::counters::flatten_at(doc, *idx, els), &info);
                     if w < 2 {
-                        let (runs, _) = nested_runs(doc, &els, m, init.top);
+                        let (runs, _) = nested_runs(doc, &els, m, m_top);
                         p.runs.extend(runs);
                     } else {
                         let h = crate::layout::block_height(doc, &els, m);
-                        let (runs, _) = nested_runs(doc, &els, m, p.height - init.bottom - h);
+                        let (runs, _) = nested_runs(doc, &els, m, p.height - m_bottom - h);
                         p.runs.extend(runs);
                     }
                 }
@@ -761,8 +845,8 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     trail = if pc.last { o.between } else { 0 };
                     total += trail;
                 }
-                let text_end = layout.lines.iter().filter(|l| l.page == p.number).map(|l| l.y + l.height).max().unwrap_or(init.top);
-                let mut y = p.height - init.bottom - footer_h - total;
+                let text_end = layout.lines.iter().filter(|l| l.page == p.number).map(|l| l.y + l.height).max().unwrap_or(m_top);
+                let mut y = p.height - m_bottom - footer_h - total;
                 if y < text_end + crate::layout::NOTE_SEP {
                     // (the room below the last note may hang over)
                     y = (y + trail).min(text_end + crate::layout::NOTE_SEP);
@@ -827,14 +911,20 @@ fn table_headers(layout: &Layout, pages: &mut [Page], line_runs: &[(usize, usize
     }
 }
 
+/// How far each stroke of a double table line is from its middle (WPU).
+const DOUBLE_OFF: i32 = 16;
+
 /// Stroke width and, for a double line, how far its two strokes are from
 /// the middle (WPU).
+/// (WordPerfect 5.1 prints a single table line about 0.012" wide and a
+/// double one as two such strokes 0.027" apart, middle to middle: thinner
+/// or closer, the two strokes run together into one line on paper.)
 fn rule_strokes(style: LineStyle) -> (i32, &'static [i32]) {
     match style {
         LineStyle::None => (0, &[]),
-        LineStyle::Single | LineStyle::Dashed => (6, &[0]),
-        LineStyle::Dotted => (8, &[0]),
-        LineStyle::Double => (6, &[-6, 6]),
+        LineStyle::Single | LineStyle::Dashed => (14, &[0]),
+        LineStyle::Dotted => (14, &[0]),
+        LineStyle::Double => (12, &[-DOUBLE_OFF, DOUBLE_OFF]),
         LineStyle::Thick => (30, &[0]),
         LineStyle::ExtraThick => (54, &[0]),
     }
@@ -868,7 +958,7 @@ fn table_rule(p: &mut Page, horizontal: bool, style: LineStyle, mid: i32, from: 
     let trim = |m: &Meet, off: i32| -> i32 {
         let (a, b) = if off < 0 { (m.before, m.after) } else { (m.after, m.before) };
         match crate::grid::rule_end(double, m.opp != LineStyle::None, a == LineStyle::Double, b == LineStyle::Double) {
-            1 => 3,
+            1 => DOUBLE_OFF - rule_strokes(LineStyle::Double).0 / 2,
             -1 => -rule_half(LineStyle::Double),
             // an end without a line straight ahead reaches under the
             // lines it meets
@@ -887,7 +977,7 @@ fn table_rule(p: &mut Page, horizontal: bool, style: LineStyle, mid: i32, from: 
         // (on, period) of dashes and dots
         let pattern = match style {
             LineStyle::Dashed => Some((60, 100)),
-            LineStyle::Dotted => Some((8, 24)),
+            LineStyle::Dotted => Some((14, 42)),
             _ => None,
         };
         match pattern {
@@ -1101,31 +1191,81 @@ mod tests {
         };
         // no line, a thin one, the thick ones (centred on 1000)
         assert!(draw(true, none, NO_MEET, NO_MEET).is_empty());
-        assert_eq!(draw(true, Single, NO_MEET, NO_MEET), vec![(2000, 997, 1000, 6)]);
+        assert_eq!(draw(true, Single, NO_MEET, NO_MEET), vec![(2000, 993, 1000, 14)]);
         assert_eq!(draw(false, Thick, NO_MEET, NO_MEET), vec![(985, 2000, 30, 1000)]);
         assert_eq!(draw(true, ExtraThick, NO_MEET, NO_MEET), vec![(2000, 973, 1000, 54)]);
-        // double: two thin rules
-        assert_eq!(draw(true, Double, NO_MEET, NO_MEET), vec![(2000, 991, 1000, 6), (2000, 1003, 1000, 6)]);
+        // double: two thin rules, far enough apart to print as two
+        assert_eq!(draw(true, Double, NO_MEET, NO_MEET), vec![(2000, 978, 1000, 12), (2000, 1010, 1000, 12)]);
         // dashes and dots end with the line
         let dashes = draw(true, Dashed, NO_MEET, NO_MEET);
         assert_eq!(dashes.len(), 10);
-        assert_eq!((dashes[0], dashes[9]), ((2000, 997, 60, 6), (2900, 997, 60, 6)));
+        assert_eq!((dashes[0], dashes[9]), ((2000, 993, 60, 14), (2900, 993, 60, 14)));
         let dots = draw(false, Dotted, NO_MEET, NO_MEET);
-        assert_eq!(dots.len(), 42);
-        assert!(dots.iter().all(|r| r.1 + r.3 <= 3000 && r.2 == 8));
+        assert_eq!(dots.len(), 24);
+        assert!(dots.iter().all(|r| r.1 + r.3 <= 3000 && r.2 == 14));
         // the top left corner of a double frame: the outer stroke goes
         // round the outside, the inner one starts at the inner stroke of
         // the line going down
         let corner = meet(none, none, Double);
-        assert_eq!(draw(true, Double, corner, NO_MEET), vec![(1991, 991, 1009, 6), (2003, 1003, 997, 6)]);
+        assert_eq!(draw(true, Double, corner, NO_MEET), vec![(1978, 978, 1022, 12), (2010, 1010, 990, 12)]);
         // a single line running into a double one stops at its near stroke
         // (both ends), one that goes on straight is not cut
         let into = meet(none, Double, Double);
-        assert_eq!(draw(true, Single, into, into), vec![(2003, 997, 994, 6)]);
+        assert_eq!(draw(true, Single, into, into), vec![(2010, 993, 980, 14)]);
         let through = meet(Single, Double, Double);
-        assert_eq!(draw(true, Single, through, NO_MEET), vec![(2000, 997, 1000, 6)]);
+        assert_eq!(draw(true, Single, through, NO_MEET), vec![(2000, 993, 1000, 14)]);
         // a corner of single lines closes; so does one with a thick line
-        assert_eq!(draw(true, Single, meet(none, none, Single), NO_MEET), vec![(1997, 997, 1003, 6)]);
-        assert_eq!(draw(true, Single, meet(none, Thick, none), NO_MEET), vec![(1985, 997, 1015, 6)]);
+        assert_eq!(draw(true, Single, meet(none, none, Single), NO_MEET), vec![(1993, 993, 1007, 14)]);
+        assert_eq!(draw(true, Single, meet(none, Thick, none), NO_MEET), vec![(1985, 993, 1015, 14)]);
+    }
+
+    /// [SHADW] and [SM CAP] print, in a table cell as anywhere (PRINTER.TST
+    /// printed both as plain text).
+    #[test]
+    fn shadow_and_small_caps_print() {
+        use crate::layout::MonoMetrics;
+        let on = |a| El::Code(Code::AttrOn(a));
+        let off = |a| El::Code(Code::AttrOff(a));
+        let text = |s: &str| s.chars().map(El::Ch).collect::<Vec<_>>();
+        let mut d = Document::from_text("");
+        d.els.clear();
+        d.els.extend([El::Code(Code::TblDef { cols: vec![2400, 2400] }), El::Code(Code::Row), El::Code(Code::Cell), on(Attr::Shadow)]);
+        d.els.extend(text("Shadow"));
+        d.els.extend([off(Attr::Shadow), El::Code(Code::Cell), on(Attr::SmallCaps)]);
+        d.els.extend(text("Small Caps"));
+        d.els.extend([off(Attr::SmallCaps), El::Code(Code::TblOff), on(Attr::SmallCaps)]);
+        d.els.extend(text("Out"));
+        d.els.push(off(Attr::SmallCaps));
+        let l = crate::layout::layout(&d, &MonoMetrics);
+        let mut pages = build_pages(&d, &l, &MonoMetrics);
+        let before = pages[0].runs.clone();
+        print_effects(&mut pages);
+        let runs = &pages[0].runs;
+        let s = |r: &Run| r.text.iter().collect::<String>();
+        // shadow: a gray copy a little right and down, drawn first
+        let k = runs.iter().position(|r| s(r) == "Shadow" && r.gray == 0).unwrap();
+        let (main, copy) = (&runs[k], &runs[k - 1]);
+        assert_eq!(s(copy), "Shadow");
+        assert_eq!((copy.gray, copy.x - main.x, copy.y - main.y), (SHADOW_GRAY, 12, 12));
+        assert!(!copy.attrs.has(Attr::Shadow) && copy.els.iter().all(|e| *e == NO_EL));
+        // small caps: capitals, the small letters 4/5 the size, each letter
+        // where it was
+        for word in ["Small Caps", "Out"] {
+            let old = before.iter().find(|r| s(r) == word).unwrap();
+            let parts: Vec<&Run> = runs.iter().filter(|r| r.y == old.y && r.x >= old.x && r.x < old.x + old.adv.iter().sum::<i32>()).collect();
+            let shown: String = parts.iter().map(|r| s(r)).collect();
+            assert_eq!(shown, word.to_uppercase());
+            assert!(parts.iter().all(|r| !r.attrs.has(Attr::SmallCaps)));
+            for r in &parts {
+                let small = old.text.iter().zip(&old.adv).scan(old.x, |x, (c, a)| {
+                    let at = *x;
+                    *x += a;
+                    Some((at, c.is_lowercase()))
+                });
+                let lower = small.clone().find(|(at, _)| *at == r.x).unwrap().1;
+                assert_eq!(r.size_cpt, if lower { old.size_cpt * 4 / 5 } else { old.size_cpt }, "{word}: {}", s(r));
+            }
+            assert_eq!(parts.iter().map(|r| r.adv.iter().sum::<i32>()).sum::<i32>(), old.adv.iter().sum::<i32>());
+        }
     }
 }

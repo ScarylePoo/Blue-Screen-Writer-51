@@ -2305,13 +2305,13 @@ mod tests {
             (on, all.len())
         };
         let (single, n_single) = rules("");
-        assert_eq!(single.iter().map(|r| r.2).collect::<Vec<_>>(), vec![6]);
+        assert_eq!(single.iter().map(|r| r.2).collect::<Vec<_>>(), vec![14]);
         assert_eq!(n_single, 3);
         assert!(rules("311").0.is_empty() && rules("311").1 == 2);
         // double: two thin rules side by side
         let (double, _) = rules("313");
         assert_eq!(double.len(), 2);
-        assert!(double.iter().all(|r| r.2 == 6) && (double[0].0 - double[1].0).abs() == 12);
+        assert!(double.iter().all(|r| r.2 == 12) && (double[0].0 - double[1].0).abs() == 32);
         // dashed and dotted: pieces
         assert!(rules("314").1 >= 4 && rules("315").1 > rules("314").1);
         assert_eq!(rules("316").0.iter().map(|r| r.2).collect::<Vec<_>>(), vec![30]);

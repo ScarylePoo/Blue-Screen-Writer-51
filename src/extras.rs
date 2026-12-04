@@ -1405,7 +1405,7 @@ mod tests {
 
     #[test]
     fn make_it_fit_shrinks_and_stretches() {
-        let d = long_doc(22);
+        let d = long_doc(32);
         let m = MonoMetrics;
         let now = page_count(&d, &m);
         assert!(now >= 3, "{now}");
@@ -1477,7 +1477,7 @@ mod tests {
     #[test]
     fn make_it_fit_menus_of_both_interfaces() {
         // 5.1: Shift-F8, M; 1, pages, Enter; 8 Make It Fit; one undo step
-        let d = long_doc(22);
+        let d = long_doc(32);
         let now = page_count(&d, &MonoMetrics);
         let mut wp = wp_with(d.clone());
         wp.ed().cursor = 100;

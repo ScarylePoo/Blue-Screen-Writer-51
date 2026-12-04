@@ -492,6 +492,7 @@ impl Settings {
 
     pub fn apply(&self, wp: &mut Wp) {
         crate::fileio::set_default_ext(&self.default_format);
+        crate::layout::GERMAN_DATES.store(self.german_dates, std::sync::atomic::Ordering::Relaxed);
         crate::dlg::set(self.interface == "62");
         crate::formula::set_normal_order(self.formula_order == "62");
         crate::dlg::set_extras(self.show_extras);

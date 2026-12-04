@@ -373,9 +373,11 @@ The new setting is inserted as a code at the cursor position.
 |---|---|
 | **1 Hyphenation** | Yes switches automatic hyphenation on from here. Long words at the end of a line are then divided according to the language's hyphenation rules. See also "Prompt for Hyphenation" in [Setup](Setup). |
 | **2 Hyphenation Zone** | Left and right zone in per cent of the line width (standard 10% and 4%). A smaller zone means more hyphenation. |
-| **3 Justification** | 1 Left, 2 Center, 3 Right, 4 Full (both margins straight), 5 Full, All Lines (from WordPerfect 6; see [Full, All Lines](#full-all-lines) below). A new document starts with Full, as in 5.1, or with Left, as in 6.2: the Work Like row **N** New Documents Start with decides ([Setup](Setup#l-work-like)). |
+| **3 Justification** | 1 Left, 2 Center, 3 Right, 4 Full (both margins straight; as in 5.1, the spaces of a line may shrink down to the compression limit of *Word Spacing Justification Limits*, 60% unless set otherwise, to take in one more word), 5 Full, All Lines (from WordPerfect 6; see [Full, All Lines](#full-all-lines) below). A new document starts with Full, as in 5.1, or with Left, as in 6.2: the Work Like row **N** New Documents Start with decides ([Setup](Setup#l-work-like)). |
 | **4 Line Height** | 1 Auto (follows the font size) or 2 Fixed (type a height, for example 0.25"). |
 | **5 Line Numbering** | Numbers the lines in the left margin, for legal and translation work. Answer Y, then set: 1 Count Blank Lines, 2 Number Every n Lines, 3 Position of Number from Left Edge, 4 Starting Number, 5 Restart Numbering on Each Page. Press F7 when done. Answer N to switch it off from here. |
+
+**Line numbers on alternating sides** (left on odd pages, right on even ones, as for facing pages): put the Line Numbering code into the headers instead of the text, as in 5.1. Create Header A on **Odd Pages** and, inside it, set Line Numbering with the position at the left (for example 0.4"); create Header B on **Even Pages** with Line Numbering at the right (for example 8.1"). A header may be otherwise empty. The Line Numbering code in the header printed on a page sets the numbers of that page; one in the text itself still counts from where it stands.
 | **6 Line Spacing** | 1 for single, 2 for double, 1.5 and so on. |
 | **7 Margins Left/Right** | The distance from the left and right edges of the paper (standard 1"). |
 | **8 Tab Set** | Opens the tab ruler (see below). |

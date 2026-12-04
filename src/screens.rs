@@ -91,6 +91,17 @@ impl Screen for Prompt {
     fn kind(&self) -> ScreenKind {
         ScreenKind::Prompt
     }
+    fn take_text(&mut self, s: &str) -> bool {
+        if std::mem::replace(&mut self.first_key, false) && self.replace_on_type {
+            self.text.clear();
+            self.pos = 0;
+        }
+        for c in s.chars() {
+            self.text.insert(self.pos, c);
+            self.pos += 1;
+        }
+        true
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let first = std::mem::replace(&mut self.first_key, false);
         match i {
@@ -101,6 +112,11 @@ impl Screen for Prompt {
                 }
                 self.text.insert(self.pos, *c);
                 self.pos += 1;
+            }
+            // (Compose: what it makes comes back through `take_text`)
+            Input::Func(Func::Compose) => {
+                self.first_key = first;
+                return Outcome::Push(crate::menus::compose());
             }
             Input::Func(Func::AltLetter(c)) if self.alt_letters => {
                 self.text = format!("ALT{}", c.to_ascii_uppercase()).chars().collect();

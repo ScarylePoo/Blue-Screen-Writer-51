@@ -150,7 +150,38 @@ pub fn body_effects(doc: &Document, layout: &Layout, infos: &[PageInfo], pages: 
             }
         }
     }
+    // a [Ln Num] code in the header or footer printed on a page counts for
+    // the text of that page, as in 5.1: with one in Header A (odd pages)
+    // and another in Header B (even pages) the numbers alternate sides
+    let hf_ln = |page: u32| -> Option<Option<crate::fmt::LineNum>> {
+        let pi = page as usize - 1;
+        let suppress = infos.get(pi).map_or(0, |i| i.suppress);
+        let hf = layout.page_hf.get(pi)?;
+        let mut found = None;
+        for (w, idx) in hf.iter().enumerate().take(4) {
+            let Some(El::Code(Code::HeadFoot { occ, els, .. })) = idx.and_then(|i| doc.els.get(i)) else { continue };
+            if !occ.applies(page) || suppress & (4 << w) != 0 {
+                continue;
+            }
+            for e in els {
+                if let El::Code(Code::Fmt(Fmt::LnNum(n))) = e {
+                    found = Some(n.clone());
+                }
+            }
+        }
+        found
+    };
     for line in &layout.lines {
+        if line.page != last_page {
+            if let Some(n) = hf_ln(line.page) {
+                // (a first one starts the count; later ones keep counting
+                // unless numbering restarts on each page)
+                if cfg.is_none() {
+                    count = n.as_ref().map(|c| c.start.saturating_sub(1)).unwrap_or(0);
+                }
+                cfg = n;
+            }
+        }
         for k in line.start..line.end.min(doc.els.len()) {
             if let El::Code(Code::Fmt(Fmt::LnNum(n))) = &doc.els[k] {
                 cfg = n.clone();
@@ -353,6 +384,31 @@ mod tests {
         let pages = crate::page::build_pages(&d, &l, &MonoMetrics);
         let nums: Vec<String> = pages[0].runs.iter().filter(|r| r.x == 720).map(|r| r.text.iter().collect()).collect();
         assert_eq!(nums, vec!["1", "2", "3"]);
+    }
+
+    /// The 5.1 way to number lines on alternating sides: a [Ln Num] code in
+    /// Header A on odd pages, another (at the right) in Header B on even ones.
+    #[test]
+    fn line_numbers_from_the_headers_alternate() {
+        let mut d = Document::from_text(&"line\n".repeat(120));
+        let ln = |pos| El::Code(Code::Fmt(Fmt::LnNum(Some(LineNum { pos, ..Default::default() }))));
+        d.els.insert(0, El::Code(Code::HeadFoot { which: 1, occ: Occurrence::Even, els: vec![ln(10_000)] }));
+        d.els.insert(0, El::Code(Code::HeadFoot { which: 0, occ: Occurrence::Odd, els: vec![ln(480)] }));
+        let l = layout(&d, &MonoMetrics);
+        let pages = crate::page::build_pages(&d, &l, &MonoMetrics);
+        assert!(pages.len() >= 3);
+        let nums = |p: &Page, x: i32| p.runs.iter().filter(|r| r.x == x).count();
+        for (k, p) in pages.iter().enumerate() {
+            let (left, right) = (nums(p, 480), nums(p, 10_000));
+            if k % 2 == 0 {
+                assert!(left > 10 && right == 0, "page {}: {left} {right}", k + 1);
+            } else {
+                assert!(right > 10 && left == 0, "page {}: {left} {right}", k + 1);
+            }
+        }
+        // numbering restarts on each page (the default) and starts at 1
+        let first = |p: &Page, x: i32| p.runs.iter().find(|r| r.x == x).map(|r| r.text.iter().collect::<String>());
+        assert_eq!((first(&pages[0], 480), first(&pages[1], 10_000)), (Some("1".into()), Some("1".into())));
     }
 
     #[test]

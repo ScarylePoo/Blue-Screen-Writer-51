@@ -91,6 +91,13 @@ pub fn str_to_wp(s: &str) -> Option<(u8, u16)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The euro is WP character 4,72, as in WordPerfect for Windows and the
+    /// euro fonts and drivers for WordPerfect for DOS (wpdos.org).
+    #[test]
+    fn the_euro_is_4_72() {
+        assert_eq!(unicode_to_wp('€'), Some((4, 72)));
+        assert_eq!(wp_to_unicode(4, 72), Some('€'));
+    }
     #[test]
     fn umlaut_and_cyrillic() {
         assert_eq!(wp_to_unicode(1, 31), Some('ä'));

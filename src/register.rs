@@ -20,6 +20,11 @@ pub const EXTENSIONS: &[&str] = &[
 
 /// Draw the program icon (blue screen, white "51", a cursor) as RGBA.
 pub fn icon_rgba(size: u32) -> Vec<u8> {
+    icon_rgba_label(size, "51")
+}
+
+/// The icon with another number on it ("62": for a copy that starts like 6.2).
+pub fn icon_rgba_label(size: u32, label: &str) -> Vec<u8> {
     let s = size as usize;
     let mut px = vec![0u8; s * s * 4];
     let r = (s as f32 * 0.14) as i32;
@@ -46,7 +51,7 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
     static FONT: &[u8] = include_bytes!("../assets/fonts/DejaVuSansMono-Bold.ttf");
     if let Ok(font) = fontdue::Font::from_bytes(FONT, fontdue::FontSettings::default()) {
         let pxs = s as f32 * 0.55;
-        let glyphs: Vec<_> = "51".chars().map(|c| font.rasterize(c, pxs)).collect();
+        let glyphs: Vec<_> = label.chars().map(|c| font.rasterize(c, pxs)).collect();
         let total: f32 = glyphs.iter().map(|(m, _)| m.advance_width).sum();
         let mut x0 = (s as f32 - total) / 2.0;
         let base = s as f32 * 0.66;

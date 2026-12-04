@@ -15,26 +15,32 @@ const LANG: u32 = 0x0409;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/bsw51.ico");
+    println!("cargo:rerun-if-changed=assets/bsw62.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let ico = std::fs::read("assets/bsw51.ico").expect("assets/bsw51.ico (run tools/make_icon.py)");
     let mut res: Vec<(u32, u32, Vec<u8>)> = vec![]; // (type, id, data)
-
-    // .ico -> one RT_ICON per image + the RT_GROUP_ICON directory
-    let n = u16::from_le_bytes([ico[4], ico[5]]) as usize;
-    let mut group = vec![0, 0, 1, 0];
-    group.extend_from_slice(&(n as u16).to_le_bytes());
-    for i in 0..n {
-        let e = &ico[6 + 16 * i..6 + 16 * (i + 1)];
-        let size = u32::from_le_bytes(e[8..12].try_into().unwrap()) as usize;
-        let off = u32::from_le_bytes(e[12..16].try_into().unwrap()) as usize;
-        let id = (i + 1) as u32;
-        res.push((RT_ICON, id, ico[off..off + size].to_vec()));
-        group.extend_from_slice(&e[..12]); // w h colors reserved planes bpp bytes
-        group.extend_from_slice(&(id as u16).to_le_bytes());
+    // icon 1: the program's (51); icon 2: "62", for a shortcut that starts
+    // the program like 6.2 (Properties, Change Icon offers both)
+    let mut next_id = 1u32;
+    for (group_id, file) in [(1u32, "assets/bsw51.ico"), (2, "assets/bsw62.ico")] {
+        let ico = std::fs::read(file).unwrap_or_else(|_| panic!("{file} (run tools/make_icon.py)"));
+        // .ico -> one RT_ICON per image + the RT_GROUP_ICON directory
+        let n = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+        let mut group = vec![0, 0, 1, 0];
+        group.extend_from_slice(&(n as u16).to_le_bytes());
+        for i in 0..n {
+            let e = &ico[6 + 16 * i..6 + 16 * (i + 1)];
+            let size = u32::from_le_bytes(e[8..12].try_into().unwrap()) as usize;
+            let off = u32::from_le_bytes(e[12..16].try_into().unwrap()) as usize;
+            let id = next_id;
+            next_id += 1;
+            res.push((RT_ICON, id, ico[off..off + size].to_vec()));
+            group.extend_from_slice(&e[..12]); // w h colors reserved planes bpp bytes
+            group.extend_from_slice(&(id as u16).to_le_bytes());
+        }
+        res.push((RT_GROUP_ICON, group_id, group));
     }
-    res.push((RT_GROUP_ICON, 1, group));
     res.push((RT_VERSION, 1, version_info()));
 
     let obj = coff_rsrc(&res);

@@ -311,6 +311,7 @@ These functions were not in WordPerfect 5.1. The first table is the program's ow
 |---|---|
 | Click | Place the cursor; choose a menu item; select a list line; press a button of the Button Bar, Ribbon or Outline Bar; go to a place on a scroll bar; on a framed window: ▲ maximize, ▼ minimize, • close; in another frame: go to that document |
 | Double-click | Select a word; open a file or list item; on a code in Reveal Codes: change it |
+| Three / four clicks | Select a sentence / a paragraph (also in the margin left of the text) |
 | Drag | Mark a Block; along the horizontal scroll bar: move the view; the title line of a frame: move it; its lower right corner: size it |
 | Wheel | Scroll |
 | Ctrl + wheel | Zoom |

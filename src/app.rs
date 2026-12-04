@@ -32,7 +32,8 @@ struct App {
     ignore_next_f4: bool,
     mouse_px: (f64, f64),
     mouse_down: bool,
-    last_click: Option<(Instant, usize, usize)>,
+    /// The last press of the left button: when, where, and how many in a row.
+    last_click: Option<(Instant, usize, usize, u8)>,
     last_cell: (usize, usize),
     /// Input method (Chinese/Japanese/Korean IME): text being composed
     ime_preedit: String,
@@ -308,6 +309,16 @@ impl App {
         self.renderer.cell_at(x, y, self.grid.cols, self.grid.rows)
     }
 
+    /// The pointer in the window margin to the left of the text screen,
+    /// beside the editing screen (no menu or dialog up): column 0 of its row.
+    fn left_margin_cell(&self) -> Option<(usize, usize)> {
+        if !self.wp.screens.is_empty() {
+            return None;
+        }
+        let r = self.renderer.left_margin_row(self.mouse_px.0, self.mouse_px.1, self.grid.rows)?;
+        Some((0, r))
+    }
+
     fn mouse(&mut self, kind: crate::ui::MouseKind, col: usize, row: usize) {
         self.blink_on = true;
         self.next_blink = Instant::now() + BLINK;
@@ -471,20 +482,26 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let Some((c, r)) = self.cell_at(self.mouse_px.0, self.mouse_px.1) else { return };
+                // (a click in the window margin left of the text: the first column)
+                let Some((c, r)) = self.cell_at(self.mouse_px.0, self.mouse_px.1).or_else(|| self.left_margin_cell()) else { return };
                 match (button, state) {
                     (MouseButton::Left, ElementState::Pressed) => {
                         self.mouse_down = true;
                         self.last_cell = (c, r);
-                        let double = self.last_click.is_some_and(|(t, lc, lr)| t.elapsed() < Duration::from_millis(self.wp.settings.env.double_click as u64 * 10) && lc == c && lr == r);
-                        if double {
-                            self.last_click = None;
-                            self.mouse(crate::ui::MouseKind::Double, c, r);
+                        // clicks in a row at one place: 2 a word, 3 a sentence, 4 a paragraph
+                        let interval = Duration::from_millis(self.wp.settings.env.double_click as u64 * 10);
+                        let n = match self.last_click {
+                            Some((t, lc, lr, n)) if t.elapsed() < interval && lc == c && lr == r && n < 4 => n + 1,
+                            _ => 1,
+                        };
+                        self.last_click = Some((Instant::now(), c, r, n));
+                        if n > 1 {
+                            self.mouse(crate::ui::multi_click(n), c, r);
                         } else if (self.mods.control_key() || crate::hyper62::active()) && crate::links::ctrl_click(&mut self.wp, c, r) {
                             // Ctrl-click on a hyperlink: opened
+                            self.last_click = None;
                             self.mouse_down = false;
                         } else {
-                            self.last_click = Some((Instant::now(), c, r));
                             self.mouse(crate::ui::MouseKind::Down, c, r);
                         }
                     }

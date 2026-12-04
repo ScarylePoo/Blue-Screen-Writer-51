@@ -191,10 +191,7 @@ pub fn hint() -> &'static str {
 
 /// Put `s` in the document.
 fn put(wp: &mut Wp, s: &str) {
-    for c in s.chars() {
-        wp.ed().insert_char(c);
-    }
-    wp.after_edit();
+    crate::menus::put_composed(wp, s);
 }
 
 impl CharGrid {
@@ -581,6 +578,67 @@ mod tests {
         f(&mut wp, Func::Enter);
         want.push('ä');
         assert_eq!(text(&wp), want);
+    }
+
+    #[test]
+    fn compose_works_in_search_and_replace() {
+        // (issue #7: a character made with Compose goes into the prompt, not the document)
+        let mut wp = start(false);
+        keys(&mut wp, "aé b");
+        f(&mut wp, Func::Home);
+        f(&mut wp, Func::Home);
+        f(&mut wp, Func::Up);
+        // Search: Compose e' in the prompt
+        f(&mut wp, Func::SearchFwd);
+        f(&mut wp, Func::Compose);
+        keys(&mut wp, "e'");
+        assert!(screen(&wp).contains("-> Srch: é"), "{}", screen(&wp));
+        f(&mut wp, Func::SearchFwd);
+        assert_eq!((text(&wp), wp.ed_ref().cursor), ("aé b".to_string(), 2));
+        // Replace: é with Ṣ typed as a code, and the table of characters
+        f(&mut wp, Func::Home);
+        f(&mut wp, Func::Home);
+        f(&mut wp, Func::Up);
+        f(&mut wp, Func::Replace);
+        keys(&mut wp, "n");
+        f(&mut wp, Func::Compose);
+        keys(&mut wp, "1,41");
+        f(&mut wp, Func::Enter);
+        assert!(screen(&wp).contains("-> Srch: é"), "{}", screen(&wp));
+        f(&mut wp, Func::SearchFwd);
+        f(&mut wp, Func::Compose);
+        keys(&mut wp, "U+1E62");
+        f(&mut wp, Func::Enter);
+        keys(&mut wp, "x");
+        f(&mut wp, Func::Compose);
+        f(&mut wp, Func::Compose);
+        for _ in 0..8 {
+            f(&mut wp, Func::Right);
+        }
+        f(&mut wp, Func::Enter);
+        f(&mut wp, Func::SearchFwd);
+        assert!(!wp.has_screens());
+        assert_eq!(text(&wp), "aṢxä b");
+    }
+
+    #[test]
+    fn compose_works_in_the_search_box_of_6_2() {
+        let mut wp = start(true);
+        keys(&mut wp, "aṢb");
+        f(&mut wp, Func::Home);
+        f(&mut wp, Func::Home);
+        f(&mut wp, Func::Up);
+        f(&mut wp, Func::Replace);
+        f(&mut wp, Func::Compose);
+        keys(&mut wp, "U+1E62");
+        f(&mut wp, Func::Enter);
+        assert!(wp.has_screens(), "the box stays open");
+        f(&mut wp, Func::SearchFwd);
+        f(&mut wp, Func::Compose);
+        keys(&mut wp, "o\"");
+        f(&mut wp, Func::SearchFwd);
+        assert!(!wp.has_screens());
+        assert_eq!(text(&wp), "aöb");
     }
 
     #[test]

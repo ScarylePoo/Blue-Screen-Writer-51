@@ -188,6 +188,8 @@ mod tests {
     fn auto_hyphenation_breaks_words() {
         let mut d = Document::from_text("Das ist ein kurzer Satz mit vielen Wörtern und dann Übersetzungsbüros und mehr.");
         d.els.insert(0, El::Code(Code::Hyphenation(true)));
+        // (spaces that do not shrink: the long word does not fit whole)
+        d.els.insert(0, El::Code(Code::Fmt(Fmt::JustLim { compress: 100, expand: 400 })));
         let l = layout(&d, &MonoMetrics);
         assert!(l.lines[0].hyph, "{:?}", l.lines[0].cells.iter().map(|c| c.ch).collect::<String>());
         let t: String = l.lines[0].cells.iter().map(|c| c.ch).collect();

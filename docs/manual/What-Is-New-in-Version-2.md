@@ -12,6 +12,17 @@ In one paragraph: the last gaps against WordPerfect 5.1 were closed. Nearly ever
 
 Unless a line says otherwise, the keys on this page are those of the 5.1 interface. The 6.2 keys are on the page that is linked, and all together in [The 6.2 Interface](The-6.2-Interface).
 
+## New in 2.0.2
+
+- **WordPerfect's printer test prints as in 5.1:** footnotes at the foot of the page when the margins are set by a code in the text, date codes on the screen and on paper, symbols the font lacks (the hand ☜) from another font, user boxes and margin lines, double table lines, decimal numbers kept inside their cells, Shadow and Small Caps, graphics lines stacked into one bar.
+- **Full justification** squeezes the spaces of a line down to the compression limit (60%) to take in one more word, as 5.1 does: some lines hold a word more than before.
+- **Compose in Search and Replace:** **Ctrl-V** works at the prompts and in the 6.2 Search box ([Editing Basics](Editing-Basics)).
+- **View Document:** **Home**, **Home**, **Up**/**Down** for the first and last page, **Home**, **Up**/**Down** for the top and bottom of the page.
+- **Mouse:** three clicks select a sentence, four a paragraph, as in 6.2; clicks in the margin left of the text count from the start of the line.
+- **Line numbers on alternating sides:** a Line Numbering code in Header A (odd pages) and another in Header B (even pages) put the numbers left and right, as in 5.1 ([Formatting](Formatting)).
+- **Advance codes** no longer hide characters on the edit screen.
+- **An icon with 62** for a second copy or shortcut that starts like 6.2 ([Two icons](Two-Interfaces-One-Program#two-icons-one-for-51-one-for-62)); the Mac first start is explained with `xattr -rc`.
+
 ## For WordPerfect 5.1 users: what changed on your screens
 
 No 5.1 key and no 5.1 menu number was changed. The program still starts with the 5.1 menus, and every row of Work Like starts at the 5.1 way. These are the differences you can see:

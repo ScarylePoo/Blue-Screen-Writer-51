@@ -751,6 +751,9 @@ pub fn frame_size(doc: &Document, b: &GBox, o: &BoxOpts, avail: i32, body_h: i32
     let mut h = b.height;
     if b.auto & 1 != 0 {
         h = match b.contents {
+            // (a text box with no text keeps the height it was given: a
+            // user box that is only a border, as in PRINTER.TST)
+            Contents::Text if b.text.is_empty() => b.height,
             Contents::Text => text_height(doc, &b.text, inner_w, m) + o.inside[2] + o.inside[3],
             Contents::Equation => {
                 let e = crate::equation::layout_fit(&b.equation, eq_size(doc), inner_w, m);
@@ -853,6 +856,7 @@ pub enum Narrow {
 }
 
 /// Page/margin context for laying out a box.
+#[derive(Clone)]
 pub struct Ctx {
     pub left: i32,
     pub right: i32,
@@ -971,14 +975,20 @@ impl LayoutState {
     /// Paragraph/page boxes among the codes starting a line take effect
     /// for this line already.
     pub fn activate_leading(&mut self, doc: &Document, i: usize, cx: &Ctx, m: &dyn Metrics) {
+        // (a box goes by the margins of the [L/R Mar] codes before it:
+        // `[L/R Mar][Usr Box][L/R Mar][Usr Box]` places two boxes at two
+        // different margins)
+        let mut here = cx.clone();
         let mut k = i;
         while let Some(El::Code(c)) = doc.els.get(k) {
             if !leading_code(c) {
                 break;
             }
             self.visit(k, c);
-            if let Code::GBox(b) = c {
-                self.activate(doc, k, b, cx, m);
+            match c {
+                Code::GBox(b) => self.activate(doc, k, b, &here, m),
+                Code::LRMargin { left, right } => (here.left, here.right) = (*left, *right),
+                _ => {}
             }
             k += 1;
         }
@@ -1039,7 +1049,10 @@ impl LayoutState {
             // below boxes of earlier paragraphs that are still in the way
             let (ox0, ox1) = (x - o.outside[0] - e[0], x + w + o.outside[1] + e[1]);
             let push = self.zones.iter().filter(|z| z.page.is_none() && z.x0 < ox1 && z.x1 > ox0).map(|z| z.remaining).max().unwrap_or(0);
-            (off + push + o.outside[2] + above, None)
+            // (the frame stands at its offset from the top of the
+            // paragraph: the space outside the border keeps the text
+            // away, it does not move the box down)
+            (off + push + above, None)
         } else if fixed {
             // from the top edge of the page to the top of the frame
             let v = match b.vpos {

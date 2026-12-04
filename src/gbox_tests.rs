@@ -927,3 +927,98 @@ fn gbox_wp5_reports_what_51_cannot_keep() {
     p.els.push(El::Code(Code::GBox(Box::new(user_box(1200, 1200)))));
     assert!(crate::wp5w::report(&p).1.is_empty());
 }
+
+
+// ---------------------------------------------------- user boxes as rules
+
+/// PRINTER.TST: a user box of numbers at one margin and an empty user
+/// box with lines left and right at another, both at the top of one
+/// paragraph, make numbered and ruled paper.
+fn ruled_paper() -> Document {
+    let mut d = Document::from_text("");
+    d.els.clear();
+    let mut nums = GBox::new(BoxKind::User);
+    nums.contents = Contents::Text;
+    nums.hpos = HPos::Left;
+    nums.wrap = false;
+    nums.width = 8200;
+    for k in 1..=8 {
+        nums.text.extend([El::Code(Code::HRt), El::Ch(char::from(b'0' + k))]);
+        if k < 8 {
+            nums.text.push(El::Code(Code::HRt));
+        }
+    }
+    let mut frame = GBox::new(BoxKind::User);
+    frame.contents = Contents::Text;
+    frame.hpos = HPos::Left;
+    frame.wrap = false;
+    (frame.width, frame.height) = (8460, 3468);
+    let mut o = BoxOpts::default_for(BoxKind::User);
+    o.border = [2, 1, 0, 0];
+    o.outside = [0; 4];
+    o.inside = [0; 4];
+    d.els.extend([
+        El::Code(Code::LRMargin { left: 600, right: 1200 }),
+        El::Code(Code::GBox(Box::new(nums))),
+        El::Code(Code::LRMargin { left: 840, right: 900 }),
+        El::Code(Code::BoxOpt(Box::new(o))),
+        El::Code(Code::GBox(Box::new(frame))),
+        El::Code(Code::HRt),
+        El::Code(Code::LRMargin { left: 1200, right: 1200 }),
+    ]);
+    d.els.extend("You can create ruled and numbered paper.".chars().map(El::Ch));
+    d
+}
+
+#[test]
+fn user_boxes_at_the_margins_of_their_own_codes() {
+    let d = ruled_paper();
+    let l = crate::layout::layout(&d, &MonoMetrics);
+    assert_eq!(l.boxes.len(), 2);
+    let (nums, frame) = (&l.boxes[0], &l.boxes[1]);
+    // each box at the left margin of the [L/R Mar] before it
+    assert_eq!((nums.x, frame.x), (600, 840));
+    // the empty one keeps its height (it was a stub of 0.2")
+    assert_eq!((frame.w, frame.h), (8460, 3468));
+    // the numbers: one double spaced line each
+    assert_eq!(nums.h, 16 * 200);
+    // both at the top of the paragraph (the space outside a border does
+    // not move a box down), on the first page
+    assert_eq!((nums.page, frame.page), (1, 1));
+    assert_eq!(nums.y, frame.y);
+    // on paper: the eight numbers inside the box, the lines the full
+    // height of the frame (double at the left, single at the right)
+    let pages = crate::page::build_pages(&d, &l, &MonoMetrics);
+    let numbers: Vec<_> = pages[0].runs.iter().filter(|r| r.text.len() == 1 && r.text[0].is_ascii_digit()).collect();
+    assert_eq!(numbers.len(), 8);
+    assert!(numbers.iter().all(|r| r.x == 600 && r.y > nums.y && r.y <= nums.y + nums.h));
+    let tall: Vec<_> = pages[0].rules.iter().filter(|r| r.3 == 3468 && r.1 == frame.y).collect();
+    assert_eq!(tall.len(), 3, "{:?}", pages[0].rules);
+    assert!(tall.iter().filter(|r| r.0 < 1000).count() == 2 && tall.iter().any(|r| r.0 > 9000));
+}
+
+/// A box after a table is not pushed to the next page for lines the
+/// cells of one row have side by side.
+#[test]
+fn a_box_after_a_tall_table_row_stays_on_the_page() {
+    let mut d = Document::from_text("");
+    d.els.clear();
+    d.els.push(El::Code(Code::TblDef { cols: vec![1950; 4] }));
+    d.els.push(El::Code(Code::Row));
+    for _ in 0..4 {
+        d.els.push(El::Code(Code::Cell));
+        for k in 0..12 {
+            if k > 0 {
+                d.els.push(El::Code(Code::HRt));
+            }
+            d.els.push(El::Ch('x'));
+        }
+    }
+    d.els.push(El::Code(Code::TblOff));
+    d.els.push(El::Code(Code::GBox(Box::new(user_box(3000, 4800)))));
+    d.els.extend("After the table.".chars().map(El::Ch));
+    let l = crate::layout::layout(&d, &MonoMetrics);
+    // 12 lines of the row: 2.4", the box 4" below them fits on page 1
+    assert_eq!(l.boxes.len(), 1);
+    assert_eq!(l.boxes[0].page, 1, "{:?}", l.boxes[0]);
+}

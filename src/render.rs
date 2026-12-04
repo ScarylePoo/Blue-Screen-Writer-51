@@ -92,6 +92,13 @@ impl Renderer {
         self.off_y = m + h.saturating_sub(ch * rows) / 2;
     }
 
+    /// The row beside pixel `x`, `y` when it is in the window margin to the
+    /// left of the text screen (None: anywhere else).
+    pub fn left_margin_row(&self, x: f64, y: f64, rows: usize) -> Option<usize> {
+        let cy = (y - self.off_y as f64) / self.cell_h as f64;
+        (x >= 0.0 && x < self.off_x as f64 && cy >= 0.0 && (cy as usize) < rows).then_some(cy as usize)
+    }
+
     /// The text cell at pixel `x`, `y` of the window (None: in the margin
     /// or past the grid).
     pub fn cell_at(&self, x: f64, y: f64, cols: usize, rows: usize) -> Option<(usize, usize)> {
@@ -466,6 +473,12 @@ mod tests {
         assert_eq!(r.cell_at(40.0 + 12.0 * 5.0 + 11.0, 12.0 + 25.0 * 3.0 + 1.0, 80, 25), Some((5, 3)));
         assert_eq!(r.cell_at(40.0 + 12.0 * 80.0, 100.0, 80, 25), None);
         assert_eq!(r.cell_at(100.0, 12.0 + 25.0 * 25.0, 80, 25), None);
+        // the margin left of the text: its row (for clicks there), nowhere else
+        assert_eq!(r.left_margin_row(5.0, 12.0 + 25.0 * 3.0 + 1.0, 25), Some(3));
+        assert_eq!(r.left_margin_row(39.0, 12.0, 25), Some(0));
+        assert_eq!(r.left_margin_row(40.0, 30.0, 25), None);
+        assert_eq!(r.left_margin_row(5.0, 5.0, 25), None);
+        assert_eq!(r.left_margin_row(5.0, 12.0 + 25.0 * 25.0, 25), None);
         // a grid that grows with the window: at most one column and row fewer
         for (w, h, ch) in [(1600usize, 900usize, 30usize), (1280, 1000, 20), (3840, 2100, 44)] {
             let cw = ch / 2;

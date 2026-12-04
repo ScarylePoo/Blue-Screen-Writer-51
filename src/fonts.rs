@@ -312,13 +312,30 @@ pub fn has_glyph(family: &str, ch: char) -> bool {
 /// The font a character is printed with: the document font, or for
 /// Chinese/Japanese/Korean characters it lacks, a Windows CJK font
 /// (Microsoft YaHei, Yu Gothic, Malgun Gothic …), as Word does.
+/// Symbols and letters past Latin it lacks (☜, ☞, …) come from the first
+/// font of `SYMBOL_FONTS` that has them, so every printer draws them: a
+/// Windows printer does not look for them in other fonts by itself.
 pub fn font_for_char(family: &str, ch: char, jp: bool) -> String {
     if crate::cjk::is_cjk(ch) && !has_glyph(family, ch) {
         if let Some(f) = crate::cjk::fallback_family(ch, jp) {
             return f.to_string();
         }
+    } else if needs_fallback_check(ch) && !has_glyph(&resolve_family(family), ch) {
+        if let Some(f) = SYMBOL_FONTS.iter().find(|f| has_glyph(f, ch)) {
+            return f.to_string();
+        }
     }
     family.to_string()
+}
+
+/// Fonts tried for a character the document's font lacks (as the screen
+/// and the PDF writer try them).
+pub const SYMBOL_FONTS: [&str; 9] = ["Courier New", "Arial", "Segoe UI Symbol", "Arial Unicode MS", "DejaVu Sans", "FreeSerif", "Noto Sans Hebrew", "Noto Sans Arabic", "Noto Sans Symbols"];
+
+/// Characters worth a look for another font: anything past the Latin
+/// letters every text font has.
+pub fn needs_fallback_check(ch: char) -> bool {
+    (ch as u32) > 0x24F && !crate::cjk::is_cjk(ch)
 }
 
 // ----------------------------------------------------------------- metrics

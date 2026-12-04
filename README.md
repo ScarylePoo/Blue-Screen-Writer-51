@@ -16,7 +16,7 @@ From the [Releases](../../releases) page — no installation, no administrator r
 
 - **Windows 10/11** (64-bit): `BlueScreenWriter51-…-windows-x64.zip`. Unzip it anywhere (for example into *Documents*) and double-click `bsw51.exe`. Keep the folders `dict`, `thes`, `hyph` and `WPM` next to the program.
 - **Linux** x64 (glibc 2.35+, X11 or Wayland): `BlueScreenWriter51-…-linux-x64.tar.gz`. Unpack and run `./bsw51`.
-- **macOS 11+** (Apple Silicon and Intel): `BlueScreenWriter51-…-macos-universal.zip` with *Blue Screen Writer 51.app*. The app is not signed by Apple: after the first refused start, use *System Settings → Privacy & Security → Open Anyway* (or `xattr -rc` on the app in Terminal).
+- **macOS 11+** (Apple Silicon and Intel): `BlueScreenWriter51-…-macos-universal.zip` with *Blue Screen Writer 51.app*. The app is not signed by Apple: before the first start, type `xattr -rc ` in Terminal, drag the app into the window and press Return (details in the READ ME).
 
 Windows is the main platform and the only one the program is developed and tried on. The Linux and macOS versions are built and tested automatically.
 

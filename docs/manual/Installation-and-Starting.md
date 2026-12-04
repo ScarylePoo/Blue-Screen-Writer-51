@@ -33,7 +33,10 @@ If your desktop uses a function key or an Alt key for itself (for example Alt-F4
 
 1. Download `BlueScreenWriter51-…-macos-universal.zip` and open it.
 2. Drag *Blue Screen Writer 51.app* into *Applications*.
-3. Open it. The app is not signed by Apple, so the first start is refused. Then go to *System Settings → Privacy & Security*, scroll down and click **Open Anyway**. Or open Terminal, type `xattr -rc ` (with the space), drag the app into the Terminal window and press Return. (On macOS 14 and older you can also right-click the app and choose **Open**, then **Open** again.)
+3. The app is not signed by Apple, so macOS refuses it at first. Before the first start, open *Terminal* (in *Applications → Utilities*), type `xattr -rc ` (with the space after it), drag the app from *Applications* into the Terminal window so that its path appears, and press Return. This removes the mark macOS puts on downloaded files; it is needed only once.
+4. Open the app.
+
+If you opened it before doing step 3 and macOS refused it, *System Settings → Privacy & Security* may also offer **Open Anyway** further down. Right-clicking the app and choosing **Open** no longer helps on current macOS.
 
 On a Mac the **Option** key is Alt, and the function keys need the **fn** key unless you switch on "Use F1, F2, etc. keys as standard function keys". Some function keys are used by macOS itself (Mission Control, Show Desktop); switch those shortcuts off in *System Settings → Keyboard → Keyboard Shortcuts* if you need the keys in the program.
 

@@ -183,4 +183,85 @@ mod tests {
         assert_eq!(text(&wp), "one two three");
         assert_eq!(wp.ed_ref().block_range(), Some((4, 8)));
     }
+
+    /// Clicks in a row at one place, each with its let-go.
+    fn clicks(wp: &mut Wp, n: u8, c: usize, r: usize) {
+        for k in 1..=n {
+            wp.mouse(crate::ui::multi_click(k), c, r);
+            wp.mouse(MouseKind::Up, c, r);
+            draw(wp);
+        }
+    }
+
+    /// Two paragraphs, the first of two sentences.
+    fn paragraphs() -> Wp {
+        let mut wp = sample();
+        wp.ed().block_anchor = None;
+        wp.ed().cursor = 13;
+        for c in ". Four five.".chars() {
+            wp.input(Input::Char(c));
+        }
+        wp.input(Input::Func(Func::Enter));
+        for c in "Six seven.".chars() {
+            wp.input(Input::Char(c));
+        }
+        draw(&wp);
+        wp
+    }
+
+    #[test]
+    fn two_three_and_four_clicks_block_a_word_a_sentence_and_a_paragraph() {
+        // "one two three. Four five.[HRt]Six seven."
+        let mut wp = paragraphs();
+        let (c, r) = at(&wp, 18);
+        clicks(&mut wp, 1, c, r);
+        assert!(wp.ed_ref().block_anchor.is_none() && wp.ed_ref().cursor == 18);
+        let mut wp = paragraphs();
+        clicks(&mut wp, 2, c, r);
+        assert_eq!(wp.ed_ref().block_range(), Some((15, 19)));
+        let mut wp = paragraphs();
+        clicks(&mut wp, 3, c, r);
+        assert_eq!(wp.ed_ref().block_range(), Some((15, 25)));
+        let mut wp = paragraphs();
+        clicks(&mut wp, 4, c, r);
+        assert_eq!(wp.ed_ref().block_range(), Some((0, 26)));
+        // an ordinary Block: Del deletes the paragraph
+        wp.input(Input::Func(Func::Del));
+        if wp.has_screens() {
+            wp.input(Input::Char('y'));
+        }
+        assert_eq!(text(&wp), "Six seven.");
+        // the first sentence: up to the space after its period
+        let mut wp = paragraphs();
+        let (c, r) = at(&wp, 5);
+        clicks(&mut wp, 3, c, r);
+        assert_eq!(wp.ed_ref().block_range(), Some((0, 15)));
+    }
+
+    #[test]
+    fn clicks_in_the_margin_left_of_the_text_count_for_the_start_of_the_line() {
+        let mut wp = paragraphs();
+        let row = wp.doc_top() + 1;
+        let (c0, _) = at(&wp, 0);
+        // (whatever lies left of the text on the screen)
+        for col in 0..=c0 {
+            assert_eq!(wp.doc_index_at(col, row), Some(26), "column {col}");
+        }
+        clicks(&mut wp, 2, 0, row);
+        assert_eq!(wp.ed_ref().block_range(), Some((26, 29)));
+        let mut wp = paragraphs();
+        clicks(&mut wp, 3, 0, row);
+        assert_eq!(wp.ed_ref().block_range(), Some((26, 36)));
+        let mut wp = paragraphs();
+        clicks(&mut wp, 4, 0, row);
+        assert_eq!(wp.ed_ref().block_range(), Some((26, 36)));
+    }
+
+    #[test]
+    fn three_clicks_on_a_menu_are_one_more_click() {
+        assert_eq!(MouseKind::Triple.simple(), MouseKind::Down);
+        assert_eq!(MouseKind::Quad.simple(), MouseKind::Down);
+        assert_eq!(MouseKind::Double.simple(), MouseKind::Double);
+        assert_eq!(crate::ui::multi_click(5), MouseKind::Quad);
+    }
 }

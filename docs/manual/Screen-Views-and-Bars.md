@@ -34,7 +34,7 @@ What you see and what you can do:
 - The cursor is a thin bar as tall as the letters next to it. On an empty line it is as tall as the line.
 - All keys do what they do on the text screen: the arrow keys, Home, End, PgUp, PgDn, Go To, typing, Backspace and Del, Bold, Underline, Center, Flush Right, Tab and Indent, the Font and Format keys, tables, Search, Speller and so on. Up and Down move by the same lines as on the text screen, because both views break the lines at the same places.
 - **Block** (Alt-F4 or F12, or Shift with the arrow keys) shows as a light blue band behind the blocked text.
-- The mouse: a click puts the cursor at the nearest letter, dragging blocks text, a double click blocks a word, the wheel moves through the text. A click on a graphics box or a graphics line picks it: you can then drag it to another place, drag its handles to change its size, double click to edit it, or press Del to delete it (see *Moving and sizing boxes with the mouse* in [Graphics](Graphics)).
+- The mouse: a click puts the cursor at the nearest letter, dragging blocks text, a double click blocks a word, three clicks a sentence, four a paragraph, the wheel moves through the text. A click on a graphics box or a graphics line picks it: you can then drag it to another place, drag its handles to change its size, double click to edit it, or press Del to delete it (see *Moving and sizing boxes with the mouse* in [Graphics](Graphics)).
 - The menu bar, the status line, the menus and prompts on the bottom line, dialog boxes and Help look as always and lie over the pages.
 - **Reveal Codes** (Alt-F3 or F11) opens in the lower part of the screen as on the text screen, with the pages above it.
 

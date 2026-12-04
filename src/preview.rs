@@ -159,6 +159,8 @@ pub struct ViewDoc {
     black_white: bool,
     note: Option<String>,
     geom: Cell<Geom>,
+    /// Home pressed once or twice before an arrow (as in the document)
+    home: u8,
 }
 
 impl ViewDoc {
@@ -171,7 +173,7 @@ impl ViewDoc {
 
     fn of(pages: Vec<Page>, page: usize, booklet: bool, cols: usize, rows: usize) -> ViewDoc {
         let geom = Cell::new(Geom { w: cols * 13, h: rows * 26, ch: 26, cols, rows });
-        ViewDoc { pages, page, mode: Mode::Full, scroll_y: 0, scroll_x: 0, booklet, sub: Sub::None, black_white: false, note: None, geom }
+        ViewDoc { pages, page, mode: Mode::Full, scroll_y: 0, scroll_x: 0, booklet, sub: Sub::None, black_white: false, note: None, geom, home: 0 }
     }
 
     /// The rows the menu bar and the Button Bar take (6.x interface).
@@ -454,9 +456,40 @@ impl ViewDoc {
         Outcome::Keep
     }
 
+    /// How far down the page can be scrolled (only a zoomed page scrolls).
+    fn max_scroll_y(&self, wp: &Wp) -> i32 {
+        let l = self.lay(self.geom.get(), self.top_rows(wp));
+        match (self.mode, l.pages.first()) {
+            (Mode::Zoom(_), Some(&(_, _, _, _, ph))) => (ph + 2 * PAD - l.ah).max(0),
+            _ => 0,
+        }
+    }
+
     fn main_input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let extras = crate::dlg::extras();
         let thumbs = matches!(self.mode, Mode::Thumbs(_));
+        // Home, Up/Down: the top or bottom of the page; Home, Home, Up/Down:
+        // the first or last page (as in 5.1)
+        let home = std::mem::take(&mut self.home);
+        match (home, i) {
+            (_, Input::Func(Func::Home)) => {
+                self.home = (home + 1).min(2);
+                self.scroll_x = 0;
+                self.scroll_y = 0;
+                return Outcome::Keep;
+            }
+            (2, Input::Func(Func::Up)) => self.go(0),
+            (2, Input::Func(Func::Down)) => self.go(self.pages.len().saturating_sub(1)),
+            (1, Input::Func(Func::Up)) => self.scroll_y = 0,
+            (1, Input::Func(Func::Down)) => self.scroll_y = self.max_scroll_y(wp),
+            (1 | 2, Input::Func(Func::Left)) => self.scroll_x = 0,
+            (1 | 2, Input::Func(Func::Right)) => self.scroll_x = 20_000,
+            _ => return self.main_key(wp, i, extras, thumbs),
+        }
+        Outcome::Keep
+    }
+
+    fn main_key(&mut self, wp: &mut Wp, i: &Input, extras: bool, thumbs: bool) -> Outcome {
         match i {
             Input::Char('1') => return self.cmd(wp, Cmd::Z100),
             Input::Char('2') => return self.cmd(wp, Cmd::Z200),
@@ -474,10 +507,6 @@ impl ViewDoc {
             Input::Func(Func::Left) => self.scroll_x = (self.scroll_x - 60).max(0),
             Input::Func(Func::ScreenDown) => self.scroll_y += 400,
             Input::Func(Func::ScreenUp) => self.scroll_y = (self.scroll_y - 400).max(0),
-            Input::Func(Func::Home) => {
-                self.scroll_x = 0;
-                self.scroll_y = 0;
-            }
             Input::Func(Func::GoTo) => return self.cmd(wp, Cmd::Goto),
             Input::Func(Func::Exit) => return Outcome::CloseAll,
             Input::Func(Func::Cancel) | Input::Func(Func::Enter) | Input::Char(' ') | Input::Char('0') => return Outcome::Close,
@@ -811,6 +840,39 @@ mod tests {
         let mut g = Grid::new(80, 25, wp.theme.normal);
         v.draw(wp, &mut g);
         (0..80).map(|c| g.get(c, row).unwrap().ch).collect::<String>().trim_end().to_string()
+    }
+
+    /// Home, Home, Up/Down: the first and last page; Home, Up/Down: the top
+    /// and bottom of the page (issue #7).
+    #[test]
+    fn view_document_home_keys() {
+        crate::dlg::set(false);
+        let mut wp = Wp::new(80, 25);
+        let mut v = view(&wp, 6);
+        let k = |v: &mut ViewDoc, wp: &mut Wp, fs: &[Func]| {
+            for f in fs {
+                v.input(wp, &Input::Func(*f));
+            }
+        };
+        k(&mut v, &mut wp, &[Func::Home, Func::Home, Func::Down]);
+        assert_eq!(v.page, 5);
+        k(&mut v, &mut wp, &[Func::PgUp, Func::PgUp]);
+        assert_eq!(v.page, 3);
+        k(&mut v, &mut wp, &[Func::Home, Func::Home, Func::Up]);
+        assert_eq!(v.page, 0);
+        // a Down after Home alone moves within the page, not to another page
+        keys(&mut v, &mut wp, "2");
+        k(&mut v, &mut wp, &[Func::Home, Func::Down]);
+        let max = v.max_scroll_y(&wp);
+        assert!(max > 0 && v.scroll_y == max && v.page == 0, "{} {}", v.scroll_y, max);
+        // and Up from there scrolls at once (nothing past the end)
+        k(&mut v, &mut wp, &[Func::Up]);
+        assert_eq!(v.scroll_y, max - 60);
+        k(&mut v, &mut wp, &[Func::Home, Func::Up]);
+        assert_eq!((v.scroll_y, v.page), (0, 0));
+        // the Home is used up by the arrow: a later Down is one step
+        k(&mut v, &mut wp, &[Func::Down]);
+        assert_eq!(v.scroll_y, 60);
     }
 
     /// The 5.1 keys stay; the line of 5.1 is unchanged when Setup hides

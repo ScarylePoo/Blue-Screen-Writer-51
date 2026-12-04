@@ -200,6 +200,12 @@ How to make the two icons:
 - **Linux:** two launchers, one with `--like 62` after the program name.
 - **macOS:** a copy of the app whose name ends in **62**, for example *Blue Screen Writer 62*, starts like 6.2 by itself. On every system a copy of the program file named `bsw62` does the same. A `--like` switch, if given, wins over the name.
 
+There is an icon with **62** on it for the second one:
+
+- **Windows:** in the shortcut's **Properties**, click **Change Icon…**. The program file has two icons; pick the one with 62. (`bsw62.ico` in the program folder is the same icon.)
+- **macOS:** right-click the app, **Show Package Contents**, open *Contents → Resources* and open `bsw62.icns` in Preview. Press ⌘A and ⌘C. Then select your 62 copy in the Finder, press ⌘I (Get Info), click the small icon at the top left of the Info window and press ⌘V. The Dock shows the usual icon while the program runs.
+- **Linux:** `bsw62.png` in the program folder, for the `Icon=` line of the second launcher.
+
 Documents you open by double click go to the copy that is registered with your system (see [Installation and Starting](Installation-and-Starting)); a second copy or shortcut does not change that.
 
 ### What "Hidden" does, exactly

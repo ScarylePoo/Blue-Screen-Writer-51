@@ -64,6 +64,7 @@ jobs:
           Copy-Item assets\fonts\DejaVu-LICENSE.txt $dir
           Copy-Item LICENSE "$dir\LICENSE.txt"
           Copy-Item packaging\README.txt "$dir\READ ME.txt"
+          Copy-Item assets\bsw62.ico $dir
           "Put your own macros (.WPM) and keyboard files (.WPK) in this folder." | Set-Content "$dir\WPM\README.txt"
 
           # the guide for 5.1 users as a Word document, converted by the program itself
@@ -125,6 +126,7 @@ jobs:
           cp packaging/README-linux.txt "$dir/READ ME.txt"
           cp packaging/bsw51.desktop "$dir/"
           cp assets/bsw51-1024.png "$dir/bsw51.png"
+          cp assets/bsw62-1024.png "$dir/bsw62.png"
           echo "Put your own macros (.WPM) and keyboard files (.WPK) in this folder." > "$dir/WPM/README.txt"
           tmp="$RUNNER_TEMP/guide"; mkdir -p "$tmp/cfg"; cp docs/GUIDE.md "$tmp/"
           (cd "$tmp" && "$GITHUB_WORKSPACE/target/release/bsw51" --config "$tmp/cfg" GUIDE.md --keys '{Ctrl-F5}"31"{Enter}') || true
@@ -174,13 +176,15 @@ jobs:
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp bsw51 "$app/Contents/MacOS/bsw51"
           cp -r assets/dict assets/thes assets/hyph "$app/Contents/Resources/"
-          # icon
-          set="$RUNNER_TEMP/bsw51.iconset"; mkdir -p "$set"
-          for s in 16 32 128 256 512; do
-            sips -z $s $s assets/bsw51-1024.png --out "$set/icon_${s}x${s}.png" >/dev/null
-            d=$((s*2)); sips -z $d $d assets/bsw51-1024.png --out "$set/icon_${s}x${s}@2x.png" >/dev/null
+          # icons: the program's, and "62" for a copy that starts like 6.2
+          for n in 51 62; do
+            set="$RUNNER_TEMP/bsw$n.iconset"; mkdir -p "$set"
+            for s in 16 32 128 256 512; do
+              sips -z $s $s assets/bsw$n-1024.png --out "$set/icon_${s}x${s}.png" >/dev/null
+              d=$((s*2)); sips -z $d $d assets/bsw$n-1024.png --out "$set/icon_${s}x${s}@2x.png" >/dev/null
+            done
+            iconutil -c icns "$set" -o "$app/Contents/Resources/bsw$n.icns"
           done
-          iconutil -c icns "$set" -o "$app/Contents/Resources/bsw51.icns"
           cat > "$app/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -230,7 +234,7 @@ jobs:
         run: |
           v="${VERSION#v}"
           ls -l out
-          notes="Downloads: **Windows** (zip: unzip and double-click bsw51.exe), **Linux** x64 (tar.gz: unpack and run ./bsw51), **macOS** Apple Silicon and Intel (zip with the app; it is not signed, so after the first refused start use System Settings > Privacy & Security > Open Anyway, see the READ ME). Each package has a READ ME. New to the extras? Open *Guide - What Is New.docx*. Full manual: https://github.com/${GH_REPO}/wiki"
+          notes="Downloads: **Windows** (zip: unzip and double-click bsw51.exe), **Linux** x64 (tar.gz: unpack and run ./bsw51), **macOS** Apple Silicon and Intel (zip with the app; it is not signed by Apple: before the first start open Terminal, type xattr -rc and a space, drag the app into the window and press Return, see the READ ME). Each package has a READ ME. New to the extras? Open *Guide - What Is New.docx*. Full manual: https://github.com/${GH_REPO}/wiki"
           # a release made on the website already exists (that created the tag):
           # just attach the files to it; otherwise create the release
           if gh release view "v$v" >/dev/null 2>&1; then

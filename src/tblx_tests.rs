@@ -886,3 +886,39 @@ fn lines_with_colours_and_fill_styles() {
     set_lines(&mut wp, None, Which::All, None, false, None, None);
     assert!(!codes(&wp).contains("[Cell Look") && !codes(&wp).contains("[Cell Lines"), "{}", codes(&wp));
 }
+
+/// Decimal aligned numbers on paper: the point and the two digits behind
+/// it stay inside the cell, and a comma between thousands is not taken
+/// for the point (PRINTER.TST: 567,845.56 ran into the next cell).
+#[test]
+fn decimal_aligned_numbers_stay_in_their_cell_on_paper() {
+    let mut wp = edit(false, &["a1", "567,845.56", "c1", "a2", "67,887.47", "c2", "a3", "1,5", "c3"], 0, 1);
+    // 2 Format, 2 Column, 7 Decimal Align, 1 On
+    keys(&mut wp, "2271");
+    f(&mut wp, Func::Exit);
+    let e = wp.ed();
+    e.ensure_layout();
+    let m = crate::layout::MonoMetrics;
+    let x = e.layout.tables[0].x.clone();
+    let pages = crate::page::build_pages(&e.doc, &e.layout, &m);
+    let run_of = |s: &str| pages[0].runs.iter().find(|r| r.text.iter().collect::<String>().contains(s)).unwrap_or_else(|| panic!("{s}")).clone();
+    let end = |s: &str| {
+        let r = run_of(s);
+        r.x + r.adv.iter().sum::<i32>()
+    };
+    let point = |s: &str, c: char| {
+        let r = run_of(s);
+        let k = r.text.iter().position(|ch| *ch == c).unwrap();
+        r.x + r.adv[..k].iter().sum::<i32>()
+    };
+    // the points one above the other, the numbers inside column B
+    assert_eq!(point("567,845", '.'), point("67,887", '.'));
+    for s in ["567,845", "67,887"] {
+        assert!(end(s) <= x[2] && run_of(s).x > x[1], "{s}: {} {} {:?}", run_of(s).x, end(s), x);
+    }
+    // the last digit as far from the right line as the left margin of a
+    // cell is from the left line
+    assert!(x[2] - end("567,845") <= 2 * crate::layout::COL_WPU, "{} {:?}", end("567,845"), x);
+    // a number with only a comma aligns on the comma
+    assert_eq!(point("1,5", ','), point("567,845", '.'));
+}

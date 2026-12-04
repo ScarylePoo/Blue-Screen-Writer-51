@@ -98,7 +98,7 @@ The Bookmark box (**Ctrl-F5**, **8**, **5**; 6.2 interface **Alt-F5**, **5**) ca
 
 ### Mouse
 
-Click to put the cursor anywhere. The mouse wheel scrolls. Drag across text to mark it as a Block; double-click a word to mark that word. A Block can be dragged to another place: see [Dragging a Block](#dragging-a-block). The right mouse button opens the menu bar, as in 5.1, or the QuickMenu (below).
+Click to put the cursor anywhere. The mouse wheel scrolls. Drag across text to mark it as a Block; double-click a word to mark that word, click three times for its sentence and four times for its paragraph (as in 6.2). A click in the margin to the left of the text counts as a click at the start of that line, so two, three or four clicks there mark its first word, its sentence or its paragraph. A Block can be dragged to another place: see [Dragging a Block](#dragging-a-block). The right mouse button opens the menu bar, as in 5.1, or the QuickMenu (below).
 
 ### QuickMenu
 
@@ -171,7 +171,7 @@ A **Block** is a piece of marked text. Many keys work on the Block instead of on
    - all cursor keys, Page Down, Ctrl-Home and so on work as usual.
 4. Press the key for what you want to do.
 
-With the mouse: **drag** across the text, or **double-click** a word.
+With the mouse: **drag** across the text, **double-click** a word, click **three times** for a sentence or **four times** for a paragraph (also in the margin left of the text).
 
 *6.2 interface: the same keys; also **Edit**, **Block** on the menu bar.*
 
@@ -414,6 +414,7 @@ The cursor stops just after the text found (searching forward) or at its start (
 
 - **Lowercase** letters find both lower- and uppercase. **Uppercase** letters find only uppercase.
 - **Codes** can be searched for by pressing their keys at the prompt: **Enter** gives [HRt], **Tab** [Tab], **F6** [BOLD] (press again for [bold]), **F8** [UND], **F4** [→Indent], **Shift-F6** [Center], **Ctrl-Enter** [HPg]. You can also type a code name in brackets, for example `[HRt]`.
+- **Special characters**: press **Ctrl-V** (Compose) at the prompt, as in the document: two characters (`e'` gives é), a set and number (`1,41`), a code (`U+1E62`), or **Ctrl-V** again for the table of characters. The character goes into the prompt. This works at `Replace with:` too, so a character can be replaced with another (for example an overstrike with the single Unicode character).
 
 ### Options, the list of codes and codes with a value
 

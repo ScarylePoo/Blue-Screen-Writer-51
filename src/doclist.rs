@@ -447,6 +447,8 @@ mod tests {
         };
         let screen = |hide: bool, keys: &[Input]| {
             let mut wp = Wp::new(80, 25);
+            // (the 5.1 interface, whatever another test left in the shared settings file)
+            crate::dlg::set(false);
             crate::dlg::set_extras(!hide);
             for k in keys {
                 wp.input(k.clone());

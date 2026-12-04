@@ -27,6 +27,8 @@ mod eqpal;
 mod eqedit;
 mod gbox;
 #[cfg(test)]
+mod printtest_tests;
+#[cfg(test)]
 mod gbox_tests;
 mod gboxdlg;
 mod gboxui;
@@ -312,7 +314,7 @@ fn parse_script(s: &str) -> Vec<Act> {
                     }
                     name.push(c);
                 }
-                // mouse: {Click c,r} {DClick c,r} {Drag c,r} {Up c,r} {Right c,r} {Wheel n}
+                // mouse: {Click c,r} {DClick c,r} {TClick c,r} {QClick c,r} {Drag c,r} {Up c,r} {Right c,r} {Wheel n}
                 let mouse = |kw: &str| -> Option<(usize, usize)> {
                     let r = name.strip_prefix(kw)?.trim();
                     let (a, b) = r.split_once(',')?;
@@ -327,6 +329,8 @@ fn parse_script(s: &str) -> Vec<Act> {
                     ("DClick ", ui::MouseKind::Double),
                     ("Drag ", ui::MouseKind::Drag),
                     ("Up ", ui::MouseKind::Up),
+                    ("TClick ", ui::MouseKind::Triple),
+                    ("QClick ", ui::MouseKind::Quad),
                     ("Right ", ui::MouseKind::Right),
                 ];
                 if let Some((k, (c, r))) = kinds.iter().find_map(|(kw, k)| mouse(kw).map(|p| (*k, p))) {
@@ -387,11 +391,13 @@ fn main() {
         }
         return;
     }
-    // --icon-png FILE [SIZE]: write the program icon as a PNG
+    // --icon-png FILE [SIZE [NUMBER]]: write the program icon as a PNG
+    // (NUMBER 62: the icon for a copy that starts like 6.2)
     if let Some(k) = args.iter().position(|a| a == "--icon-png") {
         let size: u32 = args.get(k + 2).and_then(|s| s.parse().ok()).unwrap_or(1024);
         let file = args.get(k + 1).cloned().unwrap_or_else(|| "icon.png".into());
-        let png = register::rgba_png(&register::icon_rgba(size), size);
+        let label = args.get(k + 3).map(String::as_str).filter(|l| (1..=3).contains(&l.chars().count())).unwrap_or("51");
+        let png = register::rgba_png(&register::icon_rgba_label(size, label), size);
         match std::fs::write(&file, png) {
             Ok(()) => println!("{file}"),
             Err(e) => println!("error: {e}"),

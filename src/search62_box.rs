@@ -212,6 +212,8 @@ impl Screen for SearchBox {
             Focus::Search | Focus::Replace => {
                 let k = self.target;
                 match i {
+                    // (Compose: what it makes comes back through `take_text`)
+                    Input::Func(Func::Compose) => return Outcome::Push(crate::menus::compose()),
                     Input::Func(Func::Enter | Func::Tab) => self.to(if k == 0 && self.replace { Focus::Replace } else { Focus::Buttons }),
                     Input::Func(Func::MarRel) => self.to(if k == 1 { Focus::Search } else { Focus::Buttons }),
                     // (the earlier texts: Down the one before, Up back again)
@@ -234,6 +236,11 @@ impl Screen for SearchBox {
             }
         }
         Outcome::Keep
+    }
+
+    fn take_text(&mut self, s: &str) -> bool {
+        self.f[self.target].insert(s);
+        true
     }
 
     fn mouse_select(&mut self, _wp: &mut Wp, n: usize, double: bool) -> Outcome {

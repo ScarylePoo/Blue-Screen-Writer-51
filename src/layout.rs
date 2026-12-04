@@ -1066,7 +1066,9 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         if let Some(t) = tbl.as_ref().filter(|t| !tables[t.id].fx.plain) {
             if let Some(dp) = t.col.and_then(|c| tables[t.id].fx.dec(t.done, c)) {
                 let (target, tcol) = match dp {
-                    crate::tables::tblx::DecPos::Digits(n) => (rm_limit - n as i32 * m.width(&st.font, st.font.size_cpt, '0'), rm_limit / COL_WPU - n as i32),
+                    // (so many digits after the decimal point: the point
+                    // and the digits fit before the right margin of the cell)
+                    crate::tables::tblx::DecPos::Digits(n) => (rm_limit - n as i32 * m.width(&st.font, st.font.size_cpt, '0') - m.width(&st.font, st.font.size_cpt, st.fx.dec), rm_limit / COL_WPU - n as i32),
                     crate::tables::tblx::DecPos::Dist(d) => (rm_limit + cell_pad[1] - d, (rm_limit + cell_pad[1] - d) / COL_WPU),
                 };
                 seg = Some(Seg { fc: 0, fk: 0, start_pos: pos, start_col: col, kind: SegKind::Decimal, target: target.max(pos), tcol: tcol.max(col), dec: None, leader: false, dots: None, el: line_start });
@@ -1162,7 +1164,16 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                             last_break = Some((i, cells.len(), caret.len(), st.clone()));
                         }
                     }
-                    if !is_space && pos + w > rm_limit && !cells.is_empty() {
+                    // full justification: the spaces of the line may
+                    // shrink down to the compression limit to take in more
+                    // ([Just Lim], 60 % unless changed), as 5.1 fits text
+                    let squeeze = if seg.is_none() && matches!(first_just.unwrap_or(st.just), Justify::Full | Justify::FullAll) && st.fx.just_lim.0 < 100 {
+                        let spaces = cells.iter().filter(|c| c.ch == ' ').count() as i32;
+                        spaces * m.width(&st.font, sz, ' ') * (100 - st.fx.just_lim.0 as i32) / 100
+                    } else {
+                        0
+                    };
+                    if !is_space && pos + w > rm_limit + squeeze && !cells.is_empty() {
                         if st.hyph && in_cell.is_none() {
                             let ws = last_break.as_ref().map(|b| b.0).unwrap_or(line_start);
                             let hw = m.width(&st.font, sz, '-');
@@ -1195,6 +1206,10 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                                 cells.truncate(cl);
                                 cells.push(LCell { col: hcol, ch: '-', attrs: shown_attrs(&snap), el: bi - 1 });
                                 caret.truncate(kl);
+                                // (the line ends at the hyphen, not where
+                                // the word that did not fit would have ended)
+                                col = hcol;
+                                pos = caret.last().map(|k| k.1).unwrap_or(pos);
                                 st = snap;
                                 i = bi;
                                 term = LineEnd::Soft;
@@ -1216,7 +1231,10 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                     }
                     if let Some(sg) = seg.as_mut() {
                         let dc = st.fx.dec;
-                        if sg.kind == SegKind::Decimal && sg.dec.is_none() && (ch == dc || dc == '.' && ch == ',') {
+                        // (a comma stands for the decimal point only in a
+                        // number without one: 567,845.56 aligns on the point)
+                        let point_later = || els[i + 1..].iter().map_while(|e| if let El::Ch(c) = e { Some(*c) } else { None }).take_while(|c| c.is_ascii_digit() || *c == ',' || *c == dc).any(|c| c == dc);
+                        if sg.kind == SegKind::Decimal && sg.dec.is_none() && (ch == dc || dc == '.' && ch == ',' && !point_later()) {
                             sg.dec = Some((pos, cells.len()));
                         }
                     }
@@ -1297,8 +1315,16 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                                 _ => *v,
                             }
                             .max(0);
+                            // the screen has one cell per character: an advance right
+                            // leaves its width of cells free, one to a position farther
+                            // on goes there; nothing goes back over characters already
+                            // shown (the printed position of proportional text lags
+                            // behind the cells, so a column worked out from it would)
+                            col = match a {
+                                crate::fmt::Adv::Right => col + (v + COL_WPU / 2) / COL_WPU,
+                                _ => col.max((np + COL_WPU / 2) / COL_WPU),
+                            };
                             pos = np;
-                            col = (np + COL_WPU / 2) / COL_WPU;
                         }
                         Code::Fmt(crate::fmt::Fmt::Ovrstk(s)) => {
                             // the text screen shows the last character (as 5.1);
@@ -1497,6 +1523,17 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                                 seg_ended = true;
                             }
                         }
+                        Code::DateCode(f) => {
+                            // [Date]: today's date (and time) in its format
+                            let german = matches!(st.fx.lang.as_str(), "DE" | "SD") || GERMAN_DATES.load(std::sync::atomic::Ordering::Relaxed);
+                            let sz = size_for(st.attrs, st.font.size_cpt);
+                            for d in crate::menus::format_date(f, german).chars() {
+                                let w = m.width(&st.font, sz, d);
+                                cells.push(LCell { col, ch: d, attrs: shown_attrs(&st), el: i });
+                                pos += w;
+                                col += 1;
+                            }
+                        }
                         Code::Mark(Mark::Ref { text, .. }) => {
                             // the referenced number is shown in the text
                             let t = if text.is_empty() { "?" } else { text.as_str() };
@@ -1523,6 +1560,15 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                             }
                         }
                         Code::Math(on) => math_on = *on,
+                        Code::LineSpacing(s) => {
+                            // the spacing in effect at the end of a line is
+                            // the line's own (as 5.1 prints "…text[Ln
+                            // Spacing:1][HRt]" single spaced)
+                            if st.spacing > 0 {
+                                max_h = (max_h as i64 * *s as i64 / st.spacing as i64) as i32;
+                            }
+                            apply_code(&mut st, c);
+                        }
                         Code::Fmt(crate::fmt::Fmt::DropCap { lines, margin }) => drop_pending = Some((*lines, *margin)),
                         other => apply_code(&mut st, other),
                     }
@@ -1576,9 +1622,36 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                     k.0 += d;
                     k.1 += d * COL_WPU;
                 }
+            } else if let Some(last) = cells.iter().rev().find(|c| c.ch != ' ') {
+                // more characters than screen columns (small print, a long
+                // [Date]): centred or flush right by its width on paper
+                let end = caret.get(last.el + 1 - line_start).map_or(pos, |k| k.1);
+                let room = rm_limit - end;
+                if room > 0 {
+                    let d = if line_just == Justify::Center { room / 2 } else { room };
+                    shift_seg(&mut cells, &mut caret, 0, 0, d, 0);
+                    if let Some(k) = caret.first_mut() {
+                        k.1 += d;
+                    }
+                }
             }
         }
 
+        // a line that holds nothing but horizontal graphics lines on the
+        // baseline is as high as the thickest of them (as 5.1 prints it:
+        // lines on lines of their own stack into one bar)
+        if cells.is_empty() && in_cell.is_none() && tbl.is_none() {
+            let bar = els[line_start..i.min(n)]
+                .iter()
+                .filter_map(|e| match e {
+                    El::Code(Code::GLine(g)) if !g.vertical && g.valign == 0 => Some(g.width.max(1) + 2 * g.space.max(0)),
+                    _ => None,
+                })
+                .max();
+            if let Some(h) = bar {
+                max_h = h;
+            }
+        }
         // Pagination
         // Format: Printer Functions — leading adjustment ([SRt] / [HRt] lines)
         let height = max_h
@@ -1646,6 +1719,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         if term == LineEnd::Cell {
             drop_rows.0 = 0;
         }
+        let mut row_grows = true;
         {
             let li = lines.len() - 1;
             line_col.push(colrun.as_ref().map(|r| r.line_col()));
@@ -1659,10 +1733,15 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                         // a single-line row, a row of fixed height: what
                         // does not fit is not shown
                         lines[li].cells.clear();
+                        row_grows = false;
                         t.row_base + t.limit - 1
                     } else {
                         let v = t.row_base + t.cell_lines;
                         t.cell_lines += 1;
+                        // (the cells of a row stand side by side: the
+                        // page goes down only where a cell makes the row
+                        // taller)
+                        row_grows = t.cell_lines > t.row_max;
                         t.row_max = t.row_max.max(t.cell_lines);
                         v
                     }
@@ -1685,7 +1764,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                 gx_second = Some((a, b, v, height));
             }
         }
-        if gx_second.is_none() {
+        if gx_second.is_none() && row_grows {
             let h = gx_right.map_or(height, |(_, h0)| h0.max(height));
             y += h;
             gx.consume(h, page);
@@ -1871,6 +1950,10 @@ fn layout_lines_only(doc: &Document, m: &dyn Metrics) -> Vec<Line> {
 
 /// Space between header/footer and body text (WP: 0.16").
 pub const HF_GAP: i32 = 192;
+/// Setup: German month and day names in `[Date]` codes (where no
+/// `[Lang]` says otherwise).
+pub static GERMAN_DATES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Footnote separator: blank line + 2" rule.
 pub const NOTE_SEP: i32 = 300;
 
@@ -2401,13 +2484,40 @@ mod tests {
     #[test]
     fn wraps_words() {
         let text = "word ".repeat(40);
-        let d = Document::from_text(&text);
+        let mut d = Document::from_text(&text);
+        // (left justified: full justification may shrink spaces, below)
+        d.init.justify = Justify::Left;
         let l = layout(&d, &MonoMetrics);
         // 6.5" at 10cpi = 65 chars per line; "word " = 5 → 13 words/line
         assert!(l.lines.len() >= 3);
         assert_eq!(l.lines[0].term, LineEnd::Soft);
         assert_eq!(l.lines[0].end - l.lines[0].start, 65);
         assert_eq!(l.lines[0].cells[0].col, 10);
+    }
+
+    /// Advances never put a character over one already on the screen (forum:
+    /// text around an en dash with an advance looked wrong until View Document).
+    #[test]
+    fn advances_do_not_overwrite_the_screen() {
+        use crate::fmt::{Adv, Fmt};
+        let mut d = Document::from_text("abc");
+        let n = d.els.len();
+        d.els.insert(n, El::Code(Code::Fmt(Fmt::Adv(Adv::Left, 60))));
+        d.els.extend("\u{2013}d".chars().map(El::Ch));
+        d.els.push(El::Code(Code::Fmt(Fmt::Adv(Adv::Right, 240))));
+        d.els.push(El::Ch('e'));
+        d.els.push(El::Code(Code::Fmt(Fmt::Adv(Adv::ToPos, 1200))));
+        d.els.push(El::Ch('f'));
+        for m in [&MonoMetrics as &dyn Metrics, &crate::fonts::TtfMetrics::new()] {
+            let l = layout(&d, m);
+            let cols: Vec<(char, i32)> = l.lines[0].cells.iter().map(|c| (c.ch, c.col)).collect();
+            assert!(cols.windows(2).all(|w| w[1].1 > w[0].1), "{cols:?}");
+            let at = |ch: char| cols.iter().find(|c| c.0 == ch).unwrap().1;
+            // a 0.05" step left shows nothing; 0.2" right leaves two cells
+            assert_eq!(at('\u{2013}'), at('c') + 1, "{cols:?}");
+            assert_eq!(at('e'), at('d') + 3, "{cols:?}");
+            assert_eq!(at('f'), at('e') + 1, "{cols:?}");
+        }
     }
 
     #[test]

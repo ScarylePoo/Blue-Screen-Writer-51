@@ -49,6 +49,10 @@ WORDPERFECT 6.2
  Shift-F1 -> L "Work Like": choice 2 makes the program work like 6.2
  (dialog boxes, 6.2 menu numbers, Ctrl-B/Ctrl-I/Ctrl-C/Ctrl-V, 6.x macro
  recording); choice 1 brings everything back to 5.1.
+ Two shortcuts, 5.1 and 6.2: add  --like 62  at the end of a shortcut's
+ Target; it starts like 6.2 for that session only.  For its icon, click
+ Change Icon in the shortcut's Properties and pick the one with 62
+ (bsw62.ico in this folder is the same icon).
  The manual (wiki): "What Is New in Version 2", "For WordPerfect 6 Users".
 
 PRINT

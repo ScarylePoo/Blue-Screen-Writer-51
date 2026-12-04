@@ -4,15 +4,16 @@ Blue Screen Writer 51 for macOS
 Drag "Blue Screen Writer 51.app" into Applications (or anywhere) and open
 it.  It runs natively on Apple Silicon and Intel Macs (macOS 11 or newer).
 
-First start: the app is not signed by Apple, so macOS says it "cannot be
-opened" or "cannot check it for malicious software".  Then either
-  - in System Settings > Privacy & Security, scroll down and click
-    "Open Anyway" (the button appears after the first failed start), or
-  - open Terminal, type   xattr -rc   and a space, drag the app into the
-    Terminal window, and press Return.
-macOS remembers this; afterwards it opens normally.  (On macOS 14 and
-older, right-clicking the app and choosing Open, then Open again, also
-works; newer versions no longer offer that.)
+First start: the app is not signed by Apple, so macOS refuses it ("cannot
+be opened", "damaged" or "cannot check it for malicious software").
+Before the first start:
+  - open Terminal (Applications > Utilities), type   xattr -rc   and a
+    space, drag the app into the Terminal window so that its path
+    appears, and press Return.
+That removes the mark macOS puts on downloaded files; it is needed once.
+(After a refused start, System Settings > Privacy & Security may also
+offer "Open Anyway" further down.  Right-clicking the app and choosing
+Open no longer works on current macOS.)
 
 Keys: the Option key is Alt.  For F1-F12 hold the fn key, or turn on
 "Use F1, F2, etc. keys as standard function keys" in System Settings >
@@ -30,6 +31,13 @@ Registering as the default program (Setup 7) is Windows only.
 Your macros (.WPM) and keyboards (.WPK) go into the WPM folder inside
 ~/Library/Application Support/Blue Screen Writer 51 ; settings, revisions
 and recovery copies are in that folder too.  Shift-F1, 6, 8 opens it.
+
+Two copies, 5.1 and 6.2: a copy of the app named "Blue Screen Writer 62"
+starts like 6.2 (only for that session; settings are shared).  An icon
+with 62 on it is in the app: right-click it, Show Package Contents,
+Contents > Resources > bsw62.icns.  Open that in Preview, press Cmd-A and
+Cmd-C, select the 62 copy, press Cmd-I and click the small icon at the top
+left of the Info window, then Cmd-V.
 
 WordPerfect 6.2: version 2 has nearly everything WordPerfect 6.2 for DOS
 had.  In the 5.1 menus these are extra choices on letters (Shift-F1, 2, X

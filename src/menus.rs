@@ -858,6 +858,20 @@ pub fn compose() -> Box<dyn Screen> {
     Box::new(Compose { first: None })
 }
 
+/// Put what Compose made where Compose was pressed: a prompt under it
+/// (Search, Replace…) takes it, else it goes into the document.
+pub fn put_composed(wp: &mut Wp, s: &str) {
+    if let Some(top) = wp.screens.last_mut() {
+        if top.take_text(s) {
+            return;
+        }
+    }
+    for c in s.chars() {
+        wp.ed().insert_char(c);
+    }
+    wp.after_edit();
+}
+
 /// Digraphs for Compose (Ctrl-2 / Ctrl-V), WP 5.1 style: two characters
 /// in either order.
 pub fn compose_pair(a: char, b: char) -> Option<char> {
@@ -894,10 +908,7 @@ impl Screen for Compose {
                         return Outcome::Replace(Prompt::new("Key =", &format!("{a}{c}"), |wp, s| {
                             if let Some(s) = s {
                                 match crate::chargrid::hex_number(&s).and_then(crate::chargrid::insertable) {
-                                    Some(ch) => {
-                                        wp.ed().insert_char(ch);
-                                        wp.after_edit();
-                                    }
+                                    Some(ch) => put_composed(wp, &ch.to_string()),
                                     None => wp.flash("ERROR: Invalid entry"),
                                 }
                             }
@@ -905,8 +916,7 @@ impl Screen for Compose {
                         }).keep_text());
                     }
                     if let Some(ch) = compose_pair(a, *c) {
-                        wp.ed().insert_char(ch);
-                        wp.after_edit();
+                        put_composed(wp, &ch.to_string());
                     }
                     return Outcome::Close;
                 }
@@ -918,8 +928,7 @@ impl Screen for Compose {
                             if let Some((set, n)) = s.split_once(',') {
                                 if let (Ok(set), Ok(n)) = (set.trim().parse::<u8>(), n.trim().parse::<u16>()) {
                                     if let Some(ch) = crate::wpchars::wp_to_unicode(set, n) {
-                                        wp.ed().insert_char(ch);
-                                        wp.after_edit();
+                                        put_composed(wp, &ch.to_string());
                                     }
                                 }
                             }

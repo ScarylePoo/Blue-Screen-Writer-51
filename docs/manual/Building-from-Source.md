@@ -71,7 +71,7 @@ To test the 6.2 interface, put a file `settings.txt` with the line `interface=62
 
 **What a headless run does not do.** It never prints (the status line says what would have been printed), never reads the print queue, and opens no system dialog, link, shell or clipboard. Everything else happens for real: keys that save, copy or delete files do so. Use `--config` with a folder of its own, and save only into a folder for tests.
 
-Key syntax: text in double quotes is typed as it is (`"Hello"`; a double quote itself cannot be typed this way); keys are written in braces, for example `{F6}`, `{Shift-F8}`, `{Alt-F4}`, `{Ctrl-Home}`, `{Enter}`, `{Tab}`, `{Left}`, `{Bksp}`, `{Del}`, `{Ins}`, `{Esc}`, `{Space}`, `{PgDn}`, `{Alt-=}`. Mouse actions: `{Click c,r}`, `{DClick c,r}`, `{Drag c,r}`, `{Up c,r}`, `{Right c,r}`, `{Wheel n}` (column and row on the screen).
+Key syntax: text in double quotes is typed as it is (`"Hello"`; a double quote itself cannot be typed this way); keys are written in braces, for example `{F6}`, `{Shift-F8}`, `{Alt-F4}`, `{Ctrl-Home}`, `{Enter}`, `{Tab}`, `{Left}`, `{Bksp}`, `{Del}`, `{Ins}`, `{Esc}`, `{Space}`, `{PgDn}`, `{Alt-=}`. Mouse actions: `{Click c,r}`, `{DClick c,r}`, `{TClick c,r}` (three clicks), `{QClick c,r}` (four), `{Drag c,r}`, `{Up c,r}`, `{Right c,r}`, `{Wheel n}` (column and row on the screen).
 
 Remember that the standard keyboard is the **Alternate** keyboard: in scripts, `{F1}` is Help, `{Esc}` is Cancel and `{F3}` is Repeat.
 
@@ -94,12 +94,12 @@ Remember that the standard keyboard is the **Alternate** keyboard: in scripts, `
 
 Releases are built automatically by the GitHub Actions workflow `.github/workflows/release.yml`. It starts when:
 
-- a release is created on GitHub (Releases, *Draft a new release*, with a new tag such as `v2.0.1`), or
+- a release is created on GitHub (Releases, *Draft a new release*, with a new tag such as `v2.0.2`), or
 - a tag starting with `v` is pushed:
 
 ```
-git tag v2.0.1
-git push origin v2.0.1
+git tag v2.0.2
+git push origin v2.0.2
 ```
 
 - or it is started by hand from the **Actions** tab (you type the version number).

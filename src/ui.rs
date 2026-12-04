@@ -54,8 +54,32 @@ pub enum MouseKind {
     Drag,
     Up,
     Double,
+    /// Three clicks (a sentence) and four (a paragraph) in a row.
+    Triple,
+    Quad,
     Right,
     Wheel(i32),
+}
+
+/// The `n`th click of a row of clicks at one place (2 to 4).
+pub fn multi_click(n: u8) -> MouseKind {
+    match n {
+        0 | 1 => MouseKind::Down,
+        2 => MouseKind::Double,
+        3 => MouseKind::Triple,
+        _ => MouseKind::Quad,
+    }
+}
+
+impl MouseKind {
+    /// Three or four clicks count as a new click everywhere but on the
+    /// text of a document.
+    pub fn simple(self) -> MouseKind {
+        match self {
+            MouseKind::Triple | MouseKind::Quad => MouseKind::Down,
+            k => k,
+        }
+    }
 }
 
 /// What kind of screen is on top (for the macro commands {STATE} and
@@ -105,6 +129,11 @@ pub trait Screen {
     }
     /// The Help key means something here (else it opens Help over the screen).
     fn keeps_help_key(&self) -> bool {
+        false
+    }
+    /// Take text made with Compose (or the table of characters) opened
+    /// over this screen; false: it goes into the document.
+    fn take_text(&mut self, _s: &str) -> bool {
         false
     }
 }
@@ -2599,22 +2628,25 @@ impl Wp {
             }
             return;
         }
+        // (three or four clicks in a row select a sentence or a paragraph
+        // of the text; anywhere else they are one more click)
+        let kind = if self.screens.is_empty() { kind } else { kind.simple() };
         // the horizontal scroll bar and the frames of the windows
-        if self.screens.is_empty() && (crate::viewbars::mouse(self, kind, col, row) || crate::frames::mouse(self, kind, col, row)) {
+        if self.screens.is_empty() && (crate::viewbars::mouse(self, kind.simple(), col, row) || crate::frames::mouse(self, kind.simple(), col, row)) {
             return;
         }
         // a graphics box picked, moved or sized (Page Mode, Graphics Mode)
-        if crate::gfxmouse::mouse(self, kind, col, row) {
+        if crate::gfxmouse::mouse(self, kind.simple(), col, row) {
             return;
         }
         let hit = self.hits.borrow().iter().rev().find(|h| h.row == row && col >= h.c0 && col < h.c1).cloned();
         match (kind, hit) {
-            (MouseKind::Down | MouseKind::Double, Some(Hit { action: HitAction::Input(i), .. })) => {
-                if kind == MouseKind::Down {
+            (MouseKind::Down | MouseKind::Double | MouseKind::Triple | MouseKind::Quad, Some(Hit { action: HitAction::Input(i), .. })) => {
+                if kind.simple() == MouseKind::Down {
                     self.input(i);
                 }
             }
-            (MouseKind::Down | MouseKind::Double, Some(Hit { action: HitAction::Select(n), .. })) => {
+            (MouseKind::Down | MouseKind::Double | MouseKind::Triple | MouseKind::Quad, Some(Hit { action: HitAction::Select(n), .. })) => {
                 if let Some(mut top) = self.screens.pop() {
                     let base = self.screens.len();
                     let out = top.mouse_select(self, n, kind == MouseKind::Double);
@@ -2640,7 +2672,7 @@ impl Wp {
             (_, Some(Hit { action: HitAction::Code(i), .. })) if self.screens.is_empty() => {
                 self.click_cursor(i, kind);
             }
-            (MouseKind::Down, None) if self.screens.is_empty() && row < self.doc_top() => {
+            (MouseKind::Down | MouseKind::Triple | MouseKind::Quad, None) if self.screens.is_empty() && row < self.doc_top() => {
                 crate::menubar::open(self, crate::menubar::item_at(col));
             }
             (_, None) if self.screens.is_empty() => {
@@ -2649,7 +2681,7 @@ impl Wp {
                 if let Some(n) = self.split.filter(|_| !self.ed_ref().reveal) {
                     let (upper, lower) = self.pair();
                     let k = if row < n { upper } else if row > n { lower } else { self.cur };
-                    if k != self.cur && kind == MouseKind::Down {
+                    if k != self.cur && kind.simple() == MouseKind::Down {
                         self.switch_to(k);
                     }
                     if self.cur == lower {
@@ -2835,6 +2867,17 @@ impl Wp {
                         e.block_anchor = Some(from);
                     }
                     e.cursor = i.min(e.doc.els.len());
+                }
+            }
+            // three clicks: the sentence; four: the paragraph (as in 6.2)
+            MouseKind::Triple | MouseKind::Quad => {
+                e.cursor = i.min(e.doc.els.len());
+                let (a, b) = if kind == MouseKind::Triple { sentence_bounds(e) } else { para_bounds(e) };
+                if b > a {
+                    e.block_anchor = Some(a);
+                    e.cursor = b;
+                } else {
+                    e.block_anchor = None;
                 }
             }
             MouseKind::Double => {
