@@ -15,6 +15,7 @@
 //! up, the function runs as a frame of its own, its result is kept and
 //! the instruction is run again with the result in place.
 
+use crate::doc::{Attr, AttrSet};
 use crate::keys::{Func, Input};
 use crate::mac6::*;
 use crate::ui::{ScreenKind, Wp};
@@ -190,8 +191,11 @@ pub struct Vm {
     enum_ctx: (Option<usize>, usize),
     /// The message of the error that ended the last macro (for tests and the status line).
     pub last_error: Option<String>,
-    /// SHOWTEXT and its companions write here; shown on the status line.
-    show: String,
+    /// SHOWTEXT and its companions paint here; drawn over the editing screen.
+    show: Show,
+    /// Instructions run since the last LOOK that found no key (a loop that
+    /// only waits for a key is slowed down, so that it does not use a whole processor).
+    since_look: u32,
     /// The recorder (Ctrl-F10 with 6.2-style macros).
     pub rec: Option<crate::mac6_ui::Recorder>,
     /// ?KeyPressed: the last key CHAR or LOOK took.
@@ -222,7 +226,8 @@ impl Default for Vm {
             dlg: None,
             enum_ctx: (None, 0),
             last_error: None,
-            show: String::new(),
+            show: Show::default(),
+            since_look: 0,
             rec: None,
             key_pressed: 0,
             dialog_control: -1,
@@ -793,6 +798,11 @@ impl Vm {
                 let v = self.typeahead.pop_front().map(|k| crate::mac6c::key_value(&k)).unwrap_or(0);
                 if v != 0 {
                     self.key_pressed = v;
+                } else {
+                    if self.since_look < 64 {
+                        self.wait = Wait::Until(Instant::now() + Duration::from_millis(4));
+                    }
+                    self.since_look = 0;
                 }
                 self.assign(&t, Val::Num(v as f64));
                 return Ok(());
@@ -896,21 +906,22 @@ impl Vm {
                 wp.message = self.status.clone();
             }
             "SHOWTEXT" => {
-                self.show.push_str(&a.s(0).repeat(a.int_or(1, 1).clamp(1, 200) as usize));
-                wp.message = Some(self.show.clone());
+                let t = a.s(0);
+                for _ in 0..a.int_or(1, 1).clamp(1, 2000) {
+                    self.show.text(wp, &t);
+                }
             }
             "SHOWPOSITION" => {
-                self.show = a.s(2);
-                if !self.show.is_empty() {
-                    wp.message = Some(self.show.clone());
+                self.show.at(wp, a.int(0), a.int(1));
+                self.show.text(wp, &a.s(2));
+            }
+            "SHOWCODE" => self.show.code(wp, a.int(0)),
+            "SHOWATTRON" | "SHOWATTROFF" => {
+                let on = u == "SHOWATTRON";
+                for i in 0..a.len() {
+                    self.show.attr(a.int(i), on);
                 }
             }
-            "SHOWCODE" => {
-                if matches!(a.int(0), 0 | 1 | 2 | 7 | 8 | 14) {
-                    self.show.clear();
-                }
-            }
-            "SHOWATTRON" | "SHOWATTROFF" => {}
             "SAVESTATE" => self.saved = Some((wp.ed_ref().reveal, wp.ed_ref().typeover)),
             "CHAIN" => self.chain = Some(a.s(0)),
             "NEST" => {
@@ -928,6 +939,10 @@ impl Vm {
                     Err(m) => {
                         if let Some(f) = self.frames.last_mut() {
                             f.pc -= 1;
+                        }
+                        // a macro that cannot be played ends everything: ONERROR does not take it
+                        for f in &mut self.frames {
+                            f.handlers[Cond::Error as usize] = None;
                         }
                         return Err(Stop::Error(m).into());
                     }
@@ -1068,7 +1083,7 @@ impl Vm {
         self.dlg = None;
         self.globals.clear();
         self.typeahead.clear();
-        self.show.clear();
+        self.show = Show::default();
         if self.status.take().is_some() {
             wp.message = None;
         }
@@ -1082,6 +1097,7 @@ impl Vm {
         if self.frames.is_empty() {
             return false;
         }
+        self.since_look = self.since_look.saturating_add(1);
         match std::mem::replace(&mut self.wait, Wait::None) {
             Wait::None => {}
             Wait::Screens(depth, after) => {
@@ -1292,6 +1308,125 @@ fn load_path(wp: &Wp, p: &Path) -> Result<Loaded, String> {
         },
         Kind::Compiled => Err(format!("Macro {name} is in compiled form only and cannot be played")),
         Kind::Unknown => Err(format!("{} is not a macro", p.display())),
+    }
+}
+
+/// What the SHOW commands have painted: characters at screen places.
+#[derive(Default, Clone)]
+struct Show {
+    cells: HashMap<(usize, usize), (char, AttrSet, bool)>,
+    /// ClrScreen: nothing of the editing screen is seen.
+    cleared: bool,
+    /// The place of the next text (none yet: the bottom line).
+    pos: Option<(usize, usize)>,
+    attrs: AttrSet,
+    reverse: bool,
+    /// AttrMnemonic: the next character alone is bold.
+    mnemonic: bool,
+    saved: Option<Box<Show>>,
+}
+
+impl Show {
+    fn place(&self, wp: &Wp) -> (usize, usize) {
+        self.pos.unwrap_or((0, wp.rows.saturating_sub(1)))
+    }
+
+    fn at(&mut self, wp: &Wp, x: i64, y: i64) {
+        self.pos = Some((x.clamp(0, wp.cols as i64 - 1) as usize, y.clamp(0, wp.rows as i64 - 1) as usize));
+    }
+
+    fn text(&mut self, wp: &Wp, t: &str) {
+        let (mut x, y) = self.place(wp);
+        for c in t.chars() {
+            if x >= wp.cols {
+                break;
+            }
+            let mut a = self.attrs;
+            if std::mem::take(&mut self.mnemonic) {
+                a.set(Attr::Bold, true);
+            }
+            self.cells.insert((x, y), (c, a, self.reverse));
+            x += 1;
+        }
+        if !t.is_empty() {
+            self.pos = Some((x, y));
+        }
+    }
+
+    fn attr(&mut self, n: i64, on: bool) {
+        match n {
+            16 => (0..16).filter_map(crate::mac6c::attr_of).for_each(|a| self.attrs.set(a, on)),
+            17 => self.reverse = on,
+            _ => {
+                if let Some(a) = crate::mac6c::attr_of(n) {
+                    self.attrs.set(a, on);
+                }
+            }
+        }
+    }
+
+    fn code(&mut self, wp: &Wp, n: i64) {
+        let (x, y) = self.place(wp);
+        let (x, y) = (x as i64, y as i64);
+        match n {
+            0 => self.at(wp, 0, 0),
+            1 => self.at(wp, 0, y + 1),
+            2 => self.at(wp, 0, y),
+            3 => self.at(wp, x - 1, y),
+            4 => self.at(wp, x + 1, y),
+            5 => self.at(wp, x, y - 1),
+            6 => self.at(wp, x, y + 1),
+            7 => {
+                for c in x as usize..wp.cols {
+                    self.cells.insert((c, y as usize), (' ', AttrSet::default(), false));
+                }
+            }
+            8 => {
+                self.cells.clear();
+                self.cleared = true;
+            }
+            9 => {
+                self.attrs = AttrSet::default();
+                self.reverse = false;
+            }
+            10 => self.mnemonic = true,
+            11 => self.reverse = true,
+            12 => self.reverse = false,
+            13 => {
+                let mut copy = self.clone();
+                copy.saved = None;
+                self.saved = Some(Box::new(copy));
+            }
+            14 => {
+                // (without a saved screen: the screen as the macro found it)
+                let (attrs, reverse, pos) = (self.attrs, self.reverse, self.pos);
+                *self = self.saved.take().map(|b| *b).unwrap_or_default();
+                (self.attrs, self.reverse, self.pos) = (attrs, reverse, pos);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Paint what the SHOW commands of the running macro have put on the screen
+/// (over the editing screen, under menus and boxes).
+pub fn draw_show(wp: &Wp, g: &mut crate::grid::Grid) {
+    let Some(vm) = wp.mac6.as_ref().filter(|v| v.running()) else { return };
+    let sh = &vm.show;
+    if sh.cleared {
+        for r in 0..g.rows {
+            g.fill_row(r, 0, g.cols, ' ', wp.theme.normal);
+        }
+        // the prompt of CHAR or STATUSPROMPT keeps its line
+        if let Some(m) = &wp.message {
+            g.text(0, g.rows - 1, m, wp.theme.normal);
+        }
+    }
+    for (&(x, y), &(c, a, rev)) in &sh.cells {
+        if x < g.cols && y < g.rows {
+            let st = wp.theme.for_attrs(a);
+            g.put(x, y, c, if rev { crate::grid::Style { fg: st.bg, bg: st.fg, flags: st.flags } } else { st });
+        }
     }
 }
 

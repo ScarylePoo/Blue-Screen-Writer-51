@@ -12,21 +12,42 @@ use crate::ui::{Outcome, Screen, Wp};
 pub struct SubEdit {
     saved: Option<Editor>,
     title: String,
+    /// The text of a footnote or endnote (Ctrl-F7 puts its number in).
+    note: bool,
     on_done: Option<Box<dyn FnOnce(&mut Wp, Vec<El>)>>,
 }
 
 /// Open the sub-editor with `els`; `on_done` receives the edited elements
 /// when the user presses Exit.
 pub fn open(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, on_done: impl FnOnce(&mut Wp, Vec<El>) + 'static) {
+    let at = els.len();
+    open_at(wp, title, els, reveal, None, at, on_done);
+}
+
+fn open_at(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, note_label: Option<String>, cursor: usize, on_done: impl FnOnce(&mut Wp, Vec<El>) + 'static) {
     let mut d = Document::new();
     d.init = wp.ed_ref().doc.init.clone();
     d.els = els;
+    let note = note_label.is_some();
+    d.note_label = note_label.unwrap_or_default();
     let mut ed = Editor::with_doc(d, None);
     ed.reveal = reveal;
-    ed.cursor = ed.doc.els.len();
+    ed.cursor = cursor.min(ed.doc.els.len());
     let saved = std::mem::replace(&mut wp.docs[wp.cur], ed);
-    wp.push(Box::new(SubEdit { saved: Some(saved), title: title.to_string(), on_done: Some(Box::new(on_done)) }));
+    wp.push(Box::new(SubEdit { saved: Some(saved), title: title.to_string(), note, on_done: Some(Box::new(on_done)) }));
     wp.after_edit();
+}
+
+/// Open a footnote or endnote on its editing screen, as 5.1 shows it: its
+/// number first (the `[Note Num]` code in the style for the number in the
+/// note), the cursor at the start of its text.  `at`: where the note is
+/// (its options), `n`: its number.
+pub fn open_note(wp: &mut Wp, kind: NoteKind, at: usize, n: u32, els: Vec<El>, on_done: impl FnOnce(&mut Wp, Vec<El>) + 'static) {
+    let o = crate::notes::opts_at(&wp.ed_ref().doc, at, kind == NoteKind::End);
+    let (shown, cursor) = crate::notes::for_editing(&o, &els);
+    let title = if kind == NoteKind::Foot { "Footnote" } else { "Endnote" };
+    let label = o.label(n);
+    open_at(wp, title, shown, false, Some(label), cursor, move |wp, els| on_done(wp, crate::notes::after_editing(&o, els)));
 }
 
 /// The codes of a paired style (an empty `[Comment]` stands for the
@@ -72,6 +93,21 @@ impl Screen for SubEdit {
                 wp.after_edit();
                 Outcome::Close
             }
+            // In a note Ctrl-F7, Footnote or Endnote puts the note's number
+            // back in (`[Note Num]`); notes in notes are not allowed.
+            Input::Func(Func::Footnote) if self.note => {
+                wp.push(
+                    MenuLine::new(&["~Footnote", "~Endnote"], |wp, k| {
+                        if k < 2 {
+                            wp.ed().insert_code(Code::Unknown { name: crate::notes::NUM_NAME.into(), data: vec![] });
+                            wp.after_edit();
+                        }
+                        None
+                    })
+                    .title62("Notes"),
+                );
+                Outcome::Keep
+            }
             // Nested notes/headers inside a note are not allowed in WP.
             Input::Func(Func::Footnote) | Input::Func(Func::Switch) => Outcome::Keep,
             other => {
@@ -106,31 +142,59 @@ fn note_indices(wp: &Wp, kind: NoteKind) -> Vec<usize> {
         .collect()
 }
 
+/// The note a number typed at "Footnote number?" means: the number as it
+/// prints (or the letters or characters it prints as).  Where the numbers
+/// start again on each page several notes have it: the first at or after
+/// the cursor, as 5.1 looks forward from the cursor (then from the top).
+fn find_note(wp: &Wp, kind: NoteKind, typed: &str) -> Option<usize> {
+    let e = wp.ed_ref();
+    let notes = note_indices(wp, kind);
+    let ctx = crate::notes::Ctx::new(&e.doc);
+    let is = |i: &usize| {
+        let Some(&n) = e.layout.note_nums.get(i) else { return false };
+        let o = if kind == NoteKind::End { ctx.end(*i) } else { ctx.foot(*i) };
+        typed.parse::<u32>().ok() == Some(n) || (o.method != 0 && !typed.is_empty() && o.label(n) == typed)
+    };
+    let cur = e.cursor;
+    notes.iter().copied().filter(|i| *i >= cur).find(is).or_else(|| notes.iter().copied().find(is))
+}
+
 pub(crate) fn note_menu(kind: NoteKind) -> Box<dyn Screen> {
     let label = if kind == NoteKind::Foot { "Footnote" } else { "Endnote" };
     MenuLine::new(&["~Create", "~Edit", "~New Number", "~Options"], move |wp, k| match k {
         0 => {
-            open(wp, label, vec![], false, move |wp, els| {
+            wp.ed().ensure_layout();
+            let e = wp.ed_ref();
+            let (at, n) = (e.cursor, crate::notes::number_for_new(&e.doc, &e.layout, e.cursor, kind == NoteKind::End));
+            open_note(wp, kind, at, n, vec![], move |wp, els| {
                 wp.ed().insert_code(Code::Note { kind, els });
             });
             None
         }
         1 => {
-            // default: the next note after the cursor
+            // the number as it prints (numbers that start again on each
+            // page, new numbers) of the next note after the cursor
+            wp.ed().ensure_layout();
             let notes = note_indices(wp, kind);
             let cur = wp.ed_ref().cursor;
-            let pos = notes.iter().position(|&i| i >= cur).unwrap_or(0);
-            let dflt = (pos + 1).min(notes.len().max(1));
+            let dflt = notes.iter().find(|&&i| i >= cur).or(notes.first()).and_then(|i| wp.ed_ref().layout.note_nums.get(i)).copied().unwrap_or(1);
             Some(Prompt::new(&format!("{label} number?"), &dflt.to_string(), move |wp, s| {
-                let n: usize = s?.trim().parse().ok()?;
-                let notes = note_indices(wp, kind);
-                let idx = *notes.get(n.checked_sub(1)?)?;
-                let els = match &wp.ed_ref().doc.els[idx] {
-                    El::Code(Code::Note { els, .. }) => els.clone(),
+                let typed = s?.trim().to_string();
+                wp.ed().ensure_layout();
+                let Some(idx) = find_note(wp, kind, &typed) else {
+                    // (the 5.1 menus cover the status line: back to the text, where it shows at once)
+                    if !crate::dlg::on() {
+                        wp.close_menus();
+                    }
+                    wp.flash("* Not found *");
+                    return None;
+                };
+                let (els, n) = match &wp.ed_ref().doc.els[idx] {
+                    El::Code(Code::Note { els, .. }) => (els.clone(), wp.ed_ref().layout.note_nums.get(&idx).copied().unwrap_or(1)),
                     _ => return None,
                 };
                 wp.ed().cursor = idx + 1;
-                open(wp, label, els, false, move |wp, els| {
+                open_note(wp, kind, idx, n, els, move |wp, els| {
                     let e = wp.ed();
                     if let Some(El::Code(Code::Note { els: old, .. })) = e.doc.els.get_mut(idx) {
                         *old = els;

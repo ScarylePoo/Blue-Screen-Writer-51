@@ -465,6 +465,51 @@ impl Screen for FileList {
     }
 }
 
+/// A prompt or question asked from List Files (5.1 interface): the head
+/// and the list stay on the screen, and the prompt takes the place of the
+/// menu at the bottom, as in 5.1.
+struct OverList {
+    list: FileList,
+    inner: Box<dyn Screen>,
+}
+
+/// `inner` over (a copy of) the list; in the 6.2 interface as it is (a box).
+pub(super) fn over_list(list: &FileList, inner: Box<dyn Screen>) -> Box<dyn Screen> {
+    if crate::dlg::on() {
+        return inner;
+    }
+    Box::new(OverList { list: list.clone(), inner })
+}
+
+impl Screen for OverList {
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        self.inner.input(wp, i)
+    }
+    fn kind(&self) -> crate::ui::ScreenKind {
+        self.inner.kind()
+    }
+    fn full_screen(&self) -> bool {
+        true
+    }
+    fn keeps_help_key(&self) -> bool {
+        self.inner.keeps_help_key()
+    }
+    fn take_text(&mut self, s: &str) -> bool {
+        self.inner.take_text(s)
+    }
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        self.list.draw_list(wp, g);
+        // the menu lines (and the line of the extras) give way to the prompt
+        let from = g.rows.saturating_sub(2 + self.list.extra_rows());
+        for r in from..g.rows {
+            g.fill_row(r, 0, g.cols, ' ', wp.theme.normal);
+        }
+        wp.hits.borrow_mut().retain(|h| h.row < from);
+        g.cursor = None;
+        self.inner.draw(wp, g);
+    }
+}
+
 impl FileList {
     fn remember(&self, wp: &mut Wp) {
         if self.found.is_some() {
@@ -591,11 +636,8 @@ impl FileList {
                 let p = self.cur_path();
                 if e.is_dir {
                     let pat = self.pattern.clone();
-                    return Outcome::Replace(Box::new(DirPrompt {
-                        text: format!("{}", p.join(&pat).display()).chars().collect(),
-                        first: true,
-                        change_default: false,
-                    }));
+                    let q = DirPrompt { text: format!("{}", p.join(&pat).display()).chars().collect(), first: true, change_default: false };
+                    return Outcome::Replace(over_list(self, Box::new(q)));
                 }
                 // 1 Next Doc / 2 Prev Doc walk through the files of the list
                 let files: Vec<(usize, PathBuf)> = self.entries.iter().enumerate().filter(|(_, e)| !e.is_dir).map(|(k, e)| (k, self.path_of(e))).collect();
@@ -605,7 +647,7 @@ impl FileList {
             Input::Char('7') | Input::Char('o') | Input::Char('O') => {
                 let start = self.cur_path();
                 let start = if self.cur().is_dir { start } else { self.dir.clone() };
-                return Outcome::Push(Prompt::new("New directory =", &format!("{}", start.display()), |wp, s| {
+                let q = Prompt::new("New directory =", &format!("{}", start.display()), |wp, s| {
                     let s = s?;
                     let p = normalize(&wp.resolve_path(&s));
                     if p.is_dir() {
@@ -614,7 +656,8 @@ impl FileList {
                         wp.flash("ERROR: Invalid drive/path specification");
                     }
                     None
-                }).keep_text());
+                });
+                return Outcome::Push(over_list(self, q.keep_text()));
             }
             Input::Char('2') | Input::Char('d') | Input::Char('D') => {
                 let marked = self.marked_paths();
@@ -628,7 +671,7 @@ impl FileList {
                     "Delete marked files?".to_string()
                 };
                 let back = self.clone();
-                return Outcome::Replace(YesNo::new(&q, false, move |wp, yes| {
+                return Outcome::Replace(over_list(self, YesNo::new(&q, false, move |wp, yes| {
                     if yes {
                         for t in &targets {
                             let r = if t.is_dir() { std::fs::remove_dir(t) } else { std::fs::remove_file(t) };
@@ -638,7 +681,7 @@ impl FileList {
                         }
                     }
                     Some(Box::new(back.again()))
-                }));
+                })));
             }
             Input::Char('3') | Input::Char('m') | Input::Char('M') => {
                 if self.cur().special {
@@ -646,7 +689,8 @@ impl FileList {
                 }
                 let src = self.cur_path();
                 let back = self.clone();
-                return Outcome::Replace(
+                return Outcome::Replace(over_list(
+                    self,
                     Prompt::new("New name:", &format!("{}", src.display()), move |wp, s| {
                         if let Some(s) = s {
                             let dst = wp.resolve_path(&s);
@@ -660,7 +704,7 @@ impl FileList {
                         Some(Box::new(back.again()))
                     })
                     .keep_text(),
-                );
+                ));
             }
             Input::Char('8') | Input::Char('c') | Input::Char('C') => {
                 let marked = self.marked_paths();
@@ -674,7 +718,7 @@ impl FileList {
                 };
                 let label = if srcs.len() == 1 { "Copy this file to:" } else { "Copy marked files to:" };
                 let back = self.clone();
-                return Outcome::Replace(Prompt::new(label, "", move |wp, s| {
+                return Outcome::Replace(over_list(self, Prompt::new(label, "", move |wp, s| {
                     if let Some(s) = s {
                         let dst = wp.resolve_path(&s);
                         for src in &srcs {
@@ -685,11 +729,11 @@ impl FileList {
                         }
                     }
                     Some(Box::new(back.again()))
-                }));
+                })));
             }
             Input::Char('9') | Input::Char('f') | Input::Char('F') => {
                 let back = self.clone();
-                return Outcome::Replace(Prompt::new("Word pattern:", "", move |_wp, s| {
+                return Outcome::Replace(over_list(self, Prompt::new("Word pattern:", "", move |_wp, s| {
                     let mut f = back.again();
                     if let Some(word) = s.filter(|s| !s.trim().is_empty()) {
                         let w = word.to_lowercase();
@@ -714,7 +758,7 @@ impl FileList {
                         }
                     }
                     Some(Box::new(f))
-                }));
+                })));
             }
             Input::Char('4') | Input::Char('p') | Input::Char('P') => {
                 let p = self.cur_path();
@@ -739,16 +783,22 @@ impl FileList {
         let th = &wp.theme;
         let st = th.normal;
         g.clear(st);
+        // the two lines of the head in the colours of the bars (the cursor
+        // bar of the list, Reveal Codes): red in the colours of 5.1; under
+        // them a line of the screen's own colour, as in 5.1
+        let hst = th.block;
+        g.fill_row(0, 0, g.cols, ' ', hst);
+        g.fill_row(1, 0, g.cols, ' ', hst);
         let now = fmt_time(SystemTime::now());
         let head = format!("{}", self.dir.join(&self.pattern).display());
-        g.text(1, 0, &format!("{} {}", now.0, now.1), st);
+        g.text(1, 0, &format!("{} {}", now.0, now.1), hst);
         let dtitle = match &self.found {
             Some(fl) => fl.title.clone(),
             None => format!("Directory {head}"),
         };
         let x = if dtitle.chars().count() + 20 < g.cols { 20 } else { 0 };
         let dshow: String = dtitle.chars().take(g.cols - x).collect();
-        g.text(x, 0, &dshow, st);
+        g.text(x, 0, &dshow, hst);
         let docsize = wp.ed_ref().doc.plain_text(0, wp.ed_ref().doc.len()).len();
         let (free, _total) = crate::sys::disk_space(&self.dir).unwrap_or((0, 0));
         let used: u64 = self.entries.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
@@ -763,9 +813,8 @@ impl FileList {
                 fmt_thousands(used),
                 files
             ),
-            st,
+            hst,
         );
-        g.fill_row(2, 0, g.cols, '─', st);
         let vis = self.list_rows(g.rows);
         if let Some(err) = &self.error {
             g.text(1, 3, err, st);
@@ -836,7 +885,10 @@ impl FileList {
                 }
             }
         }
-        self.draw_extras(wp, g);
+        // (Name Search takes the place of the menu and of the extras)
+        if self.name_search.is_none() {
+            self.draw_extras(wp, g);
+        }
         // bottom menu
         let row = g.rows - 1;
         g.fill_row(row, 0, g.cols, ' ', st);
@@ -1110,6 +1162,116 @@ mod look_tests {
         assert_eq!(wp.last_list.as_ref().map(|l| l.2.as_str()), Some("b.txt"));
         wp.input(Input::Char('6'));
         assert!(screen(&wp).contains("second file"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod over_list_tests {
+    //! The head of List Files in the colours of the bars, and the prompts
+    //! asked from the list shown under the list, as in 5.1.
+    use crate::grid::Grid;
+    use crate::keys::{Func, Input};
+    use crate::ui::{Theme, Wp};
+
+    fn draw(wp: &Wp) -> Grid {
+        let mut g = Grid::new(80, 25, wp.theme.normal);
+        wp.draw(&mut g);
+        g
+    }
+
+    fn text(g: &Grid) -> Vec<String> {
+        (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect()).collect()
+    }
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        let dir = std::env::temp_dir().join(format!("bsw51-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zsub")).unwrap();
+        for n in ["a.txt", "b.txt"] {
+            std::fs::write(dir.join(n), "x").unwrap();
+        }
+        dir
+    }
+
+    fn list(wp: &mut Wp, dir: &std::path::Path) {
+        wp.input(Input::Func(Func::List));
+        for c in dir.display().to_string().chars() {
+            wp.input(Input::Char(c));
+        }
+        wp.input(Input::Func(Func::Enter));
+    }
+
+    fn onto(wp: &mut Wp, name: &str) {
+        wp.input(Input::Func(Func::GoTo));
+        for _ in 0..20 {
+            if wp.last_list.as_ref().map(|l| l.2.as_str()) == Some(name) {
+                return;
+            }
+            wp.input(Input::Func(Func::Right));
+        }
+        panic!("{name} not in the list");
+    }
+
+    #[test]
+    fn the_head_has_the_colours_of_the_bars() {
+        let dir = folder("head");
+        for theme in [Theme::hers(), Theme::wp_blue(), Theme::mono()] {
+            let mut wp = Wp::new(80, 25);
+            wp.theme = theme;
+            list(&mut wp, &dir);
+            let g = draw(&wp);
+            let t = text(&g);
+            assert!(t[0].contains("Directory") && t[1].contains("Document size"), "{t:#?}");
+            for (c, r) in [(0, 0), (40, 0), (79, 0), (0, 1), (79, 1)] {
+                let cell = g.get(c, r).unwrap();
+                assert_eq!((cell.fg, cell.bg), (wp.theme.block.fg, wp.theme.block.bg), "{c},{r}");
+            }
+            // the line under the head and the list: the screen's colours
+            for (c, r) in [(0, 2), (79, 2), (79, 5)] {
+                let cell = g.get(c, r).unwrap();
+                assert_eq!((cell.ch, cell.bg), (' ', wp.theme.normal.bg), "{c},{r}");
+            }
+        }
+        // in her colours (those of 5.1 as she has them): light grey on red
+        assert_eq!((Theme::hers().block.fg, Theme::hers().block.bg), (crate::grid::pal::LGRAY, crate::grid::pal::RED));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prompts_keep_the_list_on_the_screen() {
+        let dir = folder("over");
+        let mut wp = Wp::new(80, 25);
+        wp.cwd = dir.clone();
+        // (key, the file the cursor is on, what the bottom line asks, how to leave)
+        let cases: [(Input, &str, String, Input); 9] = [
+            (Input::Func(Func::Enter), "zsub", format!("Dir {}", dir.join("zsub").join("*.*").display()), Input::Func(Func::Cancel)),
+            (Input::Char('6'), "zsub", format!("Dir {}", dir.join("zsub").join("*.*").display()), Input::Func(Func::Cancel)),
+            (Input::Func(Func::Enter), "..", "Dir ".to_string(), Input::Func(Func::Cancel)),
+            // (the path itself may be scrolled: temp folders have long names on some systems)
+            (Input::Char('7'), "a.txt", "New directory = ".to_string(), Input::Func(Func::Cancel)),
+            (Input::Char('3'), "a.txt", "New name:".to_string(), Input::Func(Func::Cancel)),
+            (Input::Char('8'), "a.txt", "Copy this file to:".to_string(), Input::Func(Func::Cancel)),
+            (Input::Char('9'), "a.txt", "Word pattern:".to_string(), Input::Func(Func::Cancel)),
+            (Input::Char('2'), "a.txt", "Delete ".to_string(), Input::Char('n')),
+            (Input::Char('n'), "a.txt", "(Name Search".to_string(), Input::Func(Func::Enter)),
+        ];
+        for (key, on, asks, leave) in cases {
+            if !wp.has_screens() {
+                list(&mut wp, &dir);
+            }
+            onto(&mut wp, on);
+            wp.input(key.clone());
+            let t = text(&draw(&wp));
+            assert!(t[24].starts_with(&asks), "{key:?}: {t:#?}");
+            assert!(t[0].contains("Directory") && t[1].contains("Document size"), "{key:?}: {t:#?}");
+            assert!(t.iter().any(|l| l.contains("a.txt")) && t.iter().any(|l| l.contains("b.txt")), "{key:?}: {t:#?}");
+            // the menu gave way to the prompt
+            assert!(!t.iter().any(|l| l.contains("Retrieve") || l.contains("Other Directory") || l.contains("Tree F8")), "{key:?}: {t:#?}");
+            wp.input(leave);
+        }
+        // nothing was deleted, moved or copied
+        assert!(dir.join("a.txt").exists() && dir.join("b.txt").exists() && dir.join("zsub").is_dir());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

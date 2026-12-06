@@ -33,10 +33,16 @@ Below Footnote and Endnote the choices are the same in both interfaces: **1** Cr
 
 1. Put the cursor right after the word the note belongs to.
 2. Press **Ctrl-F7**, **1** (Footnote) or **2** (Endnote), then **1** (Create).
-3. Type the text of the note.
+3. The editing screen starts with the note's number, in the *Style for Number in Note* of the options. Type the text of the note after it.
 4. Press **F7** (Exit).
 
 The note number appears in the text, and a code such as **[Footnote:#;[Note Num]text…]** or **[Endnote:#;[Note Num]text…]** is placed there. Notes are numbered automatically: when you add or delete a note, all the others are renumbered.
+
+### The number in the note
+
+On the editing screen the number is a code, **[Note Num]**, as in 5.1. Reveal Codes shows it, with the codes of the style around it. You can type text before it, or delete it: a note without [Note Num] prints no number. To put the number back, put the cursor where it belongs and press **Ctrl-F7**, then **1** (Footnote) or **2** (Endnote).
+
+A note that still starts with the style of the options follows the options: change *Style for Number in Note* later and the note changes with it. A note whose number part you changed keeps it as you typed it.
 
 **Footnotes** are printed at the bottom of the same page, below a short separator line. **Endnotes** are collected at the end of the document.
 
@@ -54,8 +60,10 @@ When a footnote has not enough room below the line it belongs to, it is split, a
 ### Editing a note
 
 1. Press **Ctrl-F7**, **1** or **2**, then **2** (Edit).
-2. At `Footnote number?` the number of the next note after the cursor is offered. Press **Enter**, or type another number.
-3. Change the text and press **F7**.
+2. At `Footnote number?` the number of the next note after the cursor is offered, as it prints. Press **Enter**, or type another number. With letters or characters as numbering method you can also type the mark (`c`, `***`).
+3. The cursor is at the start of the text, right after the number. Change the text and press **F7**.
+
+The number you type is the printed number. With *Start Footnote Numbers each Page*, several footnotes have the same number. Then the first footnote with that number at or after the cursor is edited, as in 5.1. On page 5, put the cursor at the top of the page and type 3 to edit the third footnote of that page. If no note after the cursor has the number, the first one in the document is taken. A number that no note has gives `* Not found *`.
 
 ### Deleting a note
 
@@ -94,13 +102,22 @@ Footnote Options
 |---|---|
 | **1 Spacing** | *Within*: the line spacing inside a note (1 = single, 1.5, 2 …). *Between*: the room below each note. |
 | **2 Amount of Note to Keep Together** | How much of a footnote must stay on the page of its number when the note is split between two pages (see *Long footnotes*). If less than this fits, the line with the number moves to the next page. |
-| **3 Style for Number in Text** | How the number stands in the text. `[Note Num]` stands for the number; type attribute codes by their names in brackets. For example `([Note Num])` gives (1), `[BOLD][Note Num][bold]` a bold number on the line. |
+| **3 Style for Number in Text** | How the number stands in the text. `[Note Num]` stands for the number. For example `([Note Num])` gives (1), `[BOLD][Note Num][bold]` a bold number on the line. |
 | **4 Style for Number in Note** | The same for the number in front of the note text, with everything that should stand before the text (a tab, spaces, a period). |
 | **5 Footnote Numbering Method** | **1 Numbers** (1, 2, 3), **2 Letters** (a, b, c … z, aa, bb) or **3 Characters**: type up to five characters. With `*` the notes are marked \*, \*\*, \*\*\*; with `*+` they are \*, +, \*\*, ++. |
 | **6 Start Footnote Numbers each Page** | Yes: the first footnote of every page is number 1 (or \*). |
 | **7 Line Separating Text and Footnotes** | **1 No Line**, **2 2-inch Line**, **3 Margin to Margin**. |
 | **8 Print Continued Message** | Yes: a footnote split between two pages gets `(continued...)` below its first part and `(...continued)` above the rest. |
 | **9 Footnotes at Bottom of Page** | Yes: at the bottom margin. No: right below the last line of text of the page. |
+
+**Editing a style (3 and 4).** The style is edited on the prompt line (in the 6.2 interface in a small box), like an overstrike. Type text as usual. Codes go in with their keys:
+
+- **Ctrl-F8** (Font): **1** Size (Superscript, Subscript, Fine … Extra Large), **2** Appearance (Bold, Underline, Italic …), **3** Normal. *6.2 interface: **Ctrl-F8** opens a box with 1 Position, 2 Size, 3 Appearance.*
+- **F6** Bold, **F8** Underline.
+- **Ctrl-F7**: [Note Num].
+- **Tab**, **F4** Indent, **Shift-F4** Indent both sides, **Shift-Tab** Margin Release, **Shift-F6** Center, **Alt-F6** Flush Right.
+
+The first press of an attribute key puts the code that turns it on, the second the code that turns it off. Press **Enter** to keep the style, **F1** or **Esc** to leave it as it was. A style must hold [Note Num]. The style is used for the number in the text and in the note, on screen, in View Document, in print and in a PDF. Codes of Shift-F8 (line spacing, margins …) cannot go into a style.
 
 Press **F7** when done. If you changed something, one code **[Ftn Opt]** is placed at the cursor; it holds all nine settings and applies to the footnotes from there on. Put it at the top of the document (or in Initial Codes) for the whole document. The separator line and choice 9 are taken from the options in effect at the first footnote of a page. To change the options later, put the cursor behind the code and open the screen again, or delete the code to return to the standard settings.
 
@@ -131,7 +148,8 @@ On the edit screen nothing is shown at that place. View Document (**Shift-F7**, 
 - **This program's own .docx files** keep every one of these codes exactly.
 - **Word** has document-wide footnote and endnote properties. For Word, a .docx carries: the numbering method (numbers, letters; Characters become Word's symbols \*, †, ‡), the first number, *restart on each page*, and footnotes *below text*. They are taken from the first [Ftn Opt] / [End Opt] code and from the [New Ftn Num] before the first note. The number styles, spacing, the separator line, options that change in the middle of a document and Endnote Placement have no counterpart there: Word shows its own look.
 - Opening a .docx from Word gives a **[Ftn Opt]** / **[End Opt]** and new-number codes at the top when its properties differ from the standard.
-- **WordPerfect 5.1 files (.wp5)** keep the footnote and endnote options, new note numbers and endnote placement.
+- **WordPerfect 5.1 files (.wp5)** keep the footnote and endnote options, new note numbers and endnote placement, and a [Note Num] that you moved or deleted in a note.
+- **Word** gets a [Note Num] that you moved as its note mark at that place. A note whose number you deleted comes back from Word with its number.
 - **WordPerfect 6 files (.wpd)** keep the notes themselves, but not the options, new note numbers and endnote placement. The list of what was not kept names them.
 - **OpenDocument (.odt) and RTF** carry the numbering method, the first number and *restart on each page*. **HTML** carries none of these codes.
 

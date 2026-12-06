@@ -708,3 +708,70 @@ fn shipped_macros_play() {
     println!("SHIPPED {} of {total} without an error: {clean:?}", clean.len());
     assert!(total == 0 || clean.iter().any(|n| n == "EXITALL"), "{clean:?}");
 }
+
+fn shown(wp: &Wp) -> (crate::grid::Grid, Vec<String>) {
+    let mut g = crate::grid::Grid::new(80, 25, wp.theme.normal);
+    wp.draw(&mut g);
+    let t = (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>().trim_end().to_string()).collect();
+    (g, t)
+}
+
+#[test]
+fn typographic_quotation_marks_delimit_a_text() {
+    assert_eq!(run("Type(\u{201c}ab\u{201d}) Type(\"c\u{201d}d\")"), "abc\u{201d}d");
+}
+
+#[test]
+fn show_commands_paint_the_screen() {
+    let mut w = wp();
+    keys(&mut w, "document");
+    start(&mut w, "SHOWCODE(ClrScreen!) SHOWPOSITION(5;2) SHOWATTRON(Bold!) SHOWTEXT(\u{201c}C\u{201d}) SHOWATTROFF(Bold!) SHOWTEXT(\" = Count\";2) SHOWPOSITION(1;4;\"x\") SHOWCODE(ReverseOn!) SHOWTEXT(\"R\") CHAR(k;\"Key:\") SHOWCODE(RestoreScreen!) Type(NTOC(k))");
+    let (g, t) = shown(&w);
+    assert!(is_running(&w));
+    assert_eq!((t[2].as_str(), t[4].as_str(), t[24].as_str()), ("     C = Count = Count", " xR", "Key:"), "{t:#?}");
+    assert!(t[0].is_empty() && !t.iter().any(|l| l.contains("document") || l.contains("Doc 1")), "{t:#?}");
+    let mut a = crate::doc::AttrSet::default();
+    a.set(crate::doc::Attr::Bold, true);
+    let (bold, normal) = (w.theme.for_attrs(a), w.theme.normal);
+    let at = |x, y| g.get(x, y).map(|c| (c.fg, c.bg)).unwrap();
+    assert_eq!((at(5, 2), at(6, 2), at(2, 4)), ((bold.fg, bold.bg), (normal.fg, normal.bg), (normal.bg, normal.fg)));
+    // the key ends it: the document is back
+    keys(&mut w, "z");
+    let (_, t) = shown(&w);
+    assert!(!is_running(&w) && text(&w) == "documentz" && t.iter().any(|l| l.contains("documentz")) && t[24].contains("Doc 1"), "{t:#?}");
+    // without a place, a text stands on the bottom line and the document stays
+    start(&mut w, "SHOWTEXT(\"Working\") CHAR(k)");
+    let (_, t) = shown(&w);
+    assert!(t[24].starts_with("Working") && t.iter().any(|l| l.contains("documentz")), "{t:#?}");
+}
+
+#[test]
+fn a_loop_of_look_waits_for_its_key() {
+    // blank the screen until Enter: NTOC makes a character of the Enter key too
+    fn some(w: &mut Wp) {
+        for _ in 0..400 {
+            if !step(w) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+    let mut w = wp();
+    keys(&mut w, "document");
+    run_source(&mut w, "T", "VARERRCHK(Off!) DISCARD(key) SHOWCODE(ClrScreen!) WHILE(\"\"+key<>\"\"+NTOC(-8182)) LOOK(key) IF(key) ASSIGN(key; NTOC(key)) ELSE DISCARD(key) ENDIF ENDWHILE DisplayRewrite").unwrap();
+    some(&mut w);
+    assert!(is_running(&w) && shown(&w).1.iter().all(|l| l.is_empty()));
+    assert!(feed_key(&mut w, &Input::Char('x')));
+    some(&mut w);
+    assert!(is_running(&w) && text(&w) == "document");
+    assert!(feed_key(&mut w, &Input::Func(Func::Enter)));
+    some(&mut w);
+    assert!(!is_running(&w) && text(&w) == "document" && shown(&w).1[0].contains("document"));
+    assert_eq!(run("Type(CTON(NTOC(-8182))) Type(STRLEN(NTOC(-8182)))"), "-81821");
+}
+
+#[test]
+fn a_nested_macro_that_is_missing_ends_the_macro() {
+    let mut w = wp();
+    start(&mut w, "LABEL(Top) Type(\"a\") ONERROR(Top) NEST(\"NOSUCH77\") Type(\"b\")");
+    assert!(!is_running(&w) && text(&w) == "a" && last_error(&w).is_some_and(|e| e.contains("NOSUCH77")), "{:?}", last_error(&w));
+}

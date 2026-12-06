@@ -12,6 +12,15 @@ In one paragraph: the last gaps against WordPerfect 5.1 were closed. Nearly ever
 
 Unless a line says otherwise, the keys on this page are those of the 5.1 interface. The 6.2 keys are on the page that is linked, and all together in [The 6.2 Interface](The-6.2-Interface).
 
+## New in 2.0.3
+
+- **Footnotes as in 5.1:** the number of the note stands on the note screen (a `[Note Num]` code); Edit asks for the number as it is printed, also when the numbers start again on each page, and opens with the cursor at the start of the note; the two number styles of the Footnote and Endnote Options take attribute codes (**Ctrl-F8**, **F6**, **F8**) ([Footnotes](Footnotes-Endnotes-Headers-and-Footers)).
+- **List Files:** the two lines at the top have the colour of the bars (red in the standard colours); a prompt such as `Dir`, `New name:` or `Copy this file to:` takes the place of the menu and the list stays on the screen.
+- **Two windows:** the triangles of the bar between them point down when the cursor is in the lower window.
+- **Black & White** covers everything: menus, boxes and bars of both interfaces are grey, the letters of the choices are underlined, the chosen item is reversed ([Setup](Setup)).
+- **Macro names used before:** `Macro:` and `Define macro:` offer the last nine names; **Up** and **Down** in the 5.1 prompt, a list under the field in the 6.2 box ([Macros](Macros-and-Keyboard-Layouts)).
+- **6.x macros that paint the screen:** `SHOWTEXT`, `SHOWPOSITION`, `SHOWCODE` and `SHOWATTRON` write at their places on the screen (menus made by a macro, a blank screen); a loop of `LOOK` waits for its key; typographic quotation marks around a text are accepted ([WordPerfect 6 Macros](WordPerfect-6-Macros)).
+
 ## New in 2.0.2
 
 - **WordPerfect's printer test prints as in 5.1:** footnotes at the foot of the page when the margins are set by a code in the text, date codes on the screen and on paper, symbols the font lacks (the hand ☜) from another font, user boxes and margin lines, double table lines, decimal numbers kept inside their cells, Shadow and Small Caps, graphics lines stacked into one bar.

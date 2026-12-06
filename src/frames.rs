@@ -523,6 +523,28 @@ mod tests {
     }
 
     #[test]
+    fn the_ruler_between_two_windows_points_at_the_current_one() {
+        let mut wp = two_docs();
+        // the cursor in the lower window (Doc 2): the triangles point down
+        wp.set_window(10);
+        let ruler = |wp: &Wp| {
+            let t = lines(wp);
+            t.iter().find(|l| l.contains('▲') || l.contains('▼')).cloned().unwrap_or_else(|| panic!("{t:#?}"))
+        };
+        let r = ruler(&wp);
+        assert!(r.contains('▼') && !r.contains('▲'), "{r}");
+        // in the upper window (Doc 1): up
+        wp.switch_to(0);
+        let r = ruler(&wp);
+        assert!(r.contains('▲') && !r.contains('▼'), "{r}");
+        // Reveal Codes: up, also in Doc 2
+        wp.switch_to(1);
+        wp.input(Input::Func(Func::RevealCodes));
+        let r = ruler(&wp);
+        assert!(r.contains('▲') && !r.contains('▼'), "{r}");
+    }
+
+    #[test]
     fn frame_minimize_and_maximize() {
         let mut wp = two_docs();
         frame(&mut wp);

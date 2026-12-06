@@ -416,7 +416,7 @@ impl FileList {
                     f.remember(wp);
                     Outcome::Replace(Box::new(f))
                 }
-                crate::dirtree::Pick::Pattern(d) => Outcome::Replace(Box::new(DirPrompt { text: d.join(&back.pattern).display().to_string().chars().collect(), first: false, change_default: false })),
+                crate::dirtree::Pick::Pattern(d) => Outcome::Replace(over_list(&back, Box::new(DirPrompt { text: d.join(&back.pattern).display().to_string().chars().collect(), first: false, change_default: false }))),
                 crate::dirtree::Pick::Cancel => Outcome::Replace(Box::new(back.again())),
             }),
         ))
@@ -1329,7 +1329,8 @@ mod tests {
             f(&mut wp, Func::Down);
             keys(&mut wp, "4");
             let s = screen(&wp);
-            assert!(s.contains(if six { "═ Specify File Manager List ═" } else { "Dir " }) && s.contains("*.*") && !s.contains("alpha.zzz"), "{s}");
+            // (in 5.1 the prompt stands under the list, which stays on the screen)
+            assert!(s.contains(if six { "═ Specify File Manager List ═" } else { "Dir " }) && s.contains("*.*") && s.contains("alpha.zzz") != six, "{s}");
             for _ in 0..3 {
                 f(&mut wp, Func::Backspace);
             }

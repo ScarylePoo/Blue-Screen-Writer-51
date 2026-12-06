@@ -262,6 +262,9 @@ impl Screen for ColorSetup {
     fn full_screen(&self) -> bool {
         !crate::dlg::on()
     }
+    fn real_colors(&self) -> bool {
+        true
+    }
     fn kind(&self) -> ScreenKind {
         ScreenKind::Menu(0)
     }

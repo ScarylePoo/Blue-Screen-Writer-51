@@ -22,6 +22,8 @@ New macros you record and new keyboards are saved in the folder set in Location 
 1. Press **Alt-F10** (Macro). *6.2 interface: the same key, or **Tools**, **Macro**, **Play** on the menu bar.*
 2. Type the macro name at `Macro:` (without `.WPM`) and press **Enter**.
 
+The names you gave before are offered again (the last nine, also after a restart). Press **Up** to see the last one in the prompt, **Up** again for the one before, **Down** to go back; **Enter** plays it. *6.2 interface: the field has an arrow at its right end. **Down** opens the list of names under the field; choose one with **Down** and **Up** and press **Enter** to put it into the field, then **Enter** again to play it.* `Define macro:` works the same way, with a list of its own: the macros you recorded or edited.
+
 If the file cannot be found: `ERROR: File not found -- NAME.WPM`.
 
 ### Alt-letter macros

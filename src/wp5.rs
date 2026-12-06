@@ -1057,8 +1057,12 @@ impl Parser<'_> {
                                 let keep: Vec<El> = els[..k].iter().filter(|e| matches!(e, El::Code(Code::AttrOn(a)) if !els[k..end].contains(&code(Code::AttrOff(*a))))).cloned().collect();
                                 els.splice(..end, keep);
                             } else {
-                                els.remove(k);
+                                // the number in the middle of the note stays there
+                                els[k] = crate::notes::num_code();
                             }
+                        } else {
+                            // (a note whose number was deleted prints none)
+                            crate::notes::from_file(&mut els, false);
                         }
                         let kind = if s == 0 { NoteKind::Foot } else { NoteKind::End };
                         out.push(code(Code::Note { kind, els }));

@@ -1025,6 +1025,9 @@ fn letter_style(wp: &Wp, base: Style) -> Style {
         _ => {
             if crate::dlg::resolve_style(base) == wp.theme.normal {
                 wp.theme.bold
+            } else if crate::mono::on(wp) {
+                // black and white: underlined, as on a monochrome display
+                base.flags(F_UNDER | F_BOLD)
             } else {
                 // a highlighted (reverse) background: a contrasting colour
                 let bg = crate::dlg::resolve(base.bg);

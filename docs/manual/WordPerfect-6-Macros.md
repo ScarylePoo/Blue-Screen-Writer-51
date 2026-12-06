@@ -255,12 +255,20 @@ ONNOTFOUND(Label)   NOTFOUND(Off!)
 | `INPUT("text")` | PROMPT and PAUSE in one |
 | `CHAR(Var;"text")` | Waits for one key; its number goes to the variable (`NTOC` gives the character) |
 | `LOOK(Var)` | Takes a key if one was pressed meanwhile, else 0; does not wait |
+| `SHOWTEXT("text")` | Writes text on the screen at the place set before; without a place, on the bottom line. `SHOWTEXT("-";40)` writes it 40 times |
+| `SHOWPOSITION(column;row;"text")` | Sets the place for the next text (0;0 is the top left corner) and writes the text if one is given |
+| `SHOWCODE(ClrScreen!)` | Clears the screen. Other codes: `ClrLine!`, `PosHome!`, `PosNextLine!`, `PosBegLine!`, `PosLeft!`, `PosRight!`, `PosUp!`, `PosDown!`, `AttrNormal!`, `AttrMnemonic!`, `ReverseOn!`, `ReverseOff!`, `SaveScreen!`, `RestoreScreen!` |
+| `SHOWATTRON(Bold!)`, `SHOWATTROFF(Bold!)` | The next texts are bold (or `Underline!`, `Italics!` and the other attributes) |
 | `GETSTRING(Var;"prompt";"title";length)` | A box that asks for text |
 | `GETNUMBER(Var;"prompt";"title")` | … for a whole number |
 | `GETUNITS(Var;"prompt";"title")` | … for a measurement |
 | `MENULIST(Var;{"~Letter";"~Memo"};"title")` | A menu; the number of the choice goes to the variable. `~` marks the letter that chooses |
 | `WAIT(tenths)` | Waits; `SPEED(hundredths)` slows every command down |
 | `BEEP` | Accepted; makes no sound here |
+
+With the SHOW commands a macro paints a screen of its own, for example a menu: `SHOWCODE(ClrScreen!)` hides the document, `SHOWPOSITION` and `SHOWTEXT` write the lines, `CHAR` waits for the key. What was painted disappears when the macro ends, at `SHOWCODE(RestoreScreen!)` and at `DisplayRewrite`. Menus and boxes of the program appear above it.
+
+`NTOC` makes a character of every key number, also of keys that are not characters (Enter is -8182), so that `NTOC(key)=NTOC(-8182)` can be asked. A text may stand between typographic quotation marks (`“text”`) as well as between straight ones. A macro that `NEST` cannot find ends the macro with an error; `ONERROR` does not take it.
 
 Cancel in one of the boxes is a Cancel for the macro.
 
@@ -329,7 +337,7 @@ The programming commands of the language (variables, loops, procedures, handlers
 **Limits:**
 
 - **Only the text of a macro is used.** WordPerfect 6.2 stores a compiled form inside the macro file next to the text; this program neither reads nor writes it. A macro saved here is compiled by WordPerfect 6.2 when it is first played there. A macro that has only the compiled form cannot be played here.
-- **Messages of the macro on the screen.** `SHOWTEXT`, `SHOWPOSITION` and `PROMPT` write on the status line, not at a place on the screen; `SHOWATTRON`, `SHOWCOLOR` and `SHOWCODE` are accepted and change nothing. `DISPLAY(Off!)` and `DISPLAY(On!)` are accepted: the screen is redrawn when the macro waits or ends.
+- **Colours of macro messages.** `SHOWCOLOR` is accepted and changes nothing: what a macro paints uses the colours of your screen. `DISPLAY(Off!)` and `DISPLAY(On!)` are accepted: the screen is redrawn when the macro waits or ends.
 - **`STEP`**, the debugger that goes through a macro command by command, is not here. The error message names the line.
 - **Shell commands** (`SHELLMACRO`, `SHELLASSIGN`, `SHELLVARIABLE`) and `USERFUNCTION` do nothing.
 - **Keyboards and button bars of 6.x.** The macros inside a 6.x keyboard file (`.WPK`) can be read, but the file cannot be chosen as a keyboard layout; button bar files (`.WPB`) are not used. Keyboard layouts are those of 5.1 (see [Macros and Keyboard Layouts](Macros-and-Keyboard-Layouts)).

@@ -537,10 +537,11 @@ impl Writer {
             }
             Code::Note { kind, els } => {
                 // the text starts with the place of the number and no
-                // more: its style comes from the note options
+                // more: its style comes from the note options (a note
+                // that holds its own [Note Num] has it where it stands)
                 let k = (*kind == NoteKind::End) as usize;
                 self.notes[k] += 1;
-                let mut t = vec![0x8D];
+                let mut t = if crate::notes::own_number(els) { vec![] } else { vec![0x8D] };
                 t.extend(self.nested(els, depth));
                 // numbered with letters or characters: 0x80 + how many,
                 // and the character in place of the number
@@ -622,7 +623,9 @@ impl Writer {
             Code::Mark(m) => mark(m, o),
             Code::Fmt(f) => self.fmt(f, st, o),
             Code::Unknown { name, data } => {
-                if framed(data) {
+                if name == crate::notes::NUM_NAME {
+                    o.push(0x8D);
+                } else if framed(data) {
                     o.extend_from_slice(data);
                 } else if let (Some(l), true) = (name.strip_prefix("Lang:"), data.is_empty()) {
                     self.fmt(&Fmt::Lang(l.into()), st, o);

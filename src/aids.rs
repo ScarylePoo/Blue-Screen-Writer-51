@@ -29,6 +29,9 @@ pub struct Ext {
     pub autocorrect: bool,
     /// Recently used documents, most recent first.
     pub recent: Vec<PathBuf>,
+    /// The names last given at "Macro:" and at "Define macro:", most recent first.
+    pub macros_played: Vec<String>,
+    pub macros_edited: Vec<String>,
     /// Price per standard line (Normzeile) for Document Information, e.g. "1,20".
     pub line_rate: String,
     /// Characters per standard line (55 by default).
@@ -43,6 +46,8 @@ impl Default for Ext {
             spell_as_you_type: true,
             autocorrect: true,
             recent: vec![],
+            macros_played: vec![],
+            macros_edited: vec![],
             line_rate: String::new(),
             line_chars: 55,
         }
@@ -60,6 +65,12 @@ impl Ext {
             "recent" => {
                 if !v.is_empty() && self.recent.len() < crate::recent::MAX {
                     self.recent.push(PathBuf::from(v));
+                }
+            }
+            "macro_played" | "macro_edited" => {
+                let list = if k == "macro_played" { &mut self.macros_played } else { &mut self.macros_edited };
+                if !v.is_empty() && list.len() < crate::recent::MAX {
+                    list.push(v.to_string());
                 }
             }
             "line_rate" => self.line_rate = v.to_string(),
@@ -82,6 +93,11 @@ impl Ext {
         );
         for r in &self.recent {
             t.push_str(&format!("recent={}\n", r.display()));
+        }
+        for (key, list) in [("macro_played", &self.macros_played), ("macro_edited", &self.macros_edited)] {
+            for m in list {
+                t.push_str(&format!("{key}={m}\n"));
+            }
         }
         t
     }

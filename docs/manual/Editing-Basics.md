@@ -479,7 +479,7 @@ The options of Search hold for Replace too: Case Sensitive, Whole Words Only, an
 - Up to **nine documents** can be open at once (as in WordPerfect 5.1 for Unix): press **Home**, then a number **1** to **9**, to go to that document. Shift-F3 then switches between that document and the one you came from.
 - **Home**, **Shift-F3** shows the list of all nine documents with their file names; type a number, or move the cursor and press Enter.
 - **F7** on a document leaves only that document; the program ends when you leave the last one in use.
-- **Ctrl-F3**, **1 Window**: type the number of lines for the current window to see two documents (the current one and the one Shift-F3 goes to) one above the other. Type 0 to go back to one full window.
+- **Ctrl-F3**, **1 Window**: type the number of lines for the current window to see two documents (the current one and the one Shift-F3 goes to) one above the other. Type 0 to go back to one full window. Between the windows is a bar with the tab stops of the current document; its triangles point up when the cursor is in the upper window and down when it is in the lower one.
 - **Ctrl-F3**, **3 Rewrite** (or pressing Ctrl-F3 twice) redraws the screen.
 
 *6.2 interface: Rewrite is **Ctrl-F3**, **R** (or Ctrl-F3 twice). Ctrl-F3, 1 opens the box Window there (Minimize, Frame, Tile and the rest, see [Screen Views and Bars](Screen-Views-and-Bars)); the split screen is its choice **L**, and **Split Screen** in the **Window** menu. The Window menu also has Switch and Switch to... (the list of the nine documents).*

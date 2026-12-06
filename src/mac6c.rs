@@ -153,6 +153,9 @@ pub fn char_value(c: char) -> i64 {
     if (c as u32) < 127 {
         return c as i64;
     }
+    if ('\u{e000}'..='\u{f8ff}').contains(&c) {
+        return c as u32 as u16 as i16 as i64;
+    }
     match crate::wpchars::unicode_to_wp(c) {
         Some((set, idx)) => set as i64 * 256 + idx as i64,
         None => c as i64,
@@ -163,6 +166,9 @@ pub fn value_char(v: i64) -> Option<char> {
     match v {
         32..=126 => Some(v as u8 as char),
         256..=65535 => crate::wpchars::wp_to_string((v / 256) as u8, (v % 256) as u16).chars().next().filter(|c| *c != '?' && *c != ' '),
+        // a key that is not a character (Enter is -8182): a character of its
+        // own, so that a macro can compare what NTOC makes of two keys
+        -8192..=-1 => char::from_u32(v as u16 as u32).filter(|c| ('\u{e000}'..='\u{f8ff}').contains(c)),
         _ => None,
     }
 }

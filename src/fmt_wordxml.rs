@@ -334,7 +334,10 @@ fn read_2003(xml: &str) -> Result<Document, String> {
                         let inner = String::from_utf8_lossy(&c.w.into_inner()).into_owned();
                         let d = crate::docx::parse_document_xml(&format!("<w:document><w:body>{inner}</w:body></w:document>"), Some(&styles_xml));
                         let mut els = d.els;
-                        // drop the leading tab/space after the note mark
+                        // drop the note mark and the leading tab/space after it
+                        if els.iter().any(crate::notes::is_num) {
+                            crate::notes::from_file(&mut els, false);
+                        }
                         while matches!(els.first(), Some(El::Ch(' ')) | Some(El::Code(Code::Tab)) | Some(El::Code(Code::HRt))) {
                             els.remove(0);
                         }

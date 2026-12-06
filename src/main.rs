@@ -120,6 +120,7 @@ mod math;
 mod merge;
 mod menubar;
 mod menus;
+mod mono;
 mod help;
 mod help_ctx;
 mod help_keys62;
@@ -535,6 +536,7 @@ fn main() {
             r.margin = render::margin_px(wp.settings.window_margin, h as f32 / g.rows as f32);
             r.fit(w, h, g.cols, g.rows);
             r.palette = wp.palette();
+            r.mono = mono::on(&wp);
             let mut buf = vec![0u32; w * h];
             r.render(&g, &mut buf, w, h, true, wp.theme.screen_bg);
             if !wp.draw_pixels(&mut buf, w, h, r.cell_h) {

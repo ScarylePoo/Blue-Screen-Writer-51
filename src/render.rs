@@ -37,6 +37,9 @@ pub struct Renderer {
     pub typographic: bool,
     /// Own RGB values of the 16 colours (custom colour set), if any.
     pub palette: Option<[u32; 16]>,
+    /// The black-and-white screen: underlines show also without
+    /// typography (as on a monochrome display), and nothing is red.
+    pub mono: bool,
 }
 
 impl Renderer {
@@ -55,6 +58,7 @@ impl Renderer {
             ascent: 12.0,
             typographic: true,
             palette: None,
+            mono: false,
         }
     }
 
@@ -325,7 +329,7 @@ impl Renderer {
                         }
                     }
                 }
-                if visible && self.typographic {
+                if visible && (self.typographic || self.mono) {
                     let fg = rgb(cell.fg);
                     let t = (chh / 16).max(1);
                     if cell.flags & (F_UNDER | F_DUNDER) != 0 {
@@ -368,7 +372,7 @@ impl Renderer {
                     let y = if ph == 0 { base } else { base + amp };
                     for yy in [y, y + 1] {
                         if yy < h {
-                            buf[yy * w + x] = 0xFF4040;
+                            buf[yy * w + x] = if self.mono { 0xFFFFFF } else { 0xFF4040 };
                         }
                     }
                 }

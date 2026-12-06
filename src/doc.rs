@@ -482,7 +482,10 @@ pub enum Code {
     /// `[Suppress:...]`
     Suppress(u8),
     /// `[Footnote:1;[Note Num]…]` / `[Endnote:…]` — the note text lives
-    /// inside the code, exactly like WP.  Numbers are automatic.
+    /// inside the code, exactly like WP.  Numbers are automatic.  The text
+    /// leaves out the number (the options' style for the number in the
+    /// note goes in front) unless it holds its own `[Note Num]` (see
+    /// `notes::with_number`).
     Note { kind: NoteKind, els: Vec<El> },
     /// `[Header A:Every page;…]`, `[Footer B:…]`.
     /// which: 0 Header A, 1 Header B, 2 Footer A, 3 Footer B,
@@ -901,6 +904,9 @@ pub struct Document {
     /// saved to (empty: never saved); what `[Filename]` shows.  Kept by
     /// the editor, never written into a file.
     pub file_path: String,
+    /// On the editing screen of a note: its number as the `[Note Num]`
+    /// code in it shows it.  Never written into a file.
+    pub note_label: String,
 }
 
 /// A new random-enough 128-bit id as 32 hex digits.

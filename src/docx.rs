@@ -218,6 +218,9 @@ pub struct Parts {
     /// > 0 while writing notes/headers (parts without their own hyperlink
     /// relationships: links there are kept as plain text).
     pub nested: u32,
+    /// Writing the text of a note: `footnoteRef` or `endnoteRef`, the
+    /// number mark a `[Note Num]` in it becomes.
+    pub note_ref: &'static str,
     /// Paragraph number definitions used (numbering.xml; numId = index + 1).
     pub nums: Vec<ParNumDef>,
     /// Pictures for word/media (gfxdocx.rs).
@@ -965,6 +968,10 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                             }
                             link = None;
                         }
+                        Code::Unknown { name, .. } if name == crate::notes::NUM_NAME && !parts.note_ref.is_empty() => {
+                            flush(&mut body, &mut text, &cur, cur_rtl);
+                            body.push_str(&format!("<w:r>{NOTE_REF_RPR}<w:{}/></w:r>", parts.note_ref));
+                        }
                         Code::Bookmark(name) => {
                             flush(&mut body, &mut text, &cur, cur_rtl);
                             let id = BM_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -972,17 +979,20 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                         }
                         Code::Note { kind, els: nels } => {
                             flush(&mut body, &mut text, &cur, cur_rtl);
+                            let (tag, reft) = if *kind == NoteKind::Foot { ("footnoteReference", "footnoteRef") } else { ("endnoteReference", "endnoteRef") };
                             parts.nested += 1;
+                            let outer_ref = std::mem::replace(&mut parts.note_ref, reft);
                             let mut inner = body_xml(doc, nels, parts);
+                            parts.note_ref = outer_ref;
                             parts.nested -= 1;
                             if inner.is_empty() {
                                 inner = "<w:p></w:p>".into();
                             }
-                            let (tag, reft) = if *kind == NoteKind::Foot { ("footnoteReference", "footnoteRef") } else { ("endnoteReference", "endnoteRef") };
                             let marker = format!("<w:r>{NOTE_REF_RPR}<w:{reft}/></w:r><w:r><w:t xml:space=\"preserve\"> </w:t></w:r>");
+                            // (a note that holds its own number has its mark where the number stands)
                             let inner = match inner.find("</w:pPr>") {
-                                Some(p) => format!("{}{marker}{}", &inner[..p + 8], &inner[p + 8..]),
-                                None => inner,
+                                Some(p) if !crate::notes::own_number(nels) => format!("{}{marker}{}", &inner[..p + 8], &inner[p + 8..]),
+                                _ => inner,
                             };
                             let list = if *kind == NoteKind::Foot { &mut parts.foot } else { &mut parts.end };
                             list.push(inner);
@@ -1495,8 +1505,13 @@ pub fn read_parts_with_media(read_part: &mut dyn FnMut(&str) -> Option<String>, 
         if let Some(x) = read_part(part) {
             for (id, inner) in elements_with_id(&x, tag) {
                 let mut d = parse_document_xml(&wrap_body(&inner), styles.as_deref());
-                // drop the space after the reference mark
-                if matches!(d.els.first(), Some(El::Ch(' '))) {
+                if d.els.iter().any(crate::notes::is_num) {
+                    // the number mark at the start goes, with the space after
+                    // it (the options print it); one elsewhere stays
+                    d.normalize_attrs();
+                    crate::notes::from_file(&mut d.els, true);
+                } else if matches!(d.els.first(), Some(El::Ch(' '))) {
+                    // drop the space after the reference mark
                     d.els.remove(0);
                 }
                 notes.insert((foot, id), d.els);
@@ -2618,6 +2633,11 @@ pub fn parse_document_xml_full(
                         }
                     }
                     b"softHyphen" => d.els.push(El::Code(Code::SoftHyphen)),
+                    // the number in the text of a note
+                    b"footnoteRef" | b"endnoteRef" => {
+                        set_run_attrs(&mut d, &mut cur_attrs, &mut cur_font, &run, &base_font);
+                        d.els.push(crate::notes::num_code());
+                    }
                     b"commentReference" => {
                         if let Some(t) = get_attr(e, b"id").and_then(|id| comments.get(&id)) {
                             d.els.push(El::Code(Code::Comment(t.clone())));

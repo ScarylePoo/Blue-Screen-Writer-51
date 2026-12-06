@@ -150,7 +150,7 @@ List Files shows the files of a folder, and lets you open, look at, copy, move, 
    - Press **F8** for the **directory tree** (from WordPerfect 6, see below) to choose the folder there instead of typing it.
    - To **change the current folder** permanently for this session, type **=** first. The prompt changes to `New directory =`; type the folder and press Enter. With a home directory set, the prompt reads `Home directory =` and changes your home directory (kept for next time).
 
-The list shows all files with their full long names, sizes, dates and times, the parent folder (`..`) and sub-folders. At the top are the folder name, the size of the current document, the free disk space and the number of files.
+The list shows all files with their full long names, sizes, dates and times, the parent folder (`..`) and sub-folders. At the top, in the colours of the bars (red in the standard colours, as in 5.1), are the folder name, the size of the current document, the free disk space and the number of files. When a choice asks something (the `Dir` prompt after Enter on a folder, Other Directory, Move/Rename, Copy, Find, Delete, Name Search), the question takes the place of the menu at the bottom and the list stays on the screen above it.
 
 Move with the **arrow keys** and **Page Up/Down**; **End** goes to the last file and **Ctrl-Home** to the first. You can also click with the mouse. Then choose:
 

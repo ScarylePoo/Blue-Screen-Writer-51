@@ -481,12 +481,37 @@ pub struct OvrPrompt {
     /// Compose: waiting for the first (`Some(None)`) or second character.
     compose: Option<Option<char>>,
     on_done: Option<Box<dyn FnOnce(&mut Wp, Option<String>) -> Next>>,
+    /// Another field with the same keys (a style for note numbers): its
+    /// 5.1 prompt, 6.x box title and field label, and the codes it holds
+    /// besides attributes (a private character, how it shows, its key).
+    other: Option<Other>,
+}
+
+pub struct Other {
+    pub prompt: String,
+    pub title: String,
+    pub field: String,
+    pub codes: &'static [(char, &'static str, Option<Func>)],
 }
 
 impl OvrPrompt {
     pub fn new(edit: bool, init: &str, f: impl FnOnce(&mut Wp, Option<String>) -> Next + 'static) -> OvrPrompt {
         let items = items(init);
-        OvrPrompt { edit, pos: items.len(), items, menu: Menu::None, compose: None, on_done: Some(Box::new(f)) }
+        OvrPrompt { edit, pos: items.len(), items, menu: Menu::None, compose: None, on_done: Some(Box::new(f)), other: None }
+    }
+
+    /// The same prompt for another field (see [`Other`]).
+    pub fn other(init: &str, other: Other, f: impl FnOnce(&mut Wp, Option<String>) -> Next + 'static) -> OvrPrompt {
+        let mut p = OvrPrompt::new(true, init, f);
+        p.other = Some(other);
+        p
+    }
+
+    fn shown(&self, i: &Item) -> String {
+        match (i, &self.other) {
+            (Item::Ch(c), Some(o)) => o.codes.iter().find(|x| x.0 == *c).map_or_else(|| shown(i), |x| x.1.to_string()),
+            _ => shown(i),
+        }
     }
 
     fn finish(&mut self, wp: &mut Wp, ok: bool) -> Outcome {
@@ -575,7 +600,7 @@ impl OvrPrompt {
             if k == self.pos {
                 col = s.chars().count();
             }
-            s.push_str(&shown(i));
+            s.push_str(&self.shown(i));
         }
         if self.pos >= self.items.len() {
             col = s.chars().count();
@@ -614,6 +639,10 @@ impl Screen for OvrPrompt {
         match i {
             Input::Char(c) if *c >= ' ' => self.put(Item::Ch(*c)),
             Input::Char(_) => {}
+            Input::Func(f) if self.other.as_ref().and_then(|o| o.codes.iter().find(|x| x.2 == Some(*f))).is_some() => {
+                let c = self.other.as_ref().and_then(|o| o.codes.iter().find(|x| x.2 == Some(*f))).map_or(' ', |x| x.0);
+                self.put(Item::Ch(c));
+            }
             Input::Func(f) => match f {
                 Func::Enter | Func::Exit => return self.finish(wp, true),
                 Func::Cancel | Func::Esc => return self.finish(wp, false),
@@ -655,8 +684,12 @@ impl Screen for OvrPrompt {
             let field = g.cols.saturating_sub(34).clamp(20, 44);
             let w = (field + 31).min(g.cols);
             let (x, y) = crate::dlg::place(g, w, 7);
-            crate::dlg::frame(g, x, y, w, 7, if self.edit { "Edit Overstrike" } else { "Create Overstrike" });
-            let c = g.text(x + 3, y + 2, "Overstrike Characters: ", crate::dlg::BOX);
+            let (title, label) = match &self.other {
+                Some(o) => (o.title.as_str(), o.field.as_str()),
+                None => (if self.edit { "Edit Overstrike" } else { "Create Overstrike" }, "Overstrike Characters: "),
+            };
+            crate::dlg::frame(g, x, y, w, 7, title);
+            let c = g.text(x + 3, y + 2, label, crate::dlg::BOX);
             let st = crate::dlg::BTN;
             g.fill_row(y + 2, c, c + field, ' ', st);
             let avail = field - 1;
@@ -699,7 +732,7 @@ impl Screen for OvrPrompt {
             g.cursor = Some((c, row));
             return;
         }
-        let c = g.text(0, row, "[Ovrstk] ", st);
+        let c = g.text(0, row, self.other.as_ref().map_or("[Ovrstk] ", |o| o.prompt.as_str()), st);
         let avail = g.cols.saturating_sub(c + 1);
         let start = col.saturating_sub(avail);
         let s: String = text.chars().skip(start).take(avail).collect();

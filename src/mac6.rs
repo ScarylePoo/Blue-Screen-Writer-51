@@ -317,6 +317,28 @@ pub fn lex(src: &str) -> Result<Vec<(Tok, u32)>, (u32, String)> {
             while i < c.len() && c[i] != '\n' {
                 i += 1;
             }
+        } else if ch == '\u{201c}' || ch == '\u{201d}' {
+            // typographic quotation marks delimit a text too (6.2 plays such macros)
+            let start = line;
+            let mut s = String::new();
+            i += 1;
+            loop {
+                match c.get(i) {
+                    None => return Err((start, "A text has no closing quotation mark".into())),
+                    Some('\u{201c}') | Some('\u{201d}') => {
+                        i += 1;
+                        break;
+                    }
+                    Some(&x) => {
+                        if x == '\n' {
+                            line += 1;
+                        }
+                        s.push(x);
+                        i += 1;
+                    }
+                }
+            }
+            out.push((Tok::Str(s), start));
         } else if ch == '"' {
             let start = line;
             let mut s = String::new();

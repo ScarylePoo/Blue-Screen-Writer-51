@@ -36,7 +36,7 @@ Setup
 
 | Item | Choices | Standard |
 |---|---|---|
-| **1 Colors/Fonts/Attributes** | 1 Standard colours (white on blue, each attribute in its own colour, Doc 2 white on cyan); 2 Classic blue (the factory colours of WordPerfect 5.1); 3 Black & White; 4 Custom… (your own colours, see below); 5 Color Schemes… (named colour sets, see below; *from WordPerfect 6*) | Standard colours |
+| **1 Colors/Fonts/Attributes** | 1 Standard colours (white on blue, each attribute in its own colour, Doc 2 white on cyan); 2 Classic blue (the factory colours of WordPerfect 5.1); 3 Black & White (the whole screen in shades of grey, menus, boxes and bars too; the letters that choose are underlined, the chosen item reverse); 4 Custom… (your own colours, see below); 5 Color Schemes… (named colour sets, see below; *from WordPerfect 6*) | Standard colours |
 | **2 Screen Font Attributes** | 1 Real bold/italic/underline (letters are drawn bold, slanted, underlined, on top of the colours); 2 Colours only (as on a DOS screen) | Real bold/italic/underline |
 | **3 Text Screen Type** | 1 80x25; 2 80x43; 3 80x50 (number of lines). The menu shows it as, for example, `80x25 16 Color`. | 80x25 |
 | **4 Menu Options** | See below | |

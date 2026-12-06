@@ -94,12 +94,12 @@ Remember that the standard keyboard is the **Alternate** keyboard: in scripts, `
 
 Releases are built automatically by the GitHub Actions workflow `.github/workflows/release.yml`. It starts when:
 
-- a release is created on GitHub (Releases, *Draft a new release*, with a new tag such as `v2.0.2`), or
+- a release is created on GitHub (Releases, *Draft a new release*, with a new tag such as `v2.0.3`), or
 - a tag starting with `v` is pushed:
 
 ```
-git tag v2.0.2
-git push origin v2.0.2
+git tag v2.0.3
+git push origin v2.0.3
 ```
 
 - or it is started by hand from the **Actions** tab (you type the version number).

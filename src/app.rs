@@ -146,6 +146,7 @@ impl App {
         }
         self.renderer.typographic = self.wp.settings.typographic;
         self.renderer.palette = self.wp.palette();
+        self.renderer.mono = crate::mono::on(&self.wp);
         self.renderer.fit(wd, ht, self.grid.cols, self.grid.rows);
         crate::help_topics::set_window(wd, ht, self.renderer.cell_w, self.renderer.cell_h);
         self.wp.draw(&mut self.grid);

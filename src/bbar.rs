@@ -227,6 +227,12 @@ thread_local! {
 const BAR: Style = Style::new(pal::BLACK, pal::LGRAY);
 /// (the buttons stand side by side in two shades)
 const BTNS: [Style; 2] = [Style::new(pal::BLACK, pal::CYAN), Style::new(pal::BLACK, pal::LCYAN)];
+/// (on the black-and-white screen: white and dark grey)
+const MONO_BTNS: [Style; 2] = [Style::new(pal::BLACK, pal::WHITE), Style::new(pal::WHITE, pal::DGRAY)];
+
+fn btn_style(wp: &Wp, k: usize) -> Style {
+    if crate::mono::on(wp) { MONO_BTNS[k % 2] } else { BTNS[k % 2] }
+}
 
 /// Where the bar stands now; None = not shown.  At the bottom or a side
 /// only on the plain text screen: in Reveal Codes, Page Mode and framed
@@ -286,7 +292,7 @@ pub fn draw_row(wp: &Wp, g: &mut Grid, row: usize) {
         if c + btn.label.chars().count() + 2 > end {
             break;
         }
-        let e = g.text(c, row, &format!(" {} ", btn.label), BTNS[k % 2]);
+        let e = g.text(c, row, &format!(" {} ", btn.label), btn_style(wp, k));
         wp.hit(row, c, e, key(k));
         c = e;
     }
@@ -317,8 +323,8 @@ pub fn draw_side(wp: &Wp, g: &mut Grid, top: usize, rows: usize) {
             break;
         }
         let label: String = btn.label.chars().take(w - 2).collect();
-        g.fill_row(r, x, x + w, ' ', BTNS[k % 2]);
-        g.text(x + 1, r, &label, BTNS[k % 2]);
+        g.fill_row(r, x, x + w, ' ', btn_style(wp, k));
+        g.text(x + 1, r, &label, btn_style(wp, k));
         wp.hit(r, x, x + w, key(k));
         r += 1;
     }

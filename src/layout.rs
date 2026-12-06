@@ -1523,6 +1523,15 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                                 seg_ended = true;
                             }
                         }
+                        Code::Unknown { name, .. } if name == crate::notes::NUM_NAME && !doc.note_label.is_empty() => {
+                            // [Note Num] on the editing screen of a note: its number
+                            let sz = size_for(st.attrs, st.font.size_cpt);
+                            for d in doc.note_label.chars() {
+                                cells.push(LCell { col, ch: d, attrs: shown_attrs(&st), el: i });
+                                pos += m.width(&st.font, sz, d);
+                                col += 1;
+                            }
+                        }
                         Code::DateCode(f) => {
                             // [Date]: today's date (and time) in its format
                             let german = matches!(st.fx.lang.as_str(), "DE" | "SD") || GERMAN_DATES.load(std::sync::atomic::Ordering::Relaxed);

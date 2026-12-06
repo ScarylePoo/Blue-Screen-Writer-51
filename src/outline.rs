@@ -736,6 +736,8 @@ pub fn toggle_bar(wp: &mut Wp) {
 
 pub fn draw_bar(wp: &Wp, g: &mut Grid, row: usize) {
     let (bar, btn, on) = (Style::new(pal::BLACK, pal::LGRAY), Style::new(pal::BLACK, pal::CYAN), Style::new(pal::WHITE, pal::BLUE));
+    // (black and white: the buttons white, the level shown black)
+    let btn = if crate::mono::on(wp) { Style::new(pal::BLACK, pal::WHITE) } else { btn };
     g.fill_row(row, 0, g.cols, ' ', bar);
     let v = &wp.ed_ref().outline;
     let key = |k: u16| HitAction::Input(Input::Func(Func::Other(KEYS + k)));

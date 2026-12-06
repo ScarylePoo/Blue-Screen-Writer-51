@@ -1090,6 +1090,8 @@ impl Writer {
             Code::Unknown { name, data } => {
                 if let (Some(l), true) = (name.strip_prefix("Lang:"), data.is_empty()) {
                     self.fmt(&Fmt::Lang(l.into()), st, depth, o);
+                } else if name == crate::notes::NUM_NAME {
+                    // (the number of a note: its style puts it at the start)
                 } else if !name.starts_with('\u{0}') {
                     self.lose("codes of other file formats");
                 }

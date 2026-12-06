@@ -103,6 +103,136 @@ pub fn styled(style: &str, label: &str) -> Vec<El> {
     crate::ui::prompt_to_els(&style.replace(NUM, label))
 }
 
+// ======================================================= number in a note
+
+/// The `[Note Num]` code in the text of a note: the note's number stands
+/// there (as in 5.1, whose files hold it as code 0x8D).
+pub const NUM_NAME: &str = "Note Num";
+/// A note whose `[Note Num]` was deleted: it prints without a number.
+/// (Internal: no file format is told about it but our own.)
+const NO_NUM_NAME: &str = "\u{0}no note num";
+
+pub fn num_code() -> El {
+    El::Code(Code::Unknown { name: NUM_NAME.into(), data: vec![] })
+}
+
+pub fn is_num(e: &El) -> bool {
+    matches!(e, El::Code(Code::Unknown { name, .. }) if name == NUM_NAME)
+}
+
+fn no_num_code() -> El {
+    El::Code(Code::Unknown { name: NO_NUM_NAME.into(), data: vec![] })
+}
+
+fn is_no_num(e: &El) -> bool {
+    matches!(e, El::Code(Code::Unknown { name, .. }) if name == NO_NUM_NAME)
+}
+
+/// The note holds its own number: a `[Note Num]` code somewhere in it, or
+/// none at all because it was deleted.  Other notes (all a document had
+/// before the number could be edited) get the "Style for Number in Note"
+/// of the options put in front of them when they print.
+pub fn own_number(els: &[El]) -> bool {
+    els.iter().any(|e| is_num(e) || is_no_num(e))
+}
+
+/// The note with its number: the number in the style of the options in
+/// front, or, in a note that holds its own number, in place of its
+/// `[Note Num]`.
+pub fn with_number(o: &NoteOpts, label: &str, els: &[El]) -> Vec<El> {
+    if !own_number(els) {
+        let mut v = styled(&o.note_style, label);
+        v.extend(els.iter().cloned());
+        return v;
+    }
+    let mut v = Vec::with_capacity(els.len() + 4);
+    for e in els {
+        if is_num(e) {
+            v.extend(label.chars().map(El::Ch));
+        } else if !is_no_num(e) {
+            v.push(e.clone());
+        }
+    }
+    v
+}
+
+/// A number style as elements, `[Note Num]` as the code.
+pub fn style_els(style: &str) -> Vec<El> {
+    let mut v = vec![];
+    for (j, part) in style.split(NUM).enumerate() {
+        if j > 0 {
+            v.push(num_code());
+        }
+        v.extend(crate::ui::prompt_to_els(part));
+    }
+    v
+}
+
+/// A note as its editing screen shows it (the number first, in the style
+/// for the number in the note, as 5.1 shows it), and the place where its
+/// text starts, for the cursor.
+pub fn for_editing(o: &NoteOpts, els: &[El]) -> (Vec<El>, usize) {
+    if !own_number(els) {
+        let mut v = style_els(&o.note_style);
+        let at = v.len();
+        v.extend(els.iter().cloned());
+        return (v, at);
+    }
+    let v: Vec<El> = els.iter().filter(|e| !is_no_num(e)).cloned().collect();
+    let at = match v.iter().position(is_num) {
+        Some(k) => k + 1 + v[k + 1..].iter().take_while(|e| matches!(e, El::Ch(' ') | El::Code(Code::AttrOff(_) | Code::Tab))).count(),
+        None => 0,
+    };
+    (v, at)
+}
+
+/// A note back from its editing screen: one that starts with the style of
+/// the options is kept without it (it follows the options, as all notes
+/// did before); one without `[Note Num]` prints no number.
+pub fn after_editing(o: &NoteOpts, mut els: Vec<El>) -> Vec<El> {
+    let st = style_els(&o.note_style);
+    if els.starts_with(&st) && !els[st.len()..].iter().any(is_num) {
+        els.drain(..st.len());
+    } else if !els.iter().any(is_num) {
+        els.insert(0, no_num_code());
+    }
+    els
+}
+
+/// A note read from a file that holds its number (5.1, Word): the
+/// `[Note Num]` at the very start, with only spaces, tabs and codes before
+/// it, goes, with the attributes around it and (`space`) one space
+/// after it; the note then follows the options.  A note with its number
+/// elsewhere keeps it there, and one without prints none.
+pub fn from_file(els: &mut Vec<El>, space: bool) {
+    let Some(k) = els.iter().position(is_num) else {
+        els.insert(0, no_num_code());
+        return;
+    };
+    // (codes of the paragraph may come first)
+    if !els[..k].iter().all(|e| matches!(e, El::Ch(' ') | El::Code(_)) && !matches!(e, El::Code(Code::HRt | Code::HPg) | El::Code(Code::AttrOff(_)))) {
+        return;
+    }
+    let mut end = k + 1;
+    while matches!(els.get(end), Some(El::Code(Code::AttrOff(a))) if els[..k].contains(&El::Code(Code::AttrOn(*a)))) {
+        end += 1;
+    }
+    if space && els.get(end) == Some(&El::Ch(' ')) {
+        end += 1;
+    }
+    // attributes that go on into the text stay, and codes of the paragraph
+    let keep: Vec<El> = els[..k]
+        .iter()
+        .filter(|e| match e {
+            El::Code(Code::AttrOn(a)) => !els[k..end].contains(&El::Code(Code::AttrOff(*a))),
+            El::Code(Code::Tab) | El::Ch(_) => false,
+            _ => true,
+        })
+        .cloned()
+        .collect();
+    els.splice(..end, keep);
+}
+
 /// The text of a footnote as it prints: line spacing, the number in its
 /// style, the note.
 pub fn foot_block(o: &NoteOpts, n: u32, els: &[El]) -> Vec<El> {
@@ -110,8 +240,7 @@ pub fn foot_block(o: &NoteOpts, n: u32, els: &[El]) -> Vec<El> {
     if o.within != 100 {
         v.push(El::Code(Code::LineSpacing(o.within)));
     }
-    v.extend(styled(&o.note_style, &o.label(n)));
-    v.extend(els.iter().cloned());
+    v.extend(with_number(o, &o.label(n), els));
     v
 }
 
@@ -256,6 +385,26 @@ pub fn numbering(doc: &Document) -> Numbering {
     n
 }
 
+/// The number a note made at `at` gets (the number its editing screen
+/// shows): the notes are counted with one more there, each on the page of
+/// `l` it stands on.
+pub fn number_for_new(doc: &Document, l: &Layout, at: usize, end: bool) -> u32 {
+    let at = at.min(doc.els.len());
+    let mut d = doc.clone();
+    d.els.insert(at, El::Code(Code::Note { kind: if end { NoteKind::End } else { NoteKind::Foot }, els: vec![] }));
+    let page_of = |i: usize| {
+        let j = if i > at { i - 1 } else { i };
+        if l.lines.is_empty() { 1 } else { l.lines[l.line_of(j).min(l.lines.len() - 1)].page }
+    };
+    let mut n = 1;
+    walk(&d, Some(&page_of), |i, _, num, _| {
+        if i == at {
+            n = num;
+        }
+    });
+    n
+}
+
 /// "Start Footnote Numbers each Page": lay the document out again when
 /// the pages give the footnotes other numbers than they have.
 pub fn with_page_numbers(doc: &Document, l: Layout, again: impl FnOnce() -> Layout) -> Layout {
@@ -311,8 +460,7 @@ pub fn print_document(doc: &Document, layout: &Layout, place: bool) -> Option<Do
             if o.within != spacing {
                 out.push(El::Code(Code::LineSpacing(o.within)));
             }
-            out.extend(styled(&o.note_style, &o.label(n)));
-            out.extend(els.iter().cloned());
+            out.extend(with_number(o, &o.label(n), els));
             // an empty line as high as the space between two notes (a
             // line height counts from the line after its code)
             let gap = o.between > 0 && k < last;
@@ -441,8 +589,8 @@ pub fn options(wp: &Wp, kind: NoteKind) -> Box<dyn Screen> {
             Rc::new(|o| vec![fmt_inches(o.keep)]),
             fields(|o, v| o.keep = parse_measure(&v[0]).filter(|k| *k >= 0).unwrap_or(o.keep)),
         ),
-        item('3', vec![if end { "S~tyle for Numbers in Text" } else { "S~tyle for Number in Text" }], Rc::new(|o| vec![o.text_style.clone()]), fields(|o, v| set_style(&mut o.text_style, &v[0]))),
-        item('4', vec![if end { "Style for Numbers in ~Note" } else { "Style for Number in ~Note" }], Rc::new(|o| vec![o.note_style.clone()]), fields(|o, v| set_style(&mut o.note_style, &v[0]))),
+        item('3', vec![if end { "S~tyle for Numbers in Text" } else { "S~tyle for Number in Text" }], Rc::new(|o| vec![o.text_style.clone()]), style_edit(&st, false)),
+        item('4', vec![if end { "Style for Numbers in ~Note" } else { "Style for Number in ~Note" }], Rc::new(|o| vec![o.note_style.clone()]), style_edit(&st, true)),
         item(
             '5',
             vec![if end { "Endnote Numbering ~Method" } else { "Footnote Numbering ~Method" }],
@@ -472,11 +620,72 @@ pub fn options(wp: &Wp, kind: NoteKind) -> Box<dyn Screen> {
     })
 }
 
-/// A number style as typed: it must hold `[Note Num]`.
-fn set_style(style: &mut String, typed: &str) {
-    if typed.contains(NUM) {
-        *style = typed.to_string();
+/// The codes a style for the number can hold besides attributes, as the
+/// prompt holds them (a private character), shows them, and the key that
+/// puts them in.
+const STYLE_CODES: &[(char, &str, Option<crate::keys::Func>)] = {
+    use crate::keys::Func;
+    &[
+        ('\u{F51A0}', NUM, Some(Func::Footnote)),
+        ('\u{F51A1}', "[Tab]", Some(Func::Tab)),
+        ('\u{F51A2}', "[\u{2192}Indent]", Some(Func::Indent)),
+        ('\u{F51A3}', "[\u{2192}Indent\u{2190}]", Some(Func::DblIndent)),
+        ('\u{F51A4}', "[\u{2190}Mar Rel]", Some(Func::MarRel)),
+        ('\u{F51A5}', "[ ]", Some(Func::HardSpace)),
+        ('\u{F51A6}', "[-]", None),
+        ('\u{F51A7}', "[Center]", Some(Func::Center)),
+        ('\u{F51A8}', "[Flsh Rgt]", Some(Func::FlushRight)),
+    ]
+};
+
+/// A style (`[SUPRSCPT][Note Num][suprscpt]`) as the prompt edits it.
+fn style_to_prompt(style: &str) -> String {
+    let mut t = style.to_string();
+    for (c, name, _) in STYLE_CODES {
+        t = t.replace(name, &c.to_string());
     }
+    crate::ovrstk::parse(&t)
+}
+
+/// … and back.
+fn prompt_to_style(s: &str) -> String {
+    let mut t = crate::ovrstk::reveal(s);
+    for (c, name, _) in STYLE_CODES {
+        t = t.replace(*c, name);
+    }
+    t
+}
+
+/// 3 and 4, the styles for the number: text and codes, edited as in the
+/// Overstrike prompt: Ctrl-F8 Size and Appearance, Bold and Underline,
+/// the Tab, Indent, Center … keys for their codes, Ctrl-F7 for
+/// `[Note Num]`.  A style must hold `[Note Num]`.
+fn style_edit(st: &Rc<RefCell<NoteOpts>>, in_note: bool) -> Edit {
+    let st = st.clone();
+    Edit::Sub(Rc::new(move |_| {
+        let (cur, end) = {
+            let o = st.borrow();
+            (if in_note { o.note_style.clone() } else { o.text_style.clone() }, o.end)
+        };
+        let title = match (in_note, end) {
+            (false, false) => "Style for Number in Text",
+            (true, false) => "Style for Number in Note",
+            (false, true) => "Style for Numbers in Text",
+            (true, true) => "Style for Numbers in Note",
+        };
+        let other = crate::ovrstk::Other { prompt: format!("{title}: "), title: title.into(), field: "Style: ".into(), codes: STYLE_CODES };
+        let st = st.clone();
+        Box::new(crate::ovrstk::OvrPrompt::other(&style_to_prompt(&cur), other, move |wp, v| {
+            let t = prompt_to_style(&v?);
+            if !t.contains(NUM) {
+                wp.flash(&format!("ERROR: the style needs {NUM} (Ctrl-F7)"));
+                return None;
+            }
+            let mut o = st.borrow_mut();
+            *(if in_note { &mut o.note_style } else { &mut o.text_style }) = t;
+            None
+        })) as Box<dyn Screen>
+    }))
 }
 
 /// Ctrl-F7, 3 Endnote Placement: "Restart endnote numbering? Yes (No)",
@@ -1115,5 +1324,265 @@ mod tests {
         assert_eq!((p.page, p.y), (1, 1200));
         let k = crate::pagemode::index_at(&wp, 0, 1200, 11000).unwrap();
         assert_eq!(wp.ed_ref().layout.line_of(k), 39);
+    }
+
+    // ------------------------------------------------- the number in a note
+
+    fn screen(wp: &Wp) -> Vec<String> {
+        let mut g = crate::grid::Grid::new(80, 25, wp.theme.normal);
+        wp.draw(&mut g);
+        (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>().trim_end().to_string()).collect()
+    }
+    fn text_of(els: &[El]) -> String {
+        els.iter().filter_map(|e| if let El::Ch(c) = e { Some(*c) } else { None }).collect()
+    }
+    /// The text of the footnote area of the first page (below the line).
+    fn foot_area(d: &Document) -> String {
+        let p = printed(d).remove(0);
+        let line_y = p.rules.first().map(|r| r.1).unwrap_or(0);
+        let mut runs: Vec<&crate::page::Run> = p.runs.iter().filter(|r| r.y > line_y).collect();
+        runs.sort_by_key(|r| (r.y, r.x));
+        runs.iter().map(|r| r.text.iter().collect::<String>()).collect::<Vec<_>>().join("|")
+    }
+
+    /// Issue 1 and 3: the editing screen of a note starts with its number
+    /// (the `[Note Num]` code in the style for the number in the note), the
+    /// cursor right after it; the note is kept as before and prints its
+    /// number once.  Ctrl-F7 puts a deleted number back.
+    #[test]
+    fn the_note_screen_shows_the_number() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            let mut wp = Wp::new(80, 25);
+            keys(&mut wp, "Maria");
+            wp.ed().insert_code(Code::Note { kind: NoteKind::Foot, els: vec![] });
+            wp.ed().insert_code(Code::HRt);
+            keys(&mut wp, "Text");
+            // Ctrl-F7, 1 Footnote, 1 Create: number 2 (one note before)
+            wp.input(Input::Func(Func::Footnote));
+            keys(&mut wp, "11");
+            let st = style_els(&NoteOpts::new(false).note_style);
+            assert_eq!((wp.ed_ref().doc.els.clone(), wp.ed_ref().cursor), (st.clone(), st.len()), "{boxes}");
+            let s = screen(&wp);
+            assert_eq!(s[boxes as usize].trim(), "2", "{boxes}: {s:?}");
+            assert!(s.iter().any(|l| l.contains("Footnote: Press Exit when done")), "{boxes}: {s:?}");
+            keys(&mut wp, "second");
+            assert_eq!(screen(&wp)[boxes as usize].trim(), "2 second", "{boxes}");
+            wp.input(Input::Func(Func::Exit));
+            assert!(!wp.has_screens(), "{boxes}: {:?}", screen(&wp));
+            // kept as notes always were: the text, the number from the options
+            let d = wp.ed_ref().doc.clone();
+            assert_eq!(d.els.last(), Some(&foot("second")), "{boxes}");
+            assert!(foot_area(&d).ends_with("2| second"), "{boxes}: {}", foot_area(&d));
+            // 2 Edit: the cursor at the start of the text, after the number
+            wp.ed().cursor = 0;
+            wp.input(Input::Func(Func::Footnote));
+            keys(&mut wp, "12");
+            wp.input(Input::Func(Func::Enter));
+            assert_eq!(wp.ed_ref().cursor, st.len(), "{boxes}");
+            assert_eq!(screen(&wp)[boxes as usize].trim(), "1", "{boxes}");
+            keys(&mut wp, "first");
+            // the number deleted: the note prints none
+            let at = wp.ed_ref().doc.els.iter().position(is_num).unwrap();
+            wp.ed().cursor = at + 1;
+            wp.input(Input::Func(Func::Backspace));
+            // ("Delete [Note Num]? No (Yes)", as for any code deleted without Reveal Codes)
+            assert!(screen(&wp).iter().any(|l| l.contains("Delete [Note Num]?")), "{boxes}: {:?}", screen(&wp));
+            keys(&mut wp, "y");
+            assert!(!wp.ed_ref().doc.els.iter().any(is_num), "{boxes}");
+            wp.input(Input::Func(Func::Exit));
+            let d = wp.ed_ref().doc.clone();
+            let Some(El::Code(Code::Note { els, .. })) = d.els.get(5) else { panic!("{:?}", d.els) };
+            assert!(own_number(els) && text_of(els).ends_with("first"), "{boxes}: {els:?}");
+            let fa = foot_area(&d);
+            assert!(fa.contains("first") && !fa.contains('1') && fa.contains("2| second"), "{boxes}: {fa}");
+            // … and put back with Ctrl-F7, 1 Footnote, where the cursor is
+            wp.ed().cursor = 0;
+            wp.input(Input::Func(Func::Footnote));
+            keys(&mut wp, "12");
+            wp.input(Input::Func(Func::Enter));
+            assert_eq!(wp.ed_ref().cursor, 0, "{boxes}");
+            assert_eq!(screen(&wp)[boxes as usize].trim(), "first", "{boxes}");
+            wp.input(Input::Func(Func::Footnote));
+            keys(&mut wp, "1");
+            assert_eq!(screen(&wp)[boxes as usize].trim(), "1     first", "{boxes}");
+            wp.input(Input::Func(Func::Exit));
+            assert!(!wp.has_screens(), "{boxes}");
+            let fa = foot_area(&wp.ed_ref().doc);
+            assert!(fa.starts_with("1") && fa.contains("first") && fa.contains("2| second"), "{boxes}: {fa}");
+            // the same text with the number in its style again: a plain note
+            let mut els = st.clone();
+            els.extend(text_of(&[]).chars().map(El::Ch));
+            els.extend("x".chars().map(El::Ch));
+            assert_eq!(after_editing(&NoteOpts::new(false), els), vec![El::Ch('x')]);
+        }
+        crate::dlg::set(false);
+    }
+
+    /// Issue 2: "Footnote number?" offers and takes the number as it
+    /// prints; where the numbers start again on each page the note with
+    /// that number at or after the cursor is edited.
+    #[test]
+    fn edit_finds_the_number_as_printed() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            let mut wp = Wp::new(80, 25);
+            let mut d = Document::new();
+            d.els.push(opt(false, |o| o.per_page = true));
+            for t in ["a", "b"] {
+                d.els.push(El::Ch('x'));
+                d.els.push(foot(t));
+            }
+            d.els.push(El::Code(Code::HPg));
+            let page2 = d.els.len();
+            for t in ["c", "d", "e"] {
+                d.els.push(El::Ch('y'));
+                d.els.push(foot(t));
+            }
+            d.els.push(code(Fmt::NoteNum { end: false, n: 20 }));
+            d.els.push(foot("f"));
+            wp.ed().doc = d;
+            wp.ed().relayout();
+            let edit = |wp: &mut Wp, cursor: usize, typed: Option<&str>| -> (String, String) {
+                wp.ed().cursor = cursor;
+                wp.input(Input::Func(Func::Footnote));
+                keys(wp, "12");
+                let prompt = screen(wp).join("\n");
+                if let Some(t) = typed {
+                    keys(wp, t);
+                }
+                wp.input(Input::Func(Func::Enter));
+                let note = text_of(&wp.ed_ref().doc.els).trim().to_string();
+                if wp.has_screens() {
+                    wp.input(Input::Func(Func::Exit));
+                }
+                (prompt, note)
+            };
+            // on page 2, footnote 3 is "e" (not the third note of the document)
+            let (prompt, note) = edit(&mut wp, page2, Some("3"));
+            let offered = |n: u32| if boxes { format!("║  {n} ") } else { format!("Footnote number? {n}") };
+            assert!(prompt.contains(&offered(1)), "{boxes}: {prompt}");
+            assert_eq!(note, "e", "{boxes}");
+            // 2 from the top is "b", from page 2 "d"
+            assert_eq!(edit(&mut wp, 0, Some("2")).1, "b", "{boxes}");
+            assert_eq!(edit(&mut wp, page2, Some("2")).1, "d", "{boxes}");
+            // past the last 1: back to the top
+            assert_eq!(edit(&mut wp, page2 + 3, Some("1")).1, "a", "{boxes}");
+            // the new number: 20, offered and found
+            let (prompt, note) = edit(&mut wp, page2 + 6, None);
+            assert!(prompt.contains(&offered(20)), "{boxes}: {prompt}");
+            assert_eq!(note, "f", "{boxes}");
+            // a number no note has
+            let (_, note) = edit(&mut wp, 0, Some("9"));
+            assert_eq!(note, text_of(&wp.ed_ref().doc.els), "{boxes}");
+            assert!(!wp.has_screens() && wp.message.as_deref().is_some_and(|m| m.contains("Not found")), "{boxes}: {:?}", wp.message);
+            // nothing was changed
+            assert!(!wp.ed_ref().doc.els.iter().any(|e| matches!(e, El::Code(Code::Note { els, .. }) if own_number(els))), "{boxes}");
+        }
+        crate::dlg::set(false);
+    }
+
+    /// Issue 4: the styles for the number take attribute codes (Ctrl-F8,
+    /// F6, F8) and codes such as [Tab]; they show in the text, the note,
+    /// and in print.
+    #[test]
+    fn number_styles_take_codes() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            let mut wp = Wp::new(80, 25);
+            wp.input(Input::Func(Func::Footnote));
+            keys(&mut wp, "14");
+            // 3 Style for Number in Text: italic around it (Ctrl-F8, Appearance, Italic), bold too (F6)
+            keys(&mut wp, "3");
+            let s = screen(&wp);
+            assert!(s.iter().any(|l| l.contains("[SUPRSCPT][Note Num][suprscpt]")), "{boxes}: {s:?}");
+            let italic = if boxes { "34" } else { "24" };
+            wp.input(Input::Func(Func::Home));
+            wp.input(Input::Func(Func::Font));
+            keys(&mut wp, italic);
+            wp.input(Input::Func(Func::Bold));
+            wp.input(Input::Func(Func::End));
+            wp.input(Input::Func(Func::Bold));
+            wp.input(Input::Func(Func::Font));
+            keys(&mut wp, italic);
+            assert!(screen(&wp).iter().any(|l| l.contains("[Note Num][suprscpt][bold][italc]")), "{boxes}: {:?}", screen(&wp));
+            wp.input(Input::Func(Func::Enter));
+            // 4 Style for Number in Note: [Tab], the number (Ctrl-F7), ". "
+            keys(&mut wp, "4");
+            wp.input(Input::Func(Func::Home));
+            wp.input(Input::Func(Func::DelEol));
+            wp.input(Input::Func(Func::Tab));
+            wp.input(Input::Func(Func::Footnote));
+            keys(&mut wp, ". ");
+            wp.input(Input::Func(Func::Enter));
+            // a style without the number is not taken
+            keys(&mut wp, "4");
+            wp.input(Input::Func(Func::Home));
+            wp.input(Input::Func(Func::DelEol));
+            keys(&mut wp, "x");
+            wp.input(Input::Func(Func::Enter));
+            assert!(wp.message.as_deref().is_some_and(|m| m.contains("[Note Num]")), "{boxes}: {:?}", wp.message);
+            wp.input(Input::Func(Func::Exit));
+            assert!(!wp.has_screens(), "{boxes}");
+            let want = opt(false, |o| {
+                o.text_style = "[ITALC][BOLD][SUPRSCPT][Note Num][suprscpt][bold][italc]".into();
+                o.note_style = "[Tab][Note Num]. ".into();
+            });
+            assert_eq!(wp.ed_ref().doc.els, [want], "{boxes}");
+            // a note: its number on the note screen as the style says
+            keys(&mut wp, "Text");
+            wp.input(Input::Func(Func::Footnote));
+            keys(&mut wp, "11");
+            assert_eq!(screen(&wp)[boxes as usize].trim(), "1.", "{boxes}");
+            keys(&mut wp, "Note");
+            wp.input(Input::Func(Func::Exit));
+            // in the text: italic, bold and superscript
+            let l = &wp.ed_ref().layout;
+            let c = l.lines[0].cells.iter().find(|c| c.ch == '1').expect("the number");
+            assert!(c.attrs.has(Attr::Italic) && c.attrs.has(Attr::Bold) && c.attrs.has(Attr::Superscript), "{boxes}");
+            // in print
+            let d = wp.ed_ref().doc.clone();
+            let p = printed(&d).remove(0);
+            let r = p.runs.iter().find(|r| r.text.iter().collect::<String>() == "1").expect("the number");
+            assert!(r.attrs.has(Attr::Italic) && r.attrs.has(Attr::Bold) && r.attrs.has(Attr::Superscript), "{boxes}");
+            assert!(foot_area(&d).contains("1. Note"), "{boxes}: {}", foot_area(&d));
+        }
+        crate::dlg::set(false);
+    }
+
+    /// A note that holds its own number keeps it in our files, .docx (also
+    /// as Word reads it) and .wp5; plain notes stay plain.
+    #[test]
+    fn the_number_in_a_note_in_files() {
+        let mut d = Document::from_text("Text");
+        let mid: Vec<El> = [vec![El::Ch('S'), El::Ch(' '), El::Code(Code::AttrOn(Attr::Bold)), num_code(), El::Code(Code::AttrOff(Attr::Bold))], " here".chars().map(El::Ch).collect()].concat();
+        d.els.push(El::Code(Code::Note { kind: NoteKind::Foot, els: mid.clone() }));
+        d.els.push(foot("plain"));
+        let mut none = vec![];
+        none.extend("none".chars().map(El::Ch));
+        let none = after_editing(&NoteOpts::new(false), none);
+        d.els.push(El::Code(Code::Note { kind: NoteKind::Foot, els: none.clone() }));
+        d.els.push(El::Code(Code::HRt));
+        let fa = foot_area(&d);
+        assert!(fa.contains("S |1| here") && fa.contains("2| plain") && fa.contains("none") && !fa.contains('3'), "{fa}");
+        // ours
+        let r = crate::docx::read_docx(&crate::docx::write_docx(&d).unwrap()).unwrap();
+        assert_eq!(r.els, d.els);
+        // Word: the number mark where the number stands
+        let (xml, f) = crate::docx::tests::as_foreign(&d);
+        assert_eq!(xml.matches("<w:footnoteRef/>").count(), 2, "{xml}");
+        let notes: Vec<Vec<El>> = f.els.iter().filter_map(|e| if let El::Code(Code::Note { els, .. }) = e { Some(els.clone()) } else { None }).collect();
+        assert_eq!(notes.len(), 3);
+        assert!(notes[0].iter().any(is_num) && text_of(&notes[0]) == "S  here", "{:?}", notes[0]);
+        assert_eq!(notes[1], "plain".chars().map(El::Ch).collect::<Vec<_>>());
+        // (a note without a number comes back numbered from Word's file)
+        assert_eq!(text_of(&notes[2]), "none");
+        // 5.1
+        let w = crate::wp5::read(&crate::wp5w::write(&d)).unwrap();
+        let notes: Vec<Vec<El>> = w.els.iter().filter_map(|e| if let El::Code(Code::Note { els, .. }) = e { Some(els.clone()) } else { None }).collect();
+        assert_eq!(notes, [mid, "plain".chars().map(El::Ch).collect(), none]);
     }
 }

@@ -63,6 +63,7 @@ pub fn builtin(key: &str) -> Option<Custom> {
         "light" => Some([(0, 7), (1, 7), (15, 1), (0, 15), (8, 0)]),
         "contrast" => Some([(15, 0), (14, 0), (0, 14), (0, 15), (8, 0)]),
         "amber" => Some([(0, 6), (15, 6), (14, 0), (6, 0), (8, 0)]),
+        "mono" => Some(crate::mono::BOXES),
         _ => None,
     };
     if let Some(b) = boxes {
@@ -136,6 +137,7 @@ pub fn boxes(s: &Settings) -> [(u8, u8); NB] {
     match s.colors.as_str() {
         "custom" => s.custom.box_pairs(),
         c if is_extra(c) => s.scheme.box_pairs(),
+        "mono" => crate::mono::BOXES,
         _ => dlg::STANDARD,
     }
 }

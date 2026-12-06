@@ -136,6 +136,11 @@ pub trait Screen {
     fn take_text(&mut self, _s: &str) -> bool {
         false
     }
+    /// Shows colours to choose from: they stay in colour on the
+    /// black-and-white screen.
+    fn real_colors(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -2940,6 +2945,8 @@ impl Wp {
         let full = self.screens[base..].iter().any(|s| s.full_screen());
         if !full {
             self.draw_editor(g);
+            // what a 6.x macro painted with its SHOW commands
+            crate::mac6_vm::draw_show(self, g);
         }
         // draw screens bottom-up (only from the last full screen)
         let start = self.screens[base..].iter().rposition(|s| s.full_screen()).map_or(base, |k| base + k);
@@ -2948,6 +2955,11 @@ impl Wp {
         }
         // the box of a running coach floats over it all
         crate::coach::draw(self, g);
+        // the black-and-white screen: menus, boxes and bars too (not the
+        // colours being chosen in Setup: Colors)
+        if crate::mono::on(self) && !self.screens.last().is_some_and(|s| s.real_colors()) {
+            crate::mono::apply(g);
+        }
     }
 
     fn draw_editor(&self, g: &mut Grid) {
@@ -2982,7 +2994,9 @@ impl Wp {
             let (upper, lower) = self.pair();
             let c0 = self.draw_doc(g, upper, t0, h0, self.cur == upper);
             let c1 = self.draw_doc(g, lower, t1, h1, self.cur == lower);
-            self.draw_ruler_for(g, top + n, upper);
+            // the ruler of the current document; its triangles point at it
+            // (up at the upper window, down at the lower one), as in 5.1
+            self.draw_ruler_for(g, top + n, self.cur, self.cur == lower);
             g.cursor = if self.cur == upper { c0 } else { c1 };
             self.draw_status(g, self.rows - 1);
             return;
@@ -3312,10 +3326,12 @@ impl Wp {
     }
 
     fn draw_ruler(&self, g: &mut Grid, row: usize) {
-        self.draw_ruler_for(g, row, self.cur);
+        self.draw_ruler_for(g, row, self.cur, false);
     }
 
-    fn draw_ruler_for(&self, g: &mut Grid, row: usize, k: usize) {
+    /// The tab ruler of document `k`; `down`: its triangles point down (the
+    /// cursor is in the lower window of a split screen).
+    fn draw_ruler_for(&self, g: &mut Grid, row: usize, k: usize, down: bool) {
         let th = &self.theme;
         let e = &self.docs[k];
         let fs = e.format_state_at(e.cursor);
@@ -3336,6 +3352,7 @@ impl Wp {
             tabcols.push(c);
             if c >= 0 && (c as usize) < g.cols {
                 let ch = match t.kind {
+                    crate::doc::TabKind::Left if down => '▼',
                     crate::doc::TabKind::Left => '▲',
                     crate::doc::TabKind::Center => 'C',
                     crate::doc::TabKind::Right => 'R',
