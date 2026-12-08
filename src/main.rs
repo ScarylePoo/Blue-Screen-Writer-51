@@ -121,6 +121,7 @@ mod merge;
 mod menubar;
 mod menus;
 mod mono;
+mod movepend;
 mod help;
 mod help_ctx;
 mod help_keys62;

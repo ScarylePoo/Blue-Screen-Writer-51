@@ -45,6 +45,8 @@ Options
 
 O, J, L and R come from WordPerfect 6. They are not shown when the WordPerfect 6 extras are hidden (**Shift-F1**, **2**, **X**).
 
+**Space**, **0**, **Enter** or **F1** (Cancel) leaves the Print screen; on the screens and prompts it opens (Select Printer, Control Printer, Number of Copies …) they go back to the Print screen. **F7** (Exit) goes straight back to the document from any of them.
+
 *6.2 interface: **Shift-F7** opens the box **Print**. Four choices have other numbers: **4** Multiple Pages, **6** Control Printer, **7** Print Preview (this is View Document), **8** Initialize Printer. **O** is Output Options there; Booklet is in the Multiple Pages box. There is no L and no R: both are in Output Options. 1, 2, 3 and the other letters are the same.*
 
 | Choice | What it does |

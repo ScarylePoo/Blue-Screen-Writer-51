@@ -68,7 +68,7 @@ The other keys of the box:
 
 ### Exit (F7)
 
-Press **F7**. You are asked `Save document? Yes (No)`, then whether to leave the program (`Exit Blue Screen Writer 51?`) or, when both documents are in use, the current document (`Exit doc 1?`). Answering **N** to the second question clears the screen for a new document.
+Press **F7**. You are asked `Save document? Yes (No)` (with `(Text was not modified)` at the right when nothing changed since the last save; the 6.2 interface's box says `Document has been modified.` when something did), then whether to leave the program (`Exit Blue Screen Writer 51?`) or, when both documents are in use, the current document (`Exit doc 1?`). Answering **N** to the second question clears the screen for a new document.
 
 *6.2 interface: the File menu also has **Close** (the same as F7).*
 

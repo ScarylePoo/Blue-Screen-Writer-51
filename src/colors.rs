@@ -294,6 +294,8 @@ impl Screen for ColorSetup {
             Input::Func(Func::End) => self.row = self.count() - 1,
             Input::Func(Func::Exit) => return Outcome::CloseAll,
             Input::Func(Func::Cancel | Func::Esc | Func::Enter) | Input::Char('0') => return Outcome::Close,
+            // (5.1: Space goes back too)
+            Input::Char(' ') if !crate::dlg::on() => return Outcome::Close,
             // a letter A–P: that colour for the place under the cursor
             Input::Char(c) if matches!(c.to_ascii_uppercase(), 'A'..='P') => {
                 let v = c.to_ascii_uppercase() as u8 - b'A';

@@ -1026,8 +1026,8 @@ fn letter_style(wp: &Wp, base: Style) -> Style {
             if crate::dlg::resolve_style(base) == wp.theme.normal {
                 wp.theme.bold
             } else if crate::mono::on(wp) {
-                // black and white: underlined, as on a monochrome display
-                base.flags(F_UNDER | F_BOLD)
+                // black and white: bold, as on a monochrome display
+                base.flags(F_BOLD)
             } else {
                 // a highlighted (reverse) background: a contrasting colour
                 let bg = crate::dlg::resolve(base.bg);
@@ -1816,7 +1816,7 @@ mod tests {
                         let before = crate::ui::els_to_prompt(&fed(boxes, block, &[]).ed_ref().doc.els);
                         let wp = fed(boxes, block, k);
                         let after = crate::ui::els_to_prompt(&wp.ed_ref().doc.els);
-                        if !(wp.has_screens() || after != before || wp.message.is_some()) {
+                        if !(wp.has_screens() || after != before || wp.message.is_some() || wp.move_pending.is_some()) {
                             nowhere.push(name);
                         }
                     }
@@ -2192,7 +2192,7 @@ mod tests {
         (true, "Table > Move/Copy", "═ Table Edit ═"),
         (true, "Table > Join Cells", "═ Table Edit ═"),
         (true, "Table > Split Cell(s)", "═ Table Edit ═"),
-        (true, "Table > Cell Format", "═ Table Edit ═"),
+        (true, "Table > Cell Format", "═ Cell Format ═"),
         (true, "Table > Column Format", "═ Table Edit ═"),
         (true, "Table > Row Format", "═ Row Format ═"),
         (true, "Table > Table Format", "═ Table Edit ═"),

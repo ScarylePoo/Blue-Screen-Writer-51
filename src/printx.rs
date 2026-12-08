@@ -721,6 +721,9 @@ impl Screen for ControlPrinter {
                 self.sel = self.sel.saturating_sub(1);
                 return Outcome::Keep;
             }
+            // 5.1: F7 back to the document, Space back to the Print screen
+            Input::Func(Func::Exit) if !crate::dlg::on() => return Outcome::CloseAll,
+            Input::Char(' ') if !crate::dlg::on() => return Outcome::Close,
             Input::Func(Func::Exit | Func::Cancel | Func::Esc | Func::Enter) | Input::Char('0') => return Outcome::Close,
             Input::Char(c) => c.to_ascii_lowercase(),
             _ => return Outcome::Keep,

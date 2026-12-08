@@ -703,6 +703,8 @@ impl Screen for PagePos {
             }
             Input::Func(Func::Exit) => Outcome::CloseAll,
             Input::Char('0') | Input::Func(Func::Enter | Func::Cancel | Func::Esc) => Outcome::Close,
+            // (5.1: Space goes back too)
+            Input::Char(' ') if !crate::dlg::on() => Outcome::Close,
             _ => Outcome::Keep,
         }
     }
@@ -968,6 +970,8 @@ impl Screen for PaperList {
             }
             Input::Func(Func::Exit) => return Outcome::CloseAll,
             Input::Char('0') | Input::Func(Func::Cancel | Func::Esc) => return Outcome::Close,
+            // (5.1: Space goes back too; the 6.x keys never reach here as a Space)
+            Input::Char(' ') if !crate::dlg::on() => return Outcome::Close,
             _ => {}
         }
         Outcome::Keep
@@ -1020,7 +1024,8 @@ impl Screen for PickList {
                         None => Outcome::Close,
                     };
                 }
-                if lc == '0' {
+                // (5.1: Space goes back too)
+                if lc == '0' || (lc == ' ' && !crate::dlg::on()) {
                     return Outcome::Close;
                 }
                 Outcome::Keep

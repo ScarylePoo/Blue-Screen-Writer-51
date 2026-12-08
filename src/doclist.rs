@@ -304,6 +304,39 @@ mod tests {
         crate::dlg::set(false);
     }
 
+    /// Exit's "Save document?" says whether the text changed: 5.1
+    /// "(Text was not modified)" at the right end of the line when it did
+    /// not, 6.2 "Document has been modified." in the box when it did.
+    #[test]
+    fn save_document_says_whether_the_text_changed() {
+        use crate::keys::{Func, Input};
+        let text_of = |wp: &Wp| {
+            let mut g = crate::grid::Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()).collect::<Vec<_>>().join("\n")
+        };
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            let mut wp = Wp::new(80, 25);
+            wp.input(Input::Func(Func::Exit));
+            let t = text_of(&wp);
+            assert!(t.contains("Save document?"), "{t}");
+            assert_eq!(t.contains("(Text was not modified)"), !boxes, "{t}");
+            assert!(!t.contains("Document has been modified."), "{t}");
+            if !boxes {
+                let last = t.lines().nth(24).unwrap();
+                assert!(last.starts_with("Save document? No (Yes)") && last.ends_with("(Text was not modified)"), "{last}");
+            }
+            wp.input(Input::Func(Func::Cancel));
+            typed(&mut wp, "changed");
+            wp.input(Input::Func(Func::Exit));
+            let t = text_of(&wp);
+            assert!(t.contains("Save document?") && !t.contains("(Text was not modified)"), "{t}");
+            assert_eq!(t.contains("Document has been modified."), boxes, "{t}");
+        }
+        crate::dlg::set(false);
+    }
+
     #[test]
     fn the_font_dialog_box_applies_what_is_marked() {
         use crate::keys::{Func, Input};

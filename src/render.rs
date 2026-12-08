@@ -75,11 +75,15 @@ impl Renderer {
     pub fn fit(&mut self, w: usize, h: usize, cols: usize, rows: usize) {
         let m = self.margin.min(w / 8).min(h / 8);
         let (w, h) = (w - 2 * m, h - 2 * m);
-        let cw = (w / cols).max(4);
         let ch = (h / rows).max(8);
         let lm = self.fonts[0].horizontal_line_metrics(1.0).unwrap();
         let line = lm.ascent - lm.descent;
         let adv = self.fonts[0].metrics('M', 1.0).advance_width;
+        // A fixed text screen in a window much wider than it (maximized,
+        // or over the whole screen): the cells keep their shape and the
+        // screen stands in the middle, instead of letters spaced far apart.
+        let natural = ch as f32 * adv / (line * 1.05);
+        let cw = (w / cols).min((natural * 1.1).ceil() as usize).max(4);
         let px_h = ch as f32 / (line * 1.05);
         let px_w = cw as f32 / adv;
         let px = px_h.min(px_w).max(6.0);
@@ -460,6 +464,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_fixed_screen_keeps_the_shape_of_its_cells_in_a_wide_window() {
+        // 80x35 over a whole 1920x1080 screen: not 24 pixels a column for
+        // letters 30 high, but cells of their natural width, in the middle
+        let mut r = Renderer::new();
+        r.fit(1920, 1080, 80, 35);
+        assert_eq!(r.cell_h, 30);
+        let natural = 30.0 * r.cell_aspect();
+        assert!(r.cell_w as f32 <= natural * 1.1 + 1.0 && r.cell_w as f32 >= natural, "{} {natural}", r.cell_w);
+        assert_eq!(r.off_x, (1920 - 80 * r.cell_w) / 2);
+        assert_eq!(r.cell_at(r.off_x as f64 - 1.0, r.off_y as f64, 80, 35), None);
+        assert_eq!(r.cell_at(r.off_x as f64, r.off_y as f64, 80, 35), Some((0, 0)));
+    }
+
+    #[test]
     fn the_window_margin_moves_the_grid_and_the_clicks() {
         let mut r = Renderer::new();
         r.fit(1040, 650, 80, 25);
@@ -493,6 +511,6 @@ mod tests {
         assert_eq!(margin_px(0, 40.0), 0);
         r.margin = 500;
         r.fit(800, 400, 80, 25);
-        assert_eq!((r.off_x, r.off_y), (50 + (700 - 80 * 8) / 2, 50 + (300 - 25 * 12) / 2));
+        assert_eq!((r.off_x, r.off_y), (50 + (700 - 80 * r.cell_w) / 2, 50 + (300 - 25 * 12) / 2));
     }
 }

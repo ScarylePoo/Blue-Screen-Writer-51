@@ -59,7 +59,9 @@ const BUILTIN: &[Lang] = &[
 
 /// Languages for dictionaries the user added: every `xx_YY` (or `xx`) that
 /// is not built in gets a two-letter code, the language's (CA for ca_ES)
-/// or, if that is taken, the country's (BR for pt_BR after PT).
+/// or, if that is taken, the country's (BR for pt_BR after PT), or, if
+/// that is taken too, the first letters of both (FC for fr_CA beside
+/// Catalan's CA).
 fn extra_langs(names: &[String]) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for n in names {
@@ -70,12 +72,18 @@ fn extra_langs(names: &[String]) -> Vec<(String, String)> {
         }
         let free = |c: &str, out: &[(String, String)]| c.len() == 2 && !BUILTIN.iter().any(|l| l.code == c) && !out.iter().any(|x| x.0 == c);
         let a = lang[..2].to_ascii_uppercase();
-        let code = if free(&a, &out) {
+        // (another kind of a built-in language is told apart by its country: AU, not EN)
+        let kind_of_builtin = BUILTIN.iter().any(|l| l.dict.split('_').next() == Some(lang));
+        let code = if !kind_of_builtin && free(&a, &out) {
             a
         } else if free(region, &out) {
             region.to_string()
         } else {
-            continue;
+            let both = format!("{}{}", &a[..1], region.get(..1).unwrap_or(""));
+            if !free(&both, &out) {
+                continue;
+            }
+            both
         };
         out.push((code, n.clone()));
     }
@@ -2090,8 +2098,12 @@ mod tests {
         let n = |v: &[&str]| extra_langs(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         let got = n(&["ca_ES", "de_DE", "en_US", "nl_NL", "pt_BR", "pt_PT", "readme", "da_DK", "de_AT", "es_MX", "xx_yy"]);
         let pairs: Vec<(&str, &str)> = got.iter().map(|(c, d)| (c.as_str(), d.as_str())).collect();
-        // built-in dictionaries and odd names are left out; a taken language code falls back to the country
-        assert_eq!(pairs, [("CA", "ca_ES"), ("NL", "nl_NL"), ("PT", "pt_BR"), ("DA", "da_DK"), ("AT", "de_AT"), ("MX", "es_MX")]);
+        // built-in dictionaries and odd names are left out; a taken language code falls back to the country, then to the first letters of both
+        assert_eq!(pairs, [("CA", "ca_ES"), ("NL", "nl_NL"), ("PT", "pt_BR"), ("PP", "pt_PT"), ("DA", "da_DK"), ("AT", "de_AT"), ("MX", "es_MX")]);
+        // French and English of Canada beside Catalan: the country's code is taken, so the first letters of both
+        let got = n(&["ca_ES", "en_AU", "en_CA", "fr_CA", "fr_CH"]);
+        let pairs: Vec<(&str, &str)> = got.iter().map(|(c, d)| (c.as_str(), d.as_str())).collect();
+        assert_eq!(pairs, [("CA", "ca_ES"), ("AU", "en_AU"), ("EC", "en_CA"), ("FC", "fr_CA"), ("CH", "fr_CH")]);
         assert_eq!((lang_key(0), lang_key(8), lang_key(9), lang_key(10)), ('1', '9', 'A', 'B'));
         // the built-in languages keep their numbers
         assert_eq!(langs()[0].code, "DE");

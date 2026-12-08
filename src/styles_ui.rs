@@ -1099,8 +1099,8 @@ pub fn outline_menu() -> Box<dyn Screen> {
             }
             wp.block_buffer = Some(els);
             wp.after_edit();
-            wp.flash("Move cursor; press Enter to retrieve.");
-            Some(Box::new(crate::ui::RetrievePending) as Box<dyn Screen>)
+            crate::movepend::start(wp, crate::movepend::What::Block);
+            None
         }
         _ => {
             if family_range(&wp.ed_ref().doc, wp.ed_ref().cursor).is_none() {

@@ -12,10 +12,8 @@
 
 use crate::doc::*;
 use crate::editor::Editor;
-use crate::grid::Grid;
-use crate::keys::{Func, Input};
 use crate::screens::*;
-use crate::ui::{Outcome, Screen, Wp};
+use crate::ui::{Screen, Wp};
 use std::cell::RefCell;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -202,8 +200,8 @@ pub fn menu(wp: &mut Wp, shape: Shape) -> Option<Box<dyn Screen>> {
                 }
                 BUFFER.with(|b| b.borrow_mut()[shape as usize] = Some(rows));
                 wp.after_edit();
-                wp.flash("Move cursor; press Enter to retrieve.");
-                Some(Box::new(Pending(shape)) as Box<dyn Screen>)
+                crate::movepend::start(wp, crate::movepend::What::Shape(shape));
+                None
             }
             2 => {
                 cut(wp.ed(), &p);
@@ -322,39 +320,9 @@ pub fn insert_rect(e: &mut Editor, rows: &[Vec<El>]) {
     e.dirty();
 }
 
-/// "Move cursor; press Enter to retrieve." for a column or rectangle.
-struct Pending(Shape);
-
-impl Screen for Pending {
-    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        use Func::*;
-        match i {
-            Input::Func(Enter) => {
-                wp.message = None;
-                retrieve(wp, self.0);
-                Outcome::Close
-            }
-            Input::Func(Cancel) => {
-                wp.message = None;
-                Outcome::Close
-            }
-            Input::Func(Left | Right | Up | Down | WordLeft | WordRight | Home | End | PgUp | PgDn | ScreenUp | ScreenDown | GoTo | ParaUp | ParaDown) => {
-                wp.edit_input(i.clone());
-                wp.flash("Move cursor; press Enter to retrieve.");
-                Outcome::Keep
-            }
-            _ => Outcome::Keep,
-        }
-    }
-    fn draw(&self, wp: &Wp, g: &mut Grid) {
-        let row = g.rows - 1;
-        g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
-        g.text(0, row, "Move cursor; press Enter to retrieve.", wp.theme.normal);
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use crate::keys::{Func, Input};
     use super::*;
 
     fn doc(s: &str) -> Vec<El> {

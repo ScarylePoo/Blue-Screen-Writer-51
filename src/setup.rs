@@ -186,7 +186,7 @@ pub(crate) fn screen_setup62() -> Box<dyn Screen> {
         }),
     ];
     items.insert(1, sub('2', "~Display Characters...", crate::envx::display_characters));
-    items.extend(pick(display_items(), &[('6', '5', "~Reveal Codes Window Size"), ('5', '6', "~Zoom"), ('M', 'M', "")]));
+    items.extend(pick(display_items(), &[('6', '5', "~Reveal Codes Window Size"), ('5', '6', "~Zoom"), ('M', 'M', ""), ('A', 'A', "")]));
     Form::new("Screen Setup", items)
 }
 
@@ -337,8 +337,18 @@ fn display_items() -> Vec<Item> {
             |wp| vec![margin_name(wp.settings.window_margin)],
             Edit::Choice(MARGINS.iter().map(|m| m.0).collect(), Rc::new(|wp, k| set(wp, |s| s.window_margin = MARGINS[k].1))),
         ),
+        // not in 5.1 or 6.2: the window when the program starts
+        item(
+            'A',
+            "Window ~at Start",
+            |wp| vec![WINDOW_START.iter().find(|w| w.1 == wp.settings.window_start).map_or("Normal", |w| w.0).into()],
+            Edit::Choice(WINDOW_START.iter().map(|w| w.0).collect(), Rc::new(|wp, k| set(wp, |s| s.window_start = WINDOW_START[k].1.into()))),
+        ),
     ]
 }
+
+/// Window at Start: the names and the values in the settings file.
+const WINDOW_START: [(&str, &str); 3] = [("Normal", "normal"), ("Maximized", "maximized"), ("Full Screen", "full")];
 
 /// Window Margin: the names and the pixels (for letters 18 pixels high).
 const MARGINS: [(&str, u32); 4] = [("None", 0), ("Small", 4), ("Medium", 8), ("Large", 14)];

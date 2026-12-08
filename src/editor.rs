@@ -727,6 +727,9 @@ impl Editor {
             } else {
                 self.push_undelete(vec![removed]);
             }
+        } else if partner.is_none() && !crate::tables::is_structure(&removed) && !matches!(removed, El::Code(Code::TblDef { .. })) {
+            // a code deleted on its own ([Note Num], [Tab Set] …) comes back with Undelete too
+            self.push_undelete(vec![removed]);
         }
         self.dirty();
         true

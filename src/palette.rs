@@ -320,6 +320,8 @@ impl Screen for PaletteList {
                     crate::setup::change(wp, |s| s.font.hls = h);
                     return Outcome::Keep;
                 }
+                // (5.1: Space goes back too)
+                Input::Char(' ') if !crate::dlg::on() => return Outcome::Close,
                 Input::Func(Func::Exit | Func::Cancel | Func::Esc) | Input::Char('0') => return Outcome::Close,
                 _ => {}
             }
@@ -420,6 +422,8 @@ impl Screen for PaletteEdit {
                     crate::setup::change(wp, |s| s.font.hls = h);
                     return Outcome::Keep;
                 }
+                // (5.1: Space goes back too)
+                Input::Char(' ') if !crate::dlg::on() => return Outcome::Close,
                 Input::Func(Func::Exit | Func::Cancel | Func::Esc) | Input::Char('0') => return Outcome::Close,
                 _ => {}
             }
@@ -477,6 +481,8 @@ impl Screen for ColorPick {
                     return Outcome::Close;
                 }
                 Input::Char('o' | 'O') => return Outcome::Replace(crate::pcolor::form()),
+                // (5.1: Space goes back too)
+                Input::Char(' ') if !crate::dlg::on() => return Outcome::Close,
                 Input::Func(Func::Exit | Func::Cancel | Func::Esc) | Input::Char('0') => return Outcome::Close,
                 _ => {}
             }

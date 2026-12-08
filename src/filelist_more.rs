@@ -416,7 +416,7 @@ impl FileList {
                     f.remember(wp);
                     Outcome::Replace(Box::new(f))
                 }
-                crate::dirtree::Pick::Pattern(d) => Outcome::Replace(over_list(&back, Box::new(DirPrompt { text: d.join(&back.pattern).display().to_string().chars().collect(), first: false, change_default: false }))),
+                crate::dirtree::Pick::Pattern(d) => Outcome::Replace(over_list(&back, Box::new(DirPrompt { text: d.join(&back.pattern).display().to_string().chars().collect(), first: false, change_default: false, back: Some(Box::new(back.clone())) }))),
                 crate::dirtree::Pick::Cancel => Outcome::Replace(Box::new(back.again())),
             }),
         ))
@@ -469,11 +469,12 @@ impl DirPrompt {
         let text: String = self.text.iter().collect();
         let (dir, pat) = split_pattern(&normalize(&wp.resolve_path(&text)));
         let cd = self.change_default;
+        let list = self.back.clone();
         Outcome::Replace(crate::dirtree::open(
             &dir,
             Box::new(move |wp, pick| {
                 let with = |d: &Path| if cd { d.display().to_string() } else { d.join(&pat).display().to_string() };
-                let mk = |t: &str, first: bool| DirPrompt { text: t.chars().collect(), first, change_default: cd };
+                let mk = |t: &str, first: bool| DirPrompt { text: t.chars().collect(), first, change_default: cd, back: list.clone() };
                 match pick {
                     crate::dirtree::Pick::Cancel => Outcome::Replace(Box::new(mk(&text, first))),
                     crate::dirtree::Pick::Pattern(d) => Outcome::Replace(Box::new(mk(&with(&d), false))),

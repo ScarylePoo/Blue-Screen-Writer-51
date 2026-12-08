@@ -151,6 +151,8 @@ Undelete: 1 Restore; 2 Previous Deletion: 0
 - **2** (or **P**, or **Up arrow**) shows the deletion before it; **Down arrow** goes forward again.
 - Any other key closes Undelete without changing anything.
 
+It works the same on the editing screen of a footnote, endnote, header, footer, comment or the Initial Codes, and a code deleted on its own (such as the note number at the start of a footnote) comes back too. The three deletions are shared: text deleted in the document can be restored in a footnote, and the other way.
+
 Tip: Undelete can be used to move text: delete it, move the cursor, press Esc, 1.
 
 ## Undo and Redo (Ctrl-Z, Ctrl-Y)
@@ -285,7 +287,7 @@ Both options are standard **No**. They are not shown in the Environment menu whe
 2. Press **Ctrl-F4**. The menu shows `1 Sentence; 2 Paragraph; 3 Page; 4 Retrieve`.
 3. Choose **1**, **2** or **3**. The text is highlighted.
 4. Choose **1 Move** (cut it out), **2 Copy**, or **3 Delete**.
-5. For Move and Copy, the status line says `Move cursor; press Enter to retrieve.` Move the cursor to the new place and press **Enter**. (**Esc** cancels; the text then stays in memory, see [Retrieving the moved text again](#retrieving-the-moved-text-again).) Shift-F3 does nothing while the program waits for Enter: for a place in another document, press **Esc**, switch with **Shift-F3** and retrieve the text there with **Ctrl-F4**, **4**, **1**.
+5. For Move and Copy, the status line says `Move cursor; press Enter to retrieve.` Move the cursor to the new place and press **Enter**. (**Esc** cancels; the text then stays in memory, see [Retrieving the moved text again](#retrieving-the-moved-text-again).) As in 5.1 every key keeps working while the message is shown: switch to another document (**Shift-F3**), open a footnote (**Ctrl-F7**), a header or the Initial Codes (**Shift-F8**), leave such a screen with **F7**, and press **Enter** where the text belongs. A tabular column or a rectangle waits the same way.
 
 ### With a Block
 
@@ -347,7 +349,7 @@ A rectangle is counted in screen columns, so it suits text in a fixed-width font
 
 ### Retrieving the moved text again
 
-**Ctrl-F4**, **4 Retrieve** shows `Retrieve: 1 Block; 2 Tabular Column; 3 Rectangle`. Each choice inserts the last text of that kind that was moved or copied, again at the cursor: use it to make several copies. As in 5.1, the three are kept separately. All three are shared by all open documents, as in 5.1: move or copy a Block in one document, press **Esc** at `Move cursor; press Enter to retrieve.`, switch to another document (**Shift-F3**) and press **Ctrl-F4**, **4**, **1** there.
+**Ctrl-F4**, **4 Retrieve** shows `Retrieve: 1 Block; 2 Tabular Column; 3 Rectangle`. Each choice inserts the last text of that kind that was moved or copied, again at the cursor: use it to make several copies. As in 5.1, the three are kept separately. All three are shared by all open documents, as in 5.1: move or copy a Block in one document, switch to another document (**Shift-F3**) and press **Enter** there, or **Ctrl-F4**, **4**, **1** later.
 
 Moved and copied text also goes onto the Windows clipboard, so you can paste it into other programs.
 
@@ -525,7 +527,7 @@ These are explained on the [Formatting](Formatting) page: **Shift-F6** Center, *
 
 Press **F7** (Exit).
 
-1. `Save document? Yes (No)` — press **Y** to save (you can change the name), **N** not to.
+1. `Save document? Yes (No)` — press **Y** to save (you can change the name), **N** not to. When the text was not changed since it was retrieved or saved, the right end of the line says `(Text was not modified)` (in the 6.2 interface the box says `Document has been modified.` when it was).
 2. Then `Exit Blue Screen Writer 51?` (or, when another document is in use too, `Exit doc 1?` with the number of the document):
    - **Y** closes the program (or this document);
    - **N** clears the screen for a new document and keeps the program open.

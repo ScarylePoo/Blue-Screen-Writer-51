@@ -33,6 +33,8 @@ fn open_at(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, note_label: Opt
     let mut ed = Editor::with_doc(d, None);
     ed.reveal = reveal;
     ed.cursor = cursor.min(ed.doc.els.len());
+    // (one Undelete for all: what was deleted in the text comes back here, and the other way)
+    ed.undelete = wp.ed_ref().undelete.clone();
     let saved = std::mem::replace(&mut wp.docs[wp.cur], ed);
     wp.push(Box::new(SubEdit { saved: Some(saved), title: title.to_string(), note, on_done: Some(Box::new(on_done)) }));
     wp.after_edit();
@@ -84,6 +86,7 @@ impl Screen for SubEdit {
         match i {
             Input::Func(Func::Exit) => {
                 let mut sub = std::mem::replace(&mut wp.docs[wp.cur], self.saved.take().unwrap());
+                wp.ed().undelete = std::mem::take(&mut sub.undelete);
                 around_comment(&mut sub.doc.els);
                 sub.doc.normalize_attrs();
                 let els = std::mem::take(&mut sub.doc.els);
@@ -118,7 +121,11 @@ impl Screen for SubEdit {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
-        // WP shows the title on the status line, replacing the file name.
+        // WP shows the title on the status line, replacing the file name
+        // (a waiting Move or Copy says so there instead)
+        if wp.move_pending.is_some() {
+            return;
+        }
         let row = wp.status_row();
         let st = wp.theme.normal;
         let label = format!("{}: Press Exit when done", self.title);
@@ -385,6 +392,44 @@ mod tests {
             assert!(!screen(&wp).contains("my header"));
         }
         crate::dlg::set(false);
+    }
+
+    /// Cancel is Undelete in a note as in the text: the `[Note Num]` code
+    /// deleted at the start of a footnote comes back with 1 Restore, and
+    /// text deleted in the document can be restored in a header.
+    #[test]
+    fn undelete_in_sub_editors() {
+        let mut wp = Wp::new(80, 25);
+        // Ctrl-F7, 1 Footnote, 1 Create: the number first, the cursor behind it
+        wp.input(Input::Func(Func::Footnote));
+        keys(&mut wp, "11");
+        let at = wp.ed_ref().doc.els.iter().position(crate::notes::is_num).expect("the number is there");
+        // the cursor right behind the code
+        wp.ed().cursor = at + 1;
+        wp.input(Input::Func(Func::Backspace));
+        if wp.has_screens() && wp.screens.len() > 1 {
+            // (asked "Delete [Note Num]?")
+            keys(&mut wp, "y");
+        }
+        assert!(!wp.ed_ref().doc.els.iter().any(crate::notes::is_num), "{:?}", wp.ed_ref().doc.els);
+        wp.input(Input::Func(Func::Cancel));
+        assert_eq!(wp.screens.len(), 2, "Undelete is open over the note");
+        keys(&mut wp, "1");
+        assert!(crate::notes::is_num(&wp.ed_ref().doc.els[at]), "{:?}", wp.ed_ref().doc.els);
+        wp.input(Input::Func(Func::Exit));
+        assert!(!wp.has_screens());
+        // text deleted in the document, restored in a header
+        keys(&mut wp, "abc");
+        wp.input(Input::Func(Func::Backspace));
+        wp.input(Input::Func(Func::Format));
+        keys(&mut wp, "2312");
+        wp.input(Input::Func(Func::Cancel));
+        keys(&mut wp, "1");
+        assert_eq!(wp.ed_ref().doc.els, text("c"));
+        while wp.has_screens() {
+            wp.input(Input::Func(Func::Exit));
+        }
+        assert!(wp.ed_ref().doc.els.iter().any(|e| matches!(e, El::Code(Code::HeadFoot { els, .. }) if *els == text("c"))));
     }
 
     /// Per page: the watermark texts, and whether they come first and gray.

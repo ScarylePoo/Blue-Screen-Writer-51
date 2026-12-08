@@ -187,7 +187,7 @@ thread_local! {
 /// Excel serial date → the date in the Date Format of Setup (the time
 /// parts of the format left out), or `dd.mm.yyyy` when none is set.
 pub(crate) fn excel_date(v: f64) -> String {
-    let days = v.floor() as i64 - 25569; // since 1970-01-01
+    let days = (v.floor() as i64).saturating_sub(25569); // since 1970-01-01
     // civil from days (H. Hinnant)
     let z = days + 719468;
     let era = z.div_euclid(146097);

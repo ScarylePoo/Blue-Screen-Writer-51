@@ -16,7 +16,7 @@ C:\Users\...\Letter.docx                             Doc 1 Pg 1 Ln 1" Pos 1"
 
 | Part | Meaning |
 |---|---|
-| left side | The file name of the document (can be switched off: **Shift-F1**, **2** Display, **7**; *6.2 interface: **Shift-F1**, **2**, **S**, **4**, **F***). Messages and prompts also appear here. |
+| left side | The file name of the document (can be switched off: **Shift-F1**, **2** Display, **7**; *6.2 interface: **Shift-F1**, **2**, **S**, **4**, **F***). Messages and prompts also appear here. A message (such as `* Not found *`) goes away at the next key you press, or by itself after a few seconds (an error message after a little longer); a prompt stays until you answer it. |
 | **Doc 1** … **Doc 9** | Which document you are working in. |
 | **Pg** | The page the cursor is on. |
 | **Ln** | The distance of the cursor line from the top of the page. |

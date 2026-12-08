@@ -786,6 +786,8 @@ impl Screen for ChoiceScreen {
                 }
                 (d <= self.items.len()).then(|| d - 1)
             }
+            // (5.1: Space goes back too)
+            Input::Char(' ') if !crate::dlg::on() => return Outcome::Close,
             Input::Char(c) => {
                 let lc = c.to_ascii_lowercase();
                 self.items.iter().position(|it| mnemonic(it) == Some(lc))
@@ -948,6 +950,8 @@ impl Screen for TocDef {
                 }))
             }
             Input::Char('3') => Outcome::Push(level_style_menu(self.st.clone(), 1)),
+            // (5.1: Space as 0)
+            Input::Char(' ') if !crate::dlg::on() => self.input(wp, &Input::Char('0')),
             Input::Func(Func::Exit) | Input::Func(Func::Enter) | Input::Char('0') => {
                 let (levels, wrap_last, styles) = *self.st.borrow();
                 ins(wp, Mark::DefToc { levels, wrap_last, styles });
@@ -1013,6 +1017,8 @@ impl Screen for ToADef {
                     None
                 }))
             }
+            // (5.1: Space as 0)
+            Input::Char(' ') if !crate::dlg::on() => self.input(wp, &Input::Char('0')),
             Input::Func(Func::Exit) | Input::Func(Func::Enter) | Input::Char('0') => {
                 let (dots, underline, blank) = *self.st.borrow();
                 ins(wp, Mark::DefToA { section: self.section, dots, underline, blank });

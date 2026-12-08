@@ -1150,9 +1150,10 @@ impl Writer {
             return;
         };
         let n = cols.len();
-        let gutters: i32 = (1..n).map(|k| (cols[k].0 - cols[k - 1].1).max(0)).sum();
-        let room = st.page_w - st.left - st.right - gutters;
-        let widths: i32 = cols.iter().map(|c| (c.1 - c.0).max(0)).sum();
+        // (odd documents hold any numbers: nothing here may overflow)
+        let gutters: i32 = (1..n).fold(0i32, |a, k| a.wrapping_add(cols[k].0.wrapping_sub(cols[k - 1].1).max(0)));
+        let room = st.page_w.wrapping_sub(st.left).wrapping_sub(st.right).wrapping_sub(gutters);
+        let widths: i32 = cols.iter().fold(0i32, |a, c| a.wrapping_add(c.1.wrapping_sub(c.0).max(0)));
         let shares = cols[0].0 == st.left && widths == room && room > 0 && room < 65536;
         let mut nd = vec![
             match kind {

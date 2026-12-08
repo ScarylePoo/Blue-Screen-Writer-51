@@ -180,7 +180,7 @@ impl FileList {
 
     /// U Current Dir: the box Specify File Manager List, for another list.
     fn current_dir(&self) -> Outcome {
-        Outcome::Replace(Box::new(DirPrompt { text: format!("{}", self.dir.join(&self.pattern).display()).chars().collect(), first: true, change_default: false }))
+        Outcome::Replace(Box::new(DirPrompt { text: format!("{}", self.dir.join(&self.pattern).display()).chars().collect(), first: true, change_default: false, back: Some(Box::new(self.clone())) }))
     }
 
     /// 9 Create Dir.
@@ -541,6 +541,21 @@ mod tests {
         keys(&mut wp, "c");
         assert!(screen(&wp).contains("Copy marked files to"), "{}", screen(&wp));
         f(&mut wp, Func::Cancel);
+        // Cancel (Esc) at the box of another list, from F5 or from a
+        // directory, goes back to the File Manager (as in 6.2)
+        for open in [Input::Func(Func::List), Input::Char('u')] {
+            let mut wp = manager(&dir, "sub");
+            wp.input(open);
+            assert!(screen(&wp).contains("Specify File Manager List"), "{}", screen(&wp));
+            f(&mut wp, Func::Esc);
+            assert!(screen(&wp).contains("═ File Manager ═") && !screen(&wp).contains("Specify"), "{}", screen(&wp));
+        }
+        let mut wp = manager(&dir, "sub");
+        keys(&mut wp, "3");
+        if screen(&wp).contains("Specify File Manager List") {
+            f(&mut wp, Func::Cancel);
+            assert!(screen(&wp).contains("═ File Manager ═"), "{}", screen(&wp));
+        }
         // the keys of 5.1 that mean something else in 6.2 do not do the old thing
         let mut wp = manager(&dir, "alpha");
         keys(&mut wp, "8k");
@@ -564,7 +579,10 @@ mod tests {
         let mut wp = manager(&dir, "alpha");
         click(&mut wp, "Current Dir...", false);
         assert!(screen(&wp).contains("═ Specify File Manager List ═"));
+        // Cancel goes back to the File Manager, as in 6.2
         click(&mut wp, " Cancel ", false);
+        assert!(screen(&wp).contains("═ File Manager ═"), "{}", screen(&wp));
+        click(&mut wp, " Close ", false);
         assert!(!wp.has_screens());
         let mut wp = manager(&dir, "alpha");
         click(&mut wp, "(Un)mark All", false);

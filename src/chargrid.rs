@@ -132,7 +132,7 @@ pub fn starts_hex(a: char, b: char) -> bool {
 }
 
 /// A combining mark (shown on a dotted circle).
-fn is_mark(u: u32) -> bool {
+pub fn is_mark(u: u32) -> bool {
     matches!(u, 0x300..=0x36F | 0x483..=0x489 | 0x591..=0x5BD | 0x5BF | 0x5C1..=0x5C2 | 0x5C4..=0x5C5 | 0x5C7 | 0x610..=0x61A | 0x64B..=0x65F | 0x670 | 0x6D6..=0x6DC | 0x6DF..=0x6E4 | 0x6E7..=0x6E8 | 0x6EA..=0x6ED | 0x20D0..=0x20FF | 0x302A..=0x302F | 0x3099..=0x309A | 0xFB1E)
 }
 
@@ -509,7 +509,7 @@ mod tests {
             assert!(b.first % 16 == 0 && b.last % 16 == 15 && b.assigned.iter().all(|r| r.0 <= r.1 && b.first <= r.0 && r.1 <= b.last), "{}", b.name);
             assert!(b.name.chars().count() <= 29);
         }
-        let s = |u: u32| text_at(block_of(u).unwrap(), (u - block(block_of(u).unwrap()).unwrap().origin()) as usize);
+        let s = |u: u32| text_at(block_of(u).unwrap(), u.wrapping_sub(block(block_of(u).unwrap()).unwrap().origin()) as usize);
         assert_eq!(s(0x1E62).as_deref(), Some("Ṣ"));
         assert_eq!(s(0x1E6E).as_deref(), Some("Ṯ"));
         // unassigned, controls, the separators: nothing

@@ -115,7 +115,10 @@ fn blocked(wp: &Wp) -> bool {
     wp.ed_ref().block_range().is_some_and(|(a, b)| b > a)
 }
 fn cut(wp: &Wp) -> bool {
-    open(wp) && wp.block_buffer.is_some() && !block_on(wp)
+    wp.move_pending.is_some() && wp.block_buffer.is_some() && !block_on(wp)
+}
+fn retrieved(wp: &Wp) -> bool {
+    wp.move_pending.is_none() && !open(wp)
 }
 
 // ------------------------------------------------- Show Me as functions
@@ -185,7 +188,7 @@ const COACHES: &[Coach] = &[
             edit("Alt-F4 (or F12) turns Block on: \"Block on\" blinks at the bottom left.", &[k(F::Block)], Some(block_on)),
             act("Move the cursor to the end of the text. Everything in between is highlighted.", Need::Text, block_words, Some(blocked)),
             edit("Ctrl-F4 is Move. Choose 1 Block, then 1 Move (2 would copy instead).", &[k(F::Move), T("11")], Some(cut)),
-            menu("The text is cut out and waits. Move the cursor to its new place and press Enter.", &[k(F::Enter)], Some(closed)),
+            edit("The text is cut out and waits. Move the cursor to its new place (another document, a footnote, a header) and press Enter.", &[k(F::Enter)], Some(retrieved)),
             read("That is all. A mistake? Ctrl-Z takes it back, and {Cancel} on the edit screen brings back what was deleted last."),
         ],
     },

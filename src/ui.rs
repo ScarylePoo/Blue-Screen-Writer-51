@@ -332,7 +332,15 @@ pub struct Wp {
     /// The block last moved or copied (Ctrl-F4): one buffer for all the
     /// documents, as in 5.1, so a block can be retrieved in another one.
     pub block_buffer: Option<Vec<El>>,
+    /// Move or Copy waits for Enter ("Move cursor; press Enter to
+    /// retrieve."), whatever screen or document is in front (movepend.rs).
+    pub move_pending: Option<crate::movepend::What>,
     pub message: Option<String>,
+    /// The message `flash` put up last and when: it goes at the next key
+    /// or after a few seconds (`expire_message`), as in 5.1.
+    flashed: Option<(String, std::time::Instant)>,
+    /// How deep `input` is nested (keys fed by menus and other keys).
+    input_depth: u32,
     pub quit: bool,
     pub theme: Theme,
     /// Default directory (F5, "=").
@@ -449,7 +457,10 @@ impl Wp {
             prev: 1,
             screens: Vec::new(),
             block_buffer: None,
+            move_pending: None,
             message: None,
+            flashed: None,
+            input_depth: 0,
             quit: false,
             theme: Theme::wp_blue(),
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
@@ -653,6 +664,30 @@ impl Wp {
             crate::sys::beep();
         }
         self.message = Some(msg.to_string());
+        self.flashed = Some((msg.to_string(), std::time::Instant::now()));
+    }
+
+    /// The message put up by `flash`, if it is still on the screen and is
+    /// news rather than a state or a prompt that waits for an answer.
+    fn passing_message(&self) -> Option<&(String, std::time::Instant)> {
+        let f = self.flashed.as_ref()?;
+        let m = &f.0;
+        let state = m.contains("press Enter to retrieve") || m.starts_with("QuickFormat on") || m.contains("Please wait") || m.starts_with("Press Macro Define");
+        (self.message.as_ref() == Some(m) && !state).then_some(f)
+    }
+
+    /// A flashed message goes away by itself, as in 5.1: after about four
+    /// seconds, an error after seven.  The window calls this on its timer
+    /// tick (headless runs never do); true when the screen changed.
+    pub fn expire_message(&mut self, now: std::time::Instant) -> bool {
+        let Some((m, t)) = self.passing_message() else { return false };
+        let secs = if m.starts_with("ERROR") { 7 } else { 4 };
+        if now.saturating_duration_since(*t) < std::time::Duration::from_secs(secs) {
+            return false;
+        }
+        self.message = None;
+        self.flashed = None;
+        true
     }
 
     pub fn push(&mut self, s: Box<dyn Screen>) {
@@ -689,6 +724,18 @@ impl Wp {
 
     /// Process one input (from the keyboard or a macro).
     pub fn input(&mut self, i: Input) {
+        // a flashed message goes at the next key, whatever the key does
+        // (not at the keys a menu or another key feeds in)
+        if self.input_depth == 0 && self.passing_message().is_some() {
+            self.message = None;
+            self.flashed = None;
+        }
+        self.input_depth += 1;
+        self.input_nested(i);
+        self.input_depth -= 1;
+    }
+
+    fn input_nested(&mut self, i: Input) {
         // (a running coach has four keys of its own)
         if crate::coach::key(self, &i) {
             return;
@@ -762,6 +809,10 @@ impl Wp {
     }
 
     fn input_one(&mut self, i: Input) {
+        // (Move or Copy waiting: Enter retrieves, Cancel ends it, on any editing screen)
+        if crate::movepend::key(self, &i) {
+            return;
+        }
         if let Some(mut top) = self.screens.pop() {
             // Screens pushed by the handler itself stay on top of it.
             let base = self.screens.len();
@@ -1765,15 +1816,15 @@ impl Wp {
                             wp.ed().delete_block();
                             crate::clipboard::export_block(wp, &els);
                             wp.block_buffer = Some(els);
-                            wp.flash("Move cursor; press Enter to retrieve.");
-                            Some(Box::new(RetrievePending) as Box<dyn Screen>)
+                            crate::movepend::start(wp, crate::movepend::What::Block);
+                            None
                         }
                         1 => {
                             wp.ed().block_anchor = None;
                             crate::clipboard::export_block(wp, &els);
                             wp.block_buffer = Some(els);
-                            wp.flash("Move cursor; press Enter to retrieve.");
-                            Some(Box::new(RetrievePending) as Box<dyn Screen>)
+                            crate::movepend::start(wp, crate::movepend::What::Block);
+                            None
                         }
                         2 => {
                             wp.ed().delete_block();
@@ -1829,8 +1880,8 @@ impl Wp {
                             }
                             crate::clipboard::export_block(wp, &els);
                             wp.block_buffer = Some(els);
-                            wp.flash("Move cursor; press Enter to retrieve.");
-                            Some(Box::new(RetrievePending) as Box<dyn Screen>)
+                            crate::movepend::start(wp, crate::movepend::What::Block);
+                            None
                         }
                         2 => {
                             wp.ed().delete_block();
@@ -2002,14 +2053,22 @@ impl Wp {
         }
         let modified = self.ed_ref().modified;
         let q = "Save document?";
-        self.push(YesNo::new(q, modified || !self.ed_ref().is_empty(), |wp, yes| {
+        let ask = YesNo::new(q, modified || !self.ed_ref().is_empty(), |wp, yes| {
             if yes {
                 wp.save_flow(true);
                 None
             } else {
                 wp.exit_question()
             }
-        }));
+        });
+        // whether the text changed since it was retrieved or saved: 5.1
+        // says so when it did not, 6.x when it did
+        let note = match (crate::dlg::on(), modified) {
+            (false, false) => "(Text was not modified)",
+            (true, true) => "Document has been modified.",
+            _ => "",
+        };
+        self.push(ask.note(note));
     }
 
     pub(crate) fn exit_question(&mut self) -> Next {
@@ -2343,48 +2402,6 @@ impl Screen for GoTo {
         let c = g.text(0, row, "Go to ", wp.theme.normal);
         g.cursor = Some((c, row));
     }
-}
-
-/// "Move cursor; press Enter to retrieve."
-pub(crate) struct RetrievePending;
-impl Screen for RetrievePending {
-    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        match i {
-            Input::Func(Func::Enter) => {
-                if let Some(c) = wp.block_buffer.clone() {
-                    wp.ed().insert_els(&c);
-                }
-                wp.message = None;
-                wp.after_edit();
-                Outcome::Close
-            }
-            Input::Func(Func::Cancel) => {
-                wp.message = None;
-                Outcome::Close
-            }
-            Input::Func(f) if is_motion(*f) => {
-                wp.edit_input(i.clone());
-                wp.flash("Move cursor; press Enter to retrieve.");
-                Outcome::Keep
-            }
-            _ => Outcome::Keep,
-        }
-    }
-    fn draw(&self, wp: &Wp, g: &mut Grid) {
-        let row = g.rows - 1;
-        g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
-        g.text(0, row, "Move cursor; press Enter to retrieve.", wp.theme.normal);
-        // the document cursor stays visible
-        let _ = g;
-    }
-}
-
-fn is_motion(f: Func) -> bool {
-    use Func::*;
-    matches!(
-        f,
-        Left | Right | Up | Down | WordLeft | WordRight | Home | End | PgUp | PgDn | ScreenUp | ScreenDown | GoTo | ParaUp | ParaDown
-    )
 }
 
 /// Replace with confirmation: "Confirm? No (Yes)".
@@ -3277,6 +3294,8 @@ impl Wp {
             m.clone()
         } else if e.block_anchor.is_some() {
             String::new()
+        } else if self.move_pending.is_some() {
+            crate::movepend::PROMPT.into()
         } else if e.typeover {
             "Typeover".into()
         } else if crate::math::in_math_area(&e.doc.els, e.cursor) {
@@ -3400,7 +3419,8 @@ impl Wp {
                     // a typed hyphen is WP's "hyphen character" [-]
                     El::Ch('-') => Tok { text: "[-]".into(), st: th.code, idx: Some(idx) },
                     El::Ch('\u{2}') => Tok { text: "^B".into(), st: th.normal, idx: Some(idx) },
-                    El::Ch(c) => Tok { text: c.to_string(), st: th.normal, idx: Some(idx) },
+                    // under the cursor a character beyond ASCII shows its number: [Ā:1,92]
+                    El::Ch(c) => Tok { text: (idx == e.cursor).then(|| crate::reveal::char_text(*c)).flatten().unwrap_or_else(|| c.to_string()), st: th.normal, idx: Some(idx) },
                     El::Code(Code::Tab) => Tok { text: crate::reveal::tab_text(l.tab_kind(idx)).into(), st: th.code, idx: Some(idx) },
                     El::Code(c @ Code::Note { .. }) => {
                         let n = e.layout.note_nums.get(&idx).copied().unwrap_or(0);
@@ -3562,5 +3582,70 @@ mod save_label_tests {
         assert_eq!(super::save_label(Some(Path::new("BRIEF"))), "BRIEF.docx");
         assert_eq!(super::save_label(Some(Path::new("Vertrag.docx"))), "Vertrag.docx");
         assert_eq!(super::save_label(Some(Path::new("notes.txt"))), "notes.txt");
+    }
+}
+
+/// Flashed messages go at the next key and after a few seconds (issue #18).
+#[cfg(test)]
+mod flash_tests {
+    use super::Wp;
+    use crate::keys::{Func, Input};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_flashed_message_goes_at_the_next_key() {
+        let mut wp = Wp::new(80, 25);
+        wp.flash("* Not found *");
+        // a key that only moves the cursor
+        wp.input(Input::Func(Func::Left));
+        assert_eq!(wp.message, None);
+        // a message put up in a menu is not carried back to the text
+        wp.input(Input::Func(Func::Print));
+        assert!(wp.has_screens());
+        wp.flash("Printer Properties of X opened by Windows");
+        assert!(wp.message.is_some());
+        wp.input(Input::Char('0'));
+        assert!(!wp.has_screens());
+        assert_eq!(wp.message, None);
+        // the message of the key itself stays until the key after it
+        wp.input(Input::Func(Func::Print));
+        wp.input(Input::Func(Func::Exit));
+        wp.flash("x");
+        wp.input(Input::Func(Func::Right));
+        assert_eq!(wp.message, None);
+    }
+
+    #[test]
+    fn a_flashed_message_goes_by_itself() {
+        let mut wp = Wp::new(80, 25);
+        let now = Instant::now();
+        wp.flash("Saved");
+        assert!(!wp.expire_message(now));
+        assert_eq!(wp.message.as_deref(), Some("Saved"));
+        assert!(!wp.expire_message(now + Duration::from_secs(3)));
+        assert!(wp.expire_message(now + Duration::from_secs(5)));
+        assert_eq!(wp.message, None);
+        assert!(!wp.expire_message(now + Duration::from_secs(6)));
+        // an error stays longer
+        let now = Instant::now();
+        wp.flash("ERROR: File not found");
+        assert!(!wp.expire_message(now + Duration::from_secs(5)));
+        assert!(wp.expire_message(now + Duration::from_secs(8)));
+    }
+
+    #[test]
+    fn states_and_prompts_stay() {
+        let mut wp = Wp::new(80, 25);
+        let later = Instant::now() + Duration::from_secs(60);
+        wp.flash("Move cursor; press Enter to retrieve.");
+        assert!(!wp.expire_message(later));
+        assert!(wp.message.is_some());
+        // a message that was not flashed (a macro's prompt, Repeat Value) is not touched
+        let mut wp = Wp::new(80, 25);
+        wp.message = Some("Choose a letter".into());
+        assert!(!wp.expire_message(later));
+        // without the window's clock nothing goes by itself
+        wp.flash("Saved");
+        assert_eq!(wp.message.as_deref(), Some("Saved"));
     }
 }

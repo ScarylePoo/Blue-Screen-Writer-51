@@ -247,6 +247,7 @@ In 6.2, Display has only **2** Text Mode Screen Type/Colors, **S** Screen Setup 
 | Reveal Codes Window Size | 6 | S, 5 |
 | Screen Size | 5 | S, 6 Zoom; View, Zoom |
 | Window Margin (not in 5.1 or 6.2) | M | S, M |
+| Window at Start (not in 5.1 or 6.2) | A | S, A |
 | WordPerfect 6 Extras (shown or hidden) | X | — (the extras are choices of the 5.1 menus) |
 | Interface | I | I |
 

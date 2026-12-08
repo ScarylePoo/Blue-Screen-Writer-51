@@ -353,7 +353,7 @@ pub const CMDS: &[(&str, H)] = &[
                 // (a format that starts with a period hangs on the level before, as legal numbers do)
                 let attach = k > 1 && f.trim_start().starts_with('.');
                 let start = d.levels[k - 1].start;
-                d.levels[k - 1] = crate::styles::level_from_display(&f, k, attach, d.levels.get(k - 2), start);
+                d.levels[k - 1] = crate::styles::level_from_display(&f, k, attach, k.checked_sub(2).and_then(|i| d.levels.get(i)), start);
             }
         })
     }),

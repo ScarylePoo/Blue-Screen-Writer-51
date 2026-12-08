@@ -51,7 +51,7 @@ const EXTRA_ITEMS: [(&str, &str); 14] = [
     ("Format: Line", "BP"),
     ("Format: Page", "WEBVLDGT"),
     ("Setup: Environment", "LROGD"),
-    ("Setup: Display", "UBNVOHWTM"),
+    ("Setup: Display", "UBNVOHWTMA"),
     ("Setup: Location of Files", "TG"),
     ("Format: Other", "ETRNF"),
 ];
@@ -85,9 +85,21 @@ thread_local! {
     static BOXES: Cell<[(u8, u8); 5]> = const { Cell::new(STANDARD) };
 }
 
-/// The colours of the boxes of the colour scheme in use.
+/// The colours of the boxes of the colour scheme in use.  The colours of
+/// the black-and-white screen (`mono::BOXES`) also write the buttons
+/// between parentheses, as 6.2 does on a monochrome screen.
 pub fn set_boxes(b: [(u8, u8); 5]) {
     BOXES.with(|c| c.set(b));
+    PARENS.with(|c| c.set(b == crate::mono::BOXES));
+}
+
+thread_local! {
+    static PARENS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Are the buttons written between parentheses (black and white)?
+pub fn parens() -> bool {
+    PARENS.with(|c| c.get())
 }
 
 /// A place-holder colour of the box styles as the colour of the scheme;
@@ -161,9 +173,35 @@ fn shade(g: &mut Grid, c: usize, r: usize) {
 
 /// A button; returns the column behind it.
 pub fn button(wp: &Wp, g: &mut Grid, x: usize, y: usize, label: &str, selected: bool, key: Input) -> usize {
+    if parens() {
+        return paren_button(wp, g, x, y, label, selected, key);
+    }
     let st = if selected { SEL } else { BTN };
     let e = g.text(x, y, &format!(" {label} "), st);
     wp.hit(y, x, e, HitAction::Input(key));
+    e
+}
+
+/// A button on the black-and-white screen, as 6.2 shows it there: the
+/// label between parentheses in the colour of the box, the one Enter
+/// chooses in reverse, `(` ` Print ` `)`.  The parentheses stand on the
+/// blanks around the button when they are free, else on its own blanks.
+fn paren_button(wp: &Wp, g: &mut Grid, x: usize, y: usize, label: &str, selected: bool, key: Input) -> usize {
+    let n = label.chars().count();
+    let e = x + n + 2;
+    let free = |g: &Grid, c: usize| g.get(c, y).is_some_and(|c| c.ch == ' ' && c.bg == BOX.bg);
+    let outside = x > 0 && free(g, x - 1) && free(g, e);
+    let (l, r) = if outside { (x - 1, e) } else { (x, e - 1) };
+    g.put(l, y, '(', BOX);
+    g.put(r, y, ')', BOX);
+    let st = if selected { SEL } else { BOX };
+    if outside {
+        g.text(x, y, &format!(" {label} "), st);
+    } else {
+        g.fill_row(y, x + 1, e - 1, ' ', BOX);
+        g.text(x + 1, y, label, st);
+    }
+    wp.hit(y, l, r + 1, HitAction::Input(key));
     e
 }
 
@@ -196,6 +234,69 @@ pub fn choice(wp: &Wp, g: &mut Grid, x: usize, y: usize, key: char, label: &str,
     let e = g.text_mn(c, y, label, BOX, MN);
     wp.hit(y, x, e, HitAction::Input(Input::Char(key.to_ascii_lowercase())));
     e
+}
+
+/// The boxes whose items 6.2 sets in groups, single-spaced, with a blank
+/// line between the groups: box title and the keys of the items a blank
+/// line follows ("" = no blank lines between the items at all).  The
+/// items of every other box stand on every second line, as in Setup.
+const GROUPS: [(&str, &str); 12] = [
+    ("Format", "47"),
+    ("Line Format", "123458"),
+    ("Page Format", "137"),
+    ("Margin Format", "246"),
+    ("Document Format", "3467"),
+    ("Character Format", "1234V"),
+    ("Other Format", "249"),
+    ("Environment", "57"),
+    ("Mark", "13479"),
+    ("Window", "358"),
+    ("Writing Tools", ""),
+    ("Move", ""),
+];
+
+/// Where the items of a box stand, as in 6.2: a blank line above the
+/// first and below the last (before the buttons), the items on every
+/// second line or in their groups (`GROUPS`) when the box has room for
+/// it in `rows` screen rows, else one below the other.
+pub struct Spacing {
+    /// Lines between the top frame line and the first item (0 or 1).
+    pub top: usize,
+    /// Line of each item below the first item's line.
+    pub at: Vec<usize>,
+    /// Lines from the first item's line to the line after the last.
+    pub body: usize,
+}
+
+impl Spacing {
+    /// `items`: key and number of lines of each item, in the order of the box.
+    pub fn new(title: &str, items: &[(char, usize)], rows: usize) -> Spacing {
+        let t: String = title.chars().filter(|&c| c != '~').collect();
+        let breaks = GROUPS.iter().find(|g| g.0 == t.trim()).map(|g| g.1);
+        let gap = |k: usize| k + 1 < items.len() && breaks.is_none_or(|b| b.contains(items[k].0));
+        let lay = |gaps: bool| {
+            let mut at = Vec::with_capacity(items.len());
+            let mut r = 0;
+            for (k, it) in items.iter().enumerate() {
+                at.push(r);
+                r += it.1 + usize::from(gaps && gap(k));
+            }
+            (at, r)
+        };
+        // frame, the blank line above and below the items, the buttons
+        let room = rows.saturating_sub(2);
+        let (at, body) = lay(true);
+        if body + 5 <= room {
+            return Spacing { top: 1, at, body };
+        }
+        let (at, body) = lay(false);
+        Spacing { top: usize::from(body + 5 <= room), at, body }
+    }
+
+    /// The height of the box: frame, blank lines, items and the button line.
+    pub fn height(&self) -> usize {
+        self.top + self.body + 4
+    }
 }
 
 /// The letter after `~` in a label, in lower case.

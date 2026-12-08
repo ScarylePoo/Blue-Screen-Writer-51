@@ -299,6 +299,21 @@ pub fn preview(els: &[El]) -> String {
     s
 }
 
+/// What Reveal Codes shows for a character under its cursor: `[Ā:1,92]`
+/// (the character and its WordPerfect character set number), or
+/// `[Ḥ:U+1E24]` for a character the sets lack.  Plain ASCII shows as
+/// itself (None).  A combining mark stands on a dotted circle.
+pub fn char_text(c: char) -> Option<String> {
+    if (' '..='~').contains(&c) || c.is_control() {
+        return None;
+    }
+    let glyph = if crate::chargrid::is_mark(c as u32) { format!("\u{25CC}{c}") } else { c.to_string() };
+    Some(match crate::wpchars::unicode_to_wp(c) {
+        Some((set, idx)) if set > 0 => format!("[{glyph}:{set},{idx}]"),
+        _ => format!("[{glyph}:U+{:04X}]", c as u32),
+    })
+}
+
 /// `[Tab]`, `[Cntr Tab]`, `[Rgt Tab]`, `[Dec Tab]`.
 pub fn tab_text(k: TabKind) -> &'static str {
     match k {
@@ -306,6 +321,104 @@ pub fn tab_text(k: TabKind) -> &'static str {
         TabKind::Center => "[Cntr Tab]",
         TabKind::Right => "[Rgt Tab]",
         TabKind::Decimal => "[Dec Tab]",
+    }
+}
+
+/// The number of the character under the cursor in Reveal Codes (issue #15).
+#[cfg(test)]
+mod char_number_tests {
+    use crate::doc::*;
+    use crate::ui::Wp;
+
+    #[test]
+    fn numbers_of_characters() {
+        assert_eq!(super::char_text('A'), None);
+        assert_eq!(super::char_text('~'), None);
+        assert_eq!(super::char_text('Ā').as_deref(), Some("[Ā:1,92]"));
+        assert_eq!(super::char_text('ä').as_deref(), Some("[ä:1,31]"));
+        assert_eq!(super::char_text('€').as_deref(), Some("[€:4,72]"));
+        assert_eq!(super::char_text('Ḥ').as_deref(), Some("[Ḥ:U+1E24]"));
+        // more than four digits, and a combining mark on its dotted circle
+        assert_eq!(super::char_text('\u{1F600}').as_deref(), Some("[\u{1F600}:U+1F600]"));
+        assert!(super::char_text('\u{5B4}').unwrap().starts_with("[\u{25CC}\u{5B4}:"));
+    }
+
+    fn row_with(wp: &Wp, what: &str) -> Option<String> {
+        let mut g = crate::grid::Grid::new(80, 25, wp.theme.normal);
+        wp.draw(&mut g);
+        (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>()).find(|l| l.contains(what))
+    }
+
+    fn reveal(text: &str, cursor: usize) -> Wp {
+        let mut wp = Wp::new(80, 25);
+        wp.ed().doc.els = text.chars().map(El::Ch).collect();
+        wp.ed().cursor = cursor;
+        wp.ed().reveal = true;
+        wp.ed().relayout();
+        wp
+    }
+
+    #[test]
+    fn the_character_under_the_cursor_shows_its_number() {
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            // on the character: expanded in the cursor colour
+            let wp = reveal("xĀyḤz", 1);
+            let row = row_with(&wp, "[Ā:1,92]").expect("expanded");
+            assert!(row.contains("x[Ā:1,92]yḤz"), "{row}");
+            let mut g = crate::grid::Grid::new(80, 25, wp.theme.normal);
+            wp.draw(&mut g);
+            let line = |r: usize| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>();
+            let r = (0..25).find(|r| line(*r).contains("[Ā:1,92]")).unwrap();
+            let c = line(r).chars().position(|c| c == '[').unwrap();
+            let cur = wp.theme.normal.reverse();
+            for k in c..c + 8 {
+                let cell = g.get(k, r).unwrap();
+                assert_eq!((cell.fg, cell.bg), (cur.fg, cur.bg), "column {k}");
+            }
+            let after = g.get(c + 8, r).unwrap();
+            assert_ne!((after.fg, after.bg), (cur.fg, cur.bg));
+            // a character without a number in the sets
+            assert!(row_with(&reveal("xĀyḤz", 3), "xĀy[Ḥ:U+1E24]z").is_some());
+            // next to it, nothing is expanded
+            assert!(row_with(&reveal("xĀyḤz", 2), "xĀyḤz").is_some());
+            assert!(row_with(&reveal("xĀyḤz", 0), "xĀyḤz").is_some());
+            // right-to-left letters and lone combining marks do not upset it
+            assert!(row_with(&reveal("aשׁb", 1), "[ש:").is_some());
+            assert!(row_with(&reveal("a\u{301}b", 1), "[\u{25CC}\u{301}:").is_some());
+        }
+        crate::dlg::set(false);
+    }
+
+    #[test]
+    fn a_long_line_wraps_with_the_expansion() {
+        // the expansion is wider than the character: the row wraps before it
+        // (codes make the Reveal Codes line wider than the text line: 3 × 12 + 40 = 76)
+        let mut wp = reveal("", 0);
+        let mut els = Vec::new();
+        for _ in 0..3 {
+            els.push(El::Code(Code::AttrOn(Attr::Bold)));
+            els.push(El::Code(Code::AttrOff(Attr::Bold)));
+        }
+        els.extend("a".repeat(40).chars().map(El::Ch));
+        els.extend("Ābc".chars().map(El::Ch));
+        wp.ed().doc.els = els;
+        wp.ed().cursor = 46;
+        wp.ed().relayout();
+        let row = row_with(&wp, "[Ā:1,92]bc").expect("expanded");
+        assert!(row.starts_with("[Ā:1,92]bc"), "{row}");
+        let first = row_with(&wp, "[BOLD][bold]").expect("codes");
+        assert!(first.contains(&"a".repeat(40)) && !first.contains('Ā'), "{first}");
+    }
+
+    #[test]
+    fn notes_have_it_too() {
+        let mut wp = Wp::new(80, 25);
+        let els: Vec<El> = "nĀ".chars().map(El::Ch).collect();
+        crate::subedit::open(&mut wp, "Footnote", els, true, |_, _| {});
+        wp.ed().cursor = 1;
+        wp.ed().relayout();
+        assert!(row_with(&wp, "n[Ā:1,92]").is_some());
     }
 }
 

@@ -235,20 +235,27 @@ impl Form {
         let tight = lw + full + 8 > g.cols.saturating_sub(2);
         let (max_w, gap) = if tight { (g.cols, 1) } else if full == 0 { (g.cols.saturating_sub(2), 0) } else { (g.cols.saturating_sub(2), 2) };
         let vw = full.min(max_w.saturating_sub(lw + 6 + gap));
-        let w = (lw + vw + 6 + gap).max(dlg::width(&self.title) + 8).max(24).min(max_w.max(24));
-        let shown = lines.len().min(g.rows.saturating_sub(5));
-        let h = shown + 4;
+        let w = (lw + vw + 5 + gap).max(dlg::width(&self.title) + 8).max(24).min(max_w.max(24));
+        // (6.2: a blank line above and below the items, and between them
+        // when the box has room for it)
+        let keys: Vec<(char, usize)> = self.items.iter().map(|it| (it.key, it.labels.len())).collect();
+        let sp = dlg::Spacing::new(&self.title, &keys, g.rows);
+        let h = sp.height().min(g.rows.saturating_sub(1)).max(4);
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, &self.title);
-        let vcol = x + 3 + lw + gap;
+        let vcol = x + 2 + lw + gap;
         let mut cursor = None;
-        for (n, (k, s, v)) in lines.iter().take(shown).enumerate() {
-            let (it, row) = (&self.items[*k], y + 1 + n);
+        for (k, s, v) in lines.iter() {
+            let (it, row) = (&self.items[*k], y + 1 + sp.top + sp.at[*k] + s);
+            // (what the screen has no room for is left out)
+            if row + 3 >= y + h {
+                continue;
+            }
             if *s == 0 {
-                g.text(x + 3, row, &format!("{}. ", it.key), dlg::MN);
+                g.text(x + 2, row, &format!("{}. ", it.key), dlg::MN);
                 wp.hit(row, x + 1, x + w - 1, crate::ui::HitAction::Input(Input::Char(it.key)));
             }
-            g.text_mn(x + 6, row, it.labels[*s], dlg::BOX, dlg::MN);
+            g.text_mn(x + 5, row, it.labels[*s], dlg::BOX, dlg::MN);
             let room = (x + w).saturating_sub(2 + vcol);
             let editing = matches!(&self.editing, Some((ei, es, _, _)) if ei == k && es == s);
             let n = v.chars().count();

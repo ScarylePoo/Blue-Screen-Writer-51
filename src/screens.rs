@@ -230,11 +230,18 @@ pub struct YesNo {
     pub default_yes: bool,
     pub on_done: Option<Box<dyn FnOnce(&mut Wp, bool) -> Next>>,
     pub on_cancel: Option<Box<dyn FnOnce(&mut Wp) -> Next>>,
+    /// A remark beside the question (5.1: at the right end of the line,
+    /// "(Text was not modified)"; 6.x: a line of its own in the box).
+    pub note: String,
 }
 
 impl YesNo {
     pub fn new(question: &str, default_yes: bool, f: impl FnOnce(&mut Wp, bool) -> Next + 'static) -> Box<YesNo> {
-        Box::new(YesNo { question: question.into(), default_yes, on_done: Some(Box::new(f)), on_cancel: None })
+        Box::new(YesNo { question: question.into(), default_yes, on_done: Some(Box::new(f)), on_cancel: None, note: String::new() })
+    }
+    pub fn note(mut self: Box<Self>, note: &str) -> Box<Self> {
+        self.note = note.into();
+        self
     }
     #[allow(dead_code)] // builder kept for screens that need a separate Cancel action
     pub fn on_cancel(mut self: Box<Self>, f: impl FnOnce(&mut Wp) -> Next + 'static) -> Box<Self> {
@@ -285,12 +292,19 @@ impl Screen for YesNo {
             // the question in a box, with a Yes and a No button; the one Enter chooses is marked
             let q: Vec<char> = self.question.chars().collect();
             let inner = q.len().clamp(21, g.cols.saturating_sub(8).max(21));
+            let n = self.note.chars().count();
+            let inner = inner.max(n.min(g.cols.saturating_sub(8)));
             let lines: Vec<String> = q.chunks(inner).map(|c| c.iter().collect()).collect();
-            let (w, h) = (inner + 6, lines.len() + 5);
+            let extra = if n > 0 { 2 } else { 0 };
+            let (w, h) = (inner + 6, lines.len() + 5 + extra);
             let (x, y) = crate::dlg::place(g, w, h);
             crate::dlg::frame(g, x, y, w, h, "");
             for (k, l) in lines.iter().enumerate() {
                 g.text(x + 3 + (inner - l.chars().count()) / 2, y + 2 + k, l, crate::dlg::BOX);
+            }
+            if n > 0 {
+                let l: String = self.note.chars().take(inner).collect();
+                g.text(x + 3 + (inner - l.chars().count()) / 2, y + 3 + lines.len(), &l, crate::dlg::BOX);
             }
             let by = y + h - 2;
             let bx = x + (w - 16) / 2;
@@ -307,6 +321,11 @@ impl Screen for YesNo {
         let (a, b) = if self.default_yes { ("Yes", "No") } else { ("No", "Yes") };
         let c2 = g.text(c, row, a, wp.theme.bold);
         let c3 = g.text(c2, row, &format!(" ({b})"), st);
+        // the remark at the right end of the line
+        let n = self.note.chars().count();
+        if n > 0 && c3 + 2 + n <= g.cols {
+            g.text(g.cols - n - 1, row, &self.note, st);
+        }
         let key = |s: &str| crate::ui::HitAction::Input(Input::Char(if s == "Yes" { 'y' } else { 'n' }));
         wp.hit(row, c, c2, key(a));
         wp.hit(row, c2 + 1, c3, key(b));
@@ -493,14 +512,24 @@ impl Screen for MenuLine {
             // the choices one below the other in a box, numbered as on the menu line
             let title = if self.title62.is_empty() { self.prefix.trim().trim_end_matches(':') } else { self.title62.as_str() };
             let inner = self.items.iter().map(|it| crate::dlg::width(it) + 3).max().unwrap_or(0).max(crate::dlg::width(title) + 2).max(16);
-            let (w, h) = (inner + 6, self.items.len() + 5);
+            // (6.2: a blank line above and below the items, and between
+            // them when the box has room for it)
+            let order = self.order62();
+            let keys: Vec<(char, usize)> = order.iter().map(|&k| (self.key_of(k), 1)).collect();
+            let sp = crate::dlg::Spacing::new(title, &keys, g.rows);
+            let (w, h) = (inner + 5, sp.height().min(g.rows.saturating_sub(1)).max(4));
             let (x, y) = crate::dlg::place(g, w, h);
             crate::dlg::frame(g, x, y, w, h, title);
-            for (row, k) in self.order62().into_iter().enumerate() {
+            for (n, k) in order.into_iter().enumerate() {
                 let (key, it) = (self.key_of(k), &self.items[k]);
-                let c = g.text(x + 3, y + 1 + row, &format!("{key}. "), crate::dlg::MN);
-                g.text_mn(c, y + 1 + row, it, crate::dlg::BOX, crate::dlg::MN);
-                wp.hit(y + 1 + row, x + 1, x + w - 1, crate::ui::HitAction::Input(Input::Char(key)));
+                let row = y + 1 + sp.top + sp.at[n];
+                // (what the screen has no room for is left out)
+                if row + 3 >= y + h {
+                    continue;
+                }
+                let c = g.text(x + 2, row, &format!("{key}. "), crate::dlg::MN);
+                g.text_mn(c, row, it, crate::dlg::BOX, crate::dlg::MN);
+                wp.hit(row, x + 1, x + w - 1, crate::ui::HitAction::Input(Input::Char(key)));
             }
             let by = y + h - 2;
             crate::dlg::button(wp, g, x + w - 11, by, "Cancel", true, Input::Func(crate::keys::Func::Cancel));
@@ -536,3 +565,123 @@ impl Screen for MenuLine {
     }
 }
 
+
+// ------------------------------------------------- the way back from menus
+
+/// A prompt or menu line over a full-screen menu of the 5.1 interface
+/// (Print and the screens under it): F7 goes back all the way to the
+/// document, as everywhere in 5.1 — at a prompt it first takes what was
+/// typed, as Enter does — and Space on a menu line goes back one level.
+/// The 6.x boxes are not touched.  What the screen opens next is wrapped
+/// the same way.
+pub struct ExitAll(pub Box<dyn Screen>);
+
+pub fn exit_all(s: Box<dyn Screen>) -> Box<dyn Screen> {
+    Box::new(ExitAll(s))
+}
+
+impl ExitAll {
+    fn wrap(out: Outcome) -> Outcome {
+        match out {
+            Outcome::Replace(n) => Outcome::Replace(exit_all(n)),
+            Outcome::Push(n) => Outcome::Push(exit_all(n)),
+            o => o,
+        }
+    }
+}
+
+impl Screen for ExitAll {
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if crate::dlg::on() {
+            return Self::wrap(self.0.input(wp, i));
+        }
+        let kind = self.0.kind();
+        match i {
+            Input::Func(Func::Exit) if kind == ScreenKind::Prompt => match self.0.input(wp, &Input::Func(Func::Enter)) {
+                Outcome::Close => Outcome::CloseAll,
+                o => Self::wrap(o),
+            },
+            Input::Func(Func::Exit) if matches!(kind, ScreenKind::Menu(_) | ScreenKind::Question) => Outcome::CloseAll,
+            Input::Char(' ') if matches!(kind, ScreenKind::Menu(_)) => Self::wrap(self.0.input(wp, &Input::Func(Func::Cancel))),
+            _ => Self::wrap(self.0.input(wp, i)),
+        }
+    }
+    fn kind(&self) -> ScreenKind {
+        self.0.kind()
+    }
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        Self::wrap(self.0.mouse_select(wp, n, double))
+    }
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        self.0.draw(wp, g)
+    }
+    fn full_screen(&self) -> bool {
+        self.0.full_screen()
+    }
+    fn draw_pixels(&self, wp: &Wp, buf: &mut [u32], w: usize, h: usize, cell_h: usize) -> bool {
+        self.0.draw_pixels(wp, buf, w, h, cell_h)
+    }
+    #[cfg(test)]
+    fn is_form(&self) -> bool {
+        self.0.is_form()
+    }
+    fn keeps_help_key(&self) -> bool {
+        self.0.keeps_help_key()
+    }
+    fn take_text(&mut self, s: &str) -> bool {
+        self.0.take_text(s)
+    }
+    fn real_colors(&self) -> bool {
+        self.0.real_colors()
+    }
+}
+
+/// Space goes back one level and F7 to the document on the full-screen
+/// menus of the 5.1 interface (issue #15; the Print screen has its own test).
+#[cfg(test)]
+mod way_back_tests {
+    use crate::keys::{Func, Input};
+    use crate::ui::Wp;
+
+    fn screen(wp: &Wp) -> String {
+        let mut g = crate::grid::Grid::new(80, 25, wp.theme.normal);
+        wp.draw(&mut g);
+        (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>()).collect::<Vec<_>>().join("\n")
+    }
+
+    fn keys(wp: &mut Wp, f: Func, s: &str) {
+        wp.input(Input::Func(f));
+        for c in s.chars() {
+            wp.input(Input::Char(c));
+        }
+    }
+
+    #[test]
+    fn space_and_exit_on_the_menus_of_5_1() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        crate::dlg::set(false);
+        // (what opens the screen, what it shows, what Space goes back to: None = the document)
+        let cases: [(Func, &str, &str, Option<&str>); 4] = [
+            (Func::Setup, "214", "Setup: Colors", Some("Setup")),
+            (Func::Setup, "5", "Setup: Keyboard Layout", Some("Setup")),
+            (Func::Format, "27", "Format: Paper Size/Type", Some("Format: Page")),
+            (Func::MarkText, "5", "Mark Text: Define", None),
+        ];
+        for (f, open, title, back) in cases {
+            let mut wp = Wp::new(80, 25);
+            keys(&mut wp, f, open);
+            assert!(screen(&wp).contains(title), "{title}: {}", screen(&wp));
+            wp.input(Input::Char(' '));
+            let s = screen(&wp);
+            match back {
+                Some(b) => assert!(wp.has_screens() && !s.contains(title) && s.contains(b), "{title}: Space\n{s}"),
+                None => assert!(!wp.has_screens(), "{title}: Space\n{s}"),
+            }
+            // F7: all the way back
+            let mut wp = Wp::new(80, 25);
+            keys(&mut wp, f, open);
+            wp.input(Input::Func(Func::Exit));
+            assert!(!wp.has_screens(), "{title}: F7\n{}", screen(&wp));
+        }
+    }
+}

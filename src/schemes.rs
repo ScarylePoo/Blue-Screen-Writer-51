@@ -344,6 +344,8 @@ impl Screen for SchemeList {
             Input::Func(Func::Enter) => return self.act(wp, '1'),
             Input::Func(Func::Exit) => return Outcome::CloseAll,
             Input::Func(Func::Cancel | Func::Esc) | Input::Char('0') => return Outcome::Close,
+            // (5.1: Space goes back too)
+            Input::Char(' ') if !dlg::on() => return Outcome::Close,
             Input::Char(c) => return self.act(wp, c.to_ascii_lowercase()),
             _ => {}
         }

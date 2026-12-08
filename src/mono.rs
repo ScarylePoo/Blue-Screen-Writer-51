@@ -1,11 +1,15 @@
 //! The black-and-white screen (Setup: Colors, Black & White): not only
-//! the document but everything on the screen in shades of grey, as on a
-//! monochrome display.  The boxes of the 6.x look get colours of their
-//! own (`BOXES`); whatever colour is left in a drawn screen is turned
-//! into grey by `apply`, keeping light text light and dark text dark and
-//! the two always apart, and red letters (the mnemonics) underlined.
+//! the document but everything on the screen in black and white, as on a
+//! monochrome display (and as 6.2 shows itself there).  The boxes of the
+//! 6.x look get colours of their own (`BOXES`): white text on black, the
+//! mnemonic letters bright, the chosen item or button in reverse, the
+//! buttons between parentheses (`dlg::button`).  Whatever colour is left
+//! in a drawn screen is turned into black and white by `apply`: text on
+//! black, or black on white (reverse) where the text was darker than its
+//! ground, so that no grey ground is left; red letters (the mnemonics)
+//! bold.
 
-use crate::grid::{pal, Cell, Grid, Rgb, F_BOLD, F_UNDER};
+use crate::grid::{pal, Cell, Grid, Rgb, F_BOLD};
 use crate::ui::Wp;
 
 /// Is the black-and-white screen chosen?
@@ -14,12 +18,13 @@ pub fn on(wp: &Wp) -> bool {
 }
 
 /// The colours of the dialog boxes on the black-and-white screen (see
-/// `dlg::STANDARD`): black on light grey, the letters black too (they are
-/// underlined), the button Enter chooses white on black, the other buttons
-/// black on white, the shadow dark grey.
-pub const BOXES: [(u8, u8); 5] = [(0, 7), (0, 7), (15, 0), (0, 15), (8, 0)];
+/// `dlg::STANDARD`): light grey (normal white) on black, the letters
+/// bright white (and bold), the item or button Enter chooses black on
+/// white, the fields black on white too, the shadow not seen.
+pub const BOXES: [(u8, u8); 5] = [(7, 0), (15, 0), (0, 15), (0, 15), (7, 0)];
 
 /// Text and background differ at least this much in brightness.
+#[cfg(test)]
 const MIN_CONTRAST: i32 = 80;
 
 fn rgb(c: u32) -> (i32, i32, i32) {
@@ -41,62 +46,41 @@ pub fn lum(c: Rgb) -> i32 {
 /// Text in `fg` on `bg` (real colours) on the black-and-white screen;
 /// with the flags to add.
 pub fn map(fg: Rgb, bg: Rgb) -> (Rgb, Rgb, u8) {
-    if is_grey(fg) && is_grey(bg) {
-        return (fg, bg, 0);
-    }
-    // light text on a darker ground stays so, and dark on light
-    let light_text = lum(fg) > lum(bg);
-    let nb = if is_grey(bg) {
-        bg
-    } else if light_text {
-        pal::BLACK
-    } else if lum(bg) >= 160 {
-        pal::WHITE
-    } else {
-        pal::LGRAY
-    };
-    let mut nf = if is_grey(fg) {
-        fg
-    } else if lum(nb) >= 128 {
-        pal::BLACK
-    } else if lum(fg) >= 120 {
-        pal::WHITE
-    } else {
-        pal::LGRAY
-    };
-    if (lum(nf) - lum(nb)).abs() < MIN_CONTRAST {
-        nf = if lum(nb) >= 128 { pal::BLACK } else if nb == pal::BLACK { pal::LGRAY } else { pal::WHITE };
-    }
-    // red letters are the mnemonics (and titles) of menus and boxes
+    // light text on a darker ground: on black; dark text on a lighter
+    // ground: black on white (reverse); nothing on a grey ground
+    let light_text = lum(fg) > lum(bg) || (fg == bg && lum(bg) < 128);
+    // red letters are the mnemonics (and titles) of menus and boxes: bright, bold
     let red = fg == pal::RED || fg == pal::LRED;
-    let flags = if red && !light_text { F_UNDER | F_BOLD } else { 0 };
-    (nf, nb, flags)
+    let (nf, nb) = if light_text {
+        let nf = if red || fg == pal::WHITE || (!is_grey(fg) && lum(fg) >= 160) {
+            pal::WHITE
+        } else if fg == pal::DGRAY {
+            pal::DGRAY
+        } else {
+            pal::LGRAY
+        };
+        (nf, pal::BLACK)
+    } else {
+        (if fg == pal::DGRAY { pal::DGRAY } else { pal::BLACK }, pal::WHITE)
+    };
+    // (a ground without text, text and ground of one colour, stays so)
+    let nf = if fg == bg { nb } else { nf };
+    (nf, nb, if red { F_BOLD } else { 0 })
 }
 
 /// Turn a drawn screen into black and white.  The marker cells of Page
 /// Mode (the pages are painted there) stay.  The letters of the boxes
-/// (red in colour) become bold, and a letter on its own (a mnemonic, not
-/// a title or a number) also underlined.
+/// (red in colour) become bold: the mnemonics, titles and numbers.
 pub fn apply(g: &mut Grid) {
     let mn = crate::dlg::MN.fg;
-    // (a letter of the box letters' colour, next to one, is part of a word)
-    let is_mn: Vec<bool> = g.cells.iter().map(|c| c.fg == mn && c.ch.is_alphanumeric()).collect();
-    let cols = g.cols.max(1);
-    for (i, c) in g.cells.iter_mut().enumerate() {
+    for c in g.cells.iter_mut() {
         if c.bg == crate::pagemode::MARK || c.fg == crate::pagemode::MARK {
             continue;
         }
+        let letter = if c.fg == mn { F_BOLD } else { 0 };
         let (fg, bg) = (crate::dlg::resolve(c.fg), crate::dlg::resolve(c.bg));
         let (fg, bg, add) = map(fg, bg);
-        let letter = if is_mn[i] {
-            let left = i % cols > 0 && is_mn[i - 1];
-            let right = i % cols + 1 < cols && is_mn[i + 1];
-            if left || right || c.ch.is_ascii_digit() { F_BOLD } else { F_UNDER | F_BOLD }
-        } else if c.fg == mn {
-            F_BOLD
-        } else {
-            0
-        };
+        // (no underline marks a letter: 6.2 shows none on a monochrome screen)
         *c = Cell { ch: c.ch, fg, bg, flags: c.flags | add | letter };
     }
 }
@@ -110,16 +94,20 @@ mod tests {
         for f in pal::ALL {
             for b in pal::ALL {
                 let (nf, nb, _) = map(f, b);
-                assert!(is_grey(nf) && is_grey(nb), "{f:?} on {b:?}");
-                if f != b && !(is_grey(f) && is_grey(b)) {
+                assert!(is_grey(nf) && (nb == pal::BLACK || nb == pal::WHITE), "{f:?} on {b:?}");
+                if f != b {
                     assert!((lum(nf) - lum(nb)).abs() >= MIN_CONTRAST, "{f:?} on {b:?} -> {nf:?} on {nb:?}");
                 }
             }
         }
-        // the 6.x look: red letters on grey underlined, white on red light on black
-        assert_eq!(map(pal::RED, pal::LGRAY), (pal::BLACK, pal::LGRAY, F_UNDER | F_BOLD));
+        // red letters on grey bold in reverse, white on red light on black,
+        // a grey ground black or white
+        assert_eq!(map(pal::RED, pal::LGRAY), (pal::BLACK, pal::WHITE, F_BOLD));
         assert_eq!(map(pal::WHITE, pal::RED), (pal::WHITE, pal::BLACK, 0));
         assert_eq!(map(pal::LGRAY, pal::BLUE), (pal::LGRAY, pal::BLACK, 0));
+        assert_eq!(map(pal::BLACK, pal::LGRAY), (pal::BLACK, pal::WHITE, 0));
+        assert_eq!(map(pal::WHITE, pal::DGRAY), (pal::WHITE, pal::BLACK, 0));
+        assert_eq!(map(pal::DGRAY, pal::BLACK), (pal::DGRAY, pal::BLACK, 0));
     }
 
     use crate::grid::Grid;
@@ -149,13 +137,15 @@ mod tests {
         g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>()).collect::<Vec<_>>().join("\n")
     }
 
-    /// Draw the screen: no hue anywhere, every character readable.
+    /// Draw the screen: black and white grounds only, no hue, no
+    /// underline, every character readable.
     fn grey_screen(wp: &Wp, what: &str) -> Grid {
         let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
         wp.draw(&mut g);
         for (i, c) in g.cells.iter().enumerate() {
             let at = (i % g.cols, i / g.cols);
-            assert!(is_grey(c.fg) && is_grey(c.bg), "{what}: {c:?} at {at:?} has a hue\n{}", text(&g));
+            assert!(is_grey(c.fg) && (c.bg == pal::BLACK || c.bg == pal::WHITE), "{what}: {c:?} at {at:?} has a hue or a grey ground\n{}", text(&g));
+            assert!(c.flags & crate::grid::F_UNDER == 0, "{what}: {c:?} at {at:?} underlined\n{}", text(&g));
             if c.ch != ' ' && c.ch != '\0' {
                 assert!((lum(c.fg) - lum(c.bg)).abs() >= MIN_CONTRAST, "{what}: {c:?} at {at:?} hard to read\n{}", text(&g));
             }
@@ -163,18 +153,18 @@ mod tests {
         g
     }
 
-    /// A row with box text (black on light grey) and letters in reverse
-    /// (the chosen item or button, white on black).
+    /// A row with box text (light grey on black) and letters in reverse
+    /// (the chosen item or button, black on white).
     fn has_chosen(g: &Grid) -> bool {
         g.cells.chunks(g.cols).any(|r| {
-            r.iter().any(|c| c.ch != ' ' && c.bg == pal::LGRAY && c.fg == pal::BLACK)
-                && r.iter().any(|c| c.ch.is_alphabetic() && c.bg == pal::BLACK && c.fg == pal::WHITE)
+            r.iter().any(|c| c.ch != ' ' && c.bg == pal::BLACK && c.fg == pal::LGRAY)
+                && r.iter().any(|c| c.ch.is_alphabetic() && c.bg == pal::WHITE && c.fg == pal::BLACK)
         })
     }
 
-    /// Mnemonic letters underlined in a box.
+    /// Mnemonic letters bright (bold) in a box or menu.
     fn has_letters(g: &Grid) -> bool {
-        g.cells.iter().any(|c| c.ch.is_alphanumeric() && c.flags & F_UNDER != 0 && c.bg == pal::LGRAY && c.fg == pal::BLACK)
+        g.cells.iter().any(|c| c.ch.is_alphabetic() && c.bg == pal::BLACK && c.fg == pal::WHITE)
     }
 
     #[test]
@@ -188,16 +178,24 @@ mod tests {
         wp.input(Input::Func(F::Format));
         let g = grey_screen(&wp, "Format box");
         assert!(text(&g).contains("Line..."), "{}", text(&g));
+        assert!(g.cells.iter().any(|c| c.ch == 'L' && c.fg == pal::WHITE && c.flags & F_BOLD != 0), "{}", text(&g));
         assert!(has_chosen(&g) && has_letters(&g), "{}", text(&g));
         // a box with buttons: Line Format
         wp.input(Input::Char('1'));
         let g = grey_screen(&wp, "Line Format box");
         assert!(has_chosen(&g) && has_letters(&g), "{}", text(&g));
+        // its button between parentheses, the chosen one in reverse
+        let t = text(&g);
+        let (r, line) = t.lines().enumerate().find(|(_, l)| l.contains("( Close )")).unwrap_or_else(|| panic!("{t}"));
+        let c = line.chars().position(|c| c == '(').unwrap();
+        let cell = |k: usize| g.cells[r * g.cols + c + k];
+        assert!(cell(0).bg == pal::BLACK && cell(2).bg == pal::WHITE && cell(2).fg == pal::BLACK && cell(8).bg == pal::BLACK, "{t}");
         // the menu bar with a pull-down open
         let mut wp = wp62(true);
         crate::menubar::open(&mut wp, Some(0));
         let g = grey_screen(&wp, "pull-down");
-        assert!(has_chosen(&g) && has_letters(&g), "{}", text(&g));
+        assert!(has_chosen(&g), "{}", text(&g));
+        assert!(has_letters(&g), "{}", text(&g));
         // the next item down is chosen now: its row changes
         let before = g.cells.clone();
         wp.input(Input::Func(F::Down));
@@ -227,6 +225,7 @@ mod tests {
         let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
         wp.draw(&mut g);
         assert!(g.cells.iter().any(|c| c.fg == crate::dlg::MN.fg));
+        assert!(!text(&g).contains("( Close )") && text(&g).contains(" Close "), "{}", text(&g));
         crate::dlg::set(false);
     }
 }

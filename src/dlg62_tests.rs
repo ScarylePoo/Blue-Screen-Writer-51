@@ -327,6 +327,21 @@ fn window_margin_is_a_choice_of_setup_display() {
     crate::dlg::set(false);
 }
 
+#[test]
+fn window_at_start_is_a_choice_of_setup_display() {
+    let wp = open(false, F::Setup, "2");
+    assert!(screen(&wp).contains("A - Window at Start") && screen(&wp).contains("Normal"), "{}", screen(&wp));
+    let wp = open(false, F::Setup, "2a2");
+    assert_eq!(wp.settings.window_start, "maximized");
+    assert!(screen(&wp).contains("Maximized"));
+    // 6.2: Screen Setup
+    let wp = open(true, F::Setup, "2sa3");
+    assert_eq!(wp.settings.window_start, "full");
+    let s = crate::settings::Settings::parse(&wp.settings.text());
+    assert!(s.window_start == "full" && crate::settings::Settings::parse("window_start=odd").window_start == "normal");
+    crate::dlg::set(false);
+}
+
 /// Setup, Work Like, Ctrl-Letter Keys: the 6.2 way on or off.
 fn shortcuts(wp: &mut Wp, on: bool) {
     if on {
@@ -821,5 +836,53 @@ fn box_outline_below_the_menu_bar() {
     let l: Vec<&str> = s.lines().collect();
     assert!(l[0].contains("Table  Graphics  Window  Help") && !l[0].contains('┌'), "{s}");
     assert!(l[1].contains("┌FIG 1") || l[1].contains("[FIG 1"), "{s}");
+    crate::dlg::set(false);
+}
+
+/// Issue 14: the boxes are spaced as in 6.2: a blank line under the top
+/// frame line and above the buttons, the items on every second line
+/// (Setup) or in their groups (Format) when the screen has room, one
+/// below the other when it has not; a click on an item's row chooses it.
+#[test]
+fn boxes_are_spaced_as_in_6_2() {
+    let lines = |wp: &Wp| screen(wp).lines().map(|l| l.to_string()).collect::<Vec<_>>();
+    let row_of = |l: &[String], s: &str| l.iter().position(|x| x.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{}", l.join("\n")));
+    let inside = |l: &[String], r: usize| l[r].trim().trim_matches('║').trim().is_empty();
+    // Setup: every second line
+    let wp = open(true, F::Setup, "");
+    let l = lines(&wp);
+    let top = row_of(&l, "═ Setup ═");
+    let r1 = row_of(&l, "1. Mouse...");
+    assert_eq!(r1, top + 2, "{}", l.join("\n"));
+    assert!(inside(&l, top + 1), "{}", l.join("\n"));
+    assert_eq!(row_of(&l, "2. Display..."), r1 + 2, "{}", l.join("\n"));
+    assert_eq!(row_of(&l, "3. Environment..."), r1 + 4, "{}", l.join("\n"));
+    let last = row_of(&l, "L. Work Like");
+    assert!(inside(&l, last + 1) && l[last + 2].contains("Close"), "{}", l.join("\n"));
+    // the item column of 6.2: one blank after the frame
+    assert!(l[r1].contains("║ 1. Mouse..."), "{}", l.join("\n"));
+    // a click on the row of an item opens it
+    let mut wp = wp;
+    let c = l[row_of(&l, "3. Environment...")].chars().position(|c| c == '3').unwrap();
+    wp.mouse(crate::ui::MouseKind::Down, c + 4, row_of(&l, "3. Environment..."));
+    assert!(screen(&wp).contains("═ Environment ═"), "{}", screen(&wp));
+    // Format: the groups of 6.2
+    let wp = open(true, F::Format, "");
+    let l = lines(&wp);
+    let r1 = row_of(&l, "1. Line...");
+    assert_eq!(row_of(&l, "4. Document..."), r1 + 3, "{}", l.join("\n"));
+    assert_eq!(row_of(&l, "5. Header/Footer/Watermark..."), r1 + 5, "{}", l.join("\n"));
+    assert_eq!(row_of(&l, "8. Make It Fit..."), r1 + 9, "{}", l.join("\n"));
+    // a menu-line box (Columns/Tables): every second line too
+    let wp = open(true, F::ColumnsTable, "");
+    let l = lines(&wp);
+    assert_eq!(row_of(&l, "2. Tables"), row_of(&l, "1. Columns...") + 2, "{}", l.join("\n"));
+    // a screen without room: one below the other, the blank line under
+    // the frame first to go
+    let mut wp = open(true, F::Setup, "");
+    wp.resize(80, 14);
+    let l = lines(&wp);
+    let r1 = row_of(&l, "1. Mouse...");
+    assert_eq!(row_of(&l, "2. Display..."), r1 + 1, "{}", l.join("\n"));
     crate::dlg::set(false);
 }

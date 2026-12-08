@@ -12,12 +12,26 @@ In one paragraph: the last gaps against WordPerfect 5.1 were closed. Nearly ever
 
 Unless a line says otherwise, the keys on this page are those of the 5.1 interface. The 6.2 keys are on the page that is linked, and all together in [The 6.2 Interface](The-6.2-Interface).
 
+## New in 2.0.4
+
+- **The 6.2 boxes are spaced as in 6.2:** a blank line under the top and above the bottom of a box, and a blank line between the items where the screen has room; the Format boxes keep their items in the groups of 6.2 ([The 6.2 Interface](The-6.2-Interface)).
+- **Black & White** is black and white only: no grey, no underlines; the letter of a choice is bold, and the buttons of the 6.2 boxes stand in parentheses, the chosen one reversed ([Setup](Setup)).
+- **Move and Copy across screens:** after **Ctrl-F4**, Move or Copy, `Move cursor; press Enter to retrieve.` stays while every key does its work: Switch to the other document, Exit from a header, open a footnote or the Initial Codes, and press **Enter** there. Cancel ends the waiting; the text stays for Retrieve ([Editing Basics](Editing-Basics)).
+- **Save document?** says `(Text was not modified)` when nothing changed; the 6.2 box says `Document has been modified.` when something did.
+- **Undelete** brings back a code deleted on its own (a `[Note Num]`, a `[Tab]`), and works in notes, headers and footers with the same three deletions as the document.
+- **Reveal Codes shows the number of a character:** with the cursor on a letter with an accent or any other special character it reads `[Ā:1,92]`, set and number in the WordPerfect character sets, or `[Ḥ:U+1E24]` for a character outside them ([Reveal Codes](Reveal-Codes)).
+- **Space and Exit on the Print screen** and the screens under it (Select Printer, Control Printer), and on Colors, Keyboard Layout, Paper Size/Type and the Mark Text definitions: Space goes back one screen, **F7** to the document, as in 5.1.
+- **Messages go away:** a message such as `* Not found *` leaves at the next key, whichever it is, or by itself after a few seconds ([The Screen and Keyboard](The-Screen-and-Keyboard)).
+- **List Files:** Cancel at the `Dir` prompt of a directory, and at the Delete question, goes back to the list.
+- **Window at Start:** Normal, Maximized or Full Screen (**Shift-F1**, **2**, **A**); a Classic 80 columns screen keeps the shape of its letters in a wider window and stands in the middle ([Setup](Setup)).
+- **More dictionaries of one language:** Canadian French beside French, or beside Catalan, gets a code of its own ([Spelling](Spelling-Thesaurus-and-Languages)).
+
 ## New in 2.0.3
 
 - **Footnotes as in 5.1:** the number of the note stands on the note screen (a `[Note Num]` code); Edit asks for the number as it is printed, also when the numbers start again on each page, and opens with the cursor at the start of the note; the two number styles of the Footnote and Endnote Options take attribute codes (**Ctrl-F8**, **F6**, **F8**) ([Footnotes](Footnotes-Endnotes-Headers-and-Footers)).
 - **List Files:** the two lines at the top have the colour of the bars (red in the standard colours); a prompt such as `Dir`, `New name:` or `Copy this file to:` takes the place of the menu and the list stays on the screen.
 - **Two windows:** the triangles of the bar between them point down when the cursor is in the lower window.
-- **Black & White** covers everything: menus, boxes and bars of both interfaces are grey, the letters of the choices are underlined, the chosen item is reversed ([Setup](Setup)).
+- **Black & White** covers everything: menus, boxes and bars of both interfaces are monochrome, the chosen item is reversed ([Setup](Setup)).
 - **Macro names used before:** `Macro:` and `Define macro:` offer the last nine names; **Up** and **Down** in the 5.1 prompt, a list under the field in the 6.2 box ([Macros](Macros-and-Keyboard-Layouts)).
 - **6.x macros that paint the screen:** `SHOWTEXT`, `SHOWPOSITION`, `SHOWCODE` and `SHOWATTRON` write at their places on the screen (menus made by a macro, a blank screen); a loop of `LOOK` waits for its key; typographic quotation marks around a text are accepted ([WordPerfect 6 Macros](WordPerfect-6-Macros)).
 

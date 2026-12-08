@@ -39,6 +39,8 @@ struct App {
     ime_preedit: String,
     /// The fixed text screen (columns, rows) the window was last shaped for.
     shaped: Option<(usize, usize)>,
+    /// The Window at Start setting the window was last given.
+    win_start: String,
 }
 
 /// Translate a winit key event into our key model.
@@ -118,6 +120,7 @@ impl App {
         if wd == 0 || ht == 0 {
             return;
         }
+        self.window_start();
         // grid size: classic 80×25(+) or "fit" (grows with the window)
         let (cols, rows) = self.grid_size(wd, ht);
         self.renderer.margin = self.margin(wd, ht);
@@ -198,10 +201,29 @@ impl App {
         self.grid.cursor = Some((col.min(self.grid.cols - 1), cr));
     }
 
+    /// Setup, Display, Window at Start: maximized or over the whole screen
+    /// when the program starts, and at once when the setting changes.
+    fn window_start(&mut self) {
+        if self.win_start == self.wp.settings.window_start {
+            return;
+        }
+        self.win_start = self.wp.settings.window_start.clone();
+        let Some(w) = &self.window else { return };
+        let full = self.win_start == "full";
+        w.set_fullscreen(full.then(|| winit::window::Fullscreen::Borderless(None)));
+        if !full {
+            w.set_maximized(self.win_start == "maximized");
+        }
+    }
+
     /// Resize the window to `cols`×`rows` cells of natural proportions,
     /// keeping its width where the monitor allows.
     fn shape_window(&self, cols: usize, rows: usize) {
         let Some(w) = &self.window else { return };
+        // (a maximized window, or one over the whole screen, keeps its size)
+        if w.is_maximized() || w.fullscreen().is_some() {
+            return;
+        }
         let size = w.inner_size();
         let aspect = self.renderer.cell_aspect().max(0.3);
         let mut cw = size.width as f32 / cols as f32;
@@ -557,6 +579,13 @@ impl ApplicationHandler for App {
             }
         }
         self.wp.maybe_backup();
+        // a flashed message goes away by itself after a few seconds
+        // (the blink tick wakes the loop often enough)
+        if self.wp.expire_message(now) {
+            if let Some(w) = &self.window {
+                w.request_redraw();
+            }
+        }
         // A running macro keeps going in the background of the event loop.
         if crate::pump(&mut self.wp) {
             if let Some(w) = &self.window {
@@ -592,6 +621,7 @@ pub fn run(wp: Wp) {
         last_alt_f4: None,
         ignore_next_f4: false,
         shaped: None,
+        win_start: "normal".into(),
         mouse_px: (0.0, 0.0),
         mouse_down: false,
         last_click: None,

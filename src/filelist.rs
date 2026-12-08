@@ -152,12 +152,12 @@ pub fn open_dir_prompt(wp: &mut Wp) {
     // F5 always suggests the home directory when one is set; otherwise the
     // current directory (as in 5.1).
     let dir = wp.home_dir().unwrap_or_else(|| wp.cwd.clone());
-    wp.push(Box::new(DirPrompt { text: format!("{}", dir.join("*.*").display()).chars().collect(), first: true, change_default: false }));
+    wp.push(Box::new(DirPrompt { text: format!("{}", dir.join("*.*").display()).chars().collect(), first: true, change_default: false, back: None }));
 }
 
 /// The Dir prompt with another suggestion (QuickList: Use as Pattern).
 pub fn dir_prompt(text: &str) -> Box<dyn Screen> {
-    Box::new(DirPrompt { text: text.chars().collect(), first: true, change_default: false })
+    Box::new(DirPrompt { text: text.chars().collect(), first: true, change_default: false, back: None })
 }
 
 /// "Dir C:\WP51\*.*" — typing '=' first switches to "New directory =".
@@ -165,6 +165,9 @@ struct DirPrompt {
     text: Vec<char>,
     first: bool,
     change_default: bool,
+    /// Asked from inside List Files (Enter on a directory, the tree, 6.x
+    /// Current Dir): Cancel goes back to this list, as in 5.1.
+    back: Option<Box<FileList>>,
 }
 
 impl Screen for DirPrompt {
@@ -187,7 +190,13 @@ impl Screen for DirPrompt {
                 self.text.pop();
             }
             Input::Func(Func::DelEol) => self.text.clear(),
-            Input::Func(Func::Cancel) | Input::Func(Func::Esc) | Input::Func(Func::Exit) => return Outcome::Close,
+            Input::Func(Func::Cancel) | Input::Func(Func::Esc) => {
+                return match self.back.take() {
+                    Some(l) => Outcome::Replace(Box::new(l.again())),
+                    None => Outcome::Close,
+                };
+            }
+            Input::Func(Func::Exit) => return Outcome::Close,
             // F8: the directory tree (from 6.x)
             Input::Func(Func::Underline) if crate::dlg::on() || crate::dlg::extras() => return self.tree(wp, first),
             // F6 QuickList, F4 QuickFinder (as at the 6.x file manager prompt)
@@ -636,7 +645,7 @@ impl FileList {
                 let p = self.cur_path();
                 if e.is_dir {
                     let pat = self.pattern.clone();
-                    let q = DirPrompt { text: format!("{}", p.join(&pat).display()).chars().collect(), first: true, change_default: false };
+                    let q = DirPrompt { text: format!("{}", p.join(&pat).display()).chars().collect(), first: true, change_default: false, back: Some(Box::new(self.clone())) };
                     return Outcome::Replace(over_list(self, Box::new(q)));
                 }
                 // 1 Next Doc / 2 Prev Doc walk through the files of the list
@@ -671,6 +680,8 @@ impl FileList {
                     "Delete marked files?".to_string()
                 };
                 let back = self.clone();
+                // (Cancel too goes back to the list)
+                let stay = self.clone();
                 return Outcome::Replace(over_list(self, YesNo::new(&q, false, move |wp, yes| {
                     if yes {
                         for t in &targets {
@@ -681,7 +692,8 @@ impl FileList {
                         }
                     }
                     Some(Box::new(back.again()))
-                })));
+                })
+                .on_cancel(move |_| Some(Box::new(stay.again())))));
             }
             Input::Char('3') | Input::Char('m') | Input::Char('M') => {
                 if self.cur().special {
@@ -1268,8 +1280,23 @@ mod over_list_tests {
             assert!(t.iter().any(|l| l.contains("a.txt")) && t.iter().any(|l| l.contains("b.txt")), "{key:?}: {t:#?}");
             // the menu gave way to the prompt
             assert!(!t.iter().any(|l| l.contains("Retrieve") || l.contains("Other Directory") || l.contains("Tree F8")), "{key:?}: {t:#?}");
-            wp.input(leave);
+            wp.input(leave.clone());
+            // Cancel (or No) goes back to the list, not to the document (issue #11)
+            let t = text(&draw(&wp));
+            assert!(wp.has_screens() && t[0].contains("Directory") && t.iter().any(|l| l.contains("Other Directory")), "{key:?}, {leave:?}: {t:#?}");
         }
+        // Esc, where it is Cancel, at the Dir prompt of a directory too
+        onto(&mut wp, "zsub");
+        wp.input(Input::Func(Func::Enter));
+        wp.input(Input::Func(Func::Esc));
+        assert!(wp.has_screens() && text(&draw(&wp))[0].contains("Directory"));
+        // at the Dir prompt of F5 from the document, Cancel goes back to the document
+        while wp.has_screens() {
+            wp.input(Input::Func(Func::Exit));
+        }
+        wp.input(Input::Func(Func::List));
+        wp.input(Input::Func(Func::Cancel));
+        assert!(!wp.has_screens());
         // nothing was deleted, moved or copied
         assert!(dir.join("a.txt").exists() && dir.join("b.txt").exists() && dir.join("zsub").is_dir());
         let _ = std::fs::remove_dir_all(&dir);

@@ -77,6 +77,9 @@ pub struct Settings {
     /// Room between the text and the window's edge, in pixels for letters
     /// 18 pixels high (it grows with the letters); 0: none.
     pub window_margin: u32,
+    /// The window when the program starts: "normal", "maximized" or "full"
+    /// (the whole screen, no title bar).
+    pub window_start: String,
     /// The edit screen: "text" = the character screen of 5.1; "page" =
     /// Page Mode (6.x), the pages as they print; "graphics" = Graphics
     /// Mode (6.x), the text in its real fonts without the page around it.
@@ -192,6 +195,7 @@ impl Default for Settings {
             interface: "51".into(),
             zoom_px: 0,
             window_margin: 4,
+            window_start: "normal".into(),
             screen_view: "text".into(),
             page_zoom: 0,
             comments_display: true,
@@ -331,6 +335,7 @@ impl Settings {
                 "interface" => s.interface = if v == "62" { "62".into() } else { "51".into() },
                 "zoom_px" => s.zoom_px = v.parse().unwrap_or(0),
                 "window_margin" => s.window_margin = v.parse().unwrap_or(4).min(MAX_MARGIN),
+                "window_start" => s.window_start = (if v == "maximized" || v == "full" { v } else { "normal" }).into(),
                 "screen_view" => s.screen_view = if matches!(v, "page" | "graphics") { v.to_string() } else { "text".into() },
                 "page_zoom" => s.page_zoom = v.parse().unwrap_or(0),
                 "comments_display" => s.comments_display = v == "yes",
@@ -429,6 +434,7 @@ impl Settings {
         t.push_str(&format!("interface={interface}\n"));
         t.push_str(&format!("zoom_px={}\n", self.zoom_px));
         t.push_str(&format!("window_margin={}\n", self.window_margin));
+        t.push_str(&format!("window_start={}\n", self.window_start));
         t.push_str(&format!("screen_view={}\n", self.screen_view));
         t.push_str(&format!("page_zoom={}\n", self.page_zoom));
         t.push_str(&format!("comments_display={}\n", yes(self.comments_display)));

@@ -171,6 +171,7 @@ pub const KEYS62: &[(&str, &str, &str)] = &[
     ("View Document", "Shft-F7,7", "=Print Preview"),
     ("Watermarks", "Shft-F8,5,3", "Watermarks"),
     ("Widow/Orphan Protection", "Shft-F8,7,3", "=Widow/Orphan Protect"),
+    ("Window at Start", "Shft-F1,2,S,A", "=Window at Start"),
     ("Window Margin", "Shft-F1,2,S,M", "=Window Margin"),
     ("Characters, Table of (Unicode too)", "Ctrl-V", "WordPerfect Characters"),
     ("Word Count", "Ctrl-F2,C", "=Count Words"),

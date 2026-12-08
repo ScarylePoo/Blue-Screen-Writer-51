@@ -317,6 +317,9 @@ impl Screen for KeyboardList {
                     None
                 }));
             }
+            // 5.1: F7 to the document, Space back to Setup
+            Input::Func(Func::Exit) if !crate::dlg::on() => return Outcome::CloseAll,
+            Input::Char(' ') if !crate::dlg::on() => return Outcome::Close,
             Input::Func(Func::Exit) | Input::Func(Func::Cancel) | Input::Char('0') => return Outcome::Close,
             _ => {}
         }

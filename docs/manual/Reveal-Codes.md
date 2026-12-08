@@ -26,6 +26,8 @@ thank you for your letter of [Date:3 1, 4].[SRt]
 
 The cursor in the lower part is a highlighted bar. It moves together with the cursor in the upper part.
 
+When the bar is on a character that is not a plain letter, digit or sign of the keyboard (Ā, é, €, an Arabic letter …), Reveal Codes shows its number, as 5.1 does: `[Ā:1,92]` is character 92 of character set 1 of the WordPerfect character set — the number you type at **Ctrl-2** (Compose) to make it. A character the WordPerfect character set does not have shows its Unicode number instead: `[Ḥ:U+1E24]`. Away from the bar the character is shown as it is.
+
 Press **F11** or **Alt-F3** again to close Reveal Codes.
 
 The size of the lower part is set in **Shift-F1**, **2** Display, **6** Reveal Codes Window Size (standard: 10 lines on a 25-line screen).
