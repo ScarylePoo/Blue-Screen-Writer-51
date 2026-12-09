@@ -1,6 +1,6 @@
 # Open items
 
-State of version 2.0.4 (2026-12-08).  Everything in the original feature backlog
+State of version 2.0.5 (2026-12-08).  Everything in the original feature backlog
 is done, and so is nearly everything WordPerfect 6.2 for DOS had.  This file is the one current
 list of what is open: known limits, what was never tried on the real thing, and the faults the
 documentation pass for 2.0 found and left.  What 6.2 has and this program does not is listed for

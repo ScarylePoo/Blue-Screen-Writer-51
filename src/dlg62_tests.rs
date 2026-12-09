@@ -306,6 +306,47 @@ fn the_5_1_menus_keep_their_numbers() {
     assert!(screen(&wp).contains("Page(s)"), "{}", screen(&wp));
 }
 
+/// Issue 19: the choices of a 5.1 Setup menu stand with the numbers in
+/// their order and then the letters by the alphabet, and every one has
+/// an empty line below it when the screen has room for that.
+#[test]
+fn the_5_1_setup_menus_are_in_order_and_spaced() {
+    crate::dlg::set_extras(true);
+    for (k, title) in [("3", "Setup: Environment"), ("2", "Setup: Display")] {
+        for rows in [25usize, 43] {
+            let mut wp = open(false, F::Setup, "");
+            wp.rows = rows;
+            keys(&mut wp, k);
+            let s = screen(&wp);
+            assert!(s.contains(title), "{s}");
+            // (row, key) of every choice
+            let found: Vec<(usize, char)> = s
+                .lines()
+                .enumerate()
+                .filter_map(|(r, l)| {
+                    let c: Vec<char> = l.chars().collect();
+                    (c.len() > 8 && c[..5].iter().all(|c| *c == ' ') && c[5].is_ascii_alphanumeric() && c[6..9] == [' ', '-', ' ']).then(|| (r, c[5]))
+                })
+                .collect();
+            let got: Vec<char> = found.iter().map(|f| f.1).collect();
+            let mut want = got.clone();
+            want.sort_by_key(|c| (!c.is_ascii_digit(), *c));
+            assert!(got.len() > 8 && got == want, "{title} at {rows} rows: {got:?}\n{s}");
+            if title == "Setup: Environment" {
+                assert_eq!(got.iter().collect::<String>(), "123789DFGLORT", "{s}");
+                if rows == 43 {
+                    // (9, Alternate Keyboard, has two lines)
+                    assert!(found.windows(2).all(|w| w[1].0 == w[0].0 + if w[0].1 == '9' { 3 } else { 2 }), "{found:?}\n{s}");
+                } else {
+                    // 25 rows: the numbered ones keep their lines, the letters stand together
+                    assert!(found.windows(2).any(|w| w[1].0 == w[0].0 + 1) && found.last().unwrap().0 < rows - 1, "{found:?}\n{s}");
+                }
+            }
+        }
+    }
+    crate::dlg::set_extras(true);
+}
+
 #[test]
 fn window_margin_is_a_choice_of_setup_display() {
     // 5.1: an extra of Setup: Display

@@ -90,7 +90,7 @@ When a document contains Chinese, Japanese or Korean text, the screen uses a few
 
 1. **Standard colours** — bright white text on blue, each attribute (bold, underline, italics, redline…) in its own colour, and Doc 2 in white on cyan;
 2. **Classic blue** — the factory colours of WordPerfect 5.1 (light grey on blue);
-3. **Black & White** — the whole screen in white, grey and black, as on a monochrome display: not only the text but also the menus, the menu bar and its pull-down menus, the dialog boxes of the 6.2 interface, the button bar, ribbon, ruler and the other bars. The letter that chooses an item is underlined, and the chosen item or button is shown in reverse (white on black in a grey box). Pages in Page Mode and View Document keep their own colours (View Document has its own Black and White setting);
+3. **Black & White** — the whole screen in black and white, as on a monochrome display: not only the text but also the menus, the menu bar and its pull-down menus, the dialog boxes of the 6.2 interface, the button bar, ribbon, ruler and the other bars. The letter that chooses an item is bold, the chosen item or button is shown in reverse, the buttons of the 6.2 boxes stand in parentheses, and a choice that is not available has no bold letter. Pages in Page Mode and View Document keep their own colours (View Document has its own Black and White setting);
 4. **Custom…** — your own colours. You choose a foreground and a background colour for each attribute, and you can change the 16 colours themselves (a darker blue, a lighter grey);
 5. **Color Schemes…** — a list of named colour schemes (more built-in ones, and your own) to select, create, edit, delete or copy.
 

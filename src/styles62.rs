@@ -406,7 +406,17 @@ impl StylesList {
         }
         let cy = y + vis + 5;
         for (key, label, _, col, row) in LIST {
-            dlg::choice(wp, g, x + COLS[col], cy + row, key, label, key == '1');
+            // an empty list: nothing to edit, mark, or (with nothing marked) delete or copy
+            let off = list.is_empty() && match key {
+                '3' | '9' => true,
+                '4' | '5' => marked.is_empty(),
+                _ => false,
+            };
+            if off {
+                dlg::choice_off(g, x + COLS[col], cy + row, key, label);
+            } else {
+                dlg::choice(wp, g, x + COLS[col], cy + row, key, label, key == '1');
+            }
         }
         let by = y + h - 2;
         let mut c = x + 3;
@@ -523,6 +533,34 @@ mod tests {
         assert!(l.contains("C:\\…\\") && l.contains("\\personal-library.sty ") && l.trim_end().ends_with("│ ║"), "{s}");
         assert_eq!(crate::ui::short_path("C:\\a\\b.sty", 40), "C:\\a\\b.sty");
         assert_eq!(crate::ui::short_path("/home/someone/very/long/path/to/the/file.sty", 30), "/…/long/path/to/the/file.sty");
+    }
+
+    /// Does the choice `label` on the screen have its number and letter
+    /// marked (available), or is it all dim?
+    fn marked(wp: &Wp, label: &str) -> bool {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let rows: Vec<String> = g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect()).collect();
+        let (y, line) = rows.iter().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label}"));
+        let x = line[..line.find(label).unwrap()].chars().count();
+        (x..x + label.chars().count()).any(|c| g.cells[y * g.cols + c].fg == crate::dlg::MN.fg)
+    }
+
+    /// An empty list: Edit, Delete, Copy and Mark are dim.
+    #[test]
+    fn an_empty_style_list_dims_what_needs_a_style() {
+        let mut wp = list();
+        for k in ["3. Edit...", "4. Delete...", "5. Copy...", "9. Mark"] {
+            assert!(marked(&wp, k), "{k}");
+        }
+        wp.input(Input::Func(Func::Exit));
+        wp.ed().doc.styles.clear();
+        wp.edit_func(Func::Style, 0);
+        assert!(screen(&wp).contains("No styles yet"), "{}", screen(&wp));
+        for (w, on) in [("1.→Select", true), ("2. Create...", true), ("3. Edit...", false), ("4. Delete...", false), ("5. Copy...", false), ("6. Options...", true), ("7. Save...", true), ("8. Retrieve...", true), ("9. Mark", false), ("N. Name Search", true)] {
+            assert_eq!(marked(&wp, w), on, "{w}");
+        }
+        crate::dlg::set(false);
     }
 
     #[test]

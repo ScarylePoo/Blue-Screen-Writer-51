@@ -646,20 +646,32 @@ impl Screen for Counters {
         let rx = lx + lw + 1;
         let rw = w.saturating_sub(lw + 5);
         dlg::inner(g, rx, y + 2, rw, 5, "Definition");
+        // with no counter in the list only Create works; a system counter
+        // cannot be edited or deleted
+        let none = cur.is_none();
+        let sys = cur.is_some_and(|r| r.sys);
         for (r, (key, l)) in [('1', "~Create..."), ('2', "~Edit..."), ('3', "~Delete")].into_iter().enumerate() {
-            dlg::choice(wp, g, rx + 2, y + 3 + r, key, l, r == 0);
+            if r > 0 && (none || sys) {
+                dlg::choice_off(g, rx + 2, y + 3 + r, key, l);
+            } else {
+                dlg::choice(wp, g, rx + 2, y + 3 + r, key, l, r == 0);
+            }
         }
         dlg::inner(g, rx, y + 7, rw, 7, "Value");
-        let c = dlg::choice(wp, g, rx + 2, y + 8, '4', "Set ~Method", false);
+        let value_choice = |g: &mut Grid, row: usize, key: char, l: &str| if none { dlg::choice_off(g, rx + 2, row, key, l) } else { dlg::choice(wp, g, rx + 2, row, key, l, false) };
+        let c = value_choice(g, y + 8, '4', "Set ~Method");
         g.text(c + 2, y + 8, &format!("[{:<13}↕]", METHODS[(meth as usize).min(4)]), dlg::BOX);
-        let c = dlg::choice(wp, g, rx + 2, y + 9, '5', "Set ~Value", false);
+        let c = value_choice(g, y + 9, '5', "Set ~Value");
         g.text(c + 4, y + 9, &val.to_string(), dlg::BOX);
         for (r, (key, l, on)) in [('6', "~Increment", self.inc), ('7', "Decrement", self.dec), ('8', "Dis~play in Document", self.disp)].into_iter().enumerate() {
             let row = y + 10 + r;
-            let c = g.text(rx + 2, row, &format!("{key}."), dlg::MN);
-            let c = g.text(c, row, if on { " [X] " } else { " [ ] " }, dlg::BOX);
-            let e = g.text_mn(c, row, l, dlg::BOX, dlg::MN);
-            wp.hit(row, rx + 2, e, HitAction::Input(Input::Char(key)));
+            let (st, mn) = if none { (dlg::dim(), dlg::dim()) } else { (dlg::BOX, dlg::MN) };
+            let c = g.text(rx + 2, row, &format!("{key}."), mn);
+            let c = g.text(c, row, if on { " [X] " } else { " [ ] " }, st);
+            let e = g.text_mn(c, row, l, st, mn);
+            if !none {
+                wp.hit(row, rx + 2, e, HitAction::Input(Input::Char(key)));
+            }
         }
         g.text(lx, y + 14, ". Denotes system counter", dlg::BOX);
         dlg::choice(wp, g, rx + 1, y + 14, 'N', "~Name Search", false);
@@ -668,7 +680,7 @@ impl Screen for Counters {
         let e2 = g.text_mn(c, y + 15, "List ~System Counters", dlg::BOX, dlg::MN);
         wp.hit(y + 15, rx + 1, e2, HitAction::Input(Input::Char('s')));
         let by = y + h - 2;
-        dlg::button(wp, g, x + 2, by, "Increment & Display F8", false, Input::Func(Func::Underline));
+        dlg::button_hit(wp, g, x + 2, by, "Increment & Display F8", false, (!none).then_some(HitAction::Input(Input::Func(Func::Underline))));
         let b = dlg::button(wp, g, x + w - 20, by, "OK", true, Input::Func(Func::Exit));
         dlg::button(wp, g, b + 2, by, "Cancel", false, Input::Func(Func::Cancel));
         g.cursor = Some((lx + 1, y + 3 + sel - top.min(sel)));
@@ -808,6 +820,17 @@ mod tests {
         }
     }
 
+    /// Does the choice `label` on the screen have its number and letter
+    /// marked (available), or is it all dim?
+    fn marked(wp: &Wp, label: &str) -> bool {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let rows: Vec<String> = g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect()).collect();
+        let (y, line) = rows.iter().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label}"));
+        let x = line[..line.find(label).unwrap()].chars().count();
+        (x..x + label.chars().count()).any(|c| g.cells[y * g.cols + c].fg == crate::dlg::MN.fg)
+    }
+
     fn new_wp(boxed: bool) -> Wp {
         let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
         crate::dlg::set(boxed);
@@ -884,6 +907,10 @@ mod tests {
         for w in ["═ Counters ═", "─Counter─", "─Definition─", "1.→Create...", "2. Edit...", "3. Delete", "─Value─", "4. Set Method  [Numbers      ↕]", "5. Set Value    1", "6. [ ] Increment", "7. [ ] Decrement", "8. [ ] Display in Document", ". Denotes system counter", "N. Name Search", "S. [ ] List System Counters", " Increment & Display F8 ", " OK ", " Cancel "] {
             assert!(s.contains(w), "no \"{w}\" in\n{s}");
         }
+        // with no counter only Create (and the search and list) is available
+        for (w, on) in [("1.→Create...", true), ("2. Edit...", false), ("3. Delete", false), ("4. Set Method", false), ("5. Set Value", false), ("6. [ ] Increment", false), ("7. [ ] Decrement", false), ("8. [ ] Display in Document", false), ("N. Name Search", true), ("S. [ ] List System Counters", true)] {
+            assert_eq!(marked(&wp, w), on, "{w}");
+        }
         // 1 Create: name, two levels, lower roman
         keys(&mut wp, "1");
         let s = text_screen(&wp);
@@ -898,6 +925,7 @@ mod tests {
         assert_eq!(wp.ed_ref().doc.opts.counters, vec![CounterDef { name: "Part".into(), methods: vec![0, 0] }]);
         let s = text_screen(&wp);
         assert!(s.contains(" Part") && s.contains("Level 2"), "{s}");
+        assert!(["2. Edit...", "3. Delete", "4. Set Method", "5. Set Value", "6. [ ] Increment", "8. [ ] Display in Document"].iter().all(|w| marked(&wp, w)));
         // set the value, raise and show: three codes at OK
         keys(&mut wp, "5");
         keys(&mut wp, "4");
@@ -915,6 +943,8 @@ mod tests {
         // (by name, as 6.2 lists them)
         wp.input(Input::Func(F::Down));
         assert!(text_screen(&wp).contains(".Figure Box"));
+        // a system counter: no Edit, no Delete
+        assert!(!marked(&wp, "2. Edit...") && !marked(&wp, "3. Delete") && marked(&wp, "4. Set Method"));
         wp.input(Input::Func(F::Underline));
         let els = &wp.ed_ref().doc.els;
         assert_eq!(els[els.len() - 2..], [c("Figure Box", 1, CountOp::Inc), c("Figure Box", 1, CountOp::Disp)]);

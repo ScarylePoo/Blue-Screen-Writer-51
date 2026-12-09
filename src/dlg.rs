@@ -173,12 +173,21 @@ fn shade(g: &mut Grid, c: usize, r: usize) {
 
 /// A button; returns the column behind it.
 pub fn button(wp: &Wp, g: &mut Grid, x: usize, y: usize, label: &str, selected: bool, key: Input) -> usize {
+    button_hit(wp, g, x, y, label, selected, Some(HitAction::Input(key)))
+}
+
+/// A button whose click does `hit` (`None`: a button that is not
+/// available now, shown dim); `~` in the label marks its letter.
+/// Returns the column behind it.
+pub fn button_hit(wp: &Wp, g: &mut Grid, x: usize, y: usize, label: &str, selected: bool, hit: Option<HitAction>) -> usize {
     if parens() {
-        return paren_button(wp, g, x, y, label, selected, key);
+        return paren_button(wp, g, x, y, label, selected, hit);
     }
-    let st = if selected { SEL } else { BTN };
-    let e = g.text(x, y, &format!(" {label} "), st);
-    wp.hit(y, x, e, HitAction::Input(key));
+    let st = if hit.is_none() { dim_on(BTN) } else if selected { SEL } else { BTN };
+    let e = g.text_mn(x, y, &format!(" {label} "), st, st);
+    if let Some(hit) = hit {
+        wp.hit(y, x, e, hit);
+    }
     e
 }
 
@@ -186,23 +195,56 @@ pub fn button(wp: &Wp, g: &mut Grid, x: usize, y: usize, label: &str, selected: 
 /// label between parentheses in the colour of the box, the one Enter
 /// chooses in reverse, `(` ` Print ` `)`.  The parentheses stand on the
 /// blanks around the button when they are free, else on its own blanks.
-fn paren_button(wp: &Wp, g: &mut Grid, x: usize, y: usize, label: &str, selected: bool, key: Input) -> usize {
-    let n = label.chars().count();
+/// A button that is not available has no parentheses and no bright letter.
+fn paren_button(wp: &Wp, g: &mut Grid, x: usize, y: usize, label: &str, selected: bool, hit: Option<HitAction>) -> usize {
+    let n = width(label);
     let e = x + n + 2;
     let free = |g: &Grid, c: usize| g.get(c, y).is_some_and(|c| c.ch == ' ' && c.bg == BOX.bg);
     let outside = x > 0 && free(g, x - 1) && free(g, e);
     let (l, r) = if outside { (x - 1, e) } else { (x, e - 1) };
+    let Some(hit) = hit else {
+        let plain: String = label.chars().filter(|&c| c != '~').collect();
+        g.fill_row(y, x, e, ' ', BOX);
+        g.text(x + 1, y, plain.trim_end(), BOX);
+        return e;
+    };
     g.put(l, y, '(', BOX);
     g.put(r, y, ')', BOX);
-    let st = if selected { SEL } else { BOX };
+    let (st, mn) = if selected { (SEL, SEL) } else { (BOX, MN) };
     if outside {
-        g.text(x, y, &format!(" {label} "), st);
+        g.text_mn(x, y, &format!(" {label} "), st, mn);
     } else {
         g.fill_row(y, x + 1, e - 1, ' ', BOX);
-        g.text(x + 1, y, label, st);
+        g.text_mn(x + 1, y, label.trim_end(), st, mn);
     }
-    wp.hit(y, l, r + 1, HitAction::Input(key));
+    wp.hit(y, l, r + 1, hit);
     e
+}
+
+/// The colour of a choice that is not available now: dim on the ground
+/// of `st` (dark grey, or light grey where the ground is dark itself).
+/// On the black-and-white screen there is no grey: the choice is plain
+/// text, and what tells it from the others is the letter that is not
+/// bright (as 6.2 shows it on a monochrome screen).
+pub fn dim_on(st: Style) -> Style {
+    if parens() {
+        return Style { fg: BOX.fg, bg: st.bg, flags: st.flags };
+    }
+    let dark = crate::mono::lum(resolve(st.bg)) < 110;
+    Style { fg: if dark { pal::LGRAY } else { pal::DGRAY }, bg: st.bg, flags: st.flags }
+}
+
+/// The colour of a choice of a box that is not available now.
+pub fn dim() -> Style {
+    dim_on(BOX)
+}
+
+/// A choice of a box that is not available now, `1. Label`: dim, its
+/// letter not marked, no mouse.  Returns the column behind it.
+pub fn choice_off(g: &mut Grid, x: usize, y: usize, key: char, label: &str) -> usize {
+    let st = dim();
+    let c = g.text(x, y, &format!("{key}. "), st);
+    g.text_mn(c, y, label, st, st)
 }
 
 /// The width of a label without its mnemonic mark.

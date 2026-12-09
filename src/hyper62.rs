@@ -311,9 +311,27 @@ impl Screen for Menu {
             let (w, h) = (34, ITEMS.len() + 6);
             let (x, y) = dlg::place(g, w, h);
             dlg::frame(g, x, y, w, h, "Hypertext");
+            // what has nothing to work on now is dim: no link at the
+            // cursor, no jump to return from, no link in the document
+            let e = wp.ed_ref();
+            let at = link_code_at(&e.doc.els, e.cursor).is_some();
+            let any = e.doc.els.iter().any(|el| matches!(el, El::Code(Code::Link(_))));
+            let back = BACK.with(|b| !b.borrow().is_empty());
             for (k, (n, l)) in ITEMS.iter().enumerate() {
                 let label = if *n == '9' { format!("{} {l}", if active() { "[X]" } else { "[ ]" }) } else { l.to_string() };
-                dlg::choice(wp, g, x + 2, y + 2 + k + usize::from(*n == '9'), *n, &label, false);
+                let row = y + 2 + k + usize::from(*n == '9');
+                let off = match n {
+                    '2' | '4' => !at,
+                    '3' => !at && e.block_range().is_none(),
+                    '5' => !back,
+                    '6' | '7' => !any,
+                    _ => false,
+                };
+                if off {
+                    dlg::choice_off(g, x + 2, row, *n, &label);
+                } else {
+                    dlg::choice(wp, g, x + 2, row, *n, &label, false);
+                }
             }
             let by = y + h - 2;
             let b = dlg::button(wp, g, x + w - 19, by, "OK", true, Input::Func(Func::Exit));
@@ -528,6 +546,17 @@ mod tests {
         wp.input(Input::Func(x));
     }
 
+    /// Does the choice `label` on the screen have its number and letter
+    /// marked (available), or is it all dim?
+    fn marked(wp: &Wp, label: &str) -> bool {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let rows: Vec<String> = g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect()).collect();
+        let (y, line) = rows.iter().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label}"));
+        let x = line[..line.find(label).unwrap()].chars().count();
+        (x..x + label.chars().count()).any(|c| g.cells[y * g.cols + c].fg == crate::dlg::MN.fg)
+    }
+
     fn codes(wp: &Wp) -> String {
         crate::ui::els_to_prompt(&wp.ed_ref().doc.els)
     }
@@ -564,6 +593,10 @@ mod tests {
         for w in ["═ Hypertext ═", "1. Create Link...", "2. Edit Link...", "3. Delete Link(s)", "4. Jump/Run", "5. Return from Jump", "6. Go to Next Link", "7. Go to Previous Link", "9. [ ] Hypertext is Active", " OK ", " Cancel "] {
             assert!(s.contains(w), "no \"{w}\" in\n{s}");
         }
+        // no link yet: only Create and Active
+        for (w, on) in [("1. Create Link...", true), ("2. Edit Link...", false), ("3. Delete Link(s)", false), ("4. Jump/Run", false), ("5. Return from Jump", false), ("6. Go to Next Link", false), ("7. Go to Previous Link", false), ("9. [ ] Hypertext is Active", true)] {
+            assert_eq!(marked(&wp, w), on, "{w}");
+        }
         f(&mut wp, Func::Cancel);
         create_on_first_word(&mut wp);
         let s = screen(&wp);
@@ -582,10 +615,15 @@ mod tests {
         f(&mut wp, Func::Right);
         let start = wp.ed_ref().cursor;
         wp.push(menu());
+        for w in ["2. Edit Link...", "3. Delete Link(s)", "4. Jump/Run", "6. Go to Next Link", "7. Go to Previous Link"] {
+            assert!(marked(&wp, w), "{w}");
+        }
+        assert!(!marked(&wp, "5. Return from Jump"));
         keys(&mut wp, "4");
         let bm = wp.ed_ref().doc.els.iter().position(|e| matches!(e, El::Code(Code::Bookmark(_)))).unwrap();
         assert_eq!(wp.ed_ref().cursor, bm + 1);
         wp.push(menu());
+        assert!(marked(&wp, "5. Return from Jump") && !marked(&wp, "2. Edit Link..."));
         keys(&mut wp, "5");
         assert_eq!(wp.ed_ref().cursor, start);
         // Hypertext is Active: Enter on the link jumps

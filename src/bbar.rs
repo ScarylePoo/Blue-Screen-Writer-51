@@ -483,8 +483,10 @@ pub fn setup_menu51() -> Box<dyn Screen> {
 }
 
 /// A list with the bar on one entry and a Name Search, drawn as a 6.2 box
-/// or a full 5.1 screen: the rows, the choices and what they do.
-fn draw_list(wp: &Wp, g: &mut Grid, title: &str, rows: &[String], k: usize, choices: &[(char, &str)], search: Option<&str>, footer: &str) {
+/// or a full 5.1 screen: the rows, the choices and what they do; the
+/// choices of `off` are not available now (dim in the box).
+#[allow(clippy::too_many_arguments)]
+fn draw_list(wp: &Wp, g: &mut Grid, title: &str, rows: &[String], k: usize, choices: &[(char, &str)], off: &[char], search: Option<&str>, footer: &str) {
     if !dlg::on() {
         let st = wp.theme.normal;
         g.clear(st);
@@ -527,7 +529,11 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, rows: &[String], k: usize, choi
         wp.hit(y + 3 + r, lx + 1, lx + lw - 1, HitAction::Select(LIST_HIT + i));
     }
     for (n, (key, label)) in choices.iter().enumerate() {
-        dlg::choice(wp, g, lx + lw + 2, y + 3 + n, *key, label, n == 0);
+        if off.contains(key) {
+            dlg::choice_off(g, lx + lw + 2, y + 3 + n, *key, label);
+        } else {
+            dlg::choice(wp, g, lx + lw + 2, y + 3 + n, *key, label, n == 0);
+        }
     }
     let bx = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", false, Input::Func(Func::Exit));
     dlg::button(wp, g, bx + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
@@ -684,7 +690,9 @@ impl Screen for BarList {
         let rows: Vec<String> = list.iter().map(|e| if e.0 == wp.settings.bars.name { format!("{}  *", e.1) } else { e.1.clone() }).collect();
         let choices = [('1', "~Select"), ('2', "~Create..."), ('3', "~Edit..."), ('4', "~Delete"), ('5', "~Rename..."), ('N', "~Name Search")];
         let title = if dlg::on() { "Select Button Bar" } else { "Button Bar Setup: Select" };
-        draw_list(wp, g, title, &rows, k, &choices, self.search.as_deref(), ": 1");
+        // the built-in bar cannot be deleted or renamed
+        let off: &[char] = if list[k].0.is_empty() { &['4', '5'] } else { &[] };
+        draw_list(wp, g, title, &rows, k, &choices, off, self.search.as_deref(), ": 1");
     }
 }
 
@@ -841,7 +849,12 @@ impl Screen for BarEdit {
                 g.text(lx + 2, y + 3, "(no buttons yet)", dlg::BOX);
             }
             for (n, (key, label)) in choices.iter().enumerate() {
-                dlg::choice(wp, g, lx + lw + 2, y + 3 + n, *key, label, false);
+                // Delete needs a button, Move two
+                if (*key == '4' && rows.is_empty()) || (*key == '5' && rows.len() < 2) {
+                    dlg::choice_off(g, lx + lw + 2, y + 3 + n, *key, label);
+                } else {
+                    dlg::choice(wp, g, lx + lw + 2, y + 3 + n, *key, label, false);
+                }
             }
             if self.moving {
                 g.text(x + 3, y + bh - 2, "Move with the arrows, Enter when done", dlg::MN);
@@ -851,7 +864,7 @@ impl Screen for BarEdit {
             g.cursor = Some((lx + 2, y + 3 + k - top));
             return;
         }
-        draw_list(wp, g, &title, &rows, k, &choices, None, ": 0");
+        draw_list(wp, g, &title, &rows, k, &choices, &[], None, ": 0");
         if rows.is_empty() {
             g.text(2, 2, "(no buttons yet)", wp.theme.normal);
         }

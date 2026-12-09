@@ -12,6 +12,12 @@ In one paragraph: the last gaps against WordPerfect 5.1 were closed. Nearly ever
 
 Unless a line says otherwise, the keys on this page are those of the 5.1 interface. The 6.2 keys are on the page that is linked, and all together in [The 6.2 Interface](The-6.2-Interface).
 
+## New in 2.0.5
+
+- **Setup: Environment and Setup: Display are in order:** the numbers in their order (they are those of 5.1), then the letters by the alphabet, and an empty line below every choice when the screen has room, as at 43 lines ([Setup](Setup)).
+- **Black & White, the rest:** the buttons of the macro dialogs, the equation editor and Sort stand in parentheses like the others ([Setup](Setup)).
+- **Choices that do nothing now are dim** in the 6.2 boxes of Sort, Bookmark, Counters, Hypertext, Style List, Button Bar and Keyboard Layout: Rename and Delete with no bookmark, Edit Link with no link at the cursor, and so on. In Black & White such a choice has no bold letter ([The 6.2 Interface](The-6.2-Interface)).
+
 ## New in 2.0.4
 
 - **The 6.2 boxes are spaced as in 6.2:** a blank line under the top and above the bottom of a box, and a blank line between the items where the screen has room; the Format boxes keep their items in the groups of 6.2 ([The 6.2 Interface](The-6.2-Interface)).

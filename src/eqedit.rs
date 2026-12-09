@@ -8,7 +8,7 @@
 
 use crate::dlg;
 use crate::eqpal::{self, Class, Item, PALETTE};
-use crate::grid::{Grid, Style};
+use crate::grid::Grid;
 use crate::keys::{Func, Input};
 use crate::screens::Next;
 use crate::ui::{HitAction, Outcome, Screen, Wp};
@@ -493,14 +493,10 @@ impl Screen for EqEdit {
             // (one above the other: the palette is narrow)
             let (by, bx) = (py + vis, px + pw.saturating_sub(9) / 2);
             let kw_on = self.focus == Focus::Palette;
-            let e = g.text(bx, by, " Keyword ", if kw_on { dlg::SEL } else { dlg::BTN });
-            wp.hit(by, bx, e, HitAction::Select(KW_HIT));
+            dlg::button_hit(wp, g, bx, by, "Keyword", kw_on, Some(HitAction::Select(KW_HIT)));
+            // (dim while the item has no character of its own)
             let has_sym = !self.item().sym.is_empty();
-            let sym_st = if has_sym { dlg::BTN } else { Style::new(crate::grid::pal::DGRAY, crate::grid::pal::LGRAY) };
-            let e2 = g.text(bx, by + 1, " Symbol  ", sym_st);
-            if has_sym {
-                wp.hit(by + 1, bx, e2, HitAction::Select(SYM_HIT));
-            }
+            dlg::button_hit(wp, g, bx, by + 1, "Symbol ", false, has_sym.then_some(HitAction::Select(SYM_HIT)));
         }
 
         // ---- the highlighted item, the keys

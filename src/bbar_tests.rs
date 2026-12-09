@@ -31,6 +31,17 @@ fn click(wp: &mut Wp, label: &str) {
     wp.mouse(MouseKind::Up, col + 1, row);
 }
 
+/// Does the choice `label` on the screen have its number and letter
+/// marked (available), or is it all dim?
+fn marked(wp: &Wp, label: &str) -> bool {
+    let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+    wp.draw(&mut g);
+    let t = lines(wp);
+    let (y, line) = t.iter().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label}"));
+    let x = line[..line.find(label).unwrap()].chars().count();
+    (x..x + label.chars().count()).any(|c| g.cells[y * g.cols + c].fg == crate::dlg::MN.fg)
+}
+
 fn setup() {
     let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
 }
@@ -152,7 +163,8 @@ fn select_create_edit_and_use_a_bar_in_the_6_2_interface() {
     for w in ["═ Select Button Bar ═", "─Button Bars─", "[Standard]", "1.→Select", "2. Create...", "3. Edit...", "4. Delete", "5. Rename...", "N. Name Search", " OK ", " Cancel "] {
         assert!(s.contains(w), "no \"{w}\" in\n{s}");
     }
-    // the built-in bar cannot be deleted
+    // the built-in bar cannot be deleted (or renamed): dim
+    assert!(!marked(&wp, "4. Delete") && !marked(&wp, "5. Rename...") && marked(&wp, "3. Edit..."));
     keys(&mut wp, "4");
     assert!(screen(&wp).contains("[Standard]"));
     // Create: an empty bar, then its editor
@@ -163,11 +175,15 @@ fn select_create_edit_and_use_a_bar_in_the_6_2_interface() {
     for w in ["═ Edit Button Bar - Test Bar A ═", "(no buttons yet)", "1. Add Menu Item...", "2. Add Feature...", "3. Add Macro...", "4. Delete Button", "5. Move Button"] {
         assert!(s.contains(w), "no \"{w}\" in\n{s}");
     }
+    // no button to delete or move yet
+    assert!(!marked(&wp, "4. Delete Button") && !marked(&wp, "5. Move Button") && marked(&wp, "3. Add Macro..."));
     // Add Feature: Bold; Add Menu Item: View > Ruler; Add Macro: MEMO
     keys(&mut wp, "2");
     assert!(screen(&wp).contains("═ Add Feature ═"), "{}", screen(&wp));
     keys(&mut wp, "bold");
     enter(&mut wp);
+    // one button: it can be deleted, not moved
+    assert!(marked(&wp, "4. Delete Button") && !marked(&wp, "5. Move Button"));
     keys(&mut wp, "1");
     keys(&mut wp, "view > ruler");
     enter(&mut wp);
@@ -176,6 +192,7 @@ fn select_create_edit_and_use_a_bar_in_the_6_2_interface() {
     let s = screen(&wp);
     assert!(s.contains("Bold          Feature Bold") && s.contains("Ruler         Menu View > Ruler") && s.contains("memo          Macro memo"), "{s}");
     // Move Button: the macro to the top; Delete Button: Bold
+    assert!(marked(&wp, "5. Move Button"));
     keys(&mut wp, "5");
     assert!(screen(&wp).contains("Move with the arrows"));
     wp.input(Input::Func(Func::Home));

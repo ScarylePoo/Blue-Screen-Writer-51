@@ -121,7 +121,12 @@ impl SortScreen {
             RecType::Table => "Table",
             RecType::Columns => "Parallel Columns",
         };
-        dlg::choice(wp, g, x + 2, y + 1, '1', "~Record Type", false);
+        // a table or parallel columns: the kind is fixed
+        if self.fixed_kind() {
+            dlg::choice_off(g, x + 2, y + 1, '1', "~Record Type");
+        } else {
+            dlg::choice(wp, g, x + 2, y + 1, '1', "~Record Type", false);
+        }
         g.text(x + 18, y + 1, &format!("[{kind:<16}↕]"), dlg::BOX);
         dlg::choice(wp, g, x + 42, y + 1, 'O', "~Order", false);
         g.text(x + 52, y + 1, &format!("[{:<11}↕]", if self.def.descending { "Descending" } else { "Ascending" }), dlg::BOX);
@@ -163,7 +168,12 @@ impl SortScreen {
         if let Mode::Select { pos } = self.mode {
             cursor = Some((c + 1 + pos.min(self.sel_text.len()), y + 9));
         }
-        dlg::choice(wp, g, x + 2, y + 10, '4', &format!("{} Select ~Without Sorting", if self.def.select_only && !sel.trim().is_empty() { "[X]" } else { "[ ]" }), false);
+        // nothing to select yet: 4 does nothing
+        if sel.trim().is_empty() {
+            dlg::choice_off(g, x + 2, y + 10, '4', "[ ] Select ~Without Sorting");
+        } else {
+            dlg::choice(wp, g, x + 2, y + 10, '4', &format!("{} Select ~Without Sorting", if self.def.select_only { "[X]" } else { "[ ]" }), false);
+        }
         // what the keys do now, and the buttons
         let hint = match self.mode {
             Mode::Keys { .. } => "Type: a Alpha, n Numeric; Order: d down, u up; Right at the end adds a key; Del; F7",
@@ -176,10 +186,8 @@ impl SortScreen {
         let c = dlg::choice(wp, g, x + 2, by, '5', "~Case", false);
         g.text(c + 2, by, &format!("[{:<16}↕]", CASES[self.def.case as usize % 3]), dlg::BOX);
         let menu = self.mode == Mode::Menu;
-        let c = g.text_mn(x + 32, by, " ~Perform Action ", if menu { dlg::SEL } else { dlg::BTN }, if menu { dlg::SEL } else { dlg::BTN });
-        wp.hit(by, x + 32, c, HitAction::Input(Input::Char('p')));
-        let c2 = g.text(c + 2, by, " View ", dlg::BTN);
-        wp.hit(by, c + 2, c2, HitAction::Input(Input::Char('v')));
+        let c = dlg::button_hit(wp, g, x + 32, by, "~Perform Action", menu, Some(HitAction::Input(Input::Char('p'))));
+        let c2 = dlg::button_hit(wp, g, c + 2, by, "View", false, Some(HitAction::Input(Input::Char('v'))));
         let c3 = dlg::button(wp, g, c2 + 2, by, "Close", false, Input::Func(Func::Exit));
         dlg::button(wp, g, c3 + 2, by, "Cancel", false, Input::Func(Func::Cancel));
         if let Mode::Choice(which) = self.mode {
@@ -245,6 +253,57 @@ mod tests {
     fn text(wp: &Wp) -> String {
         let e = wp.ed_ref();
         e.doc.plain_text(0, e.doc.len())
+    }
+
+    /// Does the choice `label` in `g` have its number and letter marked
+    /// (available), or is it all dim?
+    fn marked(g: &Grid, label: &str) -> bool {
+        let rows: Vec<String> = g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect()).collect();
+        let (y, line) = rows.iter().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label}"));
+        let x = line[..line.find(label).unwrap()].chars().count();
+        (x..x + label.chars().count()).any(|c| g.cells[y * g.cols + c].fg == crate::dlg::MN.fg)
+    }
+
+    fn grid(wp: &Wp) -> Grid {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        g
+    }
+
+    /// 4 Select Without Sorting is dim until there is something to
+    /// select; 1 Record Type is dim when the kind is fixed (a table).
+    #[test]
+    fn choices_that_do_nothing_are_dim() {
+        let mut wp = open();
+        wp.input(Input::Func(Func::Enter));
+        assert!(!marked(&grid(&wp), "4. [ ] Select Without Sorting") && marked(&grid(&wp), "1. Record Type"));
+        keys(&mut wp, "3key1>1");
+        wp.input(Input::Func(Func::Exit));
+        assert!(marked(&grid(&wp), "4. [ ] Select Without Sorting"));
+        let s = make(&wp, Src::Screen, None, None, true);
+        let mut g = Grid::new(80, 25, wp.theme.normal);
+        s.draw62(&wp, &mut g);
+        assert!(!marked(&g, "1. Record Type") && marked(&g, "2. Sort Keys"));
+        crate::dlg::set(false);
+    }
+
+    /// Black & White: all the buttons of the Sort box between parentheses.
+    #[test]
+    fn the_sort_buttons_in_black_and_white() {
+        let mut wp = open();
+        wp.settings.colors = "mono".into();
+        wp.apply_doc_theme();
+        wp.input(Input::Func(Func::Enter));
+        let s = screen(&wp);
+        for w in ["( Perform Action )", "( View )", "( Close )", "( Cancel )"] {
+            assert!(s.contains(w), "no \"{w}\" in\n{s}");
+        }
+        // the mouse still presses them
+        click(&mut wp, "View )");
+        assert!(screen(&wp).contains("Press F7 when done"), "{}", screen(&wp));
+        wp.settings.colors = "wp".into();
+        wp.apply_doc_theme();
+        crate::dlg::set(false);
     }
 
     #[test]

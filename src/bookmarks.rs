@@ -386,7 +386,12 @@ impl Screen for BookmarkBox {
         }
         let dflt = if marks.is_empty() { '3' } else { '1' };
         for (k, (key, label)) in [('1', "~Find"), ('2', "Find and ~Block"), ('3', "~Create..."), ('4', "~Rename..."), ('5', "~Delete"), ('6', "~Move"), ('N', "~Name Search")].into_iter().enumerate() {
-            dlg::choice(wp, g, x + 56, y + 2 + k, key, label, key == dflt);
+            // with no bookmark, what works on the highlighted one is dim
+            if marks.is_empty() && "12456".contains(key) {
+                dlg::choice_off(g, x + 56, y + 2 + k, key, label);
+            } else {
+                dlg::choice(wp, g, x + 56, y + 2 + k, key, label, key == dflt);
+            }
         }
         if let Some(s) = &self.search {
             let c = g.text(x + 56, y + 10, &s.chars().take(14).collect::<String>(), dlg::SEL);
@@ -431,6 +436,17 @@ mod tests {
         }
     }
 
+    /// Does the choice `label` on the screen have its number and letter
+    /// marked (available), or is it all dim?
+    fn marked(wp: &Wp, label: &str) -> bool {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let rows: Vec<String> = g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect()).collect();
+        let (y, line) = rows.iter().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label}"));
+        let x = line[..line.find(label).unwrap()].chars().count();
+        (x..x + label.chars().count()).any(|c| g.cells[y * g.cols + c].fg == crate::dlg::MN.fg)
+    }
+
     fn text(wp: &Wp) -> String {
         crate::ui::els_to_prompt(&wp.ed_ref().doc.els)
     }
@@ -471,6 +487,10 @@ mod tests {
         let s = screen(&wp);
         for want in ["═ Bookmark ═", "Bookmark", "Type", "1. Find", "2. Find and Block", "3.→Create...", "4. Rename...", "5. Delete", "6. Move", "N. Name Search", "S. [ ] Set QuickMark in Document on Save", "Set QuickMark Ctrl+Q", "Find QuickMark Ctrl+F", " OK ", " Cancel "] {
             assert!(s.contains(want), "no {want} in\n{s}");
+        }
+        // with nothing in the list, what works on a bookmark is dim
+        for (want, on) in [("1. Find", false), ("2. Find and Block", false), ("3.→Create...", true), ("4. Rename...", false), ("5. Delete", false), ("6. Move", false), ("N. Name Search", true)] {
+            assert_eq!(marked(&wp, want), on, "{want}");
         }
         // 1 with nothing in the list says so and stays
         keys(&mut wp, "1");
@@ -524,6 +544,7 @@ mod tests {
         let mut wp = sample();
         let s = screen(&wp);
         assert!(s.contains("first") && s.contains("Place") && s.contains("pair") && s.contains("Block") && s.contains("1.→Find"), "{s}");
+        assert!(["1.→Find", "2. Find and Block", "4. Rename...", "5. Delete", "6. Move"].iter().all(|l| marked(&wp, l)));
         // 2 on a bookmark that marks a place: said, the box stays
         keys(&mut wp, "2");
         assert!(wp.has_screens() && wp.message.as_deref().unwrap_or("").contains("not a Block"));

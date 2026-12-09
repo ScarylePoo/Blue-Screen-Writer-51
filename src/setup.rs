@@ -127,6 +127,13 @@ fn keyboard_name(wp: &Wp) -> String {
 
 /// Of `items`, those named in `keys` (old key, new key, new label or ""),
 /// in that order: a box of the 6.x interface made of 5.1's choices.
+/// A 5.1 menu with choices of our own: the numbers in their order (they
+/// are 5.1's, so some are left out), then the letters by the alphabet.
+fn in_order(mut items: Vec<Item>) -> Vec<Item> {
+    items.sort_by_key(|it| (!it.key.is_ascii_digit(), it.key));
+    items
+}
+
 fn pick(items: Vec<Item>, keys: &[(char, char, &'static str)]) -> Vec<Item> {
     let mut items: Vec<Option<Item>> = items.into_iter().map(Some).collect();
     let mut out = Vec::new();
@@ -154,7 +161,7 @@ pub(crate) fn display() -> Box<dyn Screen> {
         items.extend(pick(display_items(), &[('I', 'I', "")]));
         return Form::new("Display", items);
     }
-    Form::new("Setup: Display", display_items())
+    Form::new("Setup: Display", in_order(display_items()))
 }
 
 pub(crate) fn text_mode62() -> Box<dyn Screen> {
@@ -435,7 +442,7 @@ pub(crate) fn environment() -> Box<dyn Screen> {
         return Form::new("Environment", pick(items, &keys));
     }
     let items = items.into_iter().filter(|it| it.key != 'A').collect();
-    Form::new("Setup: Environment", items)
+    Form::new("Setup: Environment", in_order(items))
 }
 
 /// Beep Options: the system's sound on an error message, when the

@@ -94,8 +94,14 @@ impl KbEdit {
         if s.defs.is_empty() {
             g.text(lx + 2, y + 3, "No keys yet: 1 Create", dlg::BOX);
         }
+        // no key on the bar: only Create, Retrieve and the search
+        let none = s.sel >= s.defs.len();
         for (r, (key, label, _)) in EDIT.iter().enumerate() {
-            dlg::choice(wp, g, lx + lw + 2, y + 3 + r, *key, label, false);
+            if none && "23PMS".contains(*key) {
+                dlg::choice_off(g, lx + lw + 2, y + 3 + r, *key, label);
+            } else {
+                dlg::choice(wp, g, lx + lw + 2, y + 3 + r, *key, label, false);
+            }
         }
         let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", true, Input::Func(Func::Exit));
         dlg::button(wp, g, b + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
@@ -200,7 +206,13 @@ impl KeyboardList {
         g.text(x + 3, y + h - 2, &note.chars().take(w - 16).collect::<String>(), dlg::BOX);
         // the choices
         let cx = lx + lw + 3;
+        // no keyboard file: nothing to edit, delete, copy, rename or map
+        let none = self.selected().is_none();
         for (r, (key, label, _)) in CHOICES.iter().enumerate() {
+            if none && "34567".contains(*key) {
+                dlg::choice_off(g, cx, y + 2 + r, *key, label);
+                continue;
+            }
             let c = g.text(cx, y + 2 + r, &format!("{key}."), dlg::MN);
             let c = g.text(c, y + 2 + r, if r == 0 { "→" } else { " " }, dlg::BOX);
             let e = g.text_mn(c, y + 2 + r, label, dlg::BOX, dlg::MN);
@@ -239,6 +251,17 @@ mod tests {
         (wp, dir)
     }
 
+    /// Does the choice `label` on the screen have its number and letter
+    /// marked (available), or is it all dim?
+    fn marked(wp: &Wp, label: &str) -> bool {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let rows: Vec<String> = g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect()).collect();
+        let (y, line) = rows.iter().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label}"));
+        let x = line[..line.find(label).unwrap()].chars().count();
+        (x..x + label.chars().count()).any(|c| g.cells[y * g.cols + c].fg == crate::dlg::MN.fg)
+    }
+
     fn key(wp: &mut Wp, c: char) {
         wp.input(Input::Char(c));
     }
@@ -257,6 +280,7 @@ mod tests {
             assert!(screen(&wp).contains(want), "{k}: no \"{want}\" in\n{}", screen(&wp));
             let _ = std::fs::remove_dir_all(&dir);
         }
+        assert!(["3. Edit...", "4. Delete", "5. Copy...", "6. Rename...", "7. Map..."].iter().all(|l| marked(&wp, l)));
         // 8 is no choice of 6.2; 4 deletes, 1 selects, O is the original keyboard again
         key(&mut wp, '8');
         assert!(screen(&wp).contains("═ Keyboard Layout ═"));
@@ -274,6 +298,20 @@ mod tests {
         key(&mut wp, 'o');
         assert_eq!(wp.settings.keyboard, None);
         // the mouse: a choice, and Close
+        // no keyboard file: only Select, Create, Original, Alternate, Search
+        let (mut wp0, dir0) = list("none");
+        for n in ["ALPHA.WPK", "BETA.WPK"] {
+            let _ = std::fs::remove_file(dir0.join(n));
+        }
+        files_changed();
+        wp0.screens.pop();
+        let l = KeyboardList::new(&wp0);
+        wp0.push(Box::new(l));
+        assert!(screen(&wp0).contains("No .WPK keyboard files yet"), "{}", screen(&wp0));
+        for (w, on) in [("1.→Select", true), ("2. Create...", true), ("3. Edit...", false), ("4. Delete", false), ("5. Copy...", false), ("6. Rename...", false), ("7. Map...", false), ("O. Original", true), ("N. Name Search", true)] {
+            assert_eq!(marked(&wp0, w), on, "{w}");
+        }
+        let _ = std::fs::remove_dir_all(&dir0);
         let (mut wp, dir2) = list("mouse");
         let click = |wp: &mut Wp, label: &str| {
             let s = screen(wp);
@@ -331,6 +369,7 @@ mod tests {
             key(&mut wp, k);
             assert!(screen(&wp).contains(want), "{k}: no \"{want}\" in\n{}", screen(&wp));
         }
+        assert!(["2. Edit...", "3. Delete Mapping", "P. Description...", "M. Move...", "S. Save as Macro..."].iter().all(|l| marked(&wp, l)));
         // 4 to 7 are no choices of 6.2; 3 deletes the mapping of the bar; OK writes the file
         for k in "4567".chars() {
             key(&mut wp, k);
@@ -338,6 +377,14 @@ mod tests {
         assert!(screen(&wp).contains("═ Edit Keyboard ═") && screen(&wp).contains("Alt-Q"), "{}", screen(&wp));
         key(&mut wp, '3');
         assert!(!screen(&wp).contains("Alt-Q") && screen(&wp).contains("Alt-W"), "{}", screen(&wp));
+        // with no key left only Create, Retrieve and the search are available
+        let (mut wp1, _) = boxed(false);
+        key(&mut wp1, '3');
+        key(&mut wp1, '3');
+        assert!(screen(&wp1).contains("No keys yet"), "{}", screen(&wp1));
+        for (w, on) in [("1. Create...", true), ("2. Edit...", false), ("3. Delete Mapping", false), ("P. Description...", false), ("M. Move...", false), ("S. Save as Macro...", false), ("R. Retrieve Macro...", true), ("N. Key Name Search", true)] {
+            assert_eq!(marked(&wp1, w), on, "{w}");
+        }
         // the mouse: a key of the list, a choice, OK
         let (mut wp, p2) = boxed(false);
         click(&mut wp, "greeting");

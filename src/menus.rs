@@ -471,18 +471,21 @@ impl Screen for Form {
                 d.0.push(format!("{}: the bottom line is cut: {}", self.title, self.footer));
             }
         });
-        // the choices 5.1 does not have (letter keys, at the end) stand
-        // together, so they fit below the numbered ones
-        let gap = |k: usize| !(self.items[k].key.is_alphabetic() && self.items.get(k + 1).is_some_and(|n| n.key.is_alphabetic()));
-        // a menu longer than the screen loses empty lines, the last first
+        // an empty line between the choices; a menu longer than the screen
+        // loses empty lines: first those between the choices 5.1 does not
+        // have (letter keys, at the end), which then stand together, and
+        // then the others, the last first
         let n = self.items.len();
-        let need = 2 + self.items.iter().map(|it| it.labels.len()).sum::<usize>() + (0..n.saturating_sub(1)).filter(|k| gap(*k)).count();
+        let letters = |k: usize| self.items[k].key.is_alphabetic() && self.items.get(k + 1).is_some_and(|n| n.key.is_alphabetic());
+        let need = 2 + self.items.iter().map(|it| it.labels.len()).sum::<usize>() + n.saturating_sub(1);
         let mut squeeze = need.saturating_sub(g.rows.saturating_sub(1));
         let mut tight = vec![false; n];
-        for k in (0..n).rev() {
-            if squeeze > 0 && gap(k) && k + 1 < n {
-                tight[k] = true;
-                squeeze -= 1;
+        for pass in [true, false] {
+            for k in (0..n.saturating_sub(1)).rev() {
+                if squeeze > 0 && !tight[k] && letters(k) == pass {
+                    tight[k] = true;
+                    squeeze -= 1;
+                }
             }
         }
         for (k, it) in self.items.iter().enumerate() {
@@ -527,7 +530,7 @@ impl Screen for Form {
                 g.text(self.value_col, row, &v, st);
                 row += 1;
             }
-            if gap(k) && !tight[k] {
+            if !tight[k] {
                 row += 1;
             }
         }

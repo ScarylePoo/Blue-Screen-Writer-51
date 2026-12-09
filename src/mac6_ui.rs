@@ -596,13 +596,11 @@ impl Screen for MacroDialog {
         let by = y + h - 2;
         let mut bx = x + w.saturating_sub(22);
         if st.def.style & DLG_NO_OK == 0 {
-            let e = g.text(bx, by, " OK ", if st.focus == n { dlg::SEL } else { dlg::BTN });
-            wp.hit(by, bx, e, HitAction::Select(n));
+            let e = dlg::button_hit(wp, g, bx, by, "OK", st.focus == n, Some(HitAction::Select(n)));
             bx = e + 2;
         }
         if st.def.style & DLG_NO_CANCEL == 0 {
-            let e = g.text(bx, by, " Cancel ", if st.focus == n + 1 { dlg::SEL } else { dlg::BTN });
-            wp.hit(by, bx, e, HitAction::Select(n + 1));
+            dlg::button_hit(wp, g, bx, by, "Cancel", st.focus == n + 1, Some(HitAction::Select(n + 1)));
         }
     }
 }
