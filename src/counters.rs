@@ -354,7 +354,16 @@ pub struct Counters {
     dec: bool,
     disp: bool,
     p: Rc<RefCell<Pending>>,
+    /// the 6.2 focus: the list (0), the items of `PLACES`, the buttons
+    focus: dlg::Focus,
 }
+
+/// The places of the 6.2 box after the list, in the order Tab takes
+/// them: the key each one acts with.
+const PLACES: [char; 10] = ['1', '2', '3', '4', '5', '6', '7', '8', 'n', 's'];
+/// (Increment & Display F8, OK, Cancel follow them)
+const F8_AT: usize = PLACES.len() + 1;
+const N_PLACES: usize = PLACES.len() + 4;
 
 /// Format, Character, Counters.
 pub fn screen(wp: &Wp) -> Box<dyn Screen> {
@@ -385,7 +394,7 @@ fn rows(doc: &Document, system: bool) -> Vec<Row> {
 
 impl Counters {
     fn new(wp: &Wp, at: Option<(&str, u8)>) -> Counters {
-        let mut c = Counters { sel: 0, system: false, inc: false, dec: false, disp: false, p: Rc::new(RefCell::new(Pending::default())) };
+        let mut c = Counters { sel: 0, system: false, inc: false, dec: false, disp: false, p: Rc::new(RefCell::new(Pending::default())), focus: dlg::Focus::new(0) };
         if let Some((name, level)) = at {
             c.system = system_idx(name).is_some();
             c.sel = rows(&wp.ed_ref().doc, c.system).iter().position(|r| r.name.eq_ignore_ascii_case(name) && r.level == level.max(1)).unwrap_or(0);
@@ -442,6 +451,27 @@ impl Counters {
         }
     }
 
+    /// Can place `k` of the 6.2 box be chosen now (`cur`: the row the
+    /// list stands on)?  The dim ones are passed over.
+    fn place_on(k: usize, cur: Option<&Row>) -> bool {
+        match k {
+            2 | 3 => cur.is_some_and(|r| !r.sys),
+            4..=8 | F8_AT => cur.is_some(),
+            _ => true,
+        }
+    }
+
+    /// What Enter or Space on place `k` does: the key of that place.
+    fn place_key(k: usize) -> Option<Input> {
+        match k {
+            0 => None,
+            k if k <= PLACES.len() => Some(Input::Char(PLACES[k - 1])),
+            F8_AT => Some(Input::Func(Func::Underline)),
+            k if k == F8_AT + 1 => Some(Input::Func(Func::Exit)),
+            _ => Some(Input::Func(Func::Cancel)),
+        }
+    }
+
     fn no_counter(wp: &mut Wp) -> Outcome {
         wp.flash("Create a counter first (1), or list the system counters (S)");
         Outcome::Keep
@@ -457,6 +487,7 @@ impl Screen for Counters {
     }
     fn mouse_select(&mut self, _wp: &mut Wp, n: usize, _double: bool) -> Outcome {
         self.sel = n;
+        self.focus = dlg::Focus::new(0);
         Outcome::Keep
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
@@ -464,6 +495,24 @@ impl Screen for Counters {
         let boxed = dlg::on();
         let row = self.row(wp);
         let n = rows(&wp.ed_ref().doc, self.system).len();
+        if boxed {
+            // the focus: Tab, Shift-Tab (and the arrows away from the
+            // list) move it over the places that can be chosen; Enter or
+            // Space acts on it (Enter on the list is OK)
+            let list_keys = self.focus.at == 0 && matches!(i, Input::Func(Func::Up | Func::Down));
+            if !list_keys && self.focus.key(i, N_PLACES) {
+                let fwd = matches!(dlg::focus_step(i), Some(true));
+                while !Self::place_on(self.focus.at, row.as_ref()) {
+                    self.focus.at = dlg::step(self.focus.at, N_PLACES, fwd);
+                }
+                return Outcome::Keep;
+            }
+            if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+                if let Some(k) = Self::place_key(self.focus.at) {
+                    return self.input(wp, &k);
+                }
+            }
+        }
         let key = match i {
             Input::Char(c) => c.to_ascii_lowercase(),
             _ => '\0',
@@ -650,15 +699,30 @@ impl Screen for Counters {
         // cannot be edited or deleted
         let none = cur.is_none();
         let sys = cur.is_some_and(|r| r.sys);
+        // (the item with the focus: its label in reverse)
+        let f = |k: usize| self.focus.is(k);
         for (r, (key, l)) in [('1', "~Create..."), ('2', "~Edit..."), ('3', "~Delete")].into_iter().enumerate() {
             if r > 0 && (none || sys) {
                 dlg::choice_off(g, rx + 2, y + 3 + r, key, l);
             } else {
                 dlg::choice(wp, g, rx + 2, y + 3 + r, key, l, r == 0);
+                if f(r + 1) {
+                    dlg::label(g, rx + 5, y + 3 + r, l, true);
+                }
             }
         }
         dlg::inner(g, rx, y + 7, rw, 7, "Value");
-        let value_choice = |g: &mut Grid, row: usize, key: char, l: &str| if none { dlg::choice_off(g, rx + 2, row, key, l) } else { dlg::choice(wp, g, rx + 2, row, key, l, false) };
+        let value_choice = |g: &mut Grid, row: usize, key: char, l: &str| {
+            if none {
+                dlg::choice_off(g, rx + 2, row, key, l)
+            } else {
+                let e = dlg::choice(wp, g, rx + 2, row, key, l, false);
+                if f(PLACES.iter().position(|&p| p == key).map_or(0, |p| p + 1)) {
+                    dlg::label(g, rx + 5, row, l, true);
+                }
+                e
+            }
+        };
         let c = value_choice(g, y + 8, '4', "Set ~Method");
         g.text(c + 2, y + 8, &format!("[{:<13}↕]", METHODS[(meth as usize).min(4)]), dlg::BOX);
         let c = value_choice(g, y + 9, '5', "Set ~Value");
@@ -668,22 +732,34 @@ impl Screen for Counters {
             let (st, mn) = if none { (dlg::dim(), dlg::dim()) } else { (dlg::BOX, dlg::MN) };
             let c = g.text(rx + 2, row, &format!("{key}."), mn);
             let c = g.text(c, row, if on { " [X] " } else { " [ ] " }, st);
-            let e = g.text_mn(c, row, l, st, mn);
+            let e = if !none && f(6 + r) { dlg::label(g, c, row, l, true) } else { g.text_mn(c, row, l, st, mn) };
             if !none {
                 wp.hit(row, rx + 2, e, HitAction::Input(Input::Char(key)));
             }
         }
         g.text(lx, y + 14, ". Denotes system counter", dlg::BOX);
         dlg::choice(wp, g, rx + 1, y + 14, 'N', "~Name Search", false);
+        if f(9) {
+            dlg::label(g, rx + 4, y + 14, "~Name Search", true);
+        }
         let c = g.text(rx + 1, y + 15, "S.", dlg::MN);
         let c = g.text(c, y + 15, if self.system { " [X] " } else { " [ ] " }, dlg::BOX);
-        let e2 = g.text_mn(c, y + 15, "List ~System Counters", dlg::BOX, dlg::MN);
+        let e2 = dlg::label(g, c, y + 15, "List ~System Counters", f(10));
         wp.hit(y + 15, rx + 1, e2, HitAction::Input(Input::Char('s')));
         let by = y + h - 2;
-        dlg::button_hit(wp, g, x + 2, by, "Increment & Display F8", false, (!none).then_some(HitAction::Input(Input::Func(Func::Underline))));
-        let b = dlg::button(wp, g, x + w - 20, by, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, by, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = Some((lx + 1, y + 3 + sel - top.min(sel)));
+        dlg::button_hit(wp, g, x + 2, by, "Increment & Display F8", f(F8_AT), (!none).then_some(HitAction::Input(Input::Func(Func::Underline))));
+        let b = dlg::button(wp, g, x + w - 20, by, "OK", f(F8_AT + 1), Input::Func(Func::Exit));
+        dlg::button(wp, g, b + 2, by, "Cancel", f(F8_AT + 2), Input::Func(Func::Cancel));
+        g.cursor = Some(match self.focus.at {
+            0 => (lx + 1, y + 3 + sel - top.min(sel)),
+            k if k == F8_AT => (x + 3, by),
+            k if k == F8_AT + 1 => (x + w - 19, by),
+            k if k == F8_AT + 2 => (b + 3, by),
+            k @ 1..=3 => (rx + 5, y + 2 + k),
+            k @ 4..=8 => (rx + 5, y + 4 + k),
+            9 => (rx + 4, y + 14),
+            _ => (rx + 5, y + 15),
+        });
     }
 }
 
@@ -948,6 +1024,53 @@ mod tests {
         wp.input(Input::Func(F::Underline));
         let els = &wp.ed_ref().doc.els;
         assert_eq!(els[els.len() - 2..], [c("Figure Box", 1, CountOp::Inc), c("Figure Box", 1, CountOp::Disp)]);
+        crate::dlg::set(false);
+    }
+
+    /// The ground of the first cell of `w` on the screen.
+    fn bg_of(wp: &Wp, w: &str) -> crate::grid::Rgb {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let rows: Vec<String> = g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect()).collect();
+        let (y, line) = rows.iter().enumerate().find(|(_, l)| l.contains(w)).unwrap_or_else(|| panic!("no {w}"));
+        let x = line[..line.find(w).unwrap()].chars().count();
+        g.cells[y * g.cols + x].bg
+    }
+
+    #[test]
+    fn counters_box_has_a_focus_tab_moves() {
+        let mut wp = new_wp(true);
+        wp.ed().doc.opts.counters.push(CounterDef { name: "Part".into(), methods: vec![0] });
+        wp.input(Input::Func(F::Format));
+        keys(&mut wp, "64");
+        // the focus starts on the list; Tab to 6 Increment, Space ticks it
+        for _ in 0..6 {
+            wp.input(Input::Func(F::Tab));
+        }
+        assert_eq!(bg_of(&wp, "Increment"), crate::dlg::SEL.bg);
+        keys(&mut wp, " ");
+        assert!(text_screen(&wp).contains("6. [X] Increment"));
+        // the letters still act wherever the focus is
+        keys(&mut wp, "8");
+        assert!(text_screen(&wp).contains("8. [X] Display in Document"));
+        // Shift-Tab from the list goes round to Cancel, then OK
+        for _ in 0..6 {
+            wp.input(Input::Func(F::MarRel));
+        }
+        wp.input(Input::Func(F::MarRel));
+        assert_eq!(bg_of(&wp, " Cancel "), crate::dlg::SEL.bg);
+        wp.input(Input::Func(F::Up));
+        assert_eq!(bg_of(&wp, " OK "), crate::dlg::SEL.bg);
+        assert_ne!(bg_of(&wp, " Cancel "), crate::dlg::SEL.bg);
+        wp.input(Input::Func(F::Enter));
+        assert_eq!(wp.ed_ref().doc.els, vec![c("Part", 1, CountOp::Inc), c("Part", 1, CountOp::Disp)]);
+        // Enter on Cancel: nothing
+        wp.input(Input::Func(F::Format));
+        keys(&mut wp, "64");
+        wp.input(Input::Func(F::MarRel));
+        keys(&mut wp, "6");
+        wp.input(Input::Func(F::Enter));
+        assert_eq!(wp.ed_ref().doc.els.len(), 2);
         crate::dlg::set(false);
     }
 

@@ -1464,8 +1464,7 @@ pub fn run_file(wp: &mut Wp, p: &Path) {
     }
 }
 
-/// Play a macro from its source text.
-#[cfg(test)]
+/// Play a macro from its source text (also a macro of a 6.x keyboard).
 pub fn run_source(wp: &mut Wp, name: &str, src: &str) -> Result<(), Vec<CompileError>> {
     let prog = compile_for(wp, src)?;
     with_vm(wp, |vm, _| {

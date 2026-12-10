@@ -509,7 +509,7 @@ impl StylesList {
             }
             5 => {
                 let dflt = library_prompt(wp);
-                Outcome::Replace(Prompt::new("Filename:", &dflt, move |wp, s| {
+                Outcome::Replace(crate::fileprompt::FilePrompt::new(Prompt::new("Filename:", &dflt, move |wp, s| {
                     if let Some(s) = s.filter(|s| !s.trim().is_empty()) {
                         let p = wp.resolve_path(s.trim());
                         if let Err(e) = save_library(&p, &wp.ed_ref().doc.styles) {
@@ -517,15 +517,15 @@ impl StylesList {
                         }
                     }
                     Some(styles_list(sel))
-                }))
+                }), "styles").title("Save Styles"))
             }
-            6 => Outcome::Replace(Prompt::new("Filename:", "", move |wp, s| {
+            6 => Outcome::Replace(crate::fileprompt::FilePrompt::new(Prompt::new("Filename:", "", move |wp, s| {
                 if let Some(s) = s.filter(|s| !s.trim().is_empty()) {
                     let p = wp.resolve_path(s.trim());
                     return retrieve(wp, &p, sel);
                 }
                 Some(styles_list(sel))
-            })),
+            }), "styles").title("Retrieve Styles")),
             styles62::COPY => {
                 let marked = view(|v| v.marked.clone());
                 match row {
@@ -1368,7 +1368,7 @@ fn outline_in_use(wp: &Wp) -> String {
 /// Shift-F5, Outline, 6 Outline Style: the list, the bar on the style in use.
 pub fn outline_list(wp: &Wp) -> Box<dyn Screen> {
     let cur = outline_in_use(wp);
-    Box::new(OutlineList { sel: outline_rows(&wp.ed_ref().doc).iter().position(|r| r.0 == cur).unwrap_or(0) })
+    Box::new(OutlineList { sel: outline_rows(&wp.ed_ref().doc).iter().position(|r| r.0 == cur).unwrap_or(0), focus: crate::dlg::Focus::new(0) })
 }
 
 /// The outline style `name` of the document's style list (a predefined
@@ -1387,6 +1387,8 @@ fn define_style(wp: &mut Wp, name: &str, def: ParNumDef) -> Box<dyn Screen> {
 
 struct OutlineList {
     sel: usize,
+    /// (6.x) the list (0), the four choices, Close
+    focus: crate::dlg::Focus,
 }
 
 const OUTLINE_KEYS: [(char, &str); 4] = [('1', "~Select"), ('2', "~Create..."), ('3', "~Edit..."), ('4', "~Delete...")];
@@ -1442,6 +1444,20 @@ impl Screen for OutlineList {
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let n = outline_rows(&wp.ed_ref().doc).len();
+        // 6.x: Tab leaves the list (where Up and Down stay its own) for
+        // the choices and Close; Enter or Space acts on the focus
+        if crate::dlg::on() {
+            let list = self.focus.at == 0 && matches!(i, Input::Func(Func::Up | Func::Down));
+            if !list && self.focus.key(i, OUTLINE_KEYS.len() + 2) {
+                return Outcome::Keep;
+            }
+            match (i, self.focus.at) {
+                (Input::Func(Func::Enter) | Input::Char(' '), 0) => {}
+                (Input::Func(Func::Enter) | Input::Char(' '), k) if k <= OUTLINE_KEYS.len() => return self.act(wp, k - 1),
+                (Input::Func(Func::Enter) | Input::Char(' '), _) => return Outcome::Close,
+                _ => {}
+            }
+        }
         match i {
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
             Input::Func(Func::Down) => self.sel = (self.sel + 1).min(n.saturating_sub(1)),
@@ -1460,6 +1476,7 @@ impl Screen for OutlineList {
 
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
         self.sel = n;
+        self.focus = crate::dlg::Focus::new(0);
         if double { self.act(wp, 0) } else { Outcome::Keep }
     }
 
@@ -1488,10 +1505,18 @@ impl Screen for OutlineList {
             }
             for (k, (key, label)) in OUTLINE_KEYS.iter().enumerate() {
                 dlg::choice(wp, g, x + [3, 16][k / 2], y + vis + 5 + k % 2, *key, label, k == 0);
+                if self.focus.is(k + 1) {
+                    dlg::label(g, x + [6, 19][k / 2], y + vis + 5 + k % 2, label, true);
+                }
             }
             g.text(x + 23, y + h - 2, "• predefined", dlg::BOX);
-            dlg::button(wp, g, x + w - 12, y + h - 2, "Close", false, Input::Func(Func::Exit));
-            g.cursor = Some((lx + 2, y + 4 + self.sel.saturating_sub(top)));
+            let close = OUTLINE_KEYS.len() + 1;
+            dlg::button(wp, g, x + w - 12, y + h - 2, "Close", self.focus.is(close), Input::Func(Func::Exit));
+            g.cursor = Some(match self.focus.at {
+                0 => (lx + 2, y + 4 + self.sel.saturating_sub(top)),
+                k if k == close => (x + w - 11, y + h - 2),
+                k => (x + [6, 19][(k - 1) / 2], y + vis + 5 + (k - 1) % 2),
+            });
             return;
         }
         let st = wp.theme.normal;
@@ -1530,6 +1555,41 @@ mod tests {
 
     fn typed(s: &str) -> Vec<Input> {
         s.chars().map(Input::Char).collect()
+    }
+
+    #[test]
+    fn the_outline_style_list_of_6_2_has_a_focus() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        crate::dlg::set(true);
+        let mut wp = wp();
+        let s = outline_list(&wp);
+        wp.push(s);
+        let bg = |wp: &Wp, line_has: &str, w: &str| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            let rows: Vec<String> = g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect()).collect();
+            let (row, l) = rows.iter().enumerate().find(|(_, l)| l.contains(line_has)).unwrap();
+            g.cells[row * g.cols + l[..l.find(w).unwrap()].chars().count() + 1].bg
+        };
+        // the list keeps Up and Down; Tab: 1 Select, 2 Create, ... Close
+        keys(&mut wp, &[Input::Func(Func::Down), Input::Func(Func::Tab)]);
+        assert_eq!(bg(&wp, "1.→Select", "Select"), crate::dlg::SEL.bg);
+        keys(&mut wp, &[Input::Func(Func::MarRel), Input::Func(Func::MarRel)]);
+        assert_eq!(bg(&wp, " Close ", " Close "), crate::dlg::SEL.bg);
+        // Enter on Close
+        keys(&mut wp, &[Input::Func(Func::Enter)]);
+        assert!(!wp.has_screens());
+        // Enter on Select takes the row the list stands on (the one after the style in use)
+        let rows = outline_rows(&wp.ed_ref().doc);
+        let cur = outline_in_use(&wp);
+        let k = rows.iter().position(|r| r.0 == cur).unwrap_or(0);
+        let s = outline_list(&wp);
+        wp.push(s);
+        keys(&mut wp, &[Input::Func(Func::Down), Input::Func(Func::Tab), Input::Char(' ')]);
+        assert!(!wp.has_screens());
+        let want = rows[(k + 1).min(rows.len() - 1)].0.clone();
+        assert!(matches!(&wp.ed_ref().doc.els[..], [El::Code(Code::ParNumDef(d))] if sys::outline_name(d) == want), "{:?}", wp.ed_ref().doc.els);
+        crate::dlg::set(false);
     }
 
     #[test]

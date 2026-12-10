@@ -534,9 +534,30 @@ impl Screen for SsForm {
     fn full_screen(&self) -> bool {
         true
     }
+    fn takes_file(&self) -> bool {
+        true
+    }
+    /// 6.x: F5 File List, F6 QuickList give the spreadsheet file.
+    fn take_file(&mut self, _wp: &mut Wp, path: &str, _select: bool) -> Outcome {
+        self.file = path.to_string();
+        self.editing = None;
+        Outcome::Keep
+    }
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         self.error = None;
+        if crate::dlg::on() && !self.choosing && matches!(i, Input::Func(Func::List | Func::Bold)) {
+            let text = match &self.editing {
+                Some((0, buf)) => buf.iter().collect(),
+                _ => self.file.clone(),
+            };
+            let spec = crate::fileprompt::list_spec(wp, &text, None, "*.*");
+            if matches!(i, Input::Func(Func::Bold)) {
+                let (d, _) = crate::filelist::split_pattern(std::path::Path::new(&spec));
+                return Outcome::Push(crate::quickfinder::quicklist(None, d));
+            }
+            return Outcome::Push(crate::fileprompt::select_list(wp, &spec));
+        }
         if self.choosing {
             match i {
                 Input::Char('1') | Input::Char('t') | Input::Char('T') => self.table = true,
@@ -639,6 +660,15 @@ impl Screen for SsForm {
             let c = g.text(0, fr, "Selection: ", st);
             g.text(c, fr, "0", st);
             cursor = Some((c, fr));
+        }
+        // 6.x: the file from File List or QuickList
+        if crate::dlg::on() && !self.choosing && g.cols > 60 {
+            let mut c = g.cols - 36;
+            for (label, key) in [("File List... F5", Func::List), ("QuickList... F6", Func::Bold)] {
+                let e = crate::fileprompt::text_keys(g, c, fr, label, st, hi);
+                wp.hit(fr, c, e, crate::ui::HitAction::Input(Input::Func(key)));
+                c = e + 3;
+            }
         }
         g.cursor = cursor;
     }

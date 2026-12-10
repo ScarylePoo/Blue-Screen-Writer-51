@@ -296,7 +296,7 @@ Both options are standard **No**. They are not shown in the Environment menu whe
 3. Choose **1 Move**, **2 Copy**, **3 Delete** or **4 Append**.
 4. For Move and Copy, move the cursor and press **Enter**.
 
-**Append** adds the Block to the end of another document on disk, as in 5.1. Type the file name at `Append to:`. If the file does not exist yet, it is created; a name without an extension gets the default format's (`.docx`). The text stays in your document. Append is also the fourth choice after **1 Sentence**, **2 Paragraph** or **3 Page** without a Block.
+**Append** adds the Block to the end of another document on disk, as in 5.1. Type the file name at `Append to:`. If the file does not exist yet, it is created; a name without an extension gets the default format's (`.docx`). The text stays in your document, and the status line says `Appended to` and the file's name. Append is also the fourth choice after **1 Sentence**, **2 Paragraph** or **3 Page** without a Block.
 
 ### Append to Clipboard
 
@@ -315,7 +315,9 @@ Collects several pieces of text so that you can paste them together.
 
 Each piece is put behind what the clipboard and the Retrieve Block memory already hold.
 
-**Limits:** with the extras hidden (**Shift-F1**, **2**, **X**) the choice is not in the 5.1 menu. **Edit**, **Append** on the menu bar has only *To File*.
+**Limits:** with the extras hidden (**Shift-F1**, **2**, **X**) the choice is not in the 5.1 menu. In the 5.1 interface **Edit**, **Append** on the menu bar has only *To File*.
+
+*6.2 interface:* the menu bar's **Edit**, **Append** has **To File...** and **To Clipboard**, as in WordPerfect 6.2. Both take the Block or, with no Block on, the whole document. To File asks for the file in the `Append to` box.
 
 ### A tabular column (Ctrl-F4, 2)
 

@@ -315,9 +315,9 @@ const COACHES: &[Coach] = &[
     Coach {
         name: "Save, other formats, print",
         steps: &[
-            edit("F10 saves: type a name and press Enter. The file is a .docx, which Word opens too.", &[k(F::Save)], Some(open)),
+            edit("F10 saves: type a name and press Enter. The file is a .docx, which Word opens too.|F10 is Save As: type a name and press Enter. The file is a .docx, which Word opens too. Ctrl-F12 saves a document that has a name at once.", &[k(F::Save)], Some(open)),
             act("{Cancel} leaves without saving. (F7 is Exit: it offers to save and then to leave the document.)", Need::Menu, cancel_all, Some(closed)),
-            edit("Ctrl-F5, 3 Save As lists the other formats: PDF, OpenDocument, RTF, text, 5.1 and more.", &[k(F::TextInOut), T("3")], Some(open)),
+            edit("Ctrl-F5, 3 Save As lists the other formats: PDF, OpenDocument, RTF, text, 5.1 and more.|The other formats: PDF, OpenDocument, RTF, text, 5.1 and more. The box of F10 has them under Format.", &[k(F::TextInOut), T("3")], Some(open)),
             act("A number picks the format; then comes the name. For now: {Cancel}.", Need::Menu, cancel_all, Some(closed)),
             edit("Shift-F7 is Print: 1 Full Document, 2 Page. 6 View Document shows the pages first.|Shift-F7 is Print: 1 Full Document, 2 Page. 7 Print Preview shows the pages first.", &[k(F::Print)], Some(open)),
             act("S chooses the printer. {Cancel} leaves without printing.", Need::Menu, cancel_all, Some(closed)),

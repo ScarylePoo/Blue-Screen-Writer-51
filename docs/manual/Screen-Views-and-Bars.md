@@ -103,7 +103,7 @@ All bars are rows at the top of the screen, under the menu bar (the Button Bar c
 | Vertical Scroll Bar | **Shift-F1**, **2**, **V** | **View**, **Vertical Scroll Bar** |
 | Horizontal Scroll Bar | **Shift-F1**, **2**, **H** | **View**, **Horizontal Scroll Bar** |
 
-In the 5.1 interface each of these letters asks Yes or No (for example `Ribbon No (Yes)`; the value now is shown first). In the 6.2 interface the same switches are also in Setup: **Shift-F1**, **2** Display, **S** Screen Setup, then **1** Screen Options (**R** Ribbon, **O** Outline Bar, **B** Button Bar) or **4** Window Options (**1** Framed Window, **3** Hor. Scroll Bar, **V** Vert. Scroll Bar, **R** Ruler). The same choices switch a bar off again. Each is kept in `settings.txt` (`button_bar`, `ribbon`, `outline_bar`, `ruler`, `scroll_bar`, `hscroll_bar`, each `yes` or `no`).
+In the 5.1 interface each of these letters asks Yes or No (for example `Ribbon No (Yes)`; the value now is shown first). In the 6.2 interface the same switches are also in Setup: **Shift-F1**, **2** Display, **3** Screen Setup, then **1** Screen Options (**4** Ribbon, **5** Outline Bar, **7** Button Bar) or **4** Window Options (**1** Framed Window, **3** Hor. Scroll Bar, **5** Vert. Scroll Bar, **6** Ruler). The same choices switch a bar off again. Each is kept in `settings.txt` (`button_bar`, `ribbon`, `outline_bar`, `ruler`, `scroll_bar`, `hscroll_bar`, each `yes` or `no`).
 
 Screen Options also holds **1** Pull-Down Menus and **2** Alt Key Activates Menus; see *The menu bar* below.
 

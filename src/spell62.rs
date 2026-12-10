@@ -25,9 +25,26 @@ const MENU: [(char, &str); 9] = [
     ('N', "La~nguage..."),
     ('G', "~Grammar..."),
 ];
+/// The number of choices of the Speller box (its Close button comes next).
+pub(super) const MENU62: usize = MENU.len();
 const NOT_FOUND: [&str; 8] = ["Skip Once", "Skip in this Document", "Add to Dictionary", "Edit Word", "Look Up...", "Ignore Numbers", "Replace Word", "Select Dictionary..."];
 const DOUBLE: [(char, &str); 4] = [('1', "Skip"), ('3', "Delete 2nd Word"), ('4', "Edit Word"), ('5', "Disable Double Word Checking")];
 const CASE: [(char, &str); 4] = [('1', "Skip"), ('3', "Replace Word"), ('4', "Edit Word"), ('5', "Disable Case Checking")];
+
+/// The choices of the Speller box that can do nothing now, as 6.2 shows
+/// them dim: with no word in the document 1 to 4 and C Count Words, with
+/// none at or after the cursor 1 Word and 4 From Cursor.
+fn menu_off(wp: &Wp) -> Vec<char> {
+    let e = wp.ed_ref();
+    let (els, len) = (&e.doc.els, e.doc.els.len());
+    if next_word(els, 0, len).is_none() {
+        vec!['1', '2', '3', '4', 'C']
+    } else if next_word(els, word_start(els, e.cursor), len).is_none() {
+        vec!['1', '4']
+    } else {
+        Vec::new()
+    }
+}
 
 impl Spell {
     /// A key in the 6.x interface: the key of 5.1 that does the same, or
@@ -35,7 +52,19 @@ impl Spell {
     pub(super) fn key62(&mut self, wp: &mut Wp, i: &Input) -> Option<Input> {
         let same = || Some(i.clone());
         let shown = self.list.len().saturating_sub(self.page * PER_PAGE).min(PER_PAGE);
+        // the Speller box: Tab and the arrows move the focus, Enter acts on it
+        if self.st == St::Menu {
+            if self.focus62.key(i, MENU62 + 1) {
+                return None;
+            }
+            if *i == Input::Func(Func::Enter) && self.focus62.at < MENU62 {
+                return self.key62(wp, &Input::Char(MENU[self.focus62.at].0));
+            }
+        }
         match (&self.st, i) {
+            // (a choice shown dim does nothing)
+            (St::Menu, Input::Char(c)) if menu_off(wp).contains(&c.to_ascii_uppercase()) => None,
+            (St::NotFound, Input::Char(c)) if self.not_found_off().contains(c) => None,
             (St::Menu, Input::Char(c)) => match c.to_ascii_lowercase() {
                 '4' | 'f' => {
                     self.begin(wp, Kind::FromCursor);
@@ -135,11 +164,30 @@ impl Spell {
         }
     }
 
-    /// Numbered choices one below the other; each can be chosen with the mouse.
-    fn choices(wp: &Wp, g: &mut Grid, x: usize, y: usize, items: &[(char, &str)]) {
+    /// The choices of Word Not Found that can do nothing now: 7 Replace
+    /// Word without a suggestion, 6 Ignore Numbers when they are ignored.
+    fn not_found_off(&self) -> Vec<char> {
+        let mut off = Vec::new();
+        if self.chk.ignore_numbers {
+            off.push('6');
+        }
+        if self.list.len() <= self.page * PER_PAGE {
+            off.push('7');
+        }
+        off
+    }
+
+    /// Numbered choices one below the other; each can be chosen with the
+    /// mouse, but those in `off`, which can do nothing now: dim.
+    /// The choice `focus` has the focus.
+    fn choices(wp: &Wp, g: &mut Grid, x: usize, y: usize, items: &[(char, &str)], off: &[char], focus: Option<usize>) {
         for (k, (key, label)) in items.iter().enumerate() {
+            if off.contains(key) {
+                dlg::choice_off(g, x, y + k, *key, label);
+                continue;
+            }
             let c = g.text(x, y + k, &format!("{key}. "), dlg::MN);
-            let e = g.text_mn(c, y + k, label, dlg::BOX, dlg::MN);
+            let e = dlg::label(g, c, y + k, label, focus == Some(k));
             wp.hit(y + k, x, e, HitAction::Input(Input::Char(key.to_ascii_lowercase())));
         }
     }
@@ -166,17 +214,17 @@ impl Spell {
                 let lw = g.cols.saturating_sub(side + 4);
                 let cx = lw + 5;
                 match &self.st {
-                    St::Double => Self::choices(wp, g, 3, y + 3, &DOUBLE),
+                    St::Double => Self::choices(wp, g, 3, y + 3, &DOUBLE, &[], None),
                     St::Case(fix) => {
                         let c = g.text(3, y + 2, "Replace with: ", dlg::BOX);
                         g.text(c, y + 2, fix, dlg::MN);
-                        Self::choices(wp, g, 3, y + 4, &CASE);
+                        Self::choices(wp, g, 3, y + 4, &CASE, &[], None);
                     }
                     _ => {
                         g.text(2, y + 2, "Suggestions:", dlg::BOX);
                         self.words62(wp, g, 2, y + 3, lw, true);
                         let items: Vec<(char, &str)> = NOT_FOUND.iter().enumerate().map(|(k, l)| ((b'1' + k as u8) as char, *l)).collect();
-                        Self::choices(wp, g, cx, y + 3, &items);
+                        Self::choices(wp, g, cx, y + 3, &items, &self.not_found_off(), None);
                     }
                 }
                 let by = y + LOWER - 2;
@@ -240,17 +288,16 @@ impl Spell {
                 let (w, h) = (42.min(g.cols), MENU.len() + 6);
                 let (x, y) = dlg::place(g, w, h);
                 dlg::frame(g, x, y, w, h, "Speller");
-                Self::choices(wp, g, x + 4, y + 2, &MENU);
+                Self::choices(wp, g, x + 4, y + 2, &MENU, &menu_off(wp), Some(self.focus62.at));
                 // (the language the dictionary is for)
                 g.text(x + 20, y + 2 + 7, &truncate(&lang.shown(), w.saturating_sub(23)), dlg::BOX);
                 let by = y + h - 2;
                 if let Some(m) = &self.msg {
                     g.text(x + 2, by - 1, &truncate(m, w - 4), dlg::BOX);
                 }
-                let c = g.text(x + 4, by, "Setup... Shft+F1", dlg::BOX);
-                wp.hit(by, x + 4, c, HitAction::Input(Input::Func(Func::Setup)));
-                dlg::button(wp, g, x + w - 10, by, "Close", true, Input::Func(Func::Exit));
-                g.cursor = Some((x + w - 9, by));
+                dlg::key_button(wp, g, x + 3, by, "Setup...", "Shft+F1", false, Some(HitAction::Input(Input::Func(Func::Setup))));
+                dlg::button(wp, g, x + w - 10, by, "Close", self.focus62.is(MENU62), Input::Func(Func::Exit));
+                g.cursor = Some(if self.focus62.at < MENU62 { (x + 7, y + 2 + self.focus62.at) } else { (x + w - 9, by) });
             }
         }
     }
@@ -442,6 +489,59 @@ mod tests {
         }
         keys(&mut wp, "3");
         assert!(text(&wp).contains("and There it ends"), "{}", text(&wp));
+        crate::dlg::set(false);
+    }
+
+    /// The cell where `s` begins on the screen.
+    fn cell(wp: &Wp, s: &str) -> crate::grid::Cell {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let t = screen(wp);
+        let (r, line) = t.lines().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{t}"));
+        g.cells[r * g.cols + line[..line.find(s).unwrap()].chars().count()]
+    }
+
+    /// Issue #12: the choices that can do nothing now are dim, and their
+    /// keys do nothing.
+    #[test]
+    fn choices_that_can_do_nothing_are_dim() {
+        // no word in the document: 1 to 4 and C dim, 5 and 6 not
+        let Some(mut wp) = speller("  ") else { return };
+        for k in ["1. Word", "2. Page", "3. Document", "4. From Cursor", "C. Count Words"] {
+            assert_eq!(cell(&wp, k).fg, dlg::dim().fg, "{k}\n{}", screen(&wp));
+        }
+        assert_eq!(cell(&wp, "5. Look Up").fg, dlg::MN.fg);
+        keys(&mut wp, "3");
+        assert!(screen(&wp).contains("═ Speller ═") && !screen(&wp).contains("Word count"), "{}", screen(&wp));
+        f(&mut wp, Func::Exit);
+        // the cursor behind the last word: 1 Word and 4 From Cursor
+        let Some(mut wp) = speller("Some words.  ") else { return };
+        f(&mut wp, Func::Cancel);
+        wp.ed().cursor = wp.ed_ref().doc.els.len();
+        f(&mut wp, Func::Spell);
+        assert_eq!(cell(&wp, "1. Word").fg, dlg::dim().fg, "{}", screen(&wp));
+        assert_eq!(cell(&wp, "4. From Cursor").fg, dlg::dim().fg);
+        assert_eq!(cell(&wp, "3. Document").fg, dlg::MN.fg);
+        f(&mut wp, Func::Exit);
+        // Word Not Found: 6 Ignore Numbers once they are ignored, 7 without a suggestion
+        let Some(mut wp) = speller("One numbrr and xqzvxqj.") else { return };
+        keys(&mut wp, "3");
+        assert_eq!(cell(&wp, "7. Replace Word").fg, dlg::MN.fg, "{}", screen(&wp));
+        keys(&mut wp, "1");
+        assert!(screen(&wp).contains("Word: xqzvxqj"), "{}", screen(&wp));
+        let none = !screen(&wp).contains("A. ");
+        assert_eq!(cell(&wp, "7. Replace Word").fg == dlg::dim().fg, none, "{}", screen(&wp));
+        wp.input(Input::Func(Func::Cancel));
+        // the focus: from Close, Down three times is 3 Document, Enter starts it
+        let Some(mut wp) = speller("One numbrr here.") else { return };
+        assert_eq!(cell(&wp, " Close ").bg, dlg::SEL.bg);
+        for _ in 0..3 {
+            f(&mut wp, Func::Down);
+        }
+        assert_eq!(cell(&wp, "Document").bg, dlg::SEL.bg, "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
+        assert!(screen(&wp).contains("Word: numbrr"), "{}", screen(&wp));
+        wp.input(Input::Func(Func::Cancel));
         crate::dlg::set(false);
     }
 

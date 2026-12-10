@@ -905,7 +905,7 @@ pub mod testkit {
     }
 
     pub fn some_opt(pos: TblPos) -> TblOpt {
-        TblOpt { header_rows: 2, pad: [60, 180, 30, 40], neg_paren: false, pos, gray: 25 }
+        TblOpt { header_rows: 2, pad: [60, 180, 30, 40], neg_paren: false, pos, gray: 25, no_auto_row: false }
     }
 
     /// The table of `b` shows what the table of `a` shows: the lines and

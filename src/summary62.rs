@@ -356,12 +356,27 @@ struct Box62 {
     edit: Option<String>,
     /// what Cancel puts back
     orig: (Summary, bool),
+    /// the focus: 0 to 7 the fields (`sel`), then the buttons of `BUTTONS`
+    focus: crate::dlg::Focus,
 }
+
+/// The buttons of the box in the order of Tab, and their keys.
+const BUTTONS: [(&str, Func); 7] = [
+    ("Setup... Shft+F1", Func::Setup),
+    ("Extract Shft+F10", Func::Retrieve),
+    ("Print Shft+F7", Func::Print),
+    ("Save... F10", Func::Save),
+    ("Delete F9", Func::EndField),
+    ("OK", Func::Exit),
+    ("Cancel", Func::Cancel),
+];
+/// The fields, before the buttons.
+const NFIELDS: usize = 8;
 
 impl Box62 {
     fn new(wp: &Wp) -> Box62 {
         let e = wp.ed_ref();
-        Box62 { sel: 0, edit: None, orig: (e.doc.summary.clone(), e.modified) }
+        Box62 { sel: 0, edit: None, orig: (e.doc.summary.clone(), e.modified), focus: crate::dlg::Focus::new(0) }
     }
 
     fn commit(&mut self, wp: &mut Wp) {
@@ -387,6 +402,7 @@ impl Screen for Box62 {
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
         self.commit(wp);
         self.sel = n.min(7);
+        self.focus.at = self.sel;
         if double {
             self.edit = Some(field(&wp.ed_ref().doc.summary, self.sel).clone());
         }
@@ -402,13 +418,15 @@ impl Screen for Box62 {
                 }
                 Input::Func(Func::DelEol) => self.edit.as_mut().unwrap().clear(),
                 Input::Func(Func::Cancel | Func::Esc) => self.edit = None,
-                Input::Func(Func::Enter | Func::Tab | Func::Down) => {
+                Input::Func(Func::Enter) => {
                     self.commit(wp);
                     self.sel = (self.sel + 1).min(7);
+                    self.focus.at = self.sel;
                 }
-                Input::Func(Func::Up) => {
+                // (Tab and the arrows take what was typed and move the focus)
+                Input::Func(Func::Tab | Func::Down | Func::Up) => {
                     self.commit(wp);
-                    self.sel = self.sel.saturating_sub(1);
+                    return self.input(wp, i);
                 }
                 Input::Func(_) => {
                     // (a button key takes what was typed, then does its work)
@@ -418,11 +436,25 @@ impl Screen for Box62 {
             }
             return Outcome::Keep;
         }
+        // Tab and the arrows: the fields, then the buttons; Enter or Space
+        // on a button presses it
+        if self.focus.key(i, NFIELDS + BUTTONS.len()) {
+            if self.focus.at < NFIELDS {
+                self.sel = self.focus.at;
+            }
+            return Outcome::Keep;
+        }
+        if self.focus.at >= NFIELDS {
+            match i {
+                Input::Func(Func::Enter) | Input::Char(' ') => return self.input(wp, &Input::Func(BUTTONS[self.focus.at - NFIELDS].1)),
+                // (typing belongs to the fields)
+                Input::Char(_) | Input::Func(Func::Backspace | Func::DelEol) => return Outcome::Keep,
+                _ => {}
+            }
+        }
         match i {
-            Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
-            Input::Func(Func::Down | Func::Tab) => self.sel = (self.sel + 1).min(7),
-            Input::Func(Func::Home | Func::PgUp) => self.sel = 0,
-            Input::Func(Func::End | Func::PgDn) => self.sel = 7,
+            Input::Func(Func::Home | Func::PgUp) => (self.sel, self.focus.at) = (0, 0),
+            Input::Func(Func::End | Func::PgDn) => (self.sel, self.focus.at) = (7, 7),
             Input::Func(Func::Enter) => self.edit = Some(field(&wp.ed_ref().doc.summary, self.sel).clone()),
             Input::Char(c) => self.edit = Some(format!("{}{c}", field(&wp.ed_ref().doc.summary, self.sel))),
             Input::Func(Func::Backspace) => {
@@ -462,9 +494,10 @@ impl Screen for Box62 {
         g.text(lx, y + 2, "Revision Date:", dlg::BOX);
         g.text(vx, y + 2, &revised(wp), dlg::BOX);
         let s = &wp.ed_ref().doc.summary;
+        let at = self.focus.at;
         for k in 0..8 {
             let (row, lines) = (y + 3 + k, if k == 7 { 3 } else { 1 });
-            let on = k == self.sel;
+            let on = k == self.sel && at < NFIELDS;
             g.text(lx, row, &format!("{}:", FIELDS[k]), if on { dlg::MN } else { dlg::BOX });
             let editing = on && self.edit.is_some();
             let v: Vec<char> = if editing { self.edit.clone().unwrap_or_default() } else { field(s, k).clone() }.chars().collect();
@@ -493,15 +526,20 @@ impl Screen for Box62 {
         }
         let f = |f: Func| Input::Func(f);
         let mut c = x + 3;
-        for (label, key) in [("Setup... Shft+F1", Func::Setup), ("Extract Shft+F10", Func::Retrieve)] {
-            c = dlg::button(wp, g, c, y + 14, label, false, f(key)) + 2;
+        for (k, (label, key)) in BUTTONS.iter().enumerate() {
+            let (bx, by) = match k {
+                5 => (x + w - 20, y + 16),
+                6 => (x + w - 12, y + 16),
+                2 => (x + 3, y + 16),
+                _ => (c, if k < 2 { y + 14 } else { y + 16 }),
+            };
+            // (OK is the default while a field has the focus)
+            let sel = at == NFIELDS + k || (k == 5 && at < NFIELDS);
+            c = dlg::button(wp, g, bx, by, label, sel, f(*key)) + 2;
+            if at == NFIELDS + k {
+                g.cursor = Some((bx + 1, by));
+            }
         }
-        c = x + 3;
-        for (label, key) in [("Print Shft+F7", Func::Print), ("Save... F10", Func::Save), ("Delete F9", Func::EndField)] {
-            c = dlg::button(wp, g, c, y + 16, label, false, f(key)) + 2;
-        }
-        dlg::button(wp, g, x + w - 20, y + 16, "OK", true, f(Func::Exit));
-        dlg::button(wp, g, x + w - 12, y + 16, "Cancel", false, f(Func::Cancel));
     }
 }
 
@@ -705,6 +743,47 @@ mod tests {
         func(&mut wp, Func::Retrieve);
         assert_eq!(wp.ed_ref().doc.summary.subject, "The broken mill wheel");
         crate::dlg::set_extras(true);
+    }
+
+    /// The focus (forum): Tab goes through the fields and on to the
+    /// buttons, Shift-Tab back; Enter presses the button with the focus.
+    #[test]
+    fn tab_goes_through_the_fields_to_the_buttons() {
+        let mut wp = summary(true);
+        let bg = |wp: &Wp, s: &str| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            let t = screen(wp);
+            let (y, line) = t.lines().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{t}"));
+            g.cells[y * g.cols + line[..line.find(s).unwrap()].chars().count()].bg
+        };
+        // typing, Tab: the next field takes the next typing
+        keys(&mut wp, "Mill");
+        func(&mut wp, Func::Tab);
+        keys(&mut wp, "Letter");
+        func(&mut wp, Func::MarRel);
+        let sm = wp.ed_ref().doc.summary.clone();
+        assert_eq!((field(&sm, 0).as_str(), field(&sm, 1).as_str()), ("Mill", "Letter"));
+        // Shift-Tab from the first field: Cancel; again: OK
+        func(&mut wp, Func::MarRel);
+        assert_eq!(bg(&wp, " Cancel "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        func(&mut wp, Func::MarRel);
+        assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        // Left: Delete F9
+        func(&mut wp, Func::Left);
+        assert_eq!(bg(&wp, " Delete F9 "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        // typing does nothing on a button; Enter asks to delete
+        keys(&mut wp, "x");
+        func(&mut wp, Func::Enter);
+        assert!(screen(&wp).contains("Delete Document Summary?"), "{}", screen(&wp));
+        keys(&mut wp, "n");
+        // Tab Tab: Cancel, Enter puts the summary back as it was
+        func(&mut wp, Func::Tab);
+        func(&mut wp, Func::Tab);
+        func(&mut wp, Func::Enter);
+        assert!(!screen(&wp).contains("Document Summary Fields"), "{}", screen(&wp));
+        assert!(is_empty(&wp.ed_ref().doc.summary));
+        crate::dlg::set(false);
     }
 
     #[test]

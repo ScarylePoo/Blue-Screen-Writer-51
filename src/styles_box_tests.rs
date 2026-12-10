@@ -268,7 +268,8 @@ fn create_from_the_current_paragraph_takes_its_format() {
     assert!(screen(&wp).contains("3. [ ] From the Current Paragraph"), "{}", screen(&wp));
     keys(&mut wp, "3");
     assert!(screen(&wp).contains("3. [X] From the Current Paragraph"));
-    keys(&mut wp, "\n");
+    // (F7 is OK: Enter would act on the item Tab gave the focus to)
+    keys(&mut wp, "^");
     let s = style(&wp, "Par").clone();
     for want in [Code::Just(Justify::Center), Code::LineSpacing(200), Code::Fmt(crate::fmt::Fmt::FirstIndent(600)), Code::AttrOn(Attr::Bold)] {
         assert!(s.on.contains(&El::Code(want.clone())), "no {want:?} in {:?}", s.on);
@@ -276,7 +277,7 @@ fn create_from_the_current_paragraph_takes_its_format() {
     assert_eq!(s.off, vec![c(Code::AttrOff(Attr::Bold))]);
     assert_eq!((s.kind, s.enter), (StyleKind::Paragraph, EnterAction::OffOn));
     // a character style: the font and the attributes only
-    keys(&mut wp, "^2Chr\t22\t3\n");
+    keys(&mut wp, "^2Chr\t22\t3^");
     let s = style(&wp, "Chr").clone();
     assert_eq!((s.kind, s.enter), (StyleKind::Character, EnterAction::HRt));
     assert_eq!(s.on, vec![c(Code::AttrOn(Attr::Bold))]);

@@ -136,6 +136,16 @@ pub trait Screen {
     fn take_text(&mut self, _s: &str) -> bool {
         false
     }
+    /// Asks for a file name: File List and QuickList opened over it hand
+    /// the name chosen back with `take_file` (see `fileprompt`).
+    fn takes_file(&self) -> bool {
+        false
+    }
+    /// A file name chosen in File List or QuickList: `select` is Select
+    /// (the answer), else Use as Pattern (the name into the field to edit).
+    fn take_file(&mut self, _wp: &mut Wp, _path: &str, _select: bool) -> Outcome {
+        Outcome::Keep
+    }
     /// Shows colours to choose from: they stay in colour on the
     /// black-and-white screen.
     fn real_colors(&self) -> bool {
@@ -862,6 +872,56 @@ impl Wp {
 
     /// A Ctrl-letter key of 6.2 on the edit screen (Setup, Work Like,
     /// Ctrl-Letter Keys): what the menu item with this key does.
+    /// A key of 6.2 that 5.1 does not have: F3 Switch To, Ctrl-F5
+    /// Outline, Ctrl-F11 Tab Set, Alt-F11 Table Edit, Shift-F12 Bookmark,
+    /// Ctrl-F12 Save, Alt-F12 Envelope.  Each does what its item of the
+    /// menu bar does.
+    fn key62(&mut self, code: u16) {
+        use crate::keys::*;
+        let keys = |wp: &mut Wp, keys: &[Input]| {
+            for k in keys {
+                wp.input_one(k.clone());
+            }
+        };
+        let c = Input::Char;
+        let f = Input::Func;
+        match code {
+            K62_SWITCH_TO => crate::doclist::open(self),
+            K62_OUTLINE => self.push(crate::styles_ui::outline_menu()),
+            K62_TAB_SET => keys(self, &[f(Func::Format), c('1'), c('t')]),
+            K62_TABLE_EDIT => {
+                let e = self.ed_ref();
+                if crate::tables::table_at(&e.doc.els, e.cursor).is_some() {
+                    keys(self, &[f(Func::ColumnsTable)]);
+                } else {
+                    keys(self, &[f(Func::ColumnsTable), c('2'), c('2')]);
+                }
+            }
+            K62_BOOKMARK => keys(self, &[f(Func::MarkText), c('b')]),
+            K62_ENVELOPE => crate::envelope::menu(self),
+            K62_SAVE => self.save_now(),
+            _ => {}
+        }
+    }
+
+    /// Save (Ctrl-F12 of 6.2): a document with a name is written at once
+    /// (asked first only when the file was changed elsewhere or cannot
+    /// hold everything); without a name the box Save Document.
+    pub fn save_now(&mut self) {
+        let Some(p) = self.ed_ref().path.clone() else { return self.save_flow(false) };
+        if crate::summary62::before_save(self, false) {
+            return;
+        }
+        let elsewhere = p.exists() && crate::history::file_stamp(&p) != self.ed_ref().disk_stamp;
+        if elsewhere || (p.exists() && format_loss(&p, &self.ed_ref().doc, true).is_some()) {
+            if let Some(n) = self.save_to(p, false) {
+                self.push(n);
+            }
+            return;
+        }
+        self.do_save(&p);
+    }
+
     pub(crate) fn shortcut62(&mut self, c: char) {
         let block = self.ed_ref().block_anchor.is_some();
         let keys = |wp: &mut Wp, keys: &[Input]| {
@@ -1680,6 +1740,11 @@ impl Wp {
                 self.shortcut62(c);
                 return;
             }
+            // Repeat of 6.2 (F3 is Switch To there)
+            CtrlLetter('R') if crate::dlg::on() => {
+                self.shortcut62('R');
+                return;
+            }
             // the 5.1 way: ^B, the page number (in text, headers and footers)
             CtrlLetter('B') => self.ed().insert_char('\u{2}'),
             CtrlLetter('Y') => {
@@ -1723,6 +1788,8 @@ impl Wp {
             }
             // a click on a window's title line in Tile / Cascade
             Other(code) if (TILE_KEYS..TILE_KEYS + 9).contains(&code) => self.switch_to((code - TILE_KEYS) as usize),
+            // the keys of 6.2 that 5.1 does not have (keys::map62)
+            Other(code) if crate::keys::name62(code).is_some() => self.key62(code),
             Other(code) if crate::outline::handle(self, code) => {}
             Other(code) if crate::bbar::handle(self, code) => {}
             Other(code) if crate::clipboard::handle(self, code) => {}
@@ -1934,14 +2001,14 @@ impl Wp {
         }
         if crate::dlg::on() { return crate::save62::open(self, then_exit); } // (the box Save Document)
         let label = save_label(self.ed_ref().path.as_deref());
-        self.push(Prompt::new("Document to be saved:", &label, move |wp, s| {
+        self.push(crate::fileprompt::FilePrompt::new(Prompt::new("Document to be saved:", &label, move |wp, s| {
             let s = s?;
             if s.trim().is_empty() {
                 return None;
             }
             let p = fileio::with_default_ext(&wp.resolve_path(&s));
             wp.save_to(p, then_exit)
-        }));
+        }), "save"));
     }
 
     /// Save into `p` (asked about first when the file is there); `then_exit` continues the Exit flow.
@@ -2765,6 +2832,8 @@ impl Wp {
             Code::Fmt(Fmt::HZone { .. } | Fmt::LnHeight(..) | Fmt::LnNum(..)) => self.push(crate::fmtmenu::format_line()),
             // (Widow/Orphan Protection: Format: Line in 5.1, Other Format in 6.x)
             Code::WidowOrphan(_) => self.push(if crate::dlg::on() { crate::fmtmenu::format_other() } else { crate::fmtmenu::format_line() }),
+            // (6.x: the top and bottom margins are in Margin Format)
+            Code::TBMargin { .. } if crate::dlg::on() => self.push(crate::fmtmenu::format_margins()),
             Code::TBMargin { .. } | Code::CenterPage | Code::PageNumber(_) | Code::PageNumberPos(_) | Code::Suppress(_) => self.push(crate::fmtmenu::format_page()),
             Code::Fmt(Fmt::Force { .. } | Fmt::PgNumRoman(..) | Fmt::PgNumStyle { .. } | Fmt::Paper(..)) => self.push(crate::fmtmenu::format_page()),
             // an overstrike: Edit Overstrike, for this one
@@ -2805,6 +2874,8 @@ impl Wp {
                 Fmt::DotLeader { .. } => self.push(if crate::dlg::on() { crate::fmtmenu::format_character() } else { crate::fmtmenu::format_other() }),
                 Fmt::Color(..) => crate::pcolor::open(self),
                 // Print, Binding Offset
+                // (6.x: in Printer Functions, as in 6.2)
+                Fmt::Binding(_) if crate::dlg::on() => self.push(crate::fmtmenu::printer_functions()),
                 Fmt::Binding(_) => crate::print::print_menu(self),
                 Fmt::NoteNum { end, .. } => self.push(crate::notes::new_number(if end { NoteKind::End } else { NoteKind::Foot })),
                 Fmt::NoteOpt(o) => {
@@ -2967,9 +3038,8 @@ impl Wp {
         }
         // draw screens bottom-up (only from the last full screen)
         let start = self.screens[base..].iter().rposition(|s| s.full_screen()).map_or(base, |k| base + k);
-        for s in &self.screens[start..] {
-            s.draw(self, g);
-        }
+        // (6.2: a box under another one is drawn inactive)
+        crate::dlg::draw_stack(self, &self.screens[start..], g);
         // the box of a running coach floats over it all
         crate::coach::draw(self, g);
         // the black-and-white screen: menus, boxes and bars too (not the

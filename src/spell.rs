@@ -837,6 +837,8 @@ pub struct Spell {
     sel: usize,
     /// Speller Setup or a supplemental dictionary was open: read them anew
     reload: bool,
+    /// the 6.x Speller box: the choice with the focus (the last: Close)
+    focus62: crate::dlg::Focus,
 }
 
 const PER_PAGE: usize = 24;
@@ -848,7 +850,7 @@ impl Spell {
             chk.doc = wp.ed_ref().doc.sup_words.clone();
         }
         let msg = chk.error().map(|e| format!("ERROR: {e}"));
-        Spell { st: St::Menu, back: Box::new(St::Menu), chk, run: None, word: None, list: Vec::new(), page: 0, msg, others: Vec::new(), fixed: false, sel: 0, reload: false }
+        Spell { st: St::Menu, back: Box::new(St::Menu), chk, run: None, word: None, list: Vec::new(), page: 0, msg, others: Vec::new(), fixed: false, sel: 0, reload: false, focus62: crate::dlg::Focus::new(spell62::MENU62) }
     }
 
     /// Make `self.chk` the checker for `lang` (options carry over).
@@ -931,11 +933,17 @@ impl Spell {
             self.st = St::Menu;
             return;
         };
+        // (text after a [Speller/Grammatik:Off] code is not checked)
+        let mut proof = crate::wtools::ProofScan::at(&wp.ed_ref().doc.els, run.pos);
         loop {
             let end = run.end.min(wp.ed_ref().doc.els.len());
             let Some(w) = next_word(&wp.ed_ref().doc.els, run.pos, end) else { break };
             run.pos = w.end();
             run.count += 1;
+            if proof.off_at(&wp.ed_ref().doc.els, w.start()) {
+                run.prev = None;
+                continue;
+            }
             let prev = run.prev.replace(w.clone());
             if !has_letter(&w.text) || (self.chk.ignore_numbers && has_digit(&w.text)) {
                 continue;
@@ -1655,6 +1663,8 @@ pub struct Thes {
     word: Option<Word>,
     st: TSt,
     msg: Option<String>,
+    /// the focus of the 6.x box: 0 the columns, then the buttons (thes62.rs)
+    focus62: crate::dlg::Focus,
 }
 
 const THES_DOC_ROWS: usize = 5;
@@ -1958,7 +1968,7 @@ pub fn thesaurus(wp: &mut Wp) {
             w.start() <= e.cursor + 1 && has_letter(&w.text)
         })
     };
-    let mut t = Thes { th, cols: Vec::new(), active: 0, first: 0, word: word.clone(), st: TSt::Main, msg: None };
+    let mut t = Thes { th, cols: Vec::new(), active: 0, first: 0, word: word.clone(), st: TSt::Main, msg: None, focus62: crate::dlg::Focus::new(0) };
     if t.th.is_none() {
         wp.flash(&format!("ERROR: {} not found", lang_info(&lang).thes));
         return;

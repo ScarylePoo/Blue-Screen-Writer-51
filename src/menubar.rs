@@ -136,6 +136,8 @@ const FILE: &[Mi] = &[
 // ------------------------------------------------------------------ Edit
 
 const APPEND: &[Mi] = &[blk("To ~File", "", &[f(F::Move), c('1'), c('4')])];
+// 6.2: To File and To Clipboard, the block or, with none, the whole document
+const APPEND62: &[Mi] = &[call("To ~File...", "", append_to_file), call("To ~Clipboard", "", append_to_clipboard)];
 const SELECT: &[Mi] = &[
     nob("~Sentence", "", &[f(F::Move), c('1')]),
     nob("~Paragraph", "", &[f(F::Move), c('2')]),
@@ -471,10 +473,30 @@ fn file_new(wp: &mut Wp) {
     }
 }
 
+/// What Edit, Append adds to a file or the clipboard (6.2): the block,
+/// or the whole document when no block is on.  The block goes off.
+fn append_els(wp: &mut Wp) -> Vec<crate::doc::El> {
+    let els = wp.ed_ref().block_els().unwrap_or_else(|| wp.ed_ref().doc.els.clone());
+    wp.ed().block_anchor = None;
+    els
+}
+
+/// Edit, Append, To File (6.2): asks for the file; the text goes to its end.
+fn append_to_file(wp: &mut Wp) {
+    let els = append_els(wp);
+    wp.push(crate::colmove::append_prompt(els));
+}
+
+/// Edit, Append, To Clipboard (6.2).
+fn append_to_clipboard(wp: &mut Wp) {
+    let els = append_els(wp);
+    crate::blockextra::append_clip(wp, &els);
+}
+
 /// File, Open as Copy: the file's text as a new, unnamed document, so the
 /// file itself cannot be overwritten by accident.
 pub(crate) fn open_as_copy(wp: &mut Wp) {
-    wp.push(crate::screens::Prompt::new("Document to open as a copy:", "", |wp, s| {
+    wp.push(crate::fileprompt::FilePrompt::new(crate::screens::Prompt::new("Document to open as a copy:", "", |wp, s| {
         let s = s.filter(|s| !s.trim().is_empty())?;
         let p = wp.resolve_path(&s);
         if !p.is_file() {
@@ -498,7 +520,7 @@ pub(crate) fn open_as_copy(wp: &mut Wp) {
             wp.flash("Opened as a copy — it has no name yet");
         }
         None
-    }));
+    }), "open").title("Open Document as Copy").label62("Filename:"));
 }
 
 /// File, Exit All Docs: leave the program if nothing is unsaved;
@@ -540,14 +562,15 @@ const FILE62: &[Mi] = &[
     call("Open as Cop~y...", "", open_as_copy),
     call("~Template...", "", crate::templates::menu),
     it("~Close", "F7", &[f(F::Exit)]),
-    it("~Save", "F10", &[f(F::Save)]),
-    it("Save ~As...", "Ctrl+F5", &[f(F::TextInOut), c('3')]),
+    // (6.2: Ctrl-F12 saves at once, F10 Save As is the box Save Document)
+    it("~Save", "Ctrl+F12", &[f(F::Other(crate::keys::K62_SAVE))]),
+    it("Save ~As...", "F10", &[f(F::Save)]),
     SEP,
     it("~File Manager...", "F5", &[f(F::List)]),
     sub("~Master Document", "Alt+F5", MASTER62),
     sub("Compare ~Documents", "Alt+F5", COMPARE62),
     it("S~ummary...", "", &[f(F::Format), c('d'), c('s')]),
-    sub("Pass~word", "Ctrl+F5", PASSWORD),
+    sub("Pass~word", "", PASSWORD),
     SEP,
     // (as many rows as 6.2's File menu, which fills 25 lines: Revisions is
     // under Compare Documents, and Setup shares a group with Print)
@@ -568,7 +591,7 @@ const EDIT62: &[Mi] = &[
     blk("Cu~t", "^Ctrl+X", &[f(F::Move), c('1'), c('1')]),
     blk("~Copy", "^Ctrl+C", &[f(F::Move), c('1'), c('2')]),
     nob("~Paste", "^Ctrl+V", &[f(F::Move), c('4'), c('1')]),
-    sub("~Append", "", APPEND),
+    sub("~Append", "", APPEND62),
     SEP,
     it("~Block", "Alt+F4", &[f(F::Block)]),
     sub("S~elect", "", SELECT),
@@ -576,7 +599,7 @@ const EDIT62: &[Mi] = &[
     SEP,
     it("~Search...", "F2", &[f(F::SearchFwd)]),
     it("Rep~lace...", "Alt+F2", &[f(F::Replace)]),
-    it("Boo~kmark...", "Alt+F5", &[f(F::MarkText), c('b')]),
+    it("Boo~kmark...", "Shft+F12", &[f(F::Other(crate::keys::K62_BOOKMARK))]),
     it("Set ~QuickMark", "Ctrl+Q", &[f(F::CtrlLetter('Q'))]),
     it("~Find QuickMark", "Ctrl+F", &[f(F::CtrlLetter('F'))]),
     it("~Go to...", "Ctrl+Home", &[f(F::GoTo)]),
@@ -589,6 +612,7 @@ const ZOOM62: &[Mi] = &[
     // (Ctrl+= and Ctrl+Shift+- zoom the page in Page and Graphics Mode)
     it("~Larger Text", "@Ctrl+=", &[f(F::Setup), c('d'), c('s'), c('z'), c('4'), f(F::Exit)]),
     it("~Smaller Text", "@Ctrl+Shift+-", &[f(F::Setup), c('d'), c('s'), c('z'), c('5'), f(F::Exit)]),
+    it("S~mallest Text", "", &[f(F::Setup), c('d'), c('s'), c('z'), c('6'), f(F::Exit)]),
 ];
 const BBAR_SETUP62: &[Mi] = &[
     call("~Edit...", "", crate::bbar::edit_in_use),
@@ -635,13 +659,13 @@ const LAYOUT62: &[Mi] = &[
     it("~Document...", "Shft+F8", &[f(F::Format), c('d')]),
     it("~Columns...", "Alt+F7", &[f(F::ColumnsTable), c('1')]),
     SEP,
-    call("En~velope...", "", crate::envelope::menu),
+    it("En~velope...", "Alt+F12", &[f(F::Other(crate::keys::K62_ENVELOPE))]),
     it("Make ~It Fit...", "Shft+F8", &[f(F::Format), c('8')]),
     it("~Other...", "Shft+F8", &[f(F::Format), c('o')]),
     SEP,
     it("~Margins...", "Shft+F8", &[f(F::Format), c('m')]),
     sub("~Justification", "", JUSTIFY62),
-    it("Ta~b Set...", "", &[f(F::Format), c('1'), c('t')]),
+    it("Ta~b Set...", "Ctrl+F11", &[f(F::Other(crate::keys::K62_TAB_SET))]),
     sub("~Alignment", "", ALIGN),
     SEP,
     it("~Header/Footer/Watermark...", "", &[f(F::Format), c('h')]),
@@ -712,7 +736,7 @@ const COMPARE62: &[Mi] = &[
     it("Accept A~ll Changes", "", &[f(F::MarkText), c('c'), c('5')]),
     it("Re~ject All Changes", "", &[f(F::MarkText), c('c'), c('6')]),
     SEP,
-    it("Re~visions...", "Ctrl+F5", &[f(F::TextInOut), c('6')]),
+    it("Re~visions...", "", &[f(F::TextInOut), c('6')]),
 ];
 const MARK62: &[Mi] = &[
     it("~Index", "Alt+F5", &[f(F::MarkText), c('t'), c('i')]),
@@ -734,7 +758,7 @@ const TOOLS62: &[Mi] = &[
     // (Alt-F1 is the Writing Tools box in this interface)
     it("~Writing Tools...", "Alt+F1", &[f(F::Thesaurus)]),
     sub("~Macro", "", MACRO62),
-    sub("~Outline", "Shft+F5", OUTLINE62),
+    sub("~Outline", "Ctrl+F5", OUTLINE62),
     it("Me~rge Codes...", "Shft+F9", &[f(F::MergeCodes)]),
     it("M~erge...", "Ctrl+F9", &[f(F::MergeSort), c('1')]),
     it("~Sort...", "Ctrl+F9", &[f(F::MergeSort), c('2')]),
@@ -1466,6 +1490,10 @@ impl Screen for MenuBar {
                         g.put(x + 1, row, '\u{221A}', s);
                     }
                     g.text_mn(x + 2, row, m.label, s, letter_style(wp, s));
+                } else if crate::dlg::on() {
+                    // (6.2: an item that is not available is dim, its letter not marked)
+                    let d = crate::dlg::dim_on(s);
+                    g.text_mn(x + 2, row, m.label, d, d);
                 } else {
                     let plain: String = m.label.chars().filter(|&c| c != '~').collect();
                     g.text(x + 1, row, &format!("[{plain}]"), s);
@@ -1474,7 +1502,8 @@ impl Screen for MenuBar {
                 let right = if let Act::Sub(_) = m.act { format!("{key} \u{25BA}") } else { key.to_string() };
                 let right = right.trim_start();
                 if !right.is_empty() {
-                    g.text(x + w + 1 - width(right) - 1, row, right, s);
+                    let rs = if !on && crate::dlg::on() { crate::dlg::dim_on(s) } else { s };
+                    g.text(x + w + 1 - width(right) - 1, row, right, rs);
                 }
                 wp.hit(row, x + 1, x + w + 1, HitAction::Select(lvl * LEVEL_HIT + k));
             }
@@ -1585,6 +1614,60 @@ mod tests {
         wp
     }
 
+    /// Forum #58: Edit, Append, To File did nothing to be seen.  In 6.2 it
+    /// appends the block or, with none, the whole document, and To
+    /// Clipboard is there too; both interfaces say that it was done.
+    #[test]
+    fn edit_append_writes_the_file_and_says_so() {
+        let dir = std::env::temp_dir().join(format!("bsw51-append-menu-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |n: &str| {
+            let d = crate::fileio::load(&dir.join(n)).unwrap();
+            d.plain_text(0, d.len())
+        };
+        let pick = |wp: &mut Wp, letters: &str| {
+            open(wp, Some(1));
+            for ch in letters.chars() {
+                wp.input(Input::Char(ch));
+            }
+        };
+        let name = |wp: &mut Wp, n: &str| {
+            for ch in dir.join(n).display().to_string().chars() {
+                wp.input(Input::Char(ch));
+            }
+            wp.input(Input::Func(Func::Enter));
+        };
+        for (boxes, block, want) in [(true, true, "text"), (true, false, "some text"), (false, true, "text")] {
+            let file = format!("a{}{}.txt", u8::from(boxes), u8::from(block));
+            let _ = std::fs::remove_file(dir.join(&file));
+            let mut wp = fed(boxes, block, &[]);
+            pick(&mut wp, "af");
+            let s = screen(&wp);
+            assert!(s.to_lowercase().contains("append to"), "{boxes} {block}\n{s}");
+            name(&mut wp, &file);
+            assert_eq!(read(&file), want, "{boxes} {block}");
+            let s = screen(&wp);
+            assert!(s.contains("Appended to") && !wp.has_screens(), "{boxes} {block}\n{s}");
+            assert!(wp.ed_ref().block_anchor.is_none());
+            // the same once more: added to the end
+            if boxes && !block {
+                pick(&mut wp, "af");
+                name(&mut wp, &file);
+                assert_eq!(read(&file), "some textsome text");
+            }
+        }
+        // 6.2, To Clipboard: the block, or the whole document
+        for block in [true, false] {
+            let mut wp = fed(true, block, &[]);
+            wp.block_buffer = None;
+            pick(&mut wp, "ac");
+            assert_eq!(crate::ui::els_to_prompt(&wp.block_buffer.clone().unwrap_or_default()), if block { "text" } else { "some text" });
+            assert!(screen(&wp).contains("appended to the clipboard"), "{}", screen(&wp));
+        }
+        crate::dlg::set(false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn items_reach_their_targets_in_both_interfaces() {
         // (the bar of 6.2?, the path, what the screen or the document then shows)
@@ -1605,11 +1688,11 @@ mod tests {
             (false, &["Graphics", "Line", "Create Horizontal"], "Horizontal"),
             (false, &["Graphics", "Borders", "Page"], "Page Border"),
             (true, &["File", "Summary"], "Document Summary"),
-            (true, &["File", "Save As"], "Save As: Format"),
-            (true, &["File", "Master Document", "Subdocument"], "Subdoc Filename"),
-            (true, &["File", "Compare Documents", "Add Markings"], "Other Document"),
+            (true, &["File", "Save As"], "Save Document"),
+            (true, &["File", "Master Document", "Subdocument"], "Include Subdocument"),
+            (true, &["File", "Compare Documents", "Add Markings"], "Document on Disk"),
             (true, &["File", "Compare Documents", "Remove Markings"], "Delete redline markings"),
-            (true, &["File", "Compare Documents", "Compare with Disk Document"], "Other Document"),
+            (true, &["File", "Compare Documents", "Compare with Disk Document"], "Document on Disk"),
             (true, &["File", "Setup", "Location of Files"], "3. Writing Tools"),
             (true, &["File", "Setup", "Environment"], "3. Units of Measure"),
             (true, &["File", "Print"], "═ Print ═"),
@@ -2055,14 +2138,14 @@ mod tests {
         (true, "File > Retrieve", "═ Open Document ═"),
         (true, "File > Close", "╔═"),
         (true, "File > Save", "═ Save Document 1 ═"),
-        (true, "File > Save As", "═ Save As: Format ═"),
+        (true, "File > Save As", "═ Save Document 1 ═"),
         (true, "File > File Manager", "═ Specify File Manager List ═"),
         (true, "File > Master Document > Expand", "0 subdocument(s) expanded"),
         (true, "File > Master Document > Condense", "╔═"),
-        (true, "File > Master Document > Subdocument", "═ Subdoc Filename ═"),
-        (true, "File > Compare Documents > Add Markings", "═ Other Document ═"),
+        (true, "File > Master Document > Subdocument", "═ Include Subdocument ═"),
+        (true, "File > Compare Documents > Add Markings", "═ Compare Documents ═"),
         (true, "File > Compare Documents > Remove Markings", "╔═"),
-        (true, "File > Compare Documents > Compare with Disk Document", "═ Other Document ═"),
+        (true, "File > Compare Documents > Compare with Disk Document", "═ Compare Documents ═"),
         (true, "File > Compare Documents > Accept All Changes", "╔═"),
         (true, "File > Compare Documents > Reject All Changes", "╔═"),
         (true, "File > Compare Documents > Revisions", "Documents that were never saved"),
@@ -2087,7 +2170,6 @@ mod tests {
         (true, "Edit > Cut", ""),
         (true, "Edit > Copy", "Move cursor; press Enter to retrieve."),
         (true, "Edit > Paste", ""),
-        (true, "Edit > Append > To File", "═ Append to ═"),
         (true, "Edit > Block", "Block on"),
         (true, "Edit > Select > Sentence", "═ Move ═"),
         (true, "Edit > Select > Paragraph", "═ Move ═"),
@@ -2107,6 +2189,7 @@ mod tests {
         (true, "View > Zoom > Classic 80 Columns", ""),
         (true, "View > Zoom > Larger Text", ""),
         (true, "View > Zoom > Smaller Text", ""),
+        (true, "View > Zoom > Smallest Text", ""),
         (true, "View > Screen Setup", "═ Screen Setup ═"),
         (true, "Layout > Character", "═ Character Format ═"),
         (true, "Layout > Line", "═ Line Format ═"),
@@ -2122,6 +2205,7 @@ mod tests {
         (true, "Layout > Justification > Full", "[Just:Full]"),
         (true, "Layout > Justification > Full, All Lines", "[Just:Full, All Lines]"),
         (true, "Layout > Tab Set", "═ Tab Set ═"),
+        (true, "Layout > Envelope", "═ Envelope ═"),
         (true, "Layout > Alignment > Indent ->", "[→Indent]"),
         (true, "Layout > Alignment > Indent -><-", "[→Indent←]"),
         (true, "Layout > Alignment > Margin Rel <-", "[←Mar Rel]"),
@@ -2144,11 +2228,11 @@ mod tests {
         (true, "Layout > Comment > Convert to Text", "* Not found *"),
         (true, "Layout > Styles", "═ Style List ═"),
         (true, "Tools > Writing Tools", "═ Writing Tools ═"),
-        (true, "Tools > Macro > Play", "═ Macro ═"),
-        (true, "Tools > Macro > Record", "═ Define macro ═"),
+        (true, "Tools > Macro > Play", "═ Play Macro ═"),
+        (true, "Tools > Macro > Record", "═ Record Macro ═"),
         (true, "Tools > Macro > Control", "Variable:"),
         (true, "Tools > Macro > Stop", "Doc 1 Pg 1"),
-        (true, "Tools > Macro > Edit", "═ Define macro ═"),
+        (true, "Tools > Macro > Edit", "═ Edit Macro ═"),
         (true, "Tools > Outline > On", "[Outline On]"),
         (true, "Tools > Outline > Off", "[Outline Off]"),
         (true, "Tools > Outline > Move Family", "ERROR: No paragraph number found"),
@@ -2187,20 +2271,20 @@ mod tests {
         (true, "Font > Characters", "═ WordPerfect Characters ═"),
         (true, "Table > Create Table", "═ Number of Columns ═"),
         (true, "Table > Edit", "ERROR: Not in a table"),
-        (true, "Table > Insert", "═ Table Edit ═"),
-        (true, "Table > Delete", "═ Table Edit ═"),
-        (true, "Table > Move/Copy", "═ Table Edit ═"),
+        (true, "Table > Insert", "═ Insert ═"),
+        (true, "Table > Delete", "═ Delete ═"),
+        (true, "Table > Move/Copy", "═ Move ═"),
         (true, "Table > Join Cells", "═ Table Edit ═"),
         (true, "Table > Split Cell(s)", "═ Table Edit ═"),
         (true, "Table > Cell Format", "═ Cell Format ═"),
-        (true, "Table > Column Format", "═ Table Edit ═"),
+        (true, "Table > Column Format", "═ Column Format ═"),
         (true, "Table > Row Format", "═ Row Format ═"),
-        (true, "Table > Table Format", "═ Table Edit ═"),
-        (true, "Table > Lines/Fill", "═ Table Edit ═"),
+        (true, "Table > Table Format", "═ Table Format ═"),
+        (true, "Table > Lines/Fill", "═ Table Lines ═"),
         (true, "Table > Calculate", "═ Table Edit ═"),
-        (true, "Table > Formula", "═ Table Edit ═"),
+        (true, "Table > Formula", "═ Table Formula ═"),
         (true, "Table > Functions", "═ Functions ═"),
-        (true, "Table > Names", "═ Table Edit ═"),
+        (true, "Table > Names", "═ Names ═"),
         (true, "Graphics > Graphics Boxes > Create", "═ Create Graphics Box ═"),
         (true, "Graphics > Graphics Boxes > Edit", "═ Which Box to Edit ═"),
         (true, "Graphics > Graphics Boxes > Numbering", "═ Counters ═"),

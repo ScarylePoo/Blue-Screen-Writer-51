@@ -1098,16 +1098,16 @@ mod tests {
     fn output_options_and_properties() {
         let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
         let before = DIALOG_CALLS.load(Relaxed);
-        // 6.x: O Output Options: Sort, Group, the system's dialog
+        // 6.x: U Output Options: Sort, Group, the system's dialog
         crate::dlg::set(true);
         let mut wp = Wp::new(80, 25);
         wp.settings.interface = "62".into();
         wp.input(Input::Func(Func::Print));
         let s = screen(&wp);
-        assert!(s.contains("J. Print Job Graphically:  No") && s.contains("O. Output Options..."), "{s}");
+        assert!(s.contains("[ ] Print Job Graphically") && s.contains("Output Options..."), "{s}");
         typed(&mut wp, "j");
-        assert!(wp.settings.print_graphically && screen(&wp).contains("Graphically:  Yes"));
-        typed(&mut wp, "o");
+        assert!(wp.settings.print_graphically && screen(&wp).contains("[X] Print Job Graphically"));
+        typed(&mut wp, "u");
         let s = screen(&wp);
         assert!(s.contains("Output Options") && s.contains("1. (*) Sort") && s.contains("2. ( ) Group") && s.contains("3. Output Bins") && s.contains("4. Offset Jogger") && s.contains("5. Printer Properties..."), "{s}");
         typed(&mut wp, "g");
@@ -1129,7 +1129,9 @@ mod tests {
         for c in "x".chars() {
             wp.ed().insert_char(c);
         }
+        // (1 marks Full Document, Enter is the Print button)
         typed(&mut wp, "1");
+        wp.input(Input::Func(Func::Enter));
         let m = wp.message.clone().unwrap_or_default();
         assert!(m.contains("Not printed") && m.contains("3 page(s)"), "{m}");
         // 5.1: J, L and R among the options, hidden with the extras

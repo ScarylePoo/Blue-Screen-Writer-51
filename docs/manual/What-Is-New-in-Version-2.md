@@ -12,6 +12,29 @@ In one paragraph: the last gaps against WordPerfect 5.1 were closed. Nearly ever
 
 Unless a line says otherwise, the keys on this page are those of the 5.1 interface. The 6.2 keys are on the page that is linked, and all together in [The 6.2 Interface](The-6.2-Interface).
 
+## New in 2.0.6
+
+Most of this round is in the 6.2 interface. Two things reach the 5.1 interface too: bold on the screen, and **F5** at a file name.
+
+- **Bold on the screen shows by its colour only**, with letters of the normal weight, as on a DOS text screen. **Shift-F1**, **2**, **D** Bold on Screen brings the heavy letters back ([Setup](Setup)). Page Mode, View Document and print are as before.
+- **F5 at any file name prompt is List Files** in the 5.1 interface: Retrieve, Save, the macro prompts, Document on Disk and the others ([Files and Formats](Files-and-Formats)).
+- **Tables grow by themselves (6.2 interface):** Tab in the last cell adds a row and goes to its first cell, as in 6.2. Table Format has the choice **R** Auto Row Insert to switch it off ([Tables](Tables-Columns-and-Math)).
+- **Tab and the arrow keys move in the boxes:** every box of the 6.2 interface has a focus, shown in reverse. Tab, Down and Right go on, Shift-Tab, Up and Left go back, Enter or Space acts on the item; the numbers and letters act at once as before. A Yes/No box only takes its answer from Y, N or Enter. A box that has another box on top of it is drawn inactive, with a single frame and dim text ([The 6.2 Interface](The-6.2-Interface)).
+- **Keyboards of WordPerfect 6 can be selected:** a `.WPK` file of 6.x is read with its keys, texts and macros, is in use at once and after a restart, and a file that cannot be read says why. Such a keyboard cannot be edited here ([For WordPerfect 6 Users](For-WordPerfect-6-Users)).
+- **The function keys of 6.2:** in the 6.2 interface **Ctrl-F11** is Tab Set, **Alt-F11** Table Edit, **Shift-F11** WP Characters, **Ctrl-F12** Save, **Alt-F12** Envelope, **Shift-F12** Bookmark, **F10** Save As, **F3** Switch To, **Ctrl-F5** Outline and **Ctrl-R** Repeat. The Keyboard Template of Help lists them with the names of 6.2 ([Keyboard Reference](Keyboard-Reference)).
+- **Setup as in 6.2:** Mouse is numbered 1 to 5; Display is numbered 1 to 6 (3 Screen Setup, 4 Zoom, 5 Interface, 6 Window at Start); Screen Setup has the numbers of 6.2 and is also in the Screen box (**Ctrl-F3**, **S**); Zoom has Smallest Text ([Setup](Setup)).
+- **Writing Tools** has **5** Disable Speller/Grammar, for a block or from the cursor on (a code in Reveal Codes; it is kept in Word files), and **6** QuickCorrect with its options and a list of replacements you can add to ([Spelling](Spelling-Thesaurus-and-Languages)).
+- **Font box:** 1 Font and 2 Size open lists to choose from, the groups stand in frames with 6 Underline (Spaces, Tabs), a Resulting Font line, and the buttons Setup, Normal, Color, OK and Cancel. Hidden Text is **H**, Drop Cap **P** ([The 6.2 Interface](The-6.2-Interface)).
+- **Print box:** frames as in 6.2; the numbers 1 to 5 mark what to print and **Print** prints it; Close keeps the settings, Cancel drops them; Print Color can be Black. Binding Offset is in Format, Other, Printer Functions (**Shift-F8**, **7**, **9**, **2**) as in 6.2 ([Printing](Printing-View-Document-and-PDF)).
+- **Frames around the groups** of Line, Margin and Page Format, Screen Setup, Columns/Tables, Notes, Mark, Graphics and Window, side by side where 6.2 has them so, with radio buttons for Justification, Line Height and Force Page.
+- **File Manager:** Enter on a directory or on `..` lists it at once; the choices at the right are those of 6.2 (**E** or **F2** searches for a file name); a choice that cannot be used on the item under the bar is dim; Specify File Manager List keeps the directories listed before under ↓ and has Redo **F5** ([Files and Formats](Files-and-Formats)).
+- **File List and QuickList at file names:** every box that asks for a file has File List **F5**, QuickList **F6** and, under ↓, the names typed there before; Use as Pattern puts a name back for editing.
+- **Look at Document** has Next, Previous, Open, Delete, Mark, Scroll, Search (**F2**), Block and Clipboard.
+- **Edit, Append:** To File and To Clipboard work with a block or, without one, for the whole document, and say what they did ([Editing Basics](Editing-Basics)).
+- **QuickFinder:** an index has a level (Line, Sentence, Paragraph, Page, Hard Page, Document), the parts it reads (text, summary, both), files to leave out, and the choices Documents Only and Include Numbers; a search takes the operators of 6.2 (`&` `|` `!` `..` `( )` `?` `*`, a "phrase", `/Sentence`, `/Summary`, `/Case` and the others) from the Operators box (**F2**); the File Indexer creates, edits, updates and regenerates. An index of an older version is read and made anew at the next Generate ([QuickFinder](QuickFinder-QuickList-and-Templates)).
+- **Search box:** its buttons stand in parentheses in Black & White with the key names bright; Codes is dim while no text field has the focus.
+- **Dim choices** also in the Speller, in Look and in the pull-down menus of the 6.2 interface, in place of the [brackets].
+
 ## New in 2.0.5
 
 - **Setup: Environment and Setup: Display are in order:** the numbers in their order (they are those of 5.1), then the letters by the alphabet, and an empty line below every choice when the screen has room, as at 43 lines ([Setup](Setup)).

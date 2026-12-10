@@ -485,6 +485,8 @@ pub struct OvrPrompt {
     /// 5.1 prompt, 6.x box title and field label, and the codes it holds
     /// besides attributes (a private character, how it shows, its key).
     other: Option<Other>,
+    /// the focus of the 6.x box: 0 the characters, 1 Attributes, 2 OK, 3 Cancel
+    focus: crate::dlg::Focus,
 }
 
 pub struct Other {
@@ -497,7 +499,7 @@ pub struct Other {
 impl OvrPrompt {
     pub fn new(edit: bool, init: &str, f: impl FnOnce(&mut Wp, Option<String>) -> Next + 'static) -> OvrPrompt {
         let items = items(init);
-        OvrPrompt { edit, pos: items.len(), items, menu: Menu::None, compose: None, on_done: Some(Box::new(f)), other: None }
+        OvrPrompt { edit, pos: items.len(), items, menu: Menu::None, compose: None, on_done: Some(Box::new(f)), other: None, focus: crate::dlg::Focus::new(0) }
     }
 
     /// The same prompt for another field (see [`Other`]).
@@ -636,6 +638,26 @@ impl Screen for OvrPrompt {
             }
             return Outcome::Keep;
         }
+        // the 6.x box: Tab, Shift-Tab, Up and Down move the focus (Left and
+        // Right stay the keys of the characters); Enter or Space presses
+        // the button with it
+        // (a key that is a code of the other field, Tab in a note number
+        // style, stays a code)
+        let code = matches!(i, Input::Func(f) if self.other.as_ref().is_some_and(|o| o.codes.iter().any(|x| x.2 == Some(*f))));
+        if crate::dlg::on() && !code {
+            let at = self.focus.at;
+            if !(at == 0 && matches!(i, Input::Func(Func::Left | Func::Right))) && self.focus.key(i, 4) {
+                return Outcome::Keep;
+            }
+            if at > 0 && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+                match at {
+                    1 => self.menu = Menu::Font,
+                    2 => return self.finish(wp, true),
+                    _ => return self.finish(wp, false),
+                }
+                return Outcome::Keep;
+            }
+        }
         match i {
             Input::Char(c) if *c >= ' ' => self.put(Item::Ch(*c)),
             Input::Char(_) => {}
@@ -696,11 +718,17 @@ impl Screen for OvrPrompt {
             let start = col.saturating_sub(avail);
             let s: String = text.chars().skip(start).take(avail).collect();
             g.text(c, y + 2, &s, st);
-            g.cursor = Some((c + col - start, y + 2));
-            let e = g.text(x + 3, y + 4, "Attributes... Ctrl+F8", crate::dlg::BOX);
+            let at = self.focus.at;
+            let e = crate::dlg::label(g, x + 3, y + 4, "Attributes... Ctrl+F8", at == 1);
             wp.hit(y + 4, x + 3, e, HitAction::Input(Input::Func(Func::Font)));
-            let b = crate::dlg::button(wp, g, x + w - 20, y + 4, "OK", true, Input::Func(Func::Exit));
-            crate::dlg::button(wp, g, b + 2, y + 4, "Cancel", false, Input::Func(Func::Cancel));
+            let b = crate::dlg::button(wp, g, x + w - 20, y + 4, "OK", at != 3, Input::Func(Func::Exit));
+            crate::dlg::button(wp, g, b + 2, y + 4, "Cancel", at == 3, Input::Func(Func::Cancel));
+            g.cursor = Some(match at {
+                1 => (x + 3, y + 4),
+                2 => (x + w - 19, y + 4),
+                3 => (b + 3, y + 4),
+                _ => (c + col - start, y + 2),
+            });
             if self.menu != Menu::None {
                 self.draw_box(wp, g);
             }

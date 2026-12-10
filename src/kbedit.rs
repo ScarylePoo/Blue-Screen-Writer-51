@@ -84,7 +84,7 @@ fn is_cancel_key(wp: &Wp, k: KeyIn) -> bool {
         match kb.map.get(&k) {
             Some(crate::wpk::KeyAction::Input(i)) => Some(i.clone()),
             Some(_) => None,
-            None => crate::keys::default_map(k),
+            None => kb.base(wp.alternate_keys, k),
         }
     } else if wp.alternate_keys {
         crate::keys::alternate_map(k)
@@ -95,6 +95,16 @@ fn is_cancel_key(wp: &Wp, k: KeyIn) -> bool {
 }
 
 // =============================================================== the list
+
+/// What Select says: the keyboard in use, and the keys of a 6.x keyboard
+/// that keep their usual action.
+fn selected_note(kb: &crate::wpk::Keyboard) -> String {
+    let what = if kb.v6 { "keyboard of WordPerfect 6" } else { "keyboard" };
+    match kb.unknown.len() {
+        0 => format!("{} is the {what} in use", kb.name),
+        n => format!("{} is in use; {n} of its keys use commands this program does not have and keep their usual action: {}", kb.name, kb.unknown.join(", ")),
+    }
+}
 
 fn keyboard_dir(wp: &Wp) -> PathBuf {
     crate::macros::save_dir(wp)
@@ -110,6 +120,8 @@ pub struct KeyboardList {
     seen: Cell<usize>,
     sel: Cell<usize>,
     dirs: Vec<PathBuf>,
+    /// 6.x: the place with the focus (the list, a choice, Close)
+    focus62: crate::dlg::Focus,
 }
 
 fn scan(dirs: &[PathBuf]) -> Vec<PathBuf> {
@@ -137,7 +149,7 @@ impl KeyboardList {
         }
         let files = scan(&dirs);
         let sel = wp.settings.keyboard.as_ref().and_then(|k| files.iter().position(|f| f == k)).unwrap_or(0);
-        KeyboardList { files: RefCell::new(files), seen: Cell::new(FILES_GEN.load(Ordering::Relaxed)), sel: Cell::new(sel), dirs }
+        KeyboardList { files: RefCell::new(files), seen: Cell::new(FILES_GEN.load(Ordering::Relaxed)), sel: Cell::new(sel), dirs, focus62: crate::dlg::Focus::new(0) }
     }
 
     fn refresh(&self) {
@@ -168,8 +180,9 @@ impl KeyboardList {
 }
 
 /// Ask for a new keyboard file name; `f` gets the full path.
+/// (a file prompt: 6.2 its box with File List and QuickList, 5.1 F5 List Files)
 fn name_prompt(label: &str, init: &str, f: impl FnOnce(&mut Wp, PathBuf) -> Next + 'static) -> Box<dyn Screen> {
-    Prompt::new(label, init, move |wp, s| {
+    let p = Prompt::new(label, init, move |wp, s| {
         let s = s?;
         if s.trim().is_empty() {
             return None;
@@ -181,7 +194,14 @@ fn name_prompt(label: &str, init: &str, f: impl FnOnce(&mut Wp, PathBuf) -> Next
             return None;
         }
         f(wp, p)
-    })
+    });
+    crate::fileprompt::FilePrompt::new(p, "keyboard").files(None, "*.WPK")
+}
+
+/// A macro-name prompt of Edit Keyboard, as a file prompt (`name_prompt`).
+fn macro_prompt(wp: &Wp, p: Box<Prompt>, title: &str) -> Box<dyn Screen> {
+    let dir = wp.macro_dirs.iter().find(|d| d.is_dir()).cloned();
+    crate::fileprompt::FilePrompt::new(p, "kbmacro").title(title).files(dir, "*.WPM")
 }
 
 impl Screen for KeyboardList {
@@ -192,11 +212,21 @@ impl Screen for KeyboardList {
         ScreenKind::List
     }
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        self.focus62.at = 0;
         self.sel.set(n.min(self.files.borrow().len().saturating_sub(1)));
         if double { self.input(wp, &Input::Char('1')) } else { Outcome::Keep }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         self.refresh();
+        // 6.x: Tab and the arrows move the focus, Enter or Space acts on it
+        if crate::dlg::on() {
+            let off = if self.selected().is_none() { "34567" } else { "" };
+            match kb62::focus_key(&mut self.focus62, kb62::Which::List, off, i) {
+                kb62::Step::Moved => return Outcome::Keep,
+                kb62::Step::Act(k) => return self.input(wp, &k),
+                kb62::Step::Pass => {}
+            }
+        }
         // the 6.x interface numbers the choices its own way
         let key62;
         let i = if crate::dlg::on() {
@@ -219,8 +249,15 @@ impl Screen for KeyboardList {
             Input::Char('1') | Input::Char('s') | Input::Char('S') | Input::Func(Func::Enter) => {
                 if let Some(p) = sel {
                     match crate::wpk::load(&p) {
-                        Ok(_) => crate::setup::change(wp, |s| s.keyboard = Some(p)),
-                        Err(e) => wp.flash(&format!("ERROR: {e}")),
+                        Ok(kb) => {
+                            crate::setup::change(wp, |s| s.keyboard = Some(p));
+                            wp.flash(&selected_note(&kb));
+                        }
+                        // (the list stays: the message is not lost under the next key)
+                        Err(e) => {
+                            wp.flash(&format!("ERROR: {} cannot be used as a keyboard -- {e}", fname(&p)));
+                            return Outcome::Keep;
+                        }
                     }
                 }
                 return Outcome::Close;
@@ -469,11 +506,13 @@ fn common_choice(st: &St, wp: &mut Wp, i: &Input, edit_screen: bool) -> Option<O
 
 pub struct KbEdit {
     st: St,
+    /// 6.x: the place with the focus (the list, a choice, OK, Cancel)
+    focus62: crate::dlg::Focus,
 }
 
 impl KbEdit {
     pub fn open(path: &Path, defs: Vec<KeyDef>) -> Box<dyn Screen> {
-        Box::new(KbEdit { st: Rc::new(RefCell::new(KbState { path: path.to_path_buf(), defs, sel: 0, modified: false, goto: None })) })
+        Box::new(KbEdit { st: Rc::new(RefCell::new(KbState { path: path.to_path_buf(), defs, sel: 0, modified: false, goto: None })), focus62: crate::dlg::Focus::new(0) })
     }
 }
 
@@ -485,10 +524,20 @@ impl Screen for KbEdit {
         ScreenKind::Menu(248)
     }
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        self.focus62.at = 0;
         self.st.borrow_mut().sel = n;
         if double { self.input(wp, &Input::Char('1')) } else { Outcome::Keep }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // 6.x: Tab and the arrows move the focus, Enter or Space acts on it
+        if crate::dlg::on() {
+            let off = if self.st.borrow().sel >= self.st.borrow().defs.len() { "23PMS" } else { "" };
+            match kb62::focus_key(&mut self.focus62, kb62::Which::Edit, off, i) {
+                kb62::Step::Moved => return Outcome::Keep,
+                kb62::Step::Act(k) => return self.input(wp, &k),
+                kb62::Step::Pass => {}
+            }
+        }
         // the 6.x interface numbers the choices its own way
         let key62;
         let i = if crate::dlg::on() {
@@ -560,7 +609,8 @@ impl Screen for KbEdit {
                 }));
             }
             Input::Char('6') | Input::Char('s') | Input::Char('S') if idx < n => {
-                return Outcome::Push(
+                return Outcome::Push(macro_prompt(
+                    wp,
                     Prompt::new("Define macro:", "", move |wp, s| {
                         let name = s?;
                         if name.trim().is_empty() {
@@ -575,11 +625,12 @@ impl Screen for KbEdit {
                         None
                     })
                     .with_alt_letters(),
-                );
+                    "Save as Macro",
+                ));
             }
             Input::Char('7') | Input::Char('r') | Input::Char('R') => {
-                return Outcome::Push(key_prompt("Key:", move |_wp, key| {
-                    Some(Prompt::new("Macro:", "", move |wp, s| {
+                return Outcome::Push(key_prompt("Key:", move |wp, key| {
+                    let p = Prompt::new("Macro:", "", move |wp, s| {
                         let name = s?;
                         let Some(p) = crate::macros::find_macro(wp, &name) else {
                             wp.flash(&format!("ERROR: File not found -- {}", crate::macros::macro_file_name(&name)));
@@ -597,7 +648,8 @@ impl Screen for KbEdit {
                             Err(e) => wp.flash(&format!("ERROR: {e}")),
                         }
                         None
-                    }) as Box<dyn Screen>)
+                    });
+                    Some(macro_prompt(wp, p, "Retrieve Macro"))
                 }));
             }
             _ => {
@@ -678,11 +730,13 @@ pub struct KbMap {
     st: St,
     row: usize,
     col: usize,
+    /// 6.x: the place with the focus (the map, a choice, OK, Cancel)
+    focus62: crate::dlg::Focus,
 }
 
 impl KbMap {
     pub fn open(path: &Path, defs: Vec<KeyDef>) -> Box<dyn Screen> {
-        Box::new(KbMap { st: Rc::new(RefCell::new(KbState { path: path.to_path_buf(), defs, sel: usize::MAX, modified: false, goto: None })), row: 0, col: 0 })
+        Box::new(KbMap { st: Rc::new(RefCell::new(KbState { path: path.to_path_buf(), defs, sel: usize::MAX, modified: false, goto: None })), row: 0, col: 0, focus62: crate::dlg::Focus::new(0) })
     }
 
     fn current(&self) -> Option<KeyIn> {
@@ -711,12 +765,21 @@ impl Screen for KbMap {
         ScreenKind::Menu(304)
     }
     fn mouse_select(&mut self, _wp: &mut Wp, n: usize, _double: bool) -> Outcome {
+        self.focus62.at = 0;
         self.row = n / 100;
         self.col = n % 100;
         self.sync_sel();
         Outcome::Keep
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // 6.x: Tab and the arrows move the focus, Enter or Space acts on it
+        if crate::dlg::on() {
+            match kb62::focus_key(&mut self.focus62, kb62::Which::Map, "", i) {
+                kb62::Step::Moved => return Outcome::Keep,
+                kb62::Step::Act(k) => return self.input(wp, &k),
+                kb62::Step::Pass => {}
+            }
+        }
         // the 6.x interface numbers the choices its own way
         let key62;
         let i = if crate::dlg::on() {

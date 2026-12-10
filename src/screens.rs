@@ -26,6 +26,9 @@ pub struct Prompt {
     pub codes: bool,
     /// "Define macro:" — an Alt-letter answers `ALTx` at once.
     pub alt_letters: bool,
+    /// The 6.x box: where the focus is, 0 the text, 1 OK, 2 Cancel
+    /// (Tab and Shift-Tab move it).
+    pub focus: u8,
 }
 
 impl Prompt {
@@ -40,6 +43,7 @@ impl Prompt {
             replace_on_type: true,
             codes: false,
             alt_letters: false,
+            focus: 0,
         })
     }
     pub fn with_codes(mut self: Box<Self>) -> Box<Self> {
@@ -103,6 +107,34 @@ impl Screen for Prompt {
         true
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the 6.x box: Tab goes from the text to OK and Cancel (in a search
+        // text Tab is a code: Shift-Tab and the arrows leave it there)
+        if crate::dlg::on() {
+            let leave = match i {
+                Input::Func(Func::Tab) => !self.codes,
+                Input::Func(Func::MarRel) => !self.codes,
+                _ => false,
+            };
+            if self.focus == 0 && leave {
+                self.focus = if *i == Input::Func(Func::Tab) { 1 } else { 2 };
+                return Outcome::Keep;
+            }
+            if self.focus > 0 {
+                if let Some(fwd) = crate::dlg::focus_step(i) {
+                    self.focus = crate::dlg::step(self.focus as usize, 3, fwd) as u8;
+                    return Outcome::Keep;
+                }
+                match i {
+                    Input::Func(Func::Enter) => {
+                        let ok = self.focus == 1;
+                        return self.finish(wp, ok);
+                    }
+                    // (typing goes on in the text)
+                    Input::Char(_) => self.focus = 0,
+                    _ => {}
+                }
+            }
+        }
         let first = std::mem::replace(&mut self.first_key, false);
         match i {
             Input::Char(c) => {
@@ -194,15 +226,23 @@ impl Screen for Prompt {
             // a box with the label as its title and one text field
             let field = (g.cols.saturating_sub(8)).min(60).max(20);
             let w = field + 6;
+            // (the text where it stood before the box had buttons)
             let (x, y) = crate::dlg::place(g, w, 5);
-            crate::dlg::frame(g, x, y, w, 5, &self.label);
+            crate::dlg::frame(g, x, y, w, 6, &self.label);
+            let by = y + 4;
+            let e = crate::dlg::button(wp, g, x + w - 18, by, "OK", self.focus == 1, Input::Func(Func::SearchFwd));
+            crate::dlg::button(wp, g, e + 2, by, "Cancel", self.focus == 2, Input::Func(Func::Cancel));
             let st = crate::dlg::BTN;
             g.fill_row(y + 2, x + 3, x + 3 + field, ' ', st);
             let avail = field - 1;
             let start = if self.pos > avail { self.pos - avail } else { 0 };
             let s: String = self.text[start..].iter().take(avail).collect();
             g.text(x + 3, y + 2, &s, st);
-            g.cursor = Some((x + 3 + self.pos - start, y + 2));
+            g.cursor = Some(match self.focus {
+                0 => (x + 3 + self.pos - start, y + 2),
+                1 => (x + w - 17, by),
+                _ => (x + w - 11, by),
+            });
             return;
         }
         let row = g.rows - 1;
@@ -233,11 +273,14 @@ pub struct YesNo {
     /// A remark beside the question (5.1: at the right end of the line,
     /// "(Text was not modified)"; 6.x: a line of its own in the box).
     pub note: String,
+    /// The 6.x box: the button with the focus (true: Yes); it starts on
+    /// the default, Tab and the arrows move it, Enter takes it.
+    pub focus_yes: bool,
 }
 
 impl YesNo {
     pub fn new(question: &str, default_yes: bool, f: impl FnOnce(&mut Wp, bool) -> Next + 'static) -> Box<YesNo> {
-        Box::new(YesNo { question: question.into(), default_yes, on_done: Some(Box::new(f)), on_cancel: None, note: String::new() })
+        Box::new(YesNo { question: question.into(), default_yes, on_done: Some(Box::new(f)), on_cancel: None, note: String::new(), focus_yes: default_yes })
     }
     pub fn note(mut self: Box<Self>, note: &str) -> Box<Self> {
         self.note = note.into();
@@ -255,7 +298,14 @@ impl Screen for YesNo {
         ScreenKind::Question
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the 6.x box: Tab and the arrows go from Yes to No and back
+        // (they choose nothing), Enter takes the button with the focus
+        if crate::dlg::on() && crate::dlg::focus_step(i).is_some() {
+            self.focus_yes = !self.focus_yes;
+            return Outcome::Keep;
+        }
         let ans = match i {
+            Input::Func(Func::Enter) | Input::Char(' ') if crate::dlg::on() => Some(self.focus_yes),
             Input::Char(c) => match c.to_ascii_lowercase() {
                 'y' | 'j' => Some(true),
                 'n' => Some(false),
@@ -273,6 +323,8 @@ impl Screen for YesNo {
             }
             // Any other key = the default ("No" for "No (Yes)" questions)
             Input::Func(Func::Exit) => None,
+            // (6.x: a key the box has no use for does nothing)
+            _ if crate::dlg::on() => None,
             _ => Some(self.default_yes),
         };
         match ans {
@@ -308,9 +360,9 @@ impl Screen for YesNo {
             }
             let by = y + h - 2;
             let bx = x + (w - 16) / 2;
-            let e = crate::dlg::button(wp, g, bx, by, "Yes", self.default_yes, Input::Char('y'));
-            crate::dlg::button(wp, g, e + 5, by, "No", !self.default_yes, Input::Char('n'));
-            g.cursor = Some((if self.default_yes { bx + 1 } else { e + 6 }, by));
+            let e = crate::dlg::button(wp, g, bx, by, "Yes", self.focus_yes, Input::Char('y'));
+            crate::dlg::button(wp, g, e + 5, by, "No", !self.focus_yes, Input::Char('n'));
+            g.cursor = Some((if self.focus_yes { bx + 1 } else { e + 6 }, by));
             return;
         }
         let row = g.rows - 1;
@@ -351,6 +403,9 @@ pub struct MenuLine {
     /// elsewhere); empty = 1, 2, 3… as on the menu line.
     pub title62: String,
     pub keys62: Vec<char>,
+    /// The 6.x box: the item with the focus (`usize::MAX`: the Cancel
+    /// button, where 6.2 starts); Tab and the arrows move it.
+    pub focus: usize,
 }
 
 impl MenuLine {
@@ -396,6 +451,7 @@ impl MenuLine {
             func_pick: None,
             title62: String::new(),
             keys62: Vec::new(),
+            focus: usize::MAX,
         })
     }
     /// The box of the 6.x interface: its title.
@@ -439,6 +495,107 @@ impl MenuLine {
         self
     }
 
+    /// The 6.x box laid out in bands as 6.2 has it (`dlg::bands`): an item
+    /// that opens more choices as a titled frame listing them, groups side
+    /// by side, lines between groups.  False when the box has no bands or
+    /// the screen no room for them.
+    fn draw_bands(&self, wp: &Wp, g: &mut Grid) -> bool {
+        use crate::dlg::{self, Part};
+        let title = self.title62.as_str();
+        let bands = dlg::bands(title);
+        if bands.is_empty() {
+            return false;
+        }
+        let find = |c: char| (0..self.items.len()).find(|&k| self.key_of(k) == c);
+        let size = |p: &Part| -> (usize, usize) {
+            match *p {
+                Part::Item(c) => find(c).map_or((0, 0), |k| (1, 3 + dlg::width(&self.items[k]))),
+                Part::Group(c, _, subs) | Part::List(c, subs) => find(c).map_or((0, 0), |_| (subs.len(), subs.iter().map(|s| dlg::width(s)).max().unwrap_or(0))),
+                _ => (0, 0),
+            }
+        };
+        let (placed, w, body) = dlg::lay_bands(bands, &size);
+        // (a box without frames: its items two columns further left, as
+        // 6.2 has them where nothing is framed)
+        let flat = !placed.iter().any(|p| matches!(p.part, Part::Frame(..) | Part::Group(..) | Part::Radio(..)));
+        let w = if flat { w - 2 } else { w };
+        let w = w.max(dlg::width(title) + 8).max(20);
+        let room = g.rows.saturating_sub(2);
+        if w + 2 > g.cols || body + 3 > room {
+            return false;
+        }
+        // (a blank line above the items and above the button, when there is room)
+        let last_frame = placed.iter().filter(|p| p.h > 0).max_by_key(|p| p.y + p.h).is_some_and(|p| matches!(p.part, Part::Frame(..) | Part::Group(..)));
+        let bottom = usize::from(!last_frame && body + 4 <= room);
+        let top = usize::from(body + bottom + 4 <= room);
+        let h = top + body + bottom + 3;
+        let (x, y) = dlg::place(g, w, h);
+        dlg::frame(g, x, y, w, h, title);
+        let y0 = y + 1 + top;
+        let (bx, x) = (x, if flat { x - 2 } else { x });
+        let mut focus_at = None;
+        // (the line between the columns: in the column left free between them)
+        if dlg::parted(title) {
+            let right = placed.iter().filter(|p| p.x > 2 && p.h > 0);
+            if let (Some(rx), Some(top)) = (right.clone().map(|p| p.x).min(), right.map(|p| p.y).min()) {
+                let end = placed.iter().filter(|p| p.h > 0 && p.y >= top).map(|p| p.y + p.h).max().unwrap_or(top);
+                for r in top..end {
+                    g.put(x + rx - usize::from(!flat), y0 + r, '│', dlg::BOX);
+                }
+            }
+        }
+        for p in placed.iter().filter(|p| p.h > 0) {
+            let (px, py) = (x + p.x, y0 + p.y);
+            match p.part {
+                Part::Rule if flat => g.fill_row(py, px + 2, px + p.w.saturating_sub(1), '─', dlg::BOX),
+                Part::Rule => g.fill_row(py, px, px + p.w.saturating_sub(1), '─', dlg::BOX),
+                Part::List(c, subs) => {
+                    let Some(k) = find(c) else { continue };
+                    let cx = g.text(px + 2, py, &format!("{c}. "), dlg::MN);
+                    dlg::label(g, cx, py, &self.items[k], k == self.focus);
+                    if k == self.focus {
+                        focus_at = Some((cx, py));
+                    }
+                    for (n, s) in subs.iter().enumerate() {
+                        g.text(px + 7, py + 1 + n, s, dlg::BOX);
+                    }
+                    for r in py..py + p.h {
+                        wp.hit(r, px + 1, px + p.w - 1, crate::ui::HitAction::Input(Input::Char(c)));
+                    }
+                }
+                Part::Frame(t, _) => dlg::group(g, px, py, p.w, p.h, t),
+                Part::Group(c, t, subs) => {
+                    let Some(k) = find(c) else { continue };
+                    dlg::group(g, px, py, p.w, p.h, &format!("{c}. {t}"));
+                    // (the focus: on the title of the frame)
+                    if k == self.focus {
+                        dlg::label(g, px + 5, py, t, true);
+                        focus_at = Some((px + 5, py));
+                    }
+                    wp.hit(py, px + 1, px + p.w - 1, crate::ui::HitAction::Input(Input::Char(c)));
+                    for (n, s) in subs.iter().enumerate() {
+                        g.text(px + 5, py + 1 + n, s, dlg::BOX);
+                        wp.hit(py + 1 + n, px + 1, px + p.w - 1, crate::ui::HitAction::Input(Input::Char(c)));
+                    }
+                }
+                Part::Item(c) => {
+                    let Some(k) = find(c) else { continue };
+                    let cx = g.text(px + 2, py, &format!("{c}. "), dlg::MN);
+                    dlg::label(g, cx, py, &self.items[k], k == self.focus);
+                    if k == self.focus {
+                        focus_at = Some((cx, py));
+                    }
+                    wp.hit(py, px + 1, px + p.w - 1, crate::ui::HitAction::Input(Input::Char(c)));
+                }
+                _ => {}
+            }
+        }
+        let by = y + h - 2;
+        crate::dlg::button(wp, g, bx + w - 11, by, "Cancel", self.focus >= self.items.len(), Input::Func(crate::keys::Func::Cancel));
+        g.cursor = focus_at.or(Some((bx + w - 10, by)));
+        true
+    }
+
     fn mnemonic(item: &str) -> Option<char> {
         let mut it = item.chars();
         while let Some(c) = it.next() {
@@ -455,7 +612,18 @@ impl Screen for MenuLine {
         ScreenKind::Menu(0)
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the 6.x box: Tab and the arrows move the focus, Enter acts on it
+        if crate::dlg::on() {
+            if let Some(fwd) = crate::dlg::focus_step(i) {
+                let mut places = self.order62();
+                places.push(usize::MAX);
+                let at = places.iter().position(|&p| p == self.focus).unwrap_or(places.len() - 1);
+                self.focus = places[crate::dlg::step(at, places.len(), fwd)];
+                return Outcome::Keep;
+            }
+        }
         let pick = match i {
+            Input::Func(Func::Enter) | Input::Char(' ') if crate::dlg::on() && self.focus < self.items.len() => Some(self.focus),
             Input::Char(c) if crate::dlg::on() && !self.keys62.is_empty() => {
                 let lc = c.to_ascii_lowercase();
                 if lc == '0' {
@@ -508,6 +676,9 @@ impl Screen for MenuLine {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && self.draw_bands(wp, g) {
+            return;
+        }
         if crate::dlg::on() {
             // the choices one below the other in a box, numbered as on the menu line
             let title = if self.title62.is_empty() { self.prefix.trim().trim_end_matches(':') } else { self.title62.as_str() };
@@ -520,6 +691,7 @@ impl Screen for MenuLine {
             let (w, h) = (inner + 5, sp.height().min(g.rows.saturating_sub(1)).max(4));
             let (x, y) = crate::dlg::place(g, w, h);
             crate::dlg::frame(g, x, y, w, h, title);
+            let mut focus_at = None;
             for (n, k) in order.into_iter().enumerate() {
                 let (key, it) = (self.key_of(k), &self.items[k]);
                 let row = y + 1 + sp.top + sp.at[n];
@@ -528,12 +700,15 @@ impl Screen for MenuLine {
                     continue;
                 }
                 let c = g.text(x + 2, row, &format!("{key}. "), crate::dlg::MN);
-                g.text_mn(c, row, it, crate::dlg::BOX, crate::dlg::MN);
+                crate::dlg::label(g, c, row, it, k == self.focus);
+                if k == self.focus {
+                    focus_at = Some((c, row));
+                }
                 wp.hit(row, x + 1, x + w - 1, crate::ui::HitAction::Input(Input::Char(key)));
             }
             let by = y + h - 2;
-            crate::dlg::button(wp, g, x + w - 11, by, "Cancel", true, Input::Func(crate::keys::Func::Cancel));
-            g.cursor = Some((x + w - 10, by));
+            crate::dlg::button(wp, g, x + w - 11, by, "Cancel", self.focus >= self.items.len(), Input::Func(crate::keys::Func::Cancel));
+            g.cursor = focus_at.or(Some((x + w - 10, by)));
             return;
         }
         // a menu longer than the screen is wide continues on a second line

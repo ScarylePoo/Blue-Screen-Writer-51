@@ -75,6 +75,9 @@ struct Help {
     search: Option<String>,
     /// Opened over a box: its title (Cancel returns to it).
     ctx: Option<String>,
+    /// 6.x interface: the button Tab has put the focus on (Name Search,
+    /// Contents, Look, Previous, Cancel); Enter presses it
+    btn: crate::dlg::Focus,
 }
 
 /// Alphabetical feature index: feature, key, keystrokes.
@@ -155,6 +158,7 @@ const INDEX: &[(&str, &str, &str)] = &[
     ("Delete Word", "Del Word", "Ctrl-Backspace"),
     ("Directory Tree", "List", "F5,Enter,F8"),
     ("Directory, Default", "List", "F5,="),
+    ("Disable Spell Check (6.2 Interface)", "Thesaurus", "Alt-F1,5"),
     ("Document Information", "Text In/Out", "Ctrl-F5,7"),
     ("Document Summary", "Format", "Shft-F8,3,5"),
     ("DOS Text Files", "Text In/Out", "Ctrl-F5,1"),
@@ -291,6 +295,7 @@ const INDEX: &[(&str, &str, &str)] = &[
     ("Print Quality (Text, Graphics)", "Print", "Shft-F7,T or G"),
     ("Printer Functions", "Format", "Shft-F8,4,6"),
     ("Printer, Select", "Print", "Shft-F7,S"),
+    ("QuickCorrect", "Setup", "Shft-F1,3,T"),
     ("QuickFinder", "List", "F5,F4"),
     ("QuickFormat", "Format", "Shft-F8,Q"),
     ("QuickList", "List", "F5,F6"),
@@ -703,7 +708,9 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
                 "to put it into the document.",
                 "",
                 "In the 6.2 interface Alt-F1 opens the Writing Tools box: 1 Speller,",
-                "2 Thesaurus, 3 Grammar, 4 Document Information.",
+                "2 Thesaurus, 3 Grammar, 4 Document Information, 5 Disable",
+                "Speller/Grammar (from the cursor on; again: checking on again),",
+                "6 QuickCorrect (corrections while you type).",
             ],
         ),
         MarkText => (
@@ -967,6 +974,53 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
             &["Alt and an arrow key move to the neighbouring cell in a table."],
         ),
         Keyboard => ("Keyboard", &["Opens Setup: Keyboard Layout."]),
+        // the keys of the 6.2 interface that 5.1 does not have
+        Other(crate::keys::K62_SWITCH_TO) => (
+            "Switch To",
+            &[
+                "The list of the open documents: choose one to go to it (as",
+                "Home, Shift-F3 does).  F3 in the 6.2 interface with the keyboard",
+                "of 6.2; with the original keyboard F3 is Help.  Repeat is Ctrl-R.",
+            ],
+        ),
+        Other(crate::keys::K62_OUTLINE) => (
+            "Outline",
+            &[
+                "The Outline box: outlines on and off, move, copy or delete a",
+                "family, the outline style.  Ctrl-F5 in the 6.2 interface, where",
+                "5.1 has Text In/Out: Save As is F10 there, and Password,",
+                "Revisions and the other choices are in the File menu (Alt-=).",
+            ],
+        ),
+        Other(crate::keys::K62_TAB_SET) => (
+            "Tab Set",
+            &["Sets the tab stops from the cursor on, on a ruler (as Shift-F8,", "Line, Tab Set does).  Ctrl-F11 in the 6.2 interface."],
+        ),
+        Other(crate::keys::K62_TABLE_EDIT) => (
+            "Table Edit",
+            &[
+                "With the cursor in a table: Table Edit, whose keys change the",
+                "columns, rows, lines and formulas of the table (as Alt-F7 there).",
+                "Outside a table it asks for one.  Alt-F11 in the 6.2 interface.",
+            ],
+        ),
+        Other(crate::keys::K62_BOOKMARK) => (
+            "Bookmark",
+            &["The Bookmark box: create a bookmark, find one, the QuickMark (as", "Alt-F5, Bookmark does).  Shift-F12 in the 6.2 interface."],
+        ),
+        Other(crate::keys::K62_SAVE) => (
+            "Save",
+            &[
+                "Saves the document under its name at once, without a box; a",
+                "document without a name gets the box Save Document.  F10, Save",
+                "As, always shows the box: another name, a format, a password.",
+                "Ctrl-F12 in the 6.2 interface.",
+            ],
+        ),
+        Other(crate::keys::K62_ENVELOPE) => (
+            "Envelope",
+            &["An envelope for the letter on the screen, its address taken from", "the letter (as Shift-F8, Page, Envelope).  Alt-F12 in the 6.2 interface."],
+        ),
         _ => ("Help", &["There is no help for this key."]),
     }
 }
@@ -1006,7 +1060,7 @@ fn template_lines(wp: &Wp) -> Vec<String> {
 
 impl Help {
     fn at(page: Page) -> Box<Help> {
-        Box::new(Help { page, sel: 0, prev: Vec::new(), search: None, ctx: None })
+        Box::new(Help { page, sel: 0, prev: Vec::new(), search: None, ctx: None, btn: crate::dlg::Focus::new(help62::LOOK) })
     }
 
     /// Pages of the index for `letter`.

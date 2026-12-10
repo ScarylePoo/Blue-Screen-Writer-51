@@ -200,10 +200,12 @@ pub(super) struct CreateBox {
     from_para: bool,
     /// Typing goes into the name (as when the box opens).
     typing: bool,
+    /// the focus: 0 the name, 1 the type, 2 From the Current, 3 OK, 4 Cancel
+    focus: dlg::Focus,
 }
 
 pub(super) fn create_box() -> Box<dyn Screen> {
-    Box::new(CreateBox { name: String::new(), kind: StyleKind::Paragraph, from_para: false, typing: true })
+    Box::new(CreateBox { name: String::new(), kind: StyleKind::Paragraph, from_para: false, typing: true, focus: dlg::Focus::new(0) })
 }
 
 impl CreateBox {
@@ -240,13 +242,28 @@ impl CreateBox {
 
 impl Screen for CreateBox {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // Tab and the arrows: the name (typing goes into it), the type,
+        // From the Current, OK, Cancel
+        if self.focus.key(i, 5) {
+            self.typing = self.focus.at == 0;
+            return Outcome::Keep;
+        }
+        if !self.typing && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+            match self.focus.at {
+                0 => self.typing = true,
+                1 => return self.input(wp, &Input::Char('2')),
+                2 => self.from_para = !self.from_para,
+                3 => return self.ok(wp),
+                _ => return Outcome::Replace(styles_list(0)),
+            }
+            return Outcome::Keep;
+        }
         if self.typing {
             match i {
                 Input::Char(c) => self.name.push(*c),
                 Input::Func(Func::Backspace) => {
                     self.name.pop();
                 }
-                Input::Func(Func::Tab | Func::Down | Func::Up) => self.typing = false,
                 Input::Func(Func::Enter | Func::Exit) => {
                     self.typing = false;
                     return self.ok(wp);
@@ -257,7 +274,7 @@ impl Screen for CreateBox {
             return Outcome::Keep;
         }
         match i {
-            Input::Char('1' | 'n' | 'N') => self.typing = true,
+            Input::Char('1' | 'n' | 'N') => (self.typing, self.focus) = (true, dlg::Focus::new(0)),
             Input::Char('2' | 't' | 'T') => {
                 let me = self.clone();
                 let kinds = [StyleKind::Paragraph, StyleKind::Character, StyleKind::Open];
@@ -279,15 +296,28 @@ impl Screen for CreateBox {
         let (w, h) = (42.min(g.cols), 12);
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, "Create Style");
+        let at = self.focus.at;
         dlg::choice(wp, g, x + 3, y + 2, '1', "Style ~Name:", false);
         let e = g.text(x + 20, y + 2, &self.name.chars().take(w - 22).collect::<String>(), dlg::BOX);
         dlg::choice(wp, g, x + 3, y + 4, '2', "Style ~Type", false);
+        if at == 1 {
+            dlg::label(g, x + 6, y + 4, "Style ~Type", true);
+        }
         g.text(x + 20, y + 4, &format!("[{:<17}↕]", self.kind.name62()), dlg::BOX);
         let what = if self.kind == StyleKind::Character { "Character" } else { "Paragraph" };
-        dlg::choice(wp, g, x + 3, y + 6, '3', &format!("[{}] From the ~Current {what}", if self.from_para { 'X' } else { ' ' }), false);
-        let b = dlg::button(wp, g, x + w - 19, y + h - 2, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 4, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = Some(if self.typing { (e, y + 2) } else { (x + w - 18, y + h - 2) });
+        let from = format!("[{}] From the ~Current {what}", if self.from_para { 'X' } else { ' ' });
+        dlg::choice(wp, g, x + 3, y + 6, '3', &from, false);
+        if at == 2 {
+            dlg::label(g, x + 6, y + 6, &from, true);
+        }
+        let b = dlg::button(wp, g, x + w - 19, y + h - 2, "OK", at != 4, Input::Func(Func::Exit));
+        dlg::button(wp, g, b + 4, y + h - 2, "Cancel", at == 4, Input::Func(Func::Cancel));
+        g.cursor = Some(match at {
+            _ if self.typing => (e, y + 2),
+            1 | 2 => (x + 6, y + 2 + 2 * at),
+            4 => (b + 5, y + h - 2),
+            _ => (x + w - 18, y + h - 2),
+        });
     }
 }
 
@@ -297,11 +327,13 @@ impl Screen for CreateBox {
 struct OptionsBox {
     user: bool,
     system: bool,
+    /// the focus: 0 Library Files, 1 and 2 the check boxes, 3 OK, 4 Cancel
+    focus: dlg::Focus,
 }
 
 pub(super) fn options() -> Box<dyn Screen> {
     let (user, system) = view(|v| (v.user, v.system));
-    Box::new(OptionsBox { user, system })
+    Box::new(OptionsBox { user, system, focus: dlg::Focus::new(3) })
 }
 
 /// A library file name for the box: as Location of Files has it.
@@ -311,6 +343,14 @@ fn lib_name(p: &Option<PathBuf>) -> String {
 
 impl Screen for OptionsBox {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if dlg::on() && self.focus.key(i, 5) {
+            return Outcome::Keep;
+        }
+        // Enter or Space: the place with the focus
+        if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.focus.at != 3 {
+            let k = if self.focus.at == 4 { Input::Func(Func::Cancel) } else { Input::Char((b'1' + self.focus.at as u8) as char) };
+            return self.input(wp, &k);
+        }
         match i {
             Input::Char('1' | 'l' | 'L') => {
                 let me = self.clone();
@@ -355,6 +395,10 @@ impl Screen for OptionsBox {
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, "Style Options");
         dlg::inner(g, x + 2, y + 1, w - 4, 4, "1. ~Library Files");
+        let at = self.focus.at;
+        if at == 0 {
+            dlg::label(g, x + 7, y + 1, "~Library Files", true);
+        }
         wp.hit(y + 1, x + 2, x + w - 2, HitAction::Input(Input::Char('1')));
         // (a long path loses its middle: it ends inside the frame)
         let room = w.saturating_sub(19);
@@ -362,11 +406,21 @@ impl Screen for OptionsBox {
         g.text(x + 4, y + 3, &format!("Shared:    {}", crate::ui::short_path(&lib_name(&wp.settings.style_library_shared), room)), dlg::BOX);
         dlg::inner(g, x + 2, y + 5, w - 4, 4, "");
         let check = |b: bool| if b { 'X' } else { ' ' };
-        dlg::choice(wp, g, x + 4, y + 6, '2', &format!("[{}] List the Styles Made by the ~User", check(self.user)), false);
-        dlg::choice(wp, g, x + 4, y + 7, '3', &format!("[{}] List the ~System Styles", check(self.system)), false);
-        let b = dlg::button(wp, g, x + w - 19, y + h - 2, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 4, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = Some((x + w - 18, y + h - 2));
+        let items = [format!("[{}] List the Styles Made by the ~User", check(self.user)), format!("[{}] List the ~System Styles", check(self.system))];
+        for (k, label) in items.iter().enumerate() {
+            dlg::choice(wp, g, x + 4, y + 6 + k, (b'2' + k as u8) as char, label, false);
+            if at == 1 + k {
+                dlg::label(g, x + 7, y + 6 + k, label, true);
+            }
+        }
+        let b = dlg::button(wp, g, x + w - 19, y + h - 2, "OK", at != 4, Input::Func(Func::Exit));
+        dlg::button(wp, g, b + 4, y + h - 2, "Cancel", at == 4, Input::Func(Func::Cancel));
+        g.cursor = Some(match at {
+            0 => (x + 7, y + 1),
+            1 | 2 => (x + 7, y + 5 + at),
+            4 => (b + 5, y + h - 2),
+            _ => (x + w - 18, y + h - 2),
+        });
     }
 }
 
@@ -572,7 +626,7 @@ mod tests {
         }
         assert!(s.lines().next().unwrap().contains("File  Edit  View"), "the document and the bar stay behind the box:\n{s}");
         // each number does what it names
-        for (k, want) in [("2", "═ Create Style ═"), ("3", "═ Edit Style ═"), ("4", "Leaving Codes"), ("5", "═ Copy the Style to ═"), ("6", "═ Style Options ═"), ("7", "═ Filename ═"), ("8", "═ Filename ═"), ("n", "Name Search: "), ("e", "═ Edit Style ═"), ("p", "═ Copy the Style to ═"), ("v", "═ Filename ═")] {
+        for (k, want) in [("2", "═ Create Style ═"), ("3", "═ Edit Style ═"), ("4", "Leaving Codes"), ("5", "═ Copy the Style to ═"), ("6", "═ Style Options ═"), ("7", "═ Save Styles ═"), ("8", "═ Retrieve Styles ═"), ("n", "Name Search: "), ("e", "═ Edit Style ═"), ("p", "═ Copy the Style to ═"), ("v", "═ Save Styles ═")] {
             let mut wp = list();
             keys(&mut wp, k);
             assert!(screen(&wp).contains(want), "{k}: no \"{want}\" in\n{}", screen(&wp));
@@ -617,6 +671,59 @@ mod tests {
         wp.input(Input::Func(Func::Exit));
         click(&mut wp, " Close ");
         assert!(!wp.has_screens());
+        crate::dlg::set(false);
+    }
+
+    /// The background colour of the cell where `s` begins on the screen.
+    fn bg(wp: &Wp, s: &str) -> crate::grid::Rgb {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let t = screen(wp);
+        let (y, line) = t.lines().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{t}"));
+        g.cells[y * g.cols + line[..line.find(s).unwrap()].chars().count()].bg
+    }
+
+    /// The focus (forum): Create Style starts in the name, Tab goes on to
+    /// From the Current and the buttons; Style Options starts on OK.
+    #[test]
+    fn tab_moves_the_focus_in_create_style_and_style_options() {
+        let mut wp = list();
+        keys(&mut wp, "2Gamma");
+        assert!(screen(&wp).contains("Gamma"), "{}", screen(&wp));
+        // Tab Tab: From the Current, Space checks it; Tab: OK
+        wp.input(Input::Func(Func::Tab));
+        wp.input(Input::Func(Func::Tab));
+        keys(&mut wp, " ");
+        assert!(screen(&wp).contains("[X] From the Current"), "{}", screen(&wp));
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        // Shift-Tab three times: the name again, typing goes on in it
+        for _ in 0..3 {
+            wp.input(Input::Func(Func::MarRel));
+        }
+        keys(&mut wp, "x");
+        assert!(screen(&wp).contains("Gammax"), "{}", screen(&wp));
+        // Tab four times: Cancel, Enter goes back to the list
+        for _ in 0..4 {
+            wp.input(Input::Func(Func::Tab));
+        }
+        assert_eq!(bg(&wp, " Cancel "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        wp.input(Input::Func(Func::Enter));
+        assert!(screen(&wp).contains("═ Style List ═") && wp.ed_ref().doc.styles.len() == 2, "{}", screen(&wp));
+        // Style Options: from OK, Up is the system styles, Enter checks it
+        keys(&mut wp, "6");
+        assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        wp.input(Input::Func(Func::Up));
+        wp.input(Input::Func(Func::Enter));
+        let on = screen(&wp).contains("[X] List the System Styles");
+        wp.input(Input::Func(Func::Tab));
+        wp.input(Input::Func(Func::Enter));
+        assert!(screen(&wp).contains("═ Style List ═"), "{}", screen(&wp));
+        assert_eq!(view(|v| v.system), on);
+        keys(&mut wp, "6");
+        keys(&mut wp, "3");
+        wp.input(Input::Func(Func::Enter));
+        assert_eq!(view(|v| v.system), !on);
         crate::dlg::set(false);
     }
 

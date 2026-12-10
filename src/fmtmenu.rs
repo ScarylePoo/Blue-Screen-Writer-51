@@ -475,8 +475,13 @@ pub fn format_page() -> Box<dyn Screen> {
         // 5 Labels: the label definitions of Paper Size/Type alone
         let mut items = items;
         items.push(item('A', "~Labels...", |_| vec![], Edit::Sub(Rc::new(|wp| Box::new(PaperList::labels(wp))))));
-        let items: Vec<Item> = items.into_iter().filter(|it| it.key != 'T').collect();
-        let items = crate::menus::rekey(items, &[('A', '5'), ('G', '3'), ('6', '1'), ('1', '2'), ('7', '4'), ('E', '7'), ('8', '9'), ('2', 'F'), ('B', 'B'), ('W', 'W'), ('V', '6'), ('L', '8'), ('D', 'D')]);
+        // (Headers, Footers, Watermarks and the top and bottom margins are
+        // in Format 5 and 2 of the 6.x box, as in 6.2: not here, so that
+        // the box keeps 6.2's frames on a screen of 25 lines)
+        let items: Vec<Item> = items.into_iter().filter(|it| !matches!(it.key, 'T' | '3' | '4' | '5' | 'W')).collect();
+        let items = crate::menus::rekey(items, &[('A', '5'), ('G', '3'), ('6', '1'), ('1', '2'), ('7', '4'), ('E', '7'), ('8', '9'), ('2', 'F'), ('B', 'B'), ('V', '6'), ('L', '8'), ('D', 'D')]);
+        // (the two Center choices stand in the frame Center Page (Top to Bottom))
+        let items = crate::menus::relabel(items, &[('2', "Center ~Current Page"), ('3', "Center Pa~ges"), ('4', "Paper ~Size/Type...")]);
         return Form::new("Page Format", items);
     }
     Form::new("Format: Page", items)
@@ -812,6 +817,8 @@ pub struct PaperList {
     sel: usize,
     /// 6.x interface, Page Format, Labels: the label definitions alone
     labels: bool,
+    /// 6.x interface: the list (0), the choices, Close
+    focus: crate::dlg::Focus,
 }
 
 #[path = "paper62.rs"]
@@ -822,14 +829,14 @@ impl PaperList {
         let defs = load_papers();
         let (w, h, _) = cur_paper(wp);
         let sel = defs.iter().position(|d| d.paper.w == w && d.paper.h == h).unwrap_or(0);
-        PaperList { sel, labels: false }
+        PaperList { sel, labels: false, focus: crate::dlg::Focus::new(0) }
     }
 
     pub(crate) fn labels(wp: &Wp) -> PaperList {
         let defs = crate::labeldefs::all_defs();
         let cur = fx(wp).paper;
         let sel = defs.iter().filter(|d| d.paper.labels.is_some()).position(|d| Some(&d.paper) == cur.as_ref()).unwrap_or(0);
-        PaperList { sel, labels: true }
+        PaperList { sel, labels: true, focus: crate::dlg::Focus::new(0) }
     }
 
     /// The definitions of the list (Labels: the user's, then the ready-made
@@ -872,9 +879,18 @@ impl Screen for PaperList {
     }
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
         self.sel = n.min(self.shown(&self.list()).len().saturating_sub(1));
+        self.focus = crate::dlg::Focus::new(0);
         if double { self.input(wp, &Input::Char('1')) } else { Outcome::Keep }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // (6.x: Tab and Enter on the place with the focus)
+        if crate::dlg::on() {
+            match self.focus62(i) {
+                Some(None) => return Outcome::Keep,
+                Some(Some(k)) => return self.input(wp, &k),
+                None => {}
+            }
+        }
         // the 6.x interface numbers the choices its own way
         let key62;
         let i = if crate::dlg::on() {
@@ -1007,6 +1023,8 @@ struct PickList {
     title: String,
     rows: Vec<(char, String)>,
     on_pick: Rc<dyn Fn(&mut Wp, usize) -> Next>,
+    /// 6.x interface: the row with the focus (None: Cancel has it)
+    pick: Option<usize>,
 }
 
 impl Screen for PickList {
@@ -1014,6 +1032,11 @@ impl Screen for PickList {
         !crate::dlg::on()
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if crate::dlg::on() {
+            if let Some(k) = self.focus62(i) {
+                return k.map_or(Outcome::Keep, |k| self.input(wp, &k));
+            }
+        }
         match i {
             Input::Char(c) => {
                 let lc = c.to_ascii_lowercase();
@@ -1063,6 +1086,7 @@ fn paper_type_pick(then: TyNext) -> Box<dyn Screen> {
     Box::new(PickList {
         title: "Format: Paper Type".into(),
         rows,
+        pick: None,
         on_pick: Rc::new(move |wp, k| {
             let then = then.clone();
             if k == 8 {
@@ -1094,6 +1118,7 @@ fn paper_size_pick(_wp: &mut Wp, ty: String) -> Box<dyn Screen> {
     Box::new(PickList {
         title: "Format: Paper Size                 Width  Height".into(),
         rows,
+        pick: None,
         on_pick: Rc::new(move |wp, k| {
             let ty = ty.clone();
             let add = move |wp: &mut Wp, w: i32, h: i32| -> Next {
@@ -1240,6 +1265,7 @@ fn location_pick(feed: Rc<RefCell<crate::labeldefs::Handling>>) -> Box<dyn Scree
     Box::new(PickList {
         title: "Format: Location".into(),
         rows,
+        pick: None,
         on_pick: Rc::new(move |_, k| {
             if k == 1 {
                 let f = feed.clone();
@@ -1719,8 +1745,19 @@ pub(crate) fn printer_functions() -> Box<dyn Screen> {
     // Adjustment, 5 Printer Commands, 6 Word Spacing and Letterspacing
     // (Baseline Placement is in Document Format there)
     let (title, items) = if crate::dlg::on() {
-        let items: Vec<Item> = items.into_iter().filter(|it| it.key != '5').collect();
-        ("Printer Functions", crate::menus::rekey(items, &[('4', '1'), ('1', '3'), ('6', '4'), ('2', '5'), ('3', '6')]))
+        let mut items: Vec<Item> = items.into_iter().filter(|it| it.key != '5').collect();
+        // 2 Binding Offset: 6.2 has it here, not in the Print box (5.1: Shift-F7, B)
+        items.push(item(
+            'O',
+            "~Binding Offset (Add to Margin)",
+            |wp| vec![fmt_inches(crate::pagex::binding(&wp.ed_ref().doc))],
+            fields(|wp, v| {
+                if let Some(w) = parse_measure(&v[0]) {
+                    crate::pagex::set_binding(wp, w.clamp(0, 4800));
+                }
+            }),
+        ));
+        ("Printer Functions", crate::menus::rekey(items, &[('4', '1'), ('O', '2'), ('1', '3'), ('6', '4'), ('2', '5'), ('3', '6')]))
     } else {
         ("Format: Printer Functions", items)
     };

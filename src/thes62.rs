@@ -96,6 +96,22 @@ impl Thes {
         if self.st != TSt::Main {
             return Ok(i.clone());
         }
+        // the focus: Tab and Shift-Tab go from the columns (whose keys the
+        // arrows stay) to the buttons; there the arrows move it too, and
+        // Enter or Space presses the button
+        let cols = self.focus62.at == 0;
+        if (!cols || matches!(i, Input::Func(Func::Tab | Func::MarRel))) && self.focus62.key(i, BUTTONS.len() + 1) {
+            return Err(Outcome::Keep);
+        }
+        let pressed;
+        let i = match (i, self.focus62.at) {
+            (Input::Func(Func::Enter) | Input::Char(' '), k) if k > 0 => {
+                let key = BUTTONS[k - 1].1;
+                pressed = if key == '\u{0}' { Input::Func(Func::Exit) } else { Input::Char(key) };
+                &pressed
+            }
+            _ => i,
+        };
         match i {
             Input::Char(c) => match c.to_ascii_lowercase() {
                 'r' | '1' => {
@@ -252,9 +268,13 @@ impl Thes {
         }
         let by = y + H - 3;
         let mut bx = 3;
-        for (label, key) in BUTTONS {
+        for (k, (label, key)) in BUTTONS.into_iter().enumerate() {
             let input = if key == '\u{0}' { Input::Func(Func::Exit) } else { Input::Char(key) };
-            bx = dlg::button(wp, g, bx, by, label, false, input) + 2;
+            let on = self.focus62.is(k + 1);
+            if on {
+                cursor = Some((bx + 1, by));
+            }
+            bx = dlg::button(wp, g, bx, by, label, on, input) + 2;
         }
         if let TSt::History(sel) = self.st {
             let h = history();
@@ -352,6 +372,49 @@ mod tests {
         // R replaces the word of the text with the chosen word
         let chosen = field(&wp);
         keys(&mut wp, "r");
+        assert!(!wp.has_screens());
+        let t = wp.ed_ref().doc.plain_text(0, wp.ed_ref().doc.len());
+        assert_eq!(t, format!("a {chosen}"));
+        crate::dlg::set(false);
+    }
+
+    /// The focus (forum): Tab goes from the columns to the buttons, the
+    /// arrows move along them, Enter presses one; Up and Down stay the
+    /// keys of the column.
+    #[test]
+    fn tab_goes_from_the_columns_to_the_buttons() {
+        let Some(mut wp) = thes(true) else { return };
+        let bg = |wp: &Wp, s: &str| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            let t = screen(wp);
+            let (y, line) = t.lines().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{t}"));
+            g.cells[y * g.cols + line[..line.find(s).unwrap()].chars().count()].bg
+        };
+        wp.input(Input::Func(Func::Down));
+        let chosen = field(&wp);
+        // Tab: Replace; Right Right Right: History, Enter opens it
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg(&wp, " Replace "), dlg::SEL.bg, "{}", screen(&wp));
+        for _ in 0..3 {
+            wp.input(Input::Func(Func::Right));
+        }
+        wp.input(Input::Func(Func::Enter));
+        assert!(screen(&wp).contains("═ Thesaurus History List ═"), "{}", screen(&wp));
+        wp.input(Input::Func(Func::Cancel));
+        // Shift-Tab four times: the columns again, Up and Down choose there
+        for _ in 0..4 {
+            wp.input(Input::Func(Func::MarRel));
+        }
+        wp.input(Input::Func(Func::Up));
+        wp.input(Input::Func(Func::Down));
+        assert_eq!(field(&wp), chosen);
+        // Shift-Tab: Close; Tab Tab: Replace, Space replaces the word
+        wp.input(Input::Func(Func::MarRel));
+        assert_eq!(bg(&wp, " Close "), dlg::SEL.bg, "{}", screen(&wp));
+        wp.input(Input::Func(Func::Tab));
+        wp.input(Input::Func(Func::Tab));
+        keys(&mut wp, " ");
         assert!(!wp.has_screens());
         let t = wp.ed_ref().doc.plain_text(0, wp.ed_ref().doc.len());
         assert_eq!(t, format!("a {chosen}"));

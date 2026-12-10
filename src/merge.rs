@@ -723,13 +723,13 @@ pub fn merge_sort_menu(wp: &mut Wp) {
     let m = MenuLine::new(&["~Merge", "~Sort", "~Convert Old Merge Codes"], move |wp, k| match k {
         // the 6.x interface: the Run Merge box
         0 if boxes => Some(merge62::run_box(wp)),
-        0 => Some(Prompt::new("Primary file:", "", |_wp, s| {
+        0 => Some(crate::fileprompt::FilePrompt::new(Prompt::new("Primary file:", "", |_wp, s| {
             let prim = s?;
-            Some(Prompt::new("Secondary file:", "", move |wp, s| {
+            Some(crate::fileprompt::FilePrompt::new(Prompt::new("Secondary file:", "", move |wp, s| {
                 let sec = s?;
                 start_merge(wp, prim.trim(), sec.trim())
-            }) as Box<dyn Screen>)
-        }) as Box<dyn Screen>),
+            }), "merge_data") as Box<dyn Screen>)
+        }), "merge_form") as Box<dyn Screen>),
         1 => crate::sort::open_prompts(wp),
         _ => convert_old(wp),
     })

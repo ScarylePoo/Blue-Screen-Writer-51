@@ -112,10 +112,26 @@ struct Insert62 {
     count: String,
     after: bool,
     typing: bool,
+    /// the number before How Many was typed over
+    was: String,
+    /// the places: the five items, OK, Cancel
+    focus: dlg::Focus,
 }
 
+const INSERT_OK: usize = 5;
+
 pub(crate) fn insert_box() -> Box<dyn Screen> {
-    Box::new(Insert62 { rows: false, count: "1".into(), after: false, typing: false })
+    Box::new(Insert62 { rows: false, count: "1".into(), after: false, typing: false, was: "1".into(), focus: dlg::Focus::new(INSERT_OK) })
+}
+
+impl Insert62 {
+    /// The focus came to a place: on How Many the typing starts.
+    fn land(&mut self) {
+        if self.focus.at == 2 {
+            self.typing = true;
+            self.was = std::mem::take(&mut self.count);
+        }
+    }
 }
 
 impl Screen for Insert62 {
@@ -126,28 +142,53 @@ impl Screen for Insert62 {
                 Input::Func(Func::Backspace) => {
                     self.count.pop();
                 }
-                Input::Func(Func::Enter | Func::Exit | Func::Tab | Func::Cancel | Func::Esc) => {
+                Input::Func(Func::Enter | Func::Exit | Func::Tab | Func::MarRel | Func::Up | Func::Down | Func::Cancel | Func::Esc) => {
                     self.typing = false;
                     if self.count.parse::<usize>().map_or(true, |n| n == 0) {
-                        self.count = "1".into();
+                        self.count = if self.was.parse::<usize>().is_ok_and(|n| n > 0) { self.was.clone() } else { "1".into() };
+                    }
+                    // (Tab, Shift-Tab and the arrows go on to the next
+                    // place, Enter to OK, as out of a text field of 6.2)
+                    if matches!(i, Input::Func(Func::Enter)) {
+                        self.focus.at = INSERT_OK;
+                    } else if !matches!(i, Input::Func(Func::Exit | Func::Cancel | Func::Esc)) && self.focus.key(i, 7) {
+                        self.land();
                     }
                 }
                 _ => {}
             }
             return Outcome::Keep;
         }
+        if self.focus.key(i, 7) {
+            self.land();
+            return Outcome::Keep;
+        }
+        match (i, self.focus.at) {
+            (Input::Func(Func::Enter) | Input::Char(' '), k @ 0..=4) => return self.input(wp, &Input::Char(char::from(b'1' + k as u8))),
+            (Input::Func(Func::Enter) | Input::Char(' '), 6) => return Outcome::Close,
+            _ => {}
+        }
         match i {
-            Input::Char(c) => match c.to_ascii_lowercase() {
-                '1' | 'c' => self.rows = false,
-                '2' | 'r' => self.rows = true,
-                '3' | 'h' => {
-                    self.typing = true;
-                    self.count.clear();
+            Input::Char(c) => {
+                let k = match c.to_ascii_lowercase() {
+                    '1' | 'c' => 0,
+                    '2' | 'r' => 1,
+                    '3' | 'h' => 2,
+                    '4' | 'b' => 3,
+                    '5' | 'a' => 4,
+                    _ => return Outcome::Keep,
+                };
+                // (the letters act where the focus is; How Many takes it)
+                match k {
+                    0 | 1 => self.rows = k == 1,
+                    2 => {
+                        self.focus.at = 2;
+                        self.land();
+                        self.count.clear();
+                    }
+                    _ => self.after = k == 4,
                 }
-                '4' | 'b' => self.after = false,
-                '5' | 'a' => self.after = true,
-                _ => {}
-            },
+            }
             Input::Func(Func::Enter | Func::Exit) => {
                 let n = self.count.parse::<usize>().unwrap_or(1).max(1);
                 if self.rows { insert_rows_at(wp, n, self.after) } else { insert_cols_at(wp, n, self.after) }
@@ -165,15 +206,28 @@ impl Screen for Insert62 {
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, "Insert");
         let mark = |on: bool| if on { "(•)" } else { "( )" };
-        dlg::choice(wp, g, x + 3, y + 1, '1', &format!("{} ~Columns", mark(!self.rows)), false);
-        dlg::choice(wp, g, x + 3, y + 2, '2', &format!("{} ~Rows", mark(self.rows)), false);
-        let c = dlg::choice(wp, g, x + 3, y + 4, '3', "~How Many?", false);
-        let e = g.text(c + 1, y + 4, &self.count, dlg::BOX);
-        dlg::choice(wp, g, x + 3, y + 6, '4', &format!("{} ~Before Cursor Position", mark(!self.after)), false);
-        dlg::choice(wp, g, x + 3, y + 7, '5', &format!("{} ~After Cursor Position", mark(self.after)), false);
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = if self.typing { Some((e, y + 4)) } else { Some((x + w - 19, y + h - 2)) };
+        // (the item with the focus: its label in reverse, behind the mark)
+        let rows = [(y + 1, "~Columns", true), (y + 2, "~Rows", true), (y + 4, "~How Many?", false), (y + 6, "~Before Cursor Position", true), (y + 7, "~After Cursor Position", true)];
+        let marks = [!self.rows, self.rows, false, !self.after, self.after];
+        let mut e = 0;
+        for (k, ((row, label, radio), on)) in rows.into_iter().zip(marks).enumerate() {
+            let key = char::from(b'1' + k as u8);
+            let c = if radio { dlg::choice(wp, g, x + 3, row, key, &format!("{} {label}", mark(on)), false) } else { dlg::choice(wp, g, x + 3, row, key, label, false) };
+            if self.focus.is(k) {
+                dlg::label(g, x + 6 + if radio { 4 } else { 0 }, row, label, true);
+            }
+            if !radio {
+                e = g.text(c + 1, row, &self.count, dlg::BOX);
+            }
+        }
+        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", self.focus.is(INSERT_OK), Input::Func(Func::Exit));
+        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", self.focus.is(INSERT_OK + 1), Input::Func(Func::Cancel));
+        g.cursor = match self.focus.at {
+            _ if self.typing => Some((e, y + 4)),
+            k @ 0..=4 => Some((x + 6, rows[k].0)),
+            INSERT_OK => Some((x + w - 19, y + h - 2)),
+            _ => Some((b + 3, y + h - 2)),
+        };
     }
 }
 
@@ -400,6 +454,8 @@ pub(crate) fn table_format() -> Box<dyn Screen> {
         },
         take('3', 'P', "~Position"),
         neg,
+        // Tab in the last cell adds a row (on in a new table, as in 6.2)
+        Item { key: 'R', labels: vec!["Auto ~Row Insert"], value: Rc::new(|wp| yes(!cur_opt(wp).no_auto_row)), edit: Edit::YesNo(Rc::new(|wp, y| change_opt(wp, |o| o.no_auto_row = !y))) },
         Item {
             key: 'S',
             labels: vec!["Table ~Size", "   Rows", "   Columns"],
@@ -539,6 +595,43 @@ mod tests {
     }
 
     #[test]
+    fn insert_box_has_a_focus() {
+        // Tab from OK: Cancel, Columns, Rows (Space chooses it), How Many
+        // (the number typed into it), Before, After, OK
+        let mut wp = edit(true, 2, 0, 0);
+        keys(&mut wp, "i");
+        for _ in 0..3 {
+            f(&mut wp, Func::Tab);
+        }
+        keys(&mut wp, " ");
+        assert!(screen(&wp).contains("2. (•) Rows"), "{}", screen(&wp));
+        f(&mut wp, Func::Tab);
+        keys(&mut wp, "2");
+        assert!(screen(&wp).contains("How Many? 2"), "{}", screen(&wp));
+        f(&mut wp, Func::Tab);
+        f(&mut wp, Func::Down);
+        keys(&mut wp, " ");
+        assert!(screen(&wp).contains("5. (•) After Cursor Position"), "{}", screen(&wp));
+        f(&mut wp, Func::Tab);
+        let g = grid(&wp);
+        let s = screen(&wp);
+        let (row, line) = s.lines().enumerate().find(|(_, l)| l.contains(" OK ")).unwrap();
+        let col = line[..line.find(" OK ").unwrap()].chars().count();
+        assert_eq!(g.cells[row * g.cols + col + 1].bg, dlg::SEL.bg, "OK has the focus\n{s}");
+        f(&mut wp, Func::Enter);
+        assert_eq!(table(&wp).rows.len(), 4);
+        // Enter on Cancel inserts nothing; the numbers still choose at once
+        keys(&mut wp, "i");
+        f(&mut wp, Func::Tab);
+        f(&mut wp, Func::Enter);
+        assert_eq!(table(&wp).rows.len(), 4);
+        keys(&mut wp, "i2");
+        f(&mut wp, Func::Enter);
+        assert_eq!(table(&wp).rows.len(), 5);
+        crate::dlg::set(false);
+    }
+
+    #[test]
     fn the_screen_of_6_2() {
         let wp = edit(true, 3, 1, 1);
         let s = screen(&wp);
@@ -576,7 +669,7 @@ mod tests {
             shows(k, &["Row Format", "Row Margins", "1. Top:", "2. Bottom:", "3. ( ) Fixed:", "4. (•) Auto", "5. ( ) Single", "6. (•) Multiple", "7. Header Rows:"]);
         }
         for k in ["4", "t"] {
-            shows(k, &["Table Format", "4. Justification", "6. Number Type...", "7. Column Margins", "P. Position", "D. Display Negative Results", "S. Table Size"]);
+            shows(k, &["Table Format", "4. Justification", "6. Number Type...", "7. Column Margins", "P. Position", "D. Display Negative Results", "R. Auto Row Insert", "S. Table Size"]);
         }
         for k in ["5", "f"] {
             shows(k, &["Table Formula", "1. Formula...", "2. Formula Recognition while Typing", "P. Copy Formula...", "+. Subtotal", "=. Total", "*. Grand Total", "U. Functions..."]);

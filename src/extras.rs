@@ -52,7 +52,7 @@ pub fn hidden_screen(wp: &Wp) -> Box<dyn Screen> {
     let shown = !e.doc.opts.hide_hidden;
     if dlg::on() {
         let on = e.block_anchor.is_none() && e.doc.attrs_at(e.cursor).has(Attr::Hidden);
-        return Box::new(HiddenBox { hidden: on, was: on, show: shown, at: 0 });
+        return Box::new(HiddenBox { hidden: on, was: on, show: shown, at: 2 });
     }
     let show_item = if shown { "~Show All Hidden Text: Yes" } else { "~Show All Hidden Text: No" };
     MenuLine::new(&["~Hidden Text", show_item], move |wp, k| {
@@ -83,6 +83,7 @@ struct HiddenBox {
     hidden: bool,
     was: bool,
     show: bool,
+    /// the focus: 0 and 1 the check boxes, 2 OK, 3 Cancel
     at: usize,
 }
 
@@ -91,8 +92,21 @@ impl Screen for HiddenBox {
         ScreenKind::Menu(0)
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // Tab and the arrows move the focus; Enter or Space acts on it
+        if let Some(fwd) = dlg::focus_step(i) {
+            self.at = dlg::step(self.at, 4, fwd);
+            return Outcome::Keep;
+        }
+        if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.at != 2 {
+            match self.at {
+                0 => self.hidden = !self.hidden,
+                1 => self.show = !self.show,
+                _ => return Outcome::Close,
+            }
+            return Outcome::Keep;
+        }
         match i {
-            Input::Func(Func::Enter | Func::Exit) => {
+            Input::Func(Func::Enter | Func::Exit) | Input::Char(' ') => {
                 if self.show == wp.ed_ref().doc.opts.hide_hidden {
                     show_hidden(wp, self.show);
                 }
@@ -103,22 +117,12 @@ impl Screen for HiddenBox {
                 Outcome::Close
             }
             Input::Func(Func::Cancel | Func::Esc) => Outcome::Close,
-            Input::Func(Func::Up | Func::Down | Func::Tab) => {
-                self.at = 1 - self.at;
-                Outcome::Keep
-            }
             Input::Char('1' | 'h' | 'H') => {
-                self.at = 0;
                 self.hidden = !self.hidden;
                 Outcome::Keep
             }
             Input::Char('2' | 's' | 'S') => {
-                self.at = 1;
                 self.show = !self.show;
-                Outcome::Keep
-            }
-            Input::Char(' ') => {
-                if self.at == 0 { self.hidden = !self.hidden } else { self.show = !self.show }
                 Outcome::Keep
             }
             _ => Outcome::Keep,
@@ -132,15 +136,20 @@ impl Screen for HiddenBox {
             let row = y + 2 + 2 * k;
             let c = g.text(x + 2, row, &format!("{}. ", k + 1), MN);
             let c = g.text(c, row, if on { "[X] " } else { "[ ] " }, BOX);
-            g.text_mn(c, row, label, BOX, MN);
+            dlg::label(g, c, row, label, self.at == k);
             wp.hit(row, x + 1, x + w - 1, HitAction::Input(Input::Char(if k == 0 { '1' } else { '2' })));
             if self.at == k {
                 g.cursor = Some((x + 6, row));
             }
         }
         let by = y + h - 2;
-        let e = dlg::button(wp, g, x + w - 20, by, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, e + 2, by, "Cancel", false, Input::Func(Func::Cancel));
+        let e = dlg::button(wp, g, x + w - 20, by, "OK", self.at != 3, Input::Func(Func::Exit));
+        dlg::button(wp, g, e + 2, by, "Cancel", self.at == 3, Input::Func(Func::Cancel));
+        match self.at {
+            2 => g.cursor = Some((x + w - 19, by)),
+            3 => g.cursor = Some((e + 3, by)),
+            _ => {}
+        }
     }
 }
 
@@ -796,7 +805,7 @@ pub fn fit_screen(wp: &mut Wp) -> Box<dyn Screen> {
     let e = wp.ed();
     e.ensure_layout();
     let now = page_count(&e.doc, e.metrics());
-    Box::new(FitBox { now, want: now.to_string(), items: [false, false, false, false, true, true], typing: false, fresh: false })
+    Box::new(FitBox { now, want: now.to_string(), items: [false, false, false, false, true, true], typing: false, fresh: false, focus: dlg::Focus::new(FIT_GO) })
 }
 
 struct FitBox {
@@ -806,7 +815,13 @@ struct FitBox {
     /// typing the number of pages; the first key replaces what is there
     typing: bool,
     fresh: bool,
+    /// the focus of the 6.x box: 0 Pages Wanted, 1 to 6 the check boxes,
+    /// 7 Make It Fit, 8 Cancel
+    focus: dlg::Focus,
 }
+
+/// The place of the button Make It Fit.
+const FIT_GO: usize = 7;
 
 impl FitBox {
     fn run(&mut self, wp: &mut Wp) -> Outcome {
@@ -843,6 +858,27 @@ impl Screen for FitBox {
         !dlg::on()
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the 6.x box: Tab and the arrows end the typing and move the
+        // focus; Enter or Space acts on the place with it
+        if dlg::on() {
+            if self.focus.key(i, FIT_GO + 2) {
+                self.typing = false;
+                return Outcome::Keep;
+            }
+            if self.typing && *i == Input::Func(Func::Enter) {
+                // (the number is typed: Enter once more makes it fit)
+                self.typing = false;
+                self.focus.at = FIT_GO;
+                return Outcome::Keep;
+            }
+            if !self.typing && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.focus.at != FIT_GO {
+                return match self.focus.at {
+                    0 => self.input(wp, &Input::Char('1')),
+                    k if k < FIT_GO => self.input(wp, &Input::Char(char::from_digit(k as u32 + 1, 10).unwrap_or(' '))),
+                    _ => Outcome::Close,
+                };
+            }
+        }
         if self.typing {
             match i {
                 Input::Char(c) if c.is_ascii_digit() => {
@@ -870,6 +906,7 @@ impl Screen for FitBox {
             Input::Char('1') => {
                 self.typing = true;
                 self.fresh = true;
+                self.focus.at = 0;
                 Outcome::Keep
             }
             Input::Char(c @ '2'..='7') => {
@@ -904,8 +941,9 @@ impl Screen for FitBox {
             dlg::frame(g, x, y, w, h, "Make It Fit");
             g.text(x + 6, y + 2, "Pages Now:", BOX);
             g.text(x + 32, y + 2, &self.now.to_string(), BOX);
+            let at = self.focus.at;
             let c = g.text(x + 3, y + 3, "1. ", MN);
-            g.text_mn(c, y + 3, "~Pages Wanted:", BOX, MN);
+            dlg::label(g, c, y + 3, "~Pages Wanted:", at == 0 && !self.typing);
             let e = g.text(x + 32, y + 3, &self.want, BOX);
             wp.hit(y + 3, x + 1, x + w - 1, HitAction::Input(Input::Char('1')));
             g.text(x + 3, y + 5, "May Be Changed", MN);
@@ -913,13 +951,23 @@ impl Screen for FitBox {
                 let (cx, row) = if k < 4 { (x + 3, y + 6 + k) } else { (x + 27, y + 6 + k - 4) };
                 let c = g.text(cx, row, &format!("{}. ", key(k)), MN);
                 let c = g.text(c, row, if self.items[k] { "[X] " } else { "[ ] " }, BOX);
-                let c = g.text_mn(c, row, label, BOX, MN);
+                let c0 = c;
+                let c = dlg::label(g, c, row, label, at == k + 1);
                 wp.hit(row, cx, c, HitAction::Input(Input::Char(key(k))));
+                if at == k + 1 {
+                    g.cursor = Some((c0, row));
+                }
             }
             let by = y + h - 2;
-            let c = dlg::button(wp, g, x + w - 28, by, "Make It Fit", true, Input::Char('8'));
-            dlg::button(wp, g, c + 2, by, "Cancel", false, Input::Func(Func::Cancel));
-            g.cursor = Some(if self.typing { (e, y + 3) } else { (x + w - 27, by) });
+            let c = dlg::button(wp, g, x + w - 28, by, "Make It Fit", at != FIT_GO + 1, Input::Char('8'));
+            dlg::button(wp, g, c + 2, by, "Cancel", at == FIT_GO + 1, Input::Func(Func::Cancel));
+            g.cursor = match at {
+                _ if self.typing => Some((e, y + 3)),
+                0 => Some((x + 6, y + 3)),
+                k if k < FIT_GO => g.cursor,
+                FIT_GO => Some((x + w - 27, by)),
+                _ => Some((c + 3, by)),
+            };
             return;
         }
         let (st, hi) = (wp.theme.normal, wp.theme.bold);
@@ -1110,19 +1158,19 @@ mod tests {
         assert_eq!(wp.ed_ref().doc.els[0], code(Code::AttrOn(Attr::Hidden)));
         assert_eq!(wp.ed_ref().doc.els[4], code(Code::AttrOff(Attr::Hidden)));
 
-        // 6.x: Ctrl-F8 (Font box), 6 Hidden Text: check boxes 1 and 2, OK
+        // 6.x: Ctrl-F8 (Font box), H Hidden Text: check boxes 1 and 2, OK
         let mut wp = wp_with(Document::from_text("a"));
         crate::dlg::set(true);
         wp.ed().cursor = 1;
         wp.input(Input::Func(Func::Font));
-        keys(&mut wp, "612");
+        keys(&mut wp, "h12");
         wp.input(Input::Func(Func::Enter));
         assert!(!wp.has_screens());
         assert!(wp.ed_ref().doc.attrs_at(wp.ed_ref().cursor).has(Attr::Hidden));
         assert!(wp.ed_ref().doc.opts.hide_hidden);
         // Cancel changes nothing
         wp.input(Input::Func(Func::Font));
-        keys(&mut wp, "62");
+        keys(&mut wp, "h2");
         wp.input(Input::Func(Func::Cancel));
         assert!(wp.ed_ref().doc.opts.hide_hidden);
         // the menu bar's Font menu has both entries
@@ -1232,11 +1280,11 @@ mod tests {
         keys(&mut wp, "634");
         assert_eq!(drop_cap_of(&wp.ed_ref().doc.els, 20), None);
         assert_eq!(wp.ed_ref().doc.plain_text(0, 99), "First paragraph.\nSecond one.");
-        // 6.x: Ctrl-F8 (Font box), 7 Drop Cap, 2 In Margin
+        // 6.x: Ctrl-F8 (Font box), P Drop Cap, 2 In Margin
         crate::dlg::set(true);
         wp.ed().cursor = 3;
         wp.input(Input::Func(Func::Font));
-        keys(&mut wp, "72");
+        keys(&mut wp, "p2");
         assert!(!wp.has_screens());
         assert_eq!(wp.ed_ref().doc.els[0], code(Code::Fmt(Fmt::DropCap { lines: 3, margin: true })));
         // an empty paragraph: the letter typed next gets it
@@ -1472,6 +1520,67 @@ mod tests {
         let c = Counting(Default::default());
         let _ = make_it_fit(&marked, &c, page_count(&marked, &MonoMetrics), &FONT_SPACING, 6, ALL_TIME);
         assert!(c.0.get() <= 12, "{} layouts", c.0.get());
+    }
+
+    /// The style of the cell where `s` begins on the screen.
+    fn bg_at(wp: &Wp, s: &str) -> crate::grid::Rgb {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let rows: Vec<String> = g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect()).collect();
+        // (the last line with it: a button below a title of the same name)
+        let (y, line) = rows.iter().enumerate().rev().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{}", rows.join("\n")));
+        g.cells[y * g.cols + line[..line.find(s).unwrap()].chars().count()].bg
+    }
+
+    /// The focus (forum): Hidden Text and Make It Fit start on their
+    /// button; Tab and the arrows reach the check boxes, Enter or Space
+    /// ticks them; the numbers still work.
+    #[test]
+    fn tab_moves_the_focus_in_hidden_text_and_make_it_fit() {
+        crate::dlg::set(true);
+        let mut wp = wp_with(Document::from_text("a"));
+        wp.ed().cursor = 1;
+        hidden_text(&mut wp);
+        assert_eq!(bg_at(&wp, " OK "), dlg::SEL.bg);
+        // Up: Show All Hidden Text, Space ticks it; Down: OK, Enter
+        wp.input(Input::Func(Func::Up));
+        assert_eq!(bg_at(&wp, "Show All Hidden Text"), dlg::SEL.bg);
+        keys(&mut wp, " ");
+        wp.input(Input::Func(Func::Down));
+        wp.input(Input::Func(Func::Enter));
+        assert!(!wp.has_screens());
+        assert!(wp.ed_ref().doc.opts.hide_hidden);
+        // Tab: Cancel, Enter leaves it as it was
+        hidden_text(&mut wp);
+        keys(&mut wp, "2");
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg_at(&wp, " Cancel "), dlg::SEL.bg);
+        wp.input(Input::Func(Func::Enter));
+        assert!(!wp.has_screens() && wp.ed_ref().doc.opts.hide_hidden);
+        wp.ed().doc.opts.hide_hidden = false;
+        // Make It Fit: Shift-Tab from the button: the last check box,
+        // Enter ticks it; Tab Tab: Cancel
+        let d = long_doc(32);
+        let mut wp = wp_with(d.clone());
+        wp.input(Input::Func(Func::Format));
+        keys(&mut wp, "8");
+        assert_eq!(bg_at(&wp, " Make It Fit "), dlg::SEL.bg);
+        wp.input(Input::Func(Func::MarRel));
+        let ticked = |wp: &Wp| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>()).collect::<String>().matches("[X]").count()
+        };
+        let n = ticked(&wp);
+        wp.input(Input::Func(Func::Enter));
+        assert_eq!(ticked(&wp), n - 1);
+        wp.input(Input::Func(Func::Tab));
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg_at(&wp, " Cancel "), dlg::SEL.bg);
+        wp.input(Input::Func(Func::Enter));
+        assert_eq!(ticked(&wp), 0, "the box is gone");
+        assert_eq!(wp.ed_ref().doc.els, d.els);
+        crate::dlg::set(false);
     }
 
     #[test]

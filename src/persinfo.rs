@@ -104,12 +104,14 @@ pub struct Info {
     pos: usize,
     /// the template to go on with
     then: Option<usize>,
+    /// (6.x) the button with the focus: 0 OK, 1 Cancel; None: a field has it
+    btn: Option<usize>,
 }
 
 impl Info {
     pub fn new(wp: &Wp, then: Option<usize>) -> Info {
         let v: Vec<Vec<char>> = values(&wp.settings.personal).iter().map(|s| s.chars().collect()).collect();
-        Info { pos: v[0].len(), v, sel: 0, then }
+        Info { pos: v[0].len(), v, sel: 0, then, btn: None }
     }
 
     fn to(&mut self, k: usize) {
@@ -138,10 +140,47 @@ impl Screen for Info {
 
     fn mouse_select(&mut self, _wp: &mut Wp, n: usize, _double: bool) -> Outcome {
         self.to(n);
+        self.btn = None;
         Outcome::Keep
     }
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the 6.x box: Tab (or Down) out of the last field goes to OK,
+        // Cancel, and round to the first field; Enter or Space on a button
+        // presses it
+        if dlg::on() {
+            let n = FIELDS.len();
+            if let Some(b) = self.btn {
+                if let Some(fwd) = dlg::focus_step(i) {
+                    let at = dlg::step(n + b, n + 2, fwd);
+                    if at < n {
+                        self.btn = None;
+                        self.to(at);
+                    } else {
+                        self.btn = Some(at - n);
+                    }
+                    return Outcome::Keep;
+                }
+                match i {
+                    Input::Func(Func::Enter) | Input::Char(' ') if b == 1 => return Outcome::Close,
+                    Input::Func(Func::Enter) | Input::Char(' ') => return self.keep(wp),
+                    Input::Char(_) | Input::Func(Func::Backspace | Func::Del | Func::DelEol) => return Outcome::Keep,
+                    _ => {}
+                }
+            } else {
+                match i {
+                    Input::Func(Func::Down | Func::Tab) if self.sel + 1 == n => {
+                        self.btn = Some(0);
+                        return Outcome::Keep;
+                    }
+                    Input::Func(Func::Up | Func::MarRel) if self.sel == 0 => {
+                        self.btn = Some(1);
+                        return Outcome::Keep;
+                    }
+                    _ => {}
+                }
+            }
+        }
         let f = &mut self.v[self.sel];
         match i {
             Input::Char(c) => {
@@ -189,14 +228,19 @@ impl Screen for Info {
             g.fill_row(row, x + 21, x + 21 + fw, ' ', field);
             g.text(x + 21, row, &s[start..].iter().take(fw - 1).collect::<String>(), field);
             wp.hit(row, x + 3, x + 21 + fw, HitAction::Select(k));
-            if k == self.sel {
+            if k == self.sel && self.btn.is_none() {
                 g.cursor = Some((x + 21 + self.pos - start, row));
             }
         }
         let by = y + h - 2;
         if boxed {
-            let b = dlg::button(wp, g, x + w - 22, by, "OK", true, Input::Func(Func::Exit));
-            dlg::button(wp, g, b + 2, by, "Cancel", false, Input::Func(Func::Cancel));
+            let b = dlg::button(wp, g, x + w - 22, by, "OK", self.btn == Some(0), Input::Func(Func::Exit));
+            dlg::button(wp, g, b + 2, by, "Cancel", self.btn == Some(1), Input::Func(Func::Cancel));
+            match self.btn {
+                Some(0) => g.cursor = Some((x + w - 21, by)),
+                Some(_) => g.cursor = Some((b + 3, by)),
+                None => {}
+            }
         } else {
             g.text(0, g.rows - 1, "Up/Down or Enter: next field; F7 Exit keeps; Cancel does not", st);
         }
@@ -298,6 +342,42 @@ mod tests {
         let t = text(&wp);
         assert!(t.starts_with("FAX\n\nTo:\t\nFax number:\t\n\nFrom:\tPat Exampl\nTelephone:\t555 0100\nDate:\t"), "{t:?}");
         assert!(!t.contains("Organization"));
+    }
+
+    #[test]
+    fn personal_information_box_has_a_focus() {
+        let mut wp = start(true);
+        wp.settings.personal = "Pat Example|||||555 0100||".into();
+        crate::templates::menu(&mut wp);
+        keys(&mut wp, "4");
+        // the fields as before: typing, Tab to the next one
+        keys(&mut wp, "!");
+        wp.input(Input::Func(Func::Tab));
+        keys(&mut wp, "Clerk");
+        // Shift-Tab out of the first field: Cancel; Enter on it keeps nothing
+        wp.input(Input::Func(Func::MarRel));
+        wp.input(Input::Func(Func::MarRel));
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let s = screen(&wp);
+        let (row, line) = s.lines().enumerate().find(|(_, l)| l.contains(" Cancel ")).unwrap();
+        let col = line[..line.find(" Cancel ").unwrap()].chars().count();
+        assert_eq!(g.cells[row * g.cols + col + 1].bg, dlg::SEL.bg, "{s}");
+        // typing on a button does nothing; Shift-Tab to OK, Enter keeps
+        keys(&mut wp, "x");
+        wp.input(Input::Func(Func::MarRel));
+        wp.input(Input::Func(Func::Enter));
+        assert!(!wp.has_screens());
+        assert_eq!(wp.settings.personal, "Pat Example!|Clerk||||555 0100||");
+        // Tab out of the last field: OK, then Cancel, Enter
+        crate::templates::menu(&mut wp);
+        keys(&mut wp, "4");
+        for _ in 0..FIELDS.len() + 1 {
+            wp.input(Input::Func(Func::Tab));
+        }
+        wp.input(Input::Func(Func::Enter));
+        assert!(!wp.has_screens());
+        dlg::set(false);
     }
 
     #[test]

@@ -27,11 +27,17 @@ pub struct Ext {
     pub quote_lang: String,
     pub spell_as_you_type: bool,
     pub autocorrect: bool,
+    /// QuickCorrect (6.2: Writing Tools, 6): the sentence corrections while
+    /// typing (`wtools.rs`).
+    pub qc: crate::wtools::QcOpts,
     /// Recently used documents, most recent first.
     pub recent: Vec<PathBuf>,
     /// The names last given at "Macro:" and at "Define macro:", most recent first.
     pub macros_played: Vec<String>,
     pub macros_edited: Vec<String>,
+    /// The names and patterns given before at the other file-name prompts,
+    /// by kind of prompt (see `fileprompt`), most recent first.
+    pub names: Vec<(String, Vec<String>)>,
     /// Price per standard line (Normzeile) for Document Information, e.g. "1,20".
     pub line_rate: String,
     /// Characters per standard line (55 by default).
@@ -45,9 +51,11 @@ impl Default for Ext {
             quote_lang: "AUTO".into(),
             spell_as_you_type: true,
             autocorrect: true,
+            qc: Default::default(),
             recent: vec![],
             macros_played: vec![],
             macros_edited: vec![],
+            names: vec![],
             line_rate: String::new(),
             line_chars: 55,
         }
@@ -62,6 +70,7 @@ impl Ext {
             "quote_lang" => self.quote_lang = v.to_ascii_uppercase(),
             "spell_as_you_type" => self.spell_as_you_type = v == "yes",
             "autocorrect" => self.autocorrect = v == "yes",
+            _ if k.starts_with("qc_") => return self.qc.load_kv(k, v),
             "recent" => {
                 if !v.is_empty() && self.recent.len() < crate::recent::MAX {
                     self.recent.push(PathBuf::from(v));
@@ -69,6 +78,12 @@ impl Ext {
             }
             "macro_played" | "macro_edited" => {
                 let list = if k == "macro_played" { &mut self.macros_played } else { &mut self.macros_edited };
+                if !v.is_empty() && list.len() < crate::recent::MAX {
+                    list.push(v.to_string());
+                }
+            }
+            _ if k.starts_with("names_") => {
+                let list = self.names_mut(&k["names_".len()..]);
                 if !v.is_empty() && list.len() < crate::recent::MAX {
                     list.push(v.to_string());
                 }
@@ -91,6 +106,7 @@ impl Ext {
             self.line_rate,
             self.line_chars
         );
+        t.push_str(&self.qc.save_kv());
         for r in &self.recent {
             t.push_str(&format!("recent={}\n", r.display()));
         }
@@ -99,7 +115,39 @@ impl Ext {
                 t.push_str(&format!("{key}={m}\n"));
             }
         }
+        for (kind, list) in &self.names {
+            for m in list {
+                t.push_str(&format!("names_{kind}={m}\n"));
+            }
+        }
         t
+    }
+
+    /// The names given before at prompts of this kind (the macro prompts
+    /// keep their lists of 2.0.3).
+    pub fn names_mut(&mut self, kind: &str) -> &mut Vec<String> {
+        match kind {
+            "macro_played" => &mut self.macros_played,
+            "macro_edited" => &mut self.macros_edited,
+            _ => {
+                let k = match self.names.iter().position(|(n, _)| n == kind) {
+                    Some(k) => k,
+                    None => {
+                        self.names.push((kind.to_string(), vec![]));
+                        self.names.len() - 1
+                    }
+                };
+                &mut self.names[k].1
+            }
+        }
+    }
+
+    pub fn names(&self, kind: &str) -> Vec<String> {
+        match kind {
+            "macro_played" => self.macros_played.clone(),
+            "macro_edited" => self.macros_edited.clone(),
+            _ => self.names.iter().find(|(n, _)| n == kind).map(|(_, l)| l.clone()).unwrap_or_default(),
+        }
     }
 }
 
@@ -289,9 +337,74 @@ const BUILTIN: &[(&str, &[(&str, &str)])] = &[
             ("wich", "which"),
             ("untill", "until"),
             ("thier", "their"),
+            // (QuickCorrect: more slips of typing English)
+            ("hte", "the"),
+            ("taht", "that"),
+            ("waht", "what"),
+            ("whcih", "which"),
+            ("wiht", "with"),
+            ("becuase", "because"),
+            ("beleive", "believe"),
+            ("acheive", "achieve"),
+            ("freind", "friend"),
+            ("wierd", "weird"),
+            ("goverment", "government"),
+            ("enviroment", "environment"),
+            ("begining", "beginning"),
+            ("comming", "coming"),
+            ("tommorow", "tomorrow"),
+            ("tomorow", "tomorrow"),
+            ("neccessary", "necessary"),
+            ("occassion", "occasion"),
+            ("embarass", "embarrass"),
+            ("existance", "existence"),
+            ("independant", "independent"),
+            ("refered", "referred"),
+            ("succesful", "successful"),
+            ("truely", "truly"),
+            ("arguement", "argument"),
+            ("calender", "calendar"),
+            ("concensus", "consensus"),
+            ("dissapoint", "disappoint"),
+            ("finaly", "finally"),
+            ("foriegn", "foreign"),
+            ("libary", "library"),
+            ("noticable", "noticeable"),
+            ("posession", "possession"),
+            ("recomend", "recommend"),
+            ("relevent", "relevant"),
+            ("sieze", "seize"),
+            ("speach", "speech"),
+            ("alot", "a lot"),
+            ("dont", "don't"),
+            ("doesnt", "doesn't"),
+            ("didnt", "didn't"),
+            ("isnt", "isn't"),
         ],
     ),
 ];
+
+/// The built-in list of slips for the language `lang` (UK uses the US one).
+pub fn builtin_for(lang: &str) -> &'static [(&'static str, &'static str)] {
+    let code = crate::spell::lang_info(lang).code;
+    let code = if code == "UK" { "US" } else { code };
+    BUILTIN.iter().find(|(l, _)| *l == code).map(|(_, v)| *v).unwrap_or(&[])
+}
+
+/// Is `word` on one of the built-in lists?
+pub fn is_builtin(word: &str) -> bool {
+    BUILTIN.iter().any(|(_, v)| v.iter().any(|(a, _)| a.eq_ignore_ascii_case(word)))
+}
+
+/// The user's list as it is read (an empty replacement: `!word`).
+pub fn user_entries() -> Vec<(Option<String>, String, String)> {
+    user_list()
+}
+
+/// The list file was written: read it again.
+pub fn reload_user_list() {
+    USER.with(|u| *u.borrow_mut() = None);
+}
 
 pub fn user_list_path() -> PathBuf {
     crate::settings::config_dir().join("autocorrect.txt")
@@ -326,6 +439,11 @@ fn parse_user_list(text: &str) -> Vec<(Option<String>, String, String)> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
+        // `!word`: the word is not corrected (taken off the built-in list)
+        if let Some(w) = line.strip_prefix('!') {
+            v.push((None, w.trim().to_string(), String::new()));
+            continue;
+        }
         let Some((a, b)) = line.split_once('=') else { continue };
         let (lang, a) = match a.split_once(':') {
             Some((l, w)) if l.len() == 2 && l.chars().all(|c| c.is_ascii_alphabetic()) => (Some(l.to_ascii_uppercase()), w),
@@ -356,28 +474,42 @@ fn capitalize(s: &str) -> String {
 }
 
 /// The correction for a typed word, if any.
+#[cfg(test)]
 pub fn correction(lang: &str, word: &str, user: &[(Option<String>, String, String)]) -> Option<String> {
+    correction_opts(lang, word, user, true, true)
+}
+
+/// The correction for a typed word: from the lists (`replace`, QuickCorrect's
+/// Replace Words as You Type) and of TWo INitial CApitals (`two_caps`).  A
+/// user's line `!word` (an empty replacement) takes a word off the lists.
+pub fn correction_opts(lang: &str, word: &str, user: &[(Option<String>, String, String)], replace: bool, two_caps: bool) -> Option<String> {
     let code = crate::spell::lang_info(lang).code;
     let code = if code == "UK" { "US" } else { code };
-    let builtin = BUILTIN.iter().find(|(l, _)| *l == code).map(|(_, v)| *v).unwrap_or(&[]);
+    let builtin = builtin_for(lang);
     let pairs = user
         .iter()
         .filter(|(l, _, _)| l.as_deref().is_none_or(|l| crate::spell::lang_info(l).code == code))
         .map(|(_, a, b)| (a.as_str(), b.as_str()))
         .chain(builtin.iter().copied());
     let lower = word.to_lowercase();
-    for (a, b) in pairs {
+    for (a, b) in pairs.filter(|_| replace) {
         if a == word {
+            if b.is_empty() {
+                break;
+            }
             return Some(b.to_string());
         }
         // "Nciht" at sentence start → "Nicht"
         if a.to_lowercase() == lower && a.chars().next().is_some_and(|c| c.is_lowercase()) && word.chars().next().is_some_and(|c| c.is_uppercase()) && word.chars().skip(1).all(|c| !c.is_uppercase()) {
+            if b.is_empty() {
+                break;
+            }
             return Some(capitalize(b));
         }
     }
     // TWo INitial CApitals → Two
     let c: Vec<char> = word.chars().collect();
-    if c.len() >= 3 && c[0].is_uppercase() && c[1].is_uppercase() && c[2..].iter().all(|x| x.is_lowercase()) {
+    if two_caps && c.len() >= 3 && c[0].is_uppercase() && c[1].is_uppercase() && c[2..].iter().all(|x| x.is_lowercase()) {
         let mut s: String = c[..1].iter().collect();
         s.extend(c[1..].iter().flat_map(|x| x.to_lowercase()));
         return Some(s);
@@ -420,7 +552,16 @@ pub fn autocorrect_now(wp: &mut Wp) -> bool {
         return false;
     }
     let lang = spell_lang_at(wp, &wp.ed_ref().doc.els, cur);
-    let Some(new) = correction(&lang, &w.text, &user_list()) else { return false };
+    let ext = &wp.settings.ext;
+    let fixed = correction_opts(&lang, &w.text, &user_list(), ext.autocorrect, ext.qc.two_caps(ext.autocorrect));
+    // QuickCorrect, Capitalize First Letter: the first word of a sentence
+    let first = |t: &str| crate::wtools::sentence_start(&wp.ed_ref().doc.els, w.start()) && t.chars().next().is_some_and(|c| c.is_lowercase());
+    let new = match fixed {
+        Some(n) if ext.qc.capitalize && first(&n) => capitalize(&n),
+        Some(n) => n,
+        None if ext.qc.capitalize && first(&w.text) => capitalize(&w.text),
+        None => return false,
+    };
     let e = wp.ed();
     e.snapshot();
     let old_len = e.doc.els.len();
@@ -445,11 +586,19 @@ pub fn before_input(wp: &mut Wp, i: Input) -> Option<Input> {
         Input::Func(Func::Enter | Func::Tab | Func::Indent | Func::DblIndent) => true,
         _ => false,
     };
-    if word_end && ext.autocorrect && !tracked {
+    // (QuickCorrect: not while a macro plays)
+    let quick = !tracked && !crate::wtools::macro_playing(wp);
+    if word_end && quick && (ext.autocorrect || ext.qc.two_caps(ext.autocorrect) || ext.qc.capitalize) {
         autocorrect_now(wp);
     }
+    // QuickCorrect: the spaces between words and sentences
+    if quick && crate::wtools::spacing(wp, &i) {
+        return None;
+    }
     if let Input::Char(c @ ('"' | '\'')) = i {
-        if ext.smart_quotes {
+        // (QuickCorrect, Use Regular Quotes with Numbers: 5' 10")
+        let numbers = ext.qc.regular_numbers && matches!(prev_visible(&wp.ed_ref().doc.els, wp.ed_ref().cursor), Some(El::Ch(d)) if d.is_ascii_digit());
+        if ext.smart_quotes && !numbers {
             let cur = wp.ed_ref().cursor;
             let lang = quote_lang_at(wp, cur);
             let els = smart_quote(&lang, &wp.ed_ref().doc.els, cur, c);
@@ -568,7 +717,12 @@ pub fn misspelled(wp: &Wp, a: usize, b: usize) -> Vec<usize> {
     let explicit = lang_code_at(els, a).map(|l| crate::spell::lang_info(&l).code.to_string());
     let default = crate::spell::current_lang(wp);
     let lang = explicit.unwrap_or_else(|| detect_paragraph_lang(els, a, &default));
+    // (not after a [Speller/Grammatik:Off] code: Writing Tools, 5)
+    let mut proof = crate::wtools::ProofScan::at(els, a);
     for w in crate::spell::words(els, a, b.min(els.len())) {
+        if proof.off_at(els, w.start()) {
+            continue;
+        }
         if w.end() == e.cursor || w.text.chars().count() < 2 || w.text.chars().any(|c| c.is_numeric()) {
             continue;
         }

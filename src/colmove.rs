@@ -165,18 +165,21 @@ fn as_lines(rows: &[Vec<El>]) -> Vec<El> {
 
 /// "Append to:" — add `els` to the end of a file (made if it is not there).
 pub fn append_prompt(els: Vec<El>) -> Box<dyn Screen> {
-    Prompt::new("Append to:", "", move |wp, s| {
+    // (a file-name prompt: F5 lists the files; 6.2: the box Append To)
+    let p = Prompt::new("Append to:", "", move |wp, s| {
         let s = s?;
         if s.trim().is_empty() {
             return None;
         }
         let p = crate::fileio::with_default_ext(&wp.resolve_path(s.trim()));
         match crate::fileio::append(&p, &els) {
-            Ok(()) => {}
+            // (say so: nothing else on the screen shows that it was done)
+            Ok(()) => wp.flash(&format!("Appended to {}", p.display())),
             Err(e) => wp.flash(&format!("ERROR: {e}")),
         }
         None
-    })
+    });
+    crate::fileprompt::FilePrompt::new(p, "append").title("Append To").label62("Filename:")
 }
 
 /// Block on, Ctrl-F4, 2 Tabular Column or 3 Rectangle: the column is

@@ -133,6 +133,9 @@ pub fn code_text(c: &Code) -> String {
             if o.gray != d.gray {
                 parts.push(format!("Gray {}%", o.gray));
             }
+            if o.no_auto_row {
+                parts.push("No Auto Row".into());
+            }
             format!("[Tbl Opt:{}]", parts.join(";"))
         }
         Code::CellFmt(f) => {

@@ -131,7 +131,7 @@ Press **Shift-F1** (Setup), **5** (Keyboard Layout). You see the list of `.WPK` 
 
 | Choice (5.1 interface) | 6.2 interface | What it does |
 |---|---|---|
-| **1 Select** (or Enter, or a double-click) | **1** Select | Uses the highlighted keyboard from now on. |
+| **1 Select** (or Enter, or a double-click) | **1** Select | Uses the highlighted keyboard from now on; the message line names it. A file that cannot be used is named with the reason, and the list stays. |
 | **2 Delete** | **4** Delete | Deletes the keyboard file (after asking). |
 | **3 Rename** | **6** Rename | Gives the keyboard file a new name. |
 | **4 Create** | **2** Create | Makes a new, empty keyboard file. Type its name; the Edit screen opens. |
@@ -145,6 +145,8 @@ Press **Shift-F1** (Setup), **5** (Keyboard Layout). You see the list of `.WPK` 
 The current choice is shown in the Setup menu next to "Keyboard Layout" (for example *ALTRNAT (built in)*, *Original*, or the file name). It is kept for next time.
 
 When a keyboard file is selected, it decides all keys; the setting "Alternate Keyboard" in Setup, Environment then has no effect.
+
+**Keyboard files of WordPerfect 6.2** are listed too and can be selected: their characters, commands and macros work (see [For WordPerfect 6 Users](For-WordPerfect-6-Users#keyboards-of-62)). The keys they leave alone are those of 6.2 (F1 Help, Esc Cancel, F3 Switch To), or with the original keyboard of Setup F1 Cancel, F3 Help, Esc Repeat. Edit and Map open only keyboards of 5.1.
 
 ### Keyboard: Edit
 

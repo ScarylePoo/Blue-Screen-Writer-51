@@ -9,10 +9,10 @@ The keys on this page are those of the 5.1 interface. Where the 6.2 interface di
 | Key | Alternate keyboard (standard) | Original keyboard |
 |---|---|---|
 | **F1** | Help | Cancel / Undelete |
-| **F3** | Repeat | Help |
+| **F3** | Repeat (6.2 interface: Switch To; Repeat is Ctrl-R) | Help |
 | **Esc** | Cancel / Undelete | Repeat |
 
-Switch in **Shift-F1**, **3**, **9** (6.2 interface: Shift-F1, 3, K). A `.WPK` keyboard file (Shift-F1, 5; 6.2 interface: Shift-F1, 4) can change any key.
+Switch in **Shift-F1**, **3**, **9** (6.2 interface: Shift-F1, 3, K). A `.WPK` keyboard file (Shift-F1, 5; 6.2 interface: Shift-F1, 4) can change any key; keyboard files of 5.1 and of 6.2 can be selected.
 
 Help pressed in a menu or box opens the help for it; Cancel goes back. Help, **Keystrokes** (Help, then **3**; 6.2 interface: Contents, Keystrokes) lists every key as it is on the keyboard in use, also when a `.WPK` file has changed keys.
 
@@ -33,9 +33,30 @@ Help pressed in a menu or box opens the help for it; Cancel goes back. Help, **K
 | **F11** | Reveal Codes | Reveal Codes | nothing | Reveal Codes |
 | **F12** | Block | Block | nothing | Block |
 
+### The function keys of the 6.2 interface
+
+As the keyboard template of 6.2 shows them (Help, Keyboard Template). F1 and F3 alone are given for the Alternate keyboard (the keyboard of 6.2); with the original keyboard they are Cancel and Help.
+
+| Key | Alone | Shift + | Ctrl + | Alt + |
+|---|---|---|---|---|
+| **F1** | Help | Setup | Shell | Writing Tools |
+| **F2** | Search forward | Search backward | Speller | Replace |
+| **F3** | Switch To (the list of documents) | Switch | Screen | Reveal Codes |
+| **F4** | Indent | Indent both sides | Move | Block |
+| **F5** | File Manager | Date | Outline | Mark |
+| **F6** | Bold | Center | Decimal Tab | Flush Right |
+| **F7** | Exit | Print | Notes | Columns / Tables |
+| **F8** | Underline | Format | Font | Styles |
+| **F9** | End Field | Merge Codes | Merge / Sort | Graphics |
+| **F10** | Save As (the Save Document box) | Open / Retrieve | Record Macro | Play Macro |
+| **F11** | Reveal Codes | WP Characters | Tab Set | Table Edit |
+| **F12** | Block | Bookmark | Save | Envelope |
+
+Repeat is **Ctrl-R** in the 6.2 interface. Text In/Out has no key there; see [The 6.2 Interface](The-6.2-Interface#the-other-function-keys).
+
 ## The function-key menus at a glance
 
-The function keys are the same in both interfaces. What differs is the menu behind them: the 5.1 interface shows the menus of 5.1, the 6.2 interface shows boxes numbered as in WordPerfect 6.2. Choices marked ° came from WordPerfect 6; in the 5.1 interface they are hidden when the extras are hidden (**Shift-F1**, **2**, **X**). See [Two Interfaces, One Program](Two-Interfaces-One-Program); the boxes below the first level are in [The 6.2 Interface](The-6.2-Interface).
+The function keys are the same in both interfaces, except those in the table above. What differs is the menu behind them: the 5.1 interface shows the menus of 5.1, the 6.2 interface shows boxes numbered as in WordPerfect 6.2. Choices marked ° came from WordPerfect 6; in the 5.1 interface they are hidden when the extras are hidden (**Shift-F1**, **2**, **X**). See [Two Interfaces, One Program](Two-Interfaces-One-Program); the boxes below the first level are in [The 6.2 Interface](The-6.2-Interface).
 
 | Keys | 5.1 interface | 6.2 interface |
 |---|---|---|
@@ -44,20 +65,20 @@ The function keys are the same in both interfaces. What differs is the menu behi
 | **Alt-F2** Replace | `w/Confirm? No (Yes)`, then the Srch and Replace prompts with the same keys | The Search and Replace box (also Confirm Replacement, Limit Number of Matches) |
 | **Shift-F1** Setup | 1 Mouse; 2 Display; 3 Environment; 4 Initial Settings; 5 Keyboard Layout; 6 Location of Files; 7 Windows: open .docx/.wpd… files; L Work Like | 1 Mouse; 2 Display; 3 Environment; 4 Keyboard Layout; 5 Location of Files; 6 Color Printing Palette; I Initial Settings; W Windows: open .docx/.wpd… files; L Work Like |
 | **Ctrl-F1** Shell | 1 Go to Shell; 2 Shell Command; 3 Save to Clipboard°; 4 Append to Clipboard°; 5 Retrieve Clipboard° | 1 Go to Shell; 3 Save to Clipboard; 4 Append to Clipboard; 5 Retrieve Clipboard; 6 Shell Command |
-| **Alt-F1** Thesaurus (6.2: Writing Tools) | `Word:`, then 1 Replace Word; 2 View Doc; 3 Look Up Word; 4 Clear Column; 5 History° | The Writing Tools box: 1 Speller; 2 Thesaurus (the Thesaurus box: Replace, View, Look Up, History, Clear Column); 3 Grammar; 4 Document Information |
+| **Alt-F1** Thesaurus (6.2: Writing Tools) | `Word:`, then 1 Replace Word; 2 View Doc; 3 Look Up Word; 4 Clear Column; 5 History° | The Writing Tools box: 1 Speller; 2 Thesaurus (the Thesaurus box: Replace, View, Look Up, History, Clear Column); 3 Grammar; 4 Document Information; 5 Disable Speller/Grammar (in this part of the document); 6 QuickCorrect |
 | **Ctrl-F2** Spell | 1 Word; 2 Page; 3 Document; 4 New Sup. Dictionary; 5 Look Up; 6 Count; 7 Change Language; G Grammar°; S Setup°; E Edit Sup.° | 1 Word; 2 Page; 3 Document; 4 From Cursor; 5 Look Up Word; 6 Edit Supplemental Dictionary; C Count Words; N Language; G Grammar; Setup Shift-F1 |
 | **Ctrl-F3** Screen | 1 Window; 2 Line Draw; 3 Rewrite; 4 Page Mode°; 5 Graphics Mode°. In Page Mode or Graphics Mode: 4 Text Mode; 5 Zoom; 6 the other mode | 1 Window (box: 1 Minimize; 2 Frame; 3 Maximize; 4 Tile; 5 Cascade; 6 Next; 7 Previous; 8 Switch to; 9 Move; S Size; L Split Screen); 3 Graphics Mode; 4 Page Mode; 5 Line Draw; R Rewrite. In Page Mode or Graphics Mode also 2 Text Mode and 7 Zoom, and the mode you are in is left out |
 | **Shift-F3** | Switch to the other document. With Block: 1 Uppercase; 2 Lowercase; 3 Initial Caps° | the same |
 | **Ctrl-F4** Move | 1 Sentence; 2 Paragraph; 3 Page; 4 Retrieve (1 Block; 2 Tabular Column; 3 Rectangle); then 1 Move; 2 Copy; 3 Delete; 4 Append; 5 Append to Clipboard°. With Block: 1 Block; 2 Tabular Column; 3 Rectangle, then the same five | the same numbers, as boxes |
-| **F5** | `Dir` prompt (there: = changes the default directory; F4 QuickFinder°, F6 QuickList°, F8 Tree°), then List Files: 1 Retrieve; 2 Delete; 3 Move/Rename; 4 Print; 5 Short/Long Display; 6 Look; 7 Other Directory; 8 Copy; 9 Find; N Name Search; Q or F6 QuickList°; K or F4 QuickFinder°; T or F8 Tree°; U or Shift-F1 Sort/Setup°; I or Shift-F7 Print List° | The Specify File Manager List box (QuickList F6, QuickFinder F4, = Change Default Dir, Directory Tree F8), then the File Manager: 1 Open into New Document; 2 Retrieve into Current Doc; 3 Look; 4 Copy; 5 Move/Rename; 6 Delete; 7 Print; 8 Print List; 9 Create Dir; H Change Default Dir; U Current Dir (F5); F QuickFinder (F4); E Search for Word; N Name Search (F2); Q QuickList (F6); * (Un)mark; Sort/Setup Shift-F1; Directory Tree F8 |
+| **F5** | `Dir` prompt (there: = changes the default directory; F4 QuickFinder°, F6 QuickList°, F8 Tree°), then List Files: 1 Retrieve; 2 Delete; 3 Move/Rename; 4 Print; 5 Short/Long Display; 6 Look; 7 Other Directory; 8 Copy; 9 Find; N Name Search; Q or F6 QuickList°; K or F4 QuickFinder°; T or F8 Tree°; U or Shift-F1 Sort/Setup°; I or Shift-F7 Print List° | The Specify File Manager List box (QuickList F6, QuickFinder F4, = Change Default Dir, Directory Tree F8), then the File Manager: 1 Open into New Document; 2 Retrieve into Current Doc; 3 Look; 4 Copy; 5 Move/Rename; 6 Delete; 7 Print; 8 Print List; 9 Create Dir; H Change Default Dir; U Current Dir (F5); F QuickFinder (F4); E Search for Filename (F2); N Name Search; Q QuickList (F6); * (Un)mark; Sort/Setup Shift-F1; Directory Tree F8 |
 | **Shift-F5** Date/Outline | 1 Date Text; 2 Date Code; 3 Date Format; 4 Outline; 5 Para Num; 6 Define | 1 Insert Date Text; 2 Insert Date Code; 3 Date Format; O Outline; P Para Num; D Define |
-| **Ctrl-F5** Text In/Out | 1 Dos Text; 2 Password; 3 Save As; 4 Comment; 5 Spreadsheet; 6 Revisions; 7 Document Info; 8 Link/Bookmark | the same numbers |
+| **Ctrl-F5** Text In/Out | 1 Dos Text; 2 Password; 3 Save As; 4 Comment; 5 Spreadsheet; 6 Revisions; 7 Document Info; 8 Link/Bookmark | Ctrl-F5 is Outline (the box of Shift-F5, O); Text In/Out, with the same numbers, opens from File, Password and File, Compare Documents, Revisions |
 | **Alt-F5** Mark Text | 1 Cross-Ref; 2 Subdoc; 3 Index; 4 ToA Short Form; 5 Define; 6 Generate; 7 Track Changes; 8 Bookmark/Link° (1 Hyperlink; 2 Bookmark; 3 Go to Bookmark; 4 Open Link at Cursor; 5 Bookmark List; 6 Hypertext). With Block: 1 ToC; 2 List; 3 Index; 4 ToA; 5 Track Changes; 6 Bookmark/Link | 1 Mark Text; 2 Define; 3 Master Document; 4 Generate; 5 Bookmark; 6 Hypertext; 7 Hidden Text; 8 Add Markings; 9 Remove Markings; C Track Changes. With Block: the same six as 5.1 |
-| **Shift-F7** Print | 1 Full Document; 2 Page; 3 Document on Disk; 4 Control Printer; 5 Multiple Pages; 6 View Document; 7 Initialize Printer; S Select Printer; B Binding Offset; O Booklet°; N Number of Copies; U Multiple Copies Generated by; G Graphics Quality; T Text Quality; J Print Job Graphically°; L Collate Copies°; R Printer Properties°. In View Document: 1 100%; 2 200%; 3 Full Page; 4 Facing Pages; 5 Thumbnails°; 6 Zoom° | 1 Full Document; 2 Page; 3 Document on Disk; 4 Multiple Pages (with Print as Booklet); 6 Control Printer; 7 Print Preview; 8 Initialize Printer; S Select; J, N, U, B, T, G as in 5.1; O Output Options (1 Sort; 2 Group; 3 Output Bins; 4 Offset Jogger; 5 Printer Properties). In Print Preview: the menus File, View, Pages and a row of buttons |
+| **Shift-F7** Print | 1 Full Document; 2 Page; 3 Document on Disk; 4 Control Printer; 5 Multiple Pages; 6 View Document; 7 Initialize Printer; S Select Printer; B Binding Offset; O Booklet°; N Number of Copies; U Multiple Copies Generated by; G Graphics Quality; T Text Quality; J Print Job Graphically°; L Collate Copies°; R Printer Properties°. In View Document: 1 100%; 2 200%; 3 Full Page; 4 Facing Pages; 5 Thumbnails°; 6 Zoom° | 1 Full Document; 2 Page; 3 Document on Disk; 4 Multiple Pages (with Print as Booklet); 5 Blocked Text (these mark what to print; Enter is the Print button); 6 Control Printer; 7 Print Preview; 8 Initialize Printer; S Select; J Print Job Graphically; N Number of Copies; E Generated by; T Text Quality; G Graphics Quality; L Print Color; U Output Options (1 Sort; 2 Group; 3 Output Bins; 4 Offset Jogger; 5 Printer Properties); Shift-F1 Setup; F7 Close; Esc Cancel. Binding Offset: Shift-F8, 7, 9, 2. In Print Preview: the menus File, View, Pages and a row of buttons |
 | **Ctrl-F7** Notes | 1 Footnote; 2 Endnote; 3 Endnote Placement. Under Footnote and Endnote: 1 Create; 2 Edit; 3 New Number; 4 Options | 1 Footnote; 2 Comment; 3 Endnote; 4 Endnote Placement |
 | **Alt-F7** | 1 Columns; 2 Tables; 3 Math (1 On; 2 Off; 3 Define; 4 Calculate; 5 Floating Cell°). In a table: Table Edit | 1 Columns (the Text Columns box); 2 Tables (1 Create; 2 Edit); 3 Math; 4 Floating Cell; 5 Spreadsheet. In a table: Table Edit |
 | **Shift-F8** Format | 1 Line; 2 Page; 3 Document; 4 Other; M Make It Fit°; Q QuickFormat° | 1 Line; 2 Margins; 3 Page; 4 Document; 5 Header/Footer/Watermark; 6 Character; 7 Other; 8 Make It Fit; 9 QuickFormat |
-| **Ctrl-F8** Font | 1 Size; 2 Appearance; 3 Normal; 4 Base Font; 5 Print Color; 6 Other° (1 Hidden Text; 2 Show All Hidden Text; 3 Drop Cap; 4 Font Setup) | The Font box: 1 Font; 3 Appearance; 4 Relative Size; 5 Position; 6 Hidden Text; 7 Drop Cap; 8 Print Color; Setup Shift-F1 (Font Setup) |
+| **Ctrl-F8** Font | 1 Size; 2 Appearance; 3 Normal; 4 Base Font; 5 Print Color; 6 Other° (1 Hidden Text; 2 Show All Hidden Text; 3 Drop Cap; 4 Font Setup) | The Font box: 1 Font (list); 2 Size (list); 3 Appearance; 4 Relative Size; 5 Position; 6 Underline (Spaces, Tabs); H Hidden Text; P Drop Cap; buttons Normal, Color... (Print Color), OK, Cancel; Setup Shift-F1 (Font Setup) |
 | **Alt-F8** Styles | 1 On; 2 Off; 3 Create; 4 Edit; 5 Delete; 6 Save; 7 Retrieve; 8 Update; L List from°; P Copy° | The Style List: 1 Select; 2 Create; 3 Edit; 4 Delete; 5 Copy; 6 Options; 7 Save; 8 Retrieve; 9 Mark; N Name Search; F Off; U Update |
 | **Shift-F9** Merge Codes | 1 Field; 2 End Record; 3 Input; 4 Page Off; 5 Next Record; 6 More; 7 Field Names°; 8 Data Table°; 9 Display of Codes° | In a new document: 1 Form; 2 Data [Text]; 3 Data [Table]. In a form file: 1 Field; 2 Keyboard; 3 Page Off; 4 Comment; 5 Variable; 6 Display of Merge Codes; M Merge Codes; T Change File Type. See [Merge and Sort](Merge-and-Sort) |
 | **Ctrl-F9** Merge/Sort | R Run Merge°; 1 Merge; 2 Sort; 3 Convert Old Merge Codes | 1 Merge (the Run Merge box); 2 Sort; C Convert Old Merge Codes |
@@ -195,13 +216,13 @@ These functions were not in WordPerfect 5.1. The first table is the program's ow
 
 | Function | 5.1 interface | 6.2 interface |
 |---|---|---|
-| Password (Word-compatible encryption; 5.1 passwords in .wp5 files) | **Ctrl-F5**, **2** | the same |
-| Save As: 1 Word; 2 PDF; 3 OpenDocument; 4 RTF; 5 HTML; 6 Text; 7 BSW stream; 8 WordPerfect 5.1; 9 More (1 Flat ODF; 2 ODF Template; 3 WordPerfect 6) | **Ctrl-F5**, **3** | the same |
-| Comment | **Ctrl-F5**, **4** | **Ctrl-F5**, **4** or **Ctrl-F7**, **2** |
-| Spreadsheet (Excel, Lotus 1-2-3, Quattro Pro, CSV) | **Ctrl-F5**, **5** | **Ctrl-F5**, **5** or **Alt-F7**, **5** |
-| Revisions (every saved version) | **Ctrl-F5**, **6** | the same |
-| Document Info (words, standard lines, invoice amount) | **Ctrl-F5**, **7** | the same |
-| Links and bookmarks | **Ctrl-F5**, **8** or **Alt-F5**, **8** | the same, or **Alt-F5**, **5** and **6** |
+| Password (Word-compatible encryption; 5.1 passwords in .wp5 files) | **Ctrl-F5**, **2** | **File**, **Password**; **F10**, **F8** |
+| Save As: 1 Word; 2 PDF; 3 OpenDocument; 4 RTF; 5 HTML; 6 Text; 7 BSW stream; 8 WordPerfect 5.1; 9 More (1 Flat ODF; 2 ODF Template; 3 WordPerfect 6) | **Ctrl-F5**, **3** | **F10**: the Format list of the Save Document box |
+| Comment | **Ctrl-F5**, **4** | **Ctrl-F7**, **2** |
+| Spreadsheet (Excel, Lotus 1-2-3, Quattro Pro, CSV) | **Ctrl-F5**, **5** | **Alt-F7**, **5** |
+| Revisions (every saved version) | **Ctrl-F5**, **6** | **File**, **Compare Documents**, **Revisions** |
+| Document Info (words, standard lines, invoice amount) | **Ctrl-F5**, **7** | **Alt-F1**, **4** |
+| Links and bookmarks | **Ctrl-F5**, **8** or **Alt-F5**, **8** | **Shift-F12** or **Alt-F5**, **5** (bookmarks); **Alt-F5**, **6** (links) |
 | Track Changes | **Alt-F5**, **7** | **Alt-F5**, **C** |
 | Speller language | **Ctrl-F2**, **7** | **Ctrl-F2**, **N** |
 | Typing Aids (smart quotes, spelling underline, autocorrect) | **Shift-F1**, **3**, **T** | **Shift-F1**, **3**, **Q** |
@@ -226,7 +247,7 @@ These functions were not in WordPerfect 5.1. The first table is the program's ow
 | Typing Replaces Blocked Text; Leave Block On | **Shift-F1**, **3**, **R**; **L** | **Shift-F1**, **3**, **Y**; **V** |
 | Bookmark list | **Alt-F5**, **8**, **5** | **Alt-F5**, **5** |
 | Hypertext | **Alt-F5**, **8**, **6** | **Alt-F5**, **6** |
-| Hidden Text; show all hidden text | **Ctrl-F8**, **6**, **1**; **Ctrl-F8**, **6**, **2** | **Ctrl-F8**, **6**; **Alt-F5**, **7** |
+| Hidden Text; show all hidden text | **Ctrl-F8**, **6**, **1**; **Ctrl-F8**, **6**, **2** | **Ctrl-F8**, **H**; **Alt-F5**, **7** |
 | Grammar check (LanguageTool) | **Ctrl-F2**, **G** | the same |
 | Speller Setup; Edit Supplemental Dictionary | **Ctrl-F2**, **S**; **E** | **Ctrl-F2**, **Shift-F1**; **6** |
 | Thesaurus with three columns and a history | **Alt-F1** | **Alt-F1**, **2** |
@@ -250,7 +271,7 @@ These functions were not in WordPerfect 5.1. The first table is the program's ow
 | Counters | **Shift-F8**, **4**, **N** | **Shift-F8**, **6**, **4** |
 | Insert Filename | **Shift-F8**, **4**, **F** | **Shift-F8**, **7**, **5** |
 | POSTNET Bar Code | **Shift-F8**, **4**, **R** | **Shift-F8**, **7**, **8** |
-| Drop Cap | **Ctrl-F8**, **6**, **3** | **Ctrl-F8**, **7** |
+| Drop Cap | **Ctrl-F8**, **6**, **3** | **Ctrl-F8**, **P**; **Shift-F8**, **6**, **8** |
 | Font Setup | **Ctrl-F8**, **6**, **4** | **Ctrl-F8**, **Shift-F1** |
 | Color Printing Palettes | **Ctrl-F8**, **6**, **4**, **4** | **Shift-F1**, **6** |
 | Make It Fit | **Shift-F8**, **M** | **Shift-F8**, **8** |

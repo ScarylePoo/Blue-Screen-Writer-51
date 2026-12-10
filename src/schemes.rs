@@ -210,16 +210,20 @@ pub(crate) fn make(wp: &mut Wp, name: &str, c: &Custom) -> Option<String> {
 
 /// The list of colour schemes.
 pub fn open_list() -> Box<dyn Screen> {
-    Box::new(SchemeList { sel: None, search: None })
+    Box::new(SchemeList { sel: None, search: None, focus: dlg::Focus::new(0) })
 }
 
 pub struct SchemeList {
     /// The bar (None: on the scheme in use).
     sel: Option<usize>,
     search: Option<String>,
+    /// (6.x) the list (0), the choices, Close
+    focus: dlg::Focus,
 }
 
 const LIST_HIT: usize = 100;
+const CHOICES: [(char, &str); 6] = [('1', "~Select"), ('2', "~Create..."), ('3', "~Edit..."), ('4', "~Delete"), ('5', "C~opy..."), ('N', "~Name Search")];
+const CLOSE_AT: usize = CHOICES.len() + 1;
 
 impl SchemeList {
     fn sel(&self, wp: &Wp, list: &[(String, String)]) -> usize {
@@ -310,6 +314,7 @@ impl Screen for SchemeList {
     }
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
         self.sel = Some(n - LIST_HIT);
+        self.focus = dlg::Focus::new(0);
         if double { self.act(wp, '1') } else { Outcome::Keep }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
@@ -335,6 +340,21 @@ impl Screen for SchemeList {
                 return Outcome::Keep;
             }
         }
+        // 6.x: Tab leaves the list (Up and Down stay its own) for the
+        // choices and Close; Enter or Space acts on the focus
+        if dlg::on() {
+            let on_list = self.focus.is(0) && matches!(i, Input::Func(Func::Up | Func::Down));
+            if !on_list && self.focus.key(i, CLOSE_AT + 1) {
+                return Outcome::Keep;
+            }
+            if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+                match self.focus.at {
+                    0 => {}
+                    CLOSE_AT => return Outcome::Close,
+                    k => return self.act(wp, CHOICES[k - 1].0.to_ascii_lowercase()),
+                }
+            }
+        }
         let last = list.len() - 1;
         match i {
             Input::Func(Func::Up) => self.sel = Some(k.saturating_sub(1)),
@@ -355,7 +375,6 @@ impl Screen for SchemeList {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let list = entries();
         let k = self.sel(wp, &list);
-        const CHOICES: [(char, &str); 6] = [('1', "~Select"), ('2', "~Create..."), ('3', "~Edit..."), ('4', "~Delete"), ('5', "C~opy..."), ('N', "~Name Search")];
         if !dlg::on() {
             let st = wp.theme.normal;
             g.clear(st);
@@ -413,9 +432,16 @@ impl Screen for SchemeList {
         }
         for (n, (key, label)) in CHOICES.iter().enumerate() {
             dlg::choice(wp, g, lx + lw + 2, y + 3 + n, *key, label, n == 0);
+            if self.focus.is(n + 1) {
+                dlg::label(g, lx + lw + 5, y + 3 + n, label, true);
+            }
         }
-        dlg::button(wp, g, x + w - 11, y + h - 2, "Close", false, Input::Func(Func::Cancel));
-        g.cursor = Some((lx + 2, y + 3 + k - top));
+        dlg::button(wp, g, x + w - 11, y + h - 2, "Close", self.focus.is(CLOSE_AT), Input::Func(Func::Cancel));
+        g.cursor = Some(match self.focus.at {
+            0 => (lx + 2, y + 3 + k - top),
+            CLOSE_AT => (x + w - 10, y + h - 2),
+            n => (lx + lw + 5, y + 2 + n),
+        });
         if let Some(s) = &self.search {
             let c = g.text(x + 3, y + h - 2, "Name Search: ", dlg::BOX);
             g.cursor = Some((g.text(c, y + h - 2, s, dlg::BOX), y + h - 2));
@@ -474,6 +500,41 @@ mod tests {
         assert!(c.save_kv().contains("\nbox_selected=14,1\n") || c.save_kv().starts_with("box_selected=14,1\n"), "{}", c.save_kv());
         let s = Settings::parse("colors=custom\nbox_text=15,1\n");
         assert_eq!(boxes(&s)[0], (15, 1));
+    }
+
+    #[test]
+    fn the_list_of_6_2_has_a_focus() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        let mut wp = Wp::new(80, 25);
+        wp.settings.interface = "62".into();
+        crate::dlg::set(true);
+        wp.settings.colors = "her".into();
+        wp.apply_doc_theme();
+        wp.input(Input::Func(Func::Setup));
+        keys(&mut wp, "222");
+        let bg = |wp: &Wp, w: &str| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            let s = screen(wp);
+            let (row, l) = s.lines().enumerate().find(|(_, l)| l.contains(w)).unwrap_or_else(|| panic!("no {w} in\n{s}"));
+            g.cells[row * g.cols + l[..l.find(w).unwrap()].chars().count() + 1].bg
+        };
+        // Tab, Tab: 2 Create; Enter asks for the name
+        wp.input(Input::Func(Func::Tab));
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg(&wp, "Create..."), dlg::SEL.bg);
+        enter(&mut wp);
+        assert!(screen(&wp).contains("═ Color Scheme ═"), "{}", screen(&wp));
+        wp.input(Input::Func(Func::Cancel));
+        // Shift-Tab to the list (its arrows its own), Down, Shift-Tab: Close
+        wp.input(Input::Func(Func::MarRel));
+        wp.input(Input::Func(Func::MarRel));
+        wp.input(Input::Func(Func::Down));
+        wp.input(Input::Func(Func::MarRel));
+        assert_eq!(bg(&wp, " Close "), dlg::SEL.bg);
+        enter(&mut wp);
+        assert!(!screen(&wp).contains("═ Color Schemes ═") && wp.settings.colors == "her", "{}", screen(&wp));
+        crate::dlg::set(false);
     }
 
     #[test]

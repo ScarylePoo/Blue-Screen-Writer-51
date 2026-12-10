@@ -728,13 +728,13 @@ pub(crate) fn mark_pick(wp: &mut Wp, k: usize) -> Next {
             // as in 6.x, where Bookmark and Hypertext are on this key (also Ctrl-F5, 8)
             7 => Some(crate::docinfo::link_menu()),
             0 => Some(cross_ref_screen()),
-            1 => Some(Prompt::new("Subdoc Filename:", "", |wp, s| {
+            1 => Some(crate::fileprompt::FilePrompt::new(Prompt::new("Subdoc Filename:", "", |wp, s| {
                 let s = s?;
                 if !s.trim().is_empty() {
                     ins(wp, Mark::Subdoc(s.trim().to_string()));
                 }
                 None
-            }) as Box<dyn Screen>),
+            }), "subdoc").title("Include Subdocument").label62("Filename:") as Box<dyn Screen>),
             2 => index_prompts(word_at_cursor(wp), None),
             3 => {
                 let d = last_short_form(wp);
@@ -760,11 +760,13 @@ pub struct ChoiceScreen {
     /// Rows between items (WP leaves a blank line).
     spacing: usize,
     on_pick: Option<Box<dyn FnOnce(&mut Wp, usize) -> Next>>,
+    /// (6.x) the items, then Cancel (where it starts)
+    focus: crate::dlg::Focus,
 }
 
 impl ChoiceScreen {
     pub fn new(title: &str, items: &[&'static str], f: impl FnOnce(&mut Wp, usize) -> Next + 'static) -> Box<ChoiceScreen> {
-        Box::new(ChoiceScreen { title: title.into(), items: items.to_vec(), spacing: 2, on_pick: Some(Box::new(f)) })
+        Box::new(ChoiceScreen { title: title.into(), items: items.to_vec(), spacing: 2, on_pick: Some(Box::new(f)), focus: crate::dlg::Focus::new(items.len()) })
     }
 }
 
@@ -778,6 +780,19 @@ impl Screen for ChoiceScreen {
         !crate::dlg::on()
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // 6.x: Tab and the arrows move the focus, Enter or Space acts on it
+        if crate::dlg::on() {
+            if self.focus.key(i, self.items.len() + 1) {
+                return Outcome::Keep;
+            }
+            if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.focus.at < self.items.len() {
+                let d = self.focus.at + 1;
+                return self.input(wp, &Input::Char(char::from_digit(d as u32 % 10, 10).unwrap_or('0')));
+            }
+            if matches!(i, Input::Char(' ')) {
+                return Outcome::Close;
+            }
+        }
         let pick = match i {
             Input::Char(c) if c.is_ascii_digit() => {
                 let d = c.to_digit(10).unwrap() as usize;
@@ -815,11 +830,12 @@ impl Screen for ChoiceScreen {
             for (k, it) in self.items.iter().enumerate() {
                 let key = char::from_digit((k + 1) as u32 % 10, 10).unwrap_or('0');
                 let c = g.text(x + 3, y + 1 + k, &format!("{key}. "), dlg::MN);
-                g.text_mn(c, y + 1 + k, it, dlg::BOX, dlg::MN);
+                dlg::label(g, c, y + 1 + k, it, self.focus.is(k));
                 wp.hit(y + 1 + k, x + 1, x + w - 1, HitAction::Input(Input::Char(key)));
             }
-            dlg::button(wp, g, x + w - 11, y + h - 2, "Cancel", true, Input::Func(Func::Cancel));
-            g.cursor = Some((x + w - 10, y + h - 2));
+            let cancel = self.focus.at >= self.items.len();
+            dlg::button(wp, g, x + w - 11, y + h - 2, "Cancel", cancel, Input::Func(Func::Cancel));
+            g.cursor = Some(if cancel { (x + w - 10, y + h - 2) } else { (x + 6, y + 1 + self.focus.at) });
             return;
         }
         let st = wp.theme.normal;
@@ -855,7 +871,7 @@ fn define_screen() -> Box<dyn Screen> {
                     None
                 }) as Box<dyn Screen>)
             }) as Box<dyn Screen>),
-            2 => Some(Prompt::new("Concordance Filename (Enter=none):", "", |wp, s| {
+            2 => Some(crate::fileprompt::FilePrompt::new(Prompt::new("Concordance Filename (Enter=none):", "", |wp, s| {
                 let s = s?.trim().to_string();
                 if !s.is_empty() && !path_for(wp, &s).exists() {
                     wp.flash("Concordance file not found");
@@ -864,7 +880,7 @@ fn define_screen() -> Box<dyn Screen> {
                     ins(wp, Mark::DefIndex { style: k as u8, concordance: s });
                     None
                 }) as Box<dyn Screen>)
-            }) as Box<dyn Screen>),
+            }), "concordance").title("Concordance File").label62("Filename:") as Box<dyn Screen>),
             3 => Some(Prompt::new("Section Number (1-16):", "1", |_wp, s| {
                 let n: u8 = s?.trim().parse().ok().filter(|n| (1..=16).contains(n))?;
                 Some(Box::new(ToADef { section: n, st: Rc::new(RefCell::new((true, false, true))) }) as Box<dyn Screen>)
@@ -1229,7 +1245,7 @@ pub(crate) fn generate_pick(wp: &mut Wp, k: usize) -> Next {
             }) as Box<dyn Screen>),
             1 => {
                 let label = wp.doc_label();
-                Some(Prompt::new("Other Document:", &label, |wp, s| {
+                Some(crate::fileprompt::FilePrompt::new(Prompt::new("Other Document:", &label, |wp, s| {
                     let s = s?;
                     let p = wp.resolve_path(&s);
                     match crate::fileio::load(&p) {
@@ -1238,7 +1254,7 @@ pub(crate) fn generate_pick(wp: &mut Wp, k: usize) -> Next {
                     }
                     wp.after_edit();
                     None
-                }) as Box<dyn Screen>)
+                }), "document").title("Compare Documents").label62("Document on Disk:") as Box<dyn Screen>)
             }
             2 => {
                 run_expand(wp);
@@ -1550,5 +1566,48 @@ mod tests {
         assert_eq!(crate::reveal::code_text(&Code::Mark(Mark::Begin { list: false, n: 1 })), "[Mark:ToC,1]");
         assert_eq!(crate::reveal::code_text(&Code::Mark(Mark::Ref { name: "a".into(), kind: 0, text: "2".into() })), "[Ref(a):Pg 2]");
         assert_eq!(crate::reveal::code_text(&Code::Mark(Mark::DefToc { levels: 2, wrap_last: false, styles: [4; 5] })), "[Def Mark:ToC,2:5,5]");
+    }
+}
+
+#[cfg(test)]
+mod focus_tests {
+    use super::*;
+
+    fn screen(wp: &Wp) -> String {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn the_define_box_of_6_2_has_a_focus() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        crate::dlg::set(true);
+        let mut wp = Wp::new(80, 25);
+        wp.push(define_screen());
+        let bg = |wp: &Wp, w: &str| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            let s = screen(wp);
+            let (row, l) = s.lines().enumerate().find(|(_, l)| l.contains(w)).unwrap_or_else(|| panic!("no {w} in\n{s}"));
+            g.cells[row * g.cols + l[..l.find(w).unwrap()].chars().count() + 1].bg
+        };
+        // the focus starts on Cancel; Tab and Down: Define List; Enter opens it
+        assert_eq!(bg(&wp, " Cancel "), crate::dlg::SEL.bg);
+        wp.input(Input::Func(Func::Tab));
+        wp.input(Input::Func(Func::Down));
+        assert_eq!(bg(&wp, "Define List"), crate::dlg::SEL.bg);
+        assert_ne!(bg(&wp, " Cancel "), crate::dlg::SEL.bg);
+        wp.input(Input::Func(Func::Enter));
+        assert!(screen(&wp).contains("List Number"), "{}", screen(&wp));
+        wp.close_menus();
+        // Enter on Cancel closes; the numbers still choose at once
+        wp.push(define_screen());
+        wp.input(Input::Func(Func::Enter));
+        assert!(!wp.has_screens());
+        wp.push(define_screen());
+        wp.input(Input::Char('2'));
+        assert!(screen(&wp).contains("List Number"), "{}", screen(&wp));
+        crate::dlg::set(false);
     }
 }

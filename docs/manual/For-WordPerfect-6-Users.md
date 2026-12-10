@@ -33,14 +33,14 @@ The preset sets nine things at once. Each is a row of Work Like and can also be 
 
 Then choose your view, as in 6.2: **View**, **Text Mode**, **Graphics Mode** or **Page Mode** (or **Ctrl-F3**, **2**, **3**, **4**). The program starts in Text Mode.
 
-**The keyboard.** The program starts with F1 = Help and Esc = Cancel, as 6.2 does. One key differs from the 6.2 keyboard: **F3 is Repeat**, not Switch To. Switch To is **Home**, **Shift-F3** (or Window, Switch to), and **Home**, **1** to **9** goes straight to a document. If you used the "WP 5.1 keyboard" in 6.2 (F1 Cancel, F3 Help, Esc Repeat), choose it in **Shift-F1**, **3** Environment, **K** Alternate Keyboard, **N**.
+**The keyboard.** The program starts with the keyboard of 6.2: F1 = Help, Esc = Cancel, **F3 = Switch To** (the list of the open documents) and **Ctrl-R = Repeat**. **Home**, **1** to **9** goes straight to a document. If you used the "WP 5.1 keyboard" in 6.2 (F1 Cancel, F3 Help, Esc Repeat), choose it in **Shift-F1**, **3** Environment, **K** Alternate Keyboard, **N**. Your own keyboard files of 6.2 (`.WPK`) can be selected in **Shift-F1**, **4** (see [Keyboards of 6.2](#keyboards-of-62)).
 
 ## What then looks and works like 6.2
 
 - **The menu bar** is on top, with the ten menus of 6.2: File, Edit, View, Layout, Tools, Font, Table, Graphics, Window, Help. Open it with **Alt-=** or the mouse. **View**, **Pull-Down Menus** takes it off the screen and puts it back; Screen Setup has *Alt Key Activates Menus*.
 - **Every menu is a dialog box** over your document, with the title, the numbers and the letters 6.2 gave it: Format (1 Line, 2 Margins, 3 Page, 4 Document, 5 Header/Footer/Watermark, 6 Character, 7 Other, 8 Make It Fit, 9 QuickFormat), Setup, Print, Font, Notes, Mark, Graphics, Columns/Tables, Date, Merge/Sort, Screen.
 - **The larger screens are arranged as in 6.2:** Table Edit with its frame of commands, the File Manager with its column of commands, Open Document and Save Document, Search and Search and Replace, the Speller with the Word Not Found box, the Thesaurus, the Style List and Edit Style, Tab Set, Paper Size/Type and Labels, Sort, Run Merge, the editor for graphics boxes, Bookmark, Hypertext, Counters, Keyboard Layout with Edit Keyboard and Keyboard Map, the colour schemes, Print Preview, and Help with Contents, Look and Name Search.
-- **The function keys** are those of 6.2 (and 5.1): Shift-F8 Format, Ctrl-F8 Font, Alt-F7 Columns/Tables, Alt-F9 Graphics, Shift-F7 Print, F5 File Manager, Ctrl-F2 Speller and so on. Two differ: **Ctrl-F5** (see [What works differently](#what-works-differently)) and **F3**.
+- **The function keys** are those of 6.2, as its keyboard template shows them (Help, Keyboard Template): Shift-F8 Format, Ctrl-F8 Font, Alt-F7 Columns/Tables, Alt-F9 Graphics, Shift-F7 Print, F5 File Manager, Ctrl-F2 Speller, Ctrl-F5 Outline, F10 Save As, Ctrl-F12 Save, and F11 and F12 with Shift, Ctrl and Alt (Ctrl-F11 Tab Set, Shift-F11 WP Characters, Alt-F11 Table Edit, Shift-F12 Bookmark, Alt-F12 Envelope). In the 5.1 interface the keys are those of 5.1.
 - **The Ctrl-letter keys**, the QuickMenu, macro recording, merge codes, formulas and code placement behave as in 6.2.
 - **In a box:** a number or the highlighted letter chooses, as in 6.2; the mouse works; **F7** accepts and returns to the document; **Esc** closes one box; **F1** opens the help for the box.
 - **A number that is missing** in a box (the box shows 1, 2, 5, 7) belongs to a 6.2 choice this program does not have. Its place is left free so that the other numbers stay where your fingers expect them.
@@ -75,15 +75,15 @@ Keys are for the 6.2 interface. "Differences" names only what a 6.2 user would s
 | File, New | **File**, **New** | Goes to the first of nine documents that is free. |
 | File, Open; Retrieve | **Shift-F10**; **File**, **Open** or **Retrieve** | The box Open Document: Filename, the Method (Open into New Document, Retrieve into Current Document, Open as Copy; Shift-F10 changes it), the last four files on **Down**, F4 Templates, F5 File Manager, F6 QuickList. The file format is recognized; there is no format list for opening. |
 | Open as Copy | **File**, **Open as Copy** | Opens the file as a document without a name. |
-| Save, Save As | **F10**; **Ctrl-F5**, **3** (File, Save As) | The box Save Document: Filename, Format (every format the program writes), Shift-F1 Save Setup, F9 Code Page for text files, F8 Password. Without a format chosen the extension you type decides; without an extension it is a **Word document**, unless you change the Default Save Format. Fast Save is a check box that is remembered and changes nothing. See [Files and Formats](Files-and-Formats). |
+| Save, Save As | **Ctrl-F12**; **F10** | The box Save Document: Filename, Format (every format the program writes), Shift-F1 Save Setup, F9 Code Page for text files, F8 Password. Without a format chosen the extension you type decides; without an extension it is a **Word document**, unless you change the Default Save Format. Fast Save is a check box that is remembered and changes nothing. See [Files and Formats](Files-and-Formats). |
 | File Manager | **F5** | Laid out as in 6.2, with Print List (**8**), Sort/Setup (**Shift-F1**: by file name, extension, date and time, size, descriptive name or type; descending; descriptive names shown; short display) and the Directory Tree (**F8**). In the 5.1 interface: **Shift-F7**, **Shift-F1** and **F8** in List Files. Other Drive in the tree is typed, not picked from a list. |
-| QuickFinder | **F4** in the File Manager | The box QuickFinder Search: with an index, several indexes or an index group, or without an index over a directory, a subtree or a QuickList entry; by file date range; by document component. **F4** there lists the indexes. The operators are typed; there is no Operators box, no Drive, Search Results, Setup, Redo or Update Index in the box. See [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates). |
+| QuickFinder | **F4** in the File Manager | The box QuickFinder Search with Setup, Indexer, Clear, Redo, Operators (**F2**), Update Index and QuickList: with an index, several indexes or an index group, or without an index over a directory, a subtree, a drive, a QuickList entry or the last search results; by file date range; by document component. The Operators box has the four lists of 6.2 and every operator: `& \| ! .. ( ) " " ? *`, `/Entire /Text_Only /FirstPage /Summary` and the summary fields, `/Case /NoCase`, `/Document /HardPage /Page /Paragraph /Sentence /Line /Field /Record` and `/5`. **F4** opens the File Indexer: Create Index Definition, Edit, Generate Marked Indexes, Delete, Rename, **\*** and **+** marks, Index Details; the Index Options Level, Exclude Files, the document component, Index Documents Only, Include Numbers and Manual Update Only. See [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates). |
 | QuickList | **F6** in the File Manager | One list. |
 | Template | **File**, **Template** | Letter, Memo and Fax Cover Sheet come with the program and fill in your Personal Information, which is asked once. Any document in the template folder is a template too. The templates of 6.2 itself are not here. |
 | Summary | **File**, **Summary** (Shift-F8, 4, 4) | Descriptive Name and Type, Author, Typist, Subject, Account, Keywords, Abstract, with Setup (Shift-F1), Extract (Shift-F10), Print (Shift-F7), Save (F10) and Delete (F9). No field selection or field order. |
-| Password | **File**, **Password** (Ctrl-F5, 2) | A Word document is encrypted the way Word does it, a `.wp5` file the 5.1 way. **A `.wpd` file is written without a password.** |
+| Password | **File**, **Password**; **F10**, **F8** | A Word document is encrypted the way Word does it, a `.wp5` file the 5.1 way. **A `.wpd` file is written without a password.** |
 | Master Document, Compare Documents | **File** menu; **Alt-F5**, **3** and **8**, **9** | Compare marks the differences with redline and strikeout; there is no choice of word, phrase, sentence or paragraph. |
-| Print/Fax | **Shift-F7** | The box is called Print. There is no fax. Multiple Pages, Control Printer, Print Job Graphically and Output Options are there. Control Printer shows the print queue of your system; Rush Job is not possible. See [Printing, View Document and PDF](Printing-View-Document-and-PDF). |
+| Print/Fax | **Shift-F7** | The box is called Print and has 6.2's frames and buttons (Setup, Print, Close, Cancel); there is no fax (no 9 Fax Services). 1 to 5 mark what is printed, Print (Enter) prints it. Multiple Pages, Control Printer, Print Job Graphically, Output Options and the Document Settings (Text Quality, Graphics Quality, Print Color) are there. Binding Offset is in Format: Other, Printer Functions, as in 6.2. Control Printer shows the print queue of your system; Rush Job is not possible. See [Printing, View Document and PDF](Printing-View-Document-and-PDF). |
 | Print Preview | **Shift-F7**, **7**; View, Print Preview | The menus File, View and Pages, thumbnails, Zoom In and Out, Zoom Area, Select Area and a Button Bar. The Button Bar cannot be edited. An area is marked with two clicks, not by dragging. |
 | Go to Shell | **Ctrl-F1** | **1** opens a command prompt; **6** runs one command. **3**, **4**, **5** save to, append to and retrieve the clipboard of your system: there is one clipboard, not the numbered ones of the Shell. No mail. |
 | Exit, Exit WP | **F7**; **File**, **Exit All Docs** | |
@@ -97,14 +97,13 @@ Keys are for the 6.2 interface. "Differences" names only what a 6.2 user would s
 | Block (Alt+F4), Select | The same; **Shift** with the cursor keys also blocks | |
 | Convert Case | **Shift-F3** with Block on | 1 Uppercase, 2 Lowercase, 3 Initial Caps. |
 | Search, Replace | **F2**, **Shift-F2**, **Alt-F2** | The boxes Search and Search and Replace: Backward, Case Sensitive, Whole Words Only, Extended Search, Confirm Replacement, Limit Number of Matches, Codes (F5) and Specific Codes (Shift-F5). With Case Sensitive off the rule of 5.1 holds: small letters find capitals too, capitals only capitals. Codes with a value: margins, font, font size, justification, line spacing, advance, overstrike. |
-| Bookmark | **Alt-F5**, **5** | The box Bookmark: 1 Find, 2 Find and Block, 3 Create, 4 Rename, 5 Delete, 6 Move, Name Search, Set QuickMark on Save. Shift-F12 is not Bookmark. |
+| Bookmark | **Alt-F5**, **5** | The box Bookmark: 1 Find, 2 Find and Block, 3 Create, 4 Rename, 5 Delete, 6 Move, Name Search, Set QuickMark on Save. Also **Shift-F12**. |
 | QuickMark | **Ctrl-Q** sets, **Ctrl-F** finds | As in 6.2. |
 | Go to | **Ctrl-Home** | The 5.1 prompt on the bottom line. |
-| Repeat | **F3** | Not Ctrl+R. |
 
 ### View
 
-See the table under *The screen* above. **View**, **Screen Setup** (also Shift-F1, 2, S) holds the bars, the scroll bar, the ruler, the comments display, the file name on the status line, the Reveal Codes window size and the zoom of the text screen.
+See the table under *The screen* above. **View**, **Screen Setup** (also Shift-F1, 2, 3, and Ctrl-F3, Shift-F1) holds the bars, the scroll bar, the ruler, the comments display, the file name on the status line, the Reveal Codes window size and the zoom of the text screen.
 
 ### Layout
 
@@ -116,7 +115,7 @@ See the table under *The screen* above. **View**, **Screen Setup** (also Shift-F
 | Justification | **Shift-F8**, **1**, **2** | Left, Center, Right, Full and Full, All Lines. |
 | Columns | **Alt-F7**, **1** | The Text Columns box: Newspaper, Balanced Newspaper, Parallel, Parallel with Block Protect, the number, the distance, Column Borders, Custom Widths, Off. No Line Spacing Between Rows; Custom Widths is typed on one line. See [Tables, Columns and Math](Tables-Columns-and-Math#text-columns). |
 | Tables | **Alt-F7**, **2**; the **Table** menu | See *Table* below. |
-| Envelope | **Shift-F8**, **3**, **7**; Layout, Envelope | A box with Envelope Size (with sizes of your own), Omit Return Address, Save Return Address as Default, the two addresses (the mailing address taken from the letter), a POSTNET bar code and Setup (bar code made, typed or none; address positions). Insert adds the envelope as the last page. No Print button and no lists of the last addresses; the bar code always stands above the address. Alt+F12 is not Envelope. |
+| Envelope | **Shift-F8**, **3**, **7**; Layout, Envelope | A box with Envelope Size (with sizes of your own), Omit Return Address, Save Return Address as Default, the two addresses (the mailing address taken from the letter), a POSTNET bar code and Setup (bar code made, typed or none; address positions). Insert adds the envelope as the last page. No Print button and no lists of the last addresses; the bar code always stands above the address. Also **Alt-F12**. |
 | Header/Footer/Watermark | **Shift-F8**, **5** | Headers A and B, Footers A and B, Watermarks A and B; **B** Space Below Header, **A** Space Above Footer. |
 | Footnote, Endnote | **Ctrl-F7**, **1**, **3** | |
 | Comment | **Ctrl-F7**, **2** | Comments are exchanged with Word. |
@@ -129,8 +128,8 @@ See the table under *The screen* above. **View**, **Screen Setup** (also Shift-F
 | QuickFormat | **Shift-F8**, **9** | Copies fonts and attributes, or paragraph format. Headings are not linked for automatic update. |
 | Styles | **Alt-F8** | The Style List of 6.2: the document, the personal or the shared library (**T**, **L**, **H**); 1 Select, 2 Create, 3 Edit, 4 Delete, 5 Copy, 6 Options (library files, user and system styles), 7 Save, 8 Retrieve, 9 Mark. Types: Paragraph, Character and Open (outline styles are made through Outline Style); no (Auto) types. Based On is a choice of Edit Style (**B**), not a code in the contents. Enter Key Action can link to another style. See [Styles and Outlines](Styles-and-Outlines#styles-of-wordperfect-6). |
 | Block Protect | **Shift-F8** with Block on | As in 5.1, not a choice of Other Format. |
-| Drop Cap | **Ctrl-F8**, **7**; or Shift-F8, 6, 8 | In Text, In Margin, **E** Edit, **P** Previous (Use Previous), Off. Edit has the number of characters, the first word, the height, the percent in the margin, wrap, and the font and appearance of the drop cap. Not there: Adjust Paragraph Text Down, Shift Text, the descender and diacritic boxes, Border/Fill. |
-| Hidden Text | **Ctrl-F8**, **6**; or Alt-F5, 7 | |
+| Drop Cap | **Ctrl-F8**, **P**; or Shift-F8, 6, 8 | In Text, In Margin, **E** Edit, **P** Previous (Use Previous), Off. Edit has the number of characters, the first word, the height, the percent in the margin, wrap, and the font and appearance of the drop cap. Not there: Adjust Paragraph Text Down, Shift Text, the descender and diacritic boxes, Border/Fill. |
+| Hidden Text | **Ctrl-F8**, **H**; or Alt-F5, 7 | |
 | Counters | **Shift-F8**, **6**, **4** | The Counters box: your own counters with levels and numbering methods, and the five counters of the graphics boxes. A counter in a caption or inside a box counts on its own. No cross-references to counters. See [Formatting](Formatting#counters). |
 | Insert Filename, Bar Code | **Shift-F8**, **7**, **5** and **8** | The file name with or without its path; a POSTNET bar code of 5, 9 or 11 digits. |
 | Redline Method | **Shift-F8**, **4**, **5** and **6** | Printer Dependent, Left, Alternating, Right, and the Redline Character. |
@@ -142,10 +141,10 @@ See the table under *The screen* above. **View**, **Screen Setup** (also Shift-F
 | Speller | **Ctrl-F2** | 6.2 box and Word Not Found box, Speller Setup (**Shift-F1**) with dictionary chains, Edit Supplemental Dictionary (**6**) with Skip, Replacement and Alternates words, and a dictionary kept in the document. The dictionaries are Hunspell dictionaries; the language is on **N**. |
 | Thesaurus | **Alt-F1**, **2** (Alt-F1 is the Writing Tools box) | The 6.2 box with three columns, Replace, View, Look Up, History and Clear Column. The words come from LibreOffice thesaurus files, not from those of 6.2. |
 | Grammatik | **Ctrl-F2**, **G** | Not Grammatik. An optional connection to the free program **LanguageTool**, which you install yourself. It has never been run against a real LanguageTool server by the authors. See [Spelling, Thesaurus and Languages](Spelling-Thesaurus-and-Languages). |
-| QuickCorrect | **Shift-F1**, **3**, **Q** Typing Aids | Smart quotes, spell check as you type, autocorrect with your own list. |
-| Document Information | **Ctrl-F5**, **7** | Words, characters, standard lines and pages, an invoice amount. Not sentences or average word length. |
+| QuickCorrect | **Alt-F1**, **6** (also **Shift-F1**, **3**, **Q** Typing Aids) | The QuickCorrect box: Capitalize First Letter, Correct TWo IRregular CApitals, Double Space to Single Space, the end-of-sentence spaces, smart quotes, Use Regular Quotes with Numbers, Replace Words as You Type and the Replacement Word List (Add, Edit, Delete). The built-in list of slips is our own, not that of 6.2. |
+| Document Information | **Alt-F1**, **4** | Words, characters, standard lines and pages, an invoice amount. Not sentences or average word length. |
 | Macro: Play, Record | **Alt-F10**, **Ctrl-F10** | Both kinds: the command macros of 6.x and the keystroke macros of 5.1. Which kind Ctrl-F10 records is set in **Shift-F1**, **L**, **M** *Macros Recorded as*. See [WordPerfect 6 Macros](WordPerfect-6-Macros). |
-| Outline | **Shift-F5**, **O**, **P**, **D**; Tools, Outline; **Ctrl-O** | **Ctrl-F5 is not Outline** (see below). Outline Edit (Ctrl-O) and the Outline Bar move and promote families, show levels, hide body text and hide one family (**-** and **+**). The definition screen is that of 5.1. Outline styles: **Shift-F5**, **O**, **6** (6.2 has them on 3): Bullets, Headings, Legal, Numbers, Outline, Paragraph and your own; no Legal 2. |
+| Outline | **Ctrl-F5** (also **Shift-F5**, **O**), **Shift-F5**, **P**, **D**; Tools, Outline; **Ctrl-O** | Outline Edit (Ctrl-O) and the Outline Bar move and promote families, show levels, hide body text and hide one family (**-** and **+**). The definition screen is that of 5.1. Outline styles: **Shift-F5**, **O**, **6** (6.2 has them on 3): Bullets, Headings, Legal, Numbers, Outline, Paragraph and your own; no Legal 2. |
 | Merge | **Shift-F9**, **Ctrl-F9**, **1** | Form files and data files (text or table), `FIELD(name)`, the Run Merge box with its options. Shift-F9 asks "Form or Data" once. To see the codes as 6.2 writes them, set **Shift-F1**, **L**, **G** *Merge Codes Written as* to 6.2. See [Merge and Sort](Merge-and-Sort). |
 | Sort | **Ctrl-F9**, **2** | The 6.2 boxes, with an order for each key and **5** Case. Parallel columns are sorted row by row when the cursor is in them. There is no Allow Undo: a sort can always be undone. |
 | Date | **Shift-F5**, **1**, **2**, **3** | |
@@ -159,7 +158,7 @@ See the table under *The screen* above. **View**, **Screen Setup** (also Shift-F
 
 | In 6.2 | Here | Differences |
 |---|---|---|
-| Font box | **Ctrl-F8** | Appearance check boxes, Relative Size and Position as in 6.2. **6** is Hidden Text, **7** Drop Cap, **8** Print Color. The size is asked after you choose the font. Underline Spaces/Tabs is **Shift-F8**, **7**, **U**. |
+| Font box | **Ctrl-F8** | As in 6.2: **1** Font and **2** Size as drop-down lists (type a name or a size), **3** Appearance, **4** Relative Size, **5** Position, **6** Underline (Spaces, Tabs), the Resulting Font, and the buttons Setup, Normal, Color... (Print Color), OK and Cancel. Not in 6.2's box: **H** Hidden Text, **P** Drop Cap. |
 | Fonts | | The fonts are those installed on your computer. There are no printer fonts, cartridges or soft fonts to set up. |
 | Font Setup | **Shift-F1** in the Font box; 5.1 interface: **Ctrl-F8**, **6**, **4** | **1** Select Initial Font (for the current document or for all new documents), **2** Select Graphics Fonts (which of your fonts the font lists show), **R** Size Ratios, **C** Color Printing Palette. The other choices of 6.2 are about printer fonts and have no meaning here. |
 | Color Printing Palette | **Shift-F1**, **6**; or **C** in Font Setup | Named palettes with Select, Create, Edit, Delete, Rename, Copy and Name Search; colours in RGB or HLS. No CMYK. Print Color then offers the colours of the palette in use. See [Formatting](Formatting#color-printing-palettes). |
@@ -196,7 +195,7 @@ See [Tables, Columns and Math](Tables-Columns-and-Math).
 
 | In 6.2 | Here | Differences |
 |---|---|---|
-| Switch, Switch to | **Shift-F3**; **Home**, **Shift-F3** | Nine documents. |
+| Switch, Switch to | **Shift-F3**; **F3** (**Home**, **Shift-F3** with the original keyboard) | Nine documents. |
 | Minimize, Frame, Maximize, Tile, Cascade | **Ctrl-F3**, **1**; **Window** menu | As in 6.2. The places of the frames are not kept between sessions. |
 | Next, Previous | **Ctrl-F3**, **1**, **6**, **7**; **Window** menu | |
 | Move, Size | **Ctrl-F3**, **1**, **9**, **S**; **Window** menu; or the mouse | Arrow keys, then Enter. |
@@ -227,7 +226,7 @@ Ctrl-Z (Undo), Ctrl-Q and Ctrl-F (QuickMark) and Ctrl-O (Outline Edit) work as i
 
 With the 6.2 keys on, Redo has no key: choose **Edit**, **Redo** on the menu bar.
 
-Not here: Ctrl-D and Ctrl-S (sound), Ctrl-E and Ctrl-K. The 6.2 uses of F11 and F12 with Shift, Ctrl and Alt are not here either: F11 is Reveal Codes and F12 is Block, as on the 5.1 keyboard. Shift-F12 is not Bookmark, Alt-F12 is not Envelope, and Alt-F11 is not Table Edit (it is **Alt-F7** in a table).
+Not here: Ctrl-D and Ctrl-S (sound), Ctrl-E and Ctrl-K. Ctrl-R is Repeat in the 6.2 interface with either choice.
 
 ## Macros
 
@@ -249,6 +248,19 @@ What you should know:
 - The **Tools**, **Macro** menu has Play, Record and Control, as in 6.2, and also Stop and Edit.
 
 All of it, with the list of commands the program carries out, is in [WordPerfect 6 Macros](WordPerfect-6-Macros). The keystroke macros of 5.1 are in [Macros and Keyboard Layouts](Macros-and-Keyboard-Layouts).
+
+## Keyboards of 6.2
+
+Your keyboard files of 6.2 (`.WPK`) work here. Copy them into the **WPM** folder (the macro folder; the extension may be written in capitals or not), then **Shift-F1**, **4** Keyboard Layout, highlight the file and **1** Select. The message line says which keyboard is now in use, Setup shows its name beside Keyboard Layout, the list marks it with `*`, and it stays selected when the program starts again. A file that cannot be read as a keyboard is named with the reason, and the keyboard in use stays as it was.
+
+What the keys of such a file do:
+
+- Keys that type a character, and the keys that type a text (as in the Equation keyboard), type it.
+- Keys bound to a command of 6.2 do the same command here: the function keys, the cursor keys, Ctrl-letter commands such as Bold or Paste, the Alt-letter macros (`ALTx.WPM`).
+- Keys bound to a macro of the keyboard play that macro (the macros of 6.x, see [Macros](#macros)). A macro that the file holds only in compiled form cannot be played; the key says so.
+- Keys the file leaves alone are those of 6.2: F1 Help, Esc Cancel, F3 Switch To (with the original keyboard of Setup: F1 Cancel, F3 Help, Esc Repeat).
+
+When the file binds keys to commands this program does not have, Select names those keys; they keep their usual action. Edit and Map open only keyboards of 5.1 (**2** Create makes one).
 
 ## Merge
 
@@ -287,7 +299,7 @@ So that you do not search for them. This list was made again for version 2.0 by 
 | Summary | Choosing which fields a summary has, and their order. |
 | Compare Documents | The choice of comparing by word, phrase, sentence or paragraph. |
 | File Manager | The speedup file for descriptive names; a list of drives in the Directory Tree (the drive is typed). |
-| QuickFinder | The Operators box (operators are typed) and the choices Drive, Search Results, Setup, Redo and Update Index in the search box; a search over a whole drive. Indexes made by WordPerfect cannot be used; the program makes its own. |
+| QuickFinder | Personal and shared index lists in folders of your choice (one list, in the settings folder); Previous Results Levels and the summary fields in the search box (use `/Summary`, `/Author` and the other operators). Indexes made by WordPerfect cannot be used; the program makes its own. |
 | Print | The Print Setup box (**Shift-F1** in Print) and a Print Color choice in the Print box. Rush Job (see below). |
 | Print Preview | Editing its Button Bar. An area is marked with two clicks, not by dragging. |
 | Save | Fast Save is a check box that is remembered and changes nothing. |
@@ -299,7 +311,6 @@ So that you do not search for them. This list was made again for version 2.0 by 
 |---|---|
 | Search, Specific Codes | Codes with a value that this program does not make. The list is shorter than that of 6.2. |
 | QuickMenu | QuickMenus in other places than the text and a Block: in the margins, on graphics boxes and lines, in headers and footers, on the bars. |
-| Repeat | Ctrl-R is Repeat only with the Ctrl-letter keys of 6.2; otherwise it is **F3**. |
 
 *View and Setup*
 
@@ -339,7 +350,7 @@ So that you do not search for them. This list was made again for version 2.0 by 
 | Speller, Thesaurus | The dictionaries and the thesaurus of WordPerfect. The words come from Hunspell dictionaries and LibreOffice thesaurus files. |
 | Document Information | Sentences, average word length, words per sentence, the approximate size of the document. Words, characters, lines, pages and more are there. |
 | Macros | The debugger (`STEP`); commands for the features on this list; macros that exist in compiled form only, without their text. |
-| Keyboards | The keyboards of 6.x (CUA, Equation, Macros) and its keyboard files. Keyboard layouts are those of 5.1 (`.WPK`), and you edit your own. |
+| Keyboards | Editing a keyboard file of 6.x: it can be selected and used (see [Keyboards of 6.2](#keyboards-of-62)), but Edit and Map work only on keyboards of 5.1, which **2** Create makes. Keys bound to a command this program does not have keep their usual action. |
 | Outline | The outline style Legal 2; outline styles in libraries. The definition screen is that of 5.1. |
 | Cross-Reference | References to counters and to captions. |
 | Hypertext | Edit Hypertext Style: the look of a link is fixed. |
@@ -350,7 +361,6 @@ So that you do not search for them. This list was made again for version 2.0 by 
 
 | Feature | Not here |
 |---|---|
-| Font box | Size as a choice of the box: the size is asked after you choose the font. |
 | Font Setup | Everything about printer fonts (see below). |
 
 *Table*
@@ -399,14 +409,13 @@ Some things of 6.2 served the computers of its time. Your system does that work 
 
 ## What works differently
 
-- **Ctrl-F5 is Text In/Out, as in 5.1**, in both interfaces: DOS Text, Password, Save As, Comment, Spreadsheet, Revisions, Document Info, Link/Bookmark. In 6.2 that key is Outline. The outline is on **Shift-F5**, on **Tools**, **Outline** and on **Ctrl-O**.
-- **F3 is Repeat**, not Switch To. Switch To is **Home**, **Shift-F3**.
+- **Text In/Out of 5.1 has no key in the 6.2 interface** (Ctrl-F5 is Outline there, as in 6.2). Its choices are elsewhere, as in 6.2: Save As and the formats on **F10**, Password on **File**, **Password**, Comment on **Ctrl-F7**, Spreadsheet on **Alt-F7**, Document Information on **Alt-F1**, **4**, Revisions on **File**, **Compare Documents**.
 - **Documents are Word files** unless you say otherwise. To work in WordPerfect 6 format all the time, set **Shift-F1**, **3**, **S** Default Save Format to WordPerfect 6 (.wpd). Keep in mind that a `.wpd` file cannot hold everything the program can do, and that only Word documents are saved automatically every few minutes.
 - **Undo** is not one step but many. Redo is on the Edit menu.
-- **Save** is F10 and **Save As** is Ctrl-F5, 3 (6.2: Ctrl-F12 and F10). F10 on a document without a name asks for the name.
+- **Save** (Ctrl-F12) writes a document that has a name at once; it asks first only when the file was changed by another program, or when its format cannot hold everything. A document without a name gets the box Save Document, as with **F10** (Save As).
 - **Revisions** (every saved version of a document, kept by the program) are under **File**, **Compare Documents**.
 - **In the Print box, O is Output Options.** Booklet printing is choice **7** of Multiple Pages.
-- **Table Edit** is **Alt-F7** in a table, not Alt-F11.
+- **Table Edit** is **Alt-F7** or **Alt-F11** in a table; outside a table Alt-F11 asks for the table to edit, as Table, Edit does.
 - **A number of screens look as in 5.1** in both interfaces, among them the definition screens of Mark Text and Math and the editor for keystroke macros. They are listed at the end of [The 6.2 Interface](The-6.2-Interface#what-stays-as-in-51).
 - **Help is written around 5.1.** The Help box looks like that of 6.2, and the Index gives the 6.2 keystrokes. But the text of the pages describes the 5.1 menus and their numbers, and F1 in a box opens the page of the key or feature of that box, not a page about the box itself. How Do I and the Coaches name and press the keys of the interface you use.
 - **The Coaches are the program's own.** They are not the coaches of 6.2, and there are fewer.
@@ -426,7 +435,7 @@ Some things of 6.2 served the computers of its time. Your system does that work 
 
 Not tested: files of WordPerfect 6 that are protected with a password, and files saved by WordPerfect for Windows beyond a few samples.
 
-**Saving.** F10 keeps a document that came from a `.wpd` file in that format. For any other document, type a name ending in `.wpd`, or use **Ctrl-F5**, **3** Save As, **9** More, **3** WordPerfect 6. In the Save Document box, choose the format in the Format list. The files were checked by opening them in WordPerfect 6.2 for DOS itself.
+**Saving.** F10 keeps a document that came from a `.wpd` file in that format. For any other document, type a name ending in `.wpd`, or use **F10** Save As and choose WordPerfect 6 in the Format list. The files were checked by opening them in WordPerfect 6.2 for DOS itself.
 
 | | |
 |---|---|
@@ -444,4 +453,4 @@ When a file cannot keep something, the Replace question and the status line name
 | Form files and data files | Read and written with their merge codes. See [Merge](#merge). |
 | Pictures (`.WPG`) | Used in graphics boxes. |
 | Style libraries (`.STY`) | The program keeps style libraries of its own; those of WordPerfect were not tried. |
-| Keyboards (`.WPK` of 6.x), button bars (`.WPB`), printer files (`.PRS`), QuickFinder indexes, label files, the setup file | Cannot be used. |
+| Button bars (`.WPB`), printer files (`.PRS`), QuickFinder indexes, label files, the setup file | Cannot be used. (Keyboards, `.WPK` of 6.x, can: see [Keyboards of 6.2](#keyboards-of-62).) |

@@ -84,6 +84,8 @@ struct GetBox {
     field: Field,
     unit: f64,
     out: Rc<RefCell<Option<Val>>>,
+    /// the focus: 0 the field, 1 OK, 2 Cancel
+    focus: dlg::Focus,
 }
 
 fn wrap(s: &str, w: usize) -> Vec<String> {
@@ -105,14 +107,26 @@ fn wrap(s: &str, w: usize) -> Vec<String> {
 }
 
 pub fn get_box(title: &str, prompt: &str, kind: u8, max: Option<usize>, unit: f64, out: Rc<RefCell<Option<Val>>>) -> Box<dyn Screen> {
-    Box::new(GetBox { title: title.to_string(), prompt: wrap(prompt, 56), kind, field: Field::new("", max), unit, out })
+    Box::new(GetBox { title: title.to_string(), prompt: wrap(prompt, 56), kind, field: Field::new("", max), unit, out, focus: dlg::Focus::new(0) })
 }
 
 impl Screen for GetBox {
     fn kind(&self) -> ScreenKind {
         ScreenKind::Prompt
     }
-    fn input(&mut self, _wp: &mut Wp, i: &Input) -> Outcome {
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // Tab and the arrows: the field, OK, Cancel (Left and Right are
+        // the field's own); Enter or Space presses a button
+        // (in the 6.2 interface)
+        let at = self.focus.at;
+        if dlg::on() && !(at == 0 && matches!(i, Input::Func(Func::Left | Func::Right))) && self.focus.key(i, 3) {
+            return Outcome::Keep;
+        }
+        match (i, at) {
+            (Input::Func(Func::Enter) | Input::Char(' '), 2) => return Outcome::Close,
+            (Input::Char(' '), 1) => return self.input(wp, &Input::Func(Func::Enter)),
+            _ => {}
+        }
         match i {
             Input::Func(Func::Enter | Func::Exit) => {
                 let s = self.field.string();
@@ -139,9 +153,15 @@ impl Screen for GetBox {
             g.text(x + 2, y + 1 + k, l, dlg::BOX);
         }
         let fy = y + 1 + self.prompt.len();
-        self.field.draw(g, x + 2, fy, inner, true);
-        let c = dlg::button(wp, g, x + w - 22, fy + 2, "OK", true, Input::Func(Func::Enter));
-        dlg::button(wp, g, c + 2, fy + 2, "Cancel", false, Input::Func(Func::Cancel));
+        let at = self.focus.at;
+        self.field.draw(g, x + 2, fy, inner, at == 0);
+        let c = dlg::button(wp, g, x + w - 22, fy + 2, "OK", at != 2, Input::Func(Func::Enter));
+        dlg::button(wp, g, c + 2, fy + 2, "Cancel", at == 2, Input::Func(Func::Cancel));
+        match at {
+            1 => g.cursor = Some((x + w - 21, fy + 2)),
+            2 => g.cursor = Some((c + 3, fy + 2)),
+            _ => {}
+        }
     }
 }
 
@@ -913,7 +933,7 @@ pub fn edit_source(wp: &mut Wp, path: std::path::PathBuf, src: &str, line: u32) 
         let src = crate::mac6::els_source(&els);
         match crate::mac6_vm::compile_for(wp, &src) {
             Ok(_) => save_source(wp, &path, &src),
-            Err(errs) => wp.push(Box::new(ErrorList { path, src, errs })),
+            Err(errs) => wp.push(Box::new(ErrorList { path, src, errs, focus: dlg::Focus::new(0) })),
         }
     });
     if wp.screens.len() == depth + 1 {
@@ -977,6 +997,8 @@ struct ErrorList {
     path: std::path::PathBuf,
     src: String,
     errs: Vec<crate::mac6::CompileError>,
+    /// the focus: 0 Edit, 1 Save as it is, 2 Do not save
+    focus: dlg::Focus,
 }
 
 impl Screen for ErrorList {
@@ -984,6 +1006,13 @@ impl Screen for ErrorList {
         ScreenKind::Menu(0)
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // Tab and the arrows move the focus, Enter or Space chooses (6.2 interface)
+        if dlg::on() && self.focus.key(i, 3) {
+            return Outcome::Keep;
+        }
+        if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.focus.at > 0 {
+            return self.input(wp, &Input::Char((b'1' + self.focus.at as u8) as char));
+        }
         match i {
             Input::Char('1' | 'e' | 'E') | Input::Func(Func::Enter) => {
                 let (path, src, line) = (self.path.clone(), self.src.clone(), self.errs[0].line);
@@ -1014,9 +1043,15 @@ impl Screen for ErrorList {
             g.text(x + 2, r, &format!("… and {} more", self.errs.len() - 12), dlg::BOX);
             r += 1;
         }
-        let c = dlg::choice(wp, g, x + 2, r + 1, '1', "~Edit", true);
-        let c = dlg::choice(wp, g, c + 3, r + 1, '2', "~Save as it is", false);
-        dlg::choice(wp, g, c + 3, r + 1, '3', "Do ~not save", false);
+        let mut c = x + 2;
+        for (k, label) in ["~Edit", "~Save as it is", "Do ~not save"].into_iter().enumerate() {
+            let c0 = c;
+            c = dlg::choice(wp, g, c0, r + 1, (b'1' + k as u8) as char, label, k == 0) + 3;
+            if self.focus.is(k) {
+                dlg::label(g, c0 + 3, r + 1, label, true);
+                g.cursor = Some((c0 + 3, r + 1));
+            }
+        }
     }
 }
 

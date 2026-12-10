@@ -43,8 +43,20 @@ fn sample(th: &Theme, what: What) -> Style {
 impl ColorSetup {
     /// A key in the 6.x interface; `None`: it does what it does in 5.1.
     pub(super) fn key62(&mut self, wp: &mut Wp, i: &Input) -> Option<Outcome> {
-        // the box Colors: the arrows choose, Enter takes both colours
+        // the box Colors: the arrows choose, Enter takes both colours; Tab
+        // goes to OK and Cancel (where the arrows move on, Enter presses)
         if let Some((f, b)) = self.pick {
+            let grid = self.pick_focus.is(0) && !matches!(i, Input::Func(Func::Tab | Func::MarRel));
+            if !grid && self.pick_focus.key(i, 3) {
+                return Some(Outcome::Keep);
+            }
+            if !self.pick_focus.is(0) && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+                if self.pick_focus.is(1) {
+                    self.set(wp, f, b);
+                }
+                self.pick = None;
+                return Some(Outcome::Keep);
+            }
             match i {
                 Input::Func(Func::Left) => self.pick = Some((f.saturating_sub(1), b)),
                 Input::Func(Func::Right) => self.pick = Some(((f + 1).min(15), b)),
@@ -75,11 +87,32 @@ impl ColorSetup {
             }
             return Some(Outcome::Keep);
         }
+        // the focus: Tab and Shift-Tab (and the arrows away from the list)
+        // go over 1, 2, the list, 4, R, T, N, OK, Cancel; Enter or Space
+        // acts on it
+        let list = self.focus.is(2) && matches!(i, Input::Func(Func::Up | Func::Down));
+        if !list && self.focus.key(i, 9) {
+            return Some(Outcome::Keep);
+        }
+        if !self.focus.is(2) && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+            let k = match self.focus.at {
+                0 => Input::Char('1'),
+                1 => Input::Char('2'),
+                3 => Input::Char('4'),
+                4 => Input::Char('r'),
+                5 => Input::Char('t'),
+                6 => Input::Char('n'),
+                7 => Input::Func(Func::Exit),
+                _ => Input::Func(Func::Cancel),
+            };
+            return Some(self.input(wp, &k));
+        }
         let Input::Char(c) = i else { return None };
         Some(match c.to_ascii_lowercase() {
             '4' | 'c' => {
                 let (f, b) = self.pair(wp, self.row);
                 self.pick = Some((f as usize, b as usize));
+                self.pick_focus = dlg::Focus::new(0);
                 Outcome::Keep
             }
             '1' | '2' => {
@@ -140,7 +173,8 @@ impl ColorSetup {
         for (k, label) in ["Text Attributes", "Menus & Dialogs"].into_iter().enumerate() {
             let c = g.text(x + 3, y + 3 + k, &format!("{}.", k + 1), dlg::MN);
             let on = self.boxes == (k == 1);
-            let e = g.text(c, y + 3 + k, &format!(" ({}) {label}", if on { '■' } else { ' ' }), dlg::BOX);
+            let c = g.text(c, y + 3 + k, &format!(" ({}) ", if on { '■' } else { ' ' }), dlg::BOX);
+            let e = dlg::label(g, c, y + 3 + k, label, self.focus.is(k));
             wp.hit(y + 3 + k, x + 3, e, HitAction::Input(Input::Char((b'1' + k as u8) as char)));
         }
         let c = g.text(x + 34, y + 2, "Name:  ", dlg::BOX);
@@ -195,15 +229,36 @@ impl ColorSetup {
         let (f, b) = self.pair(wp, self.row);
         let (r1, r2) = (y + h - 6, y + h - 5);
         let c = dlg::choice(wp, g, x + 3, r1, '4', "~Color...", false);
+        // (the choice with the focus: its label in reverse)
+        let f_at = |g: &mut Grid, k: usize, cx: usize, row: usize, label: &str| {
+            if self.focus.is(k) {
+                dlg::label(g, cx + 3, row, label, true);
+            }
+        };
+        f_at(g, 3, x + 3, r1, "~Color...");
         let c = g.text(c + 3, r1, &format!("{} on {}", NAMES[f as usize & 15], NAMES[b as usize & 15]), dlg::BOX);
         let st = if self.boxes { Style::new(pal::ALL[f as usize & 15], pal::ALL[b as usize & 15]) } else { sample(th, ITEMS[self.row].2) };
         g.text(c + 3, r1, " Sample ", st);
         let c = dlg::choice(wp, g, x + 3, r2, 'R', "~RGB of a Color...", false);
-        let c = dlg::choice(wp, g, c + 3, r2, 'T', "Rese~t...", false);
-        dlg::choice(wp, g, c + 3, r2, 'N', "~Name Search", false);
-        let bx = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, bx + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = Some((lx + 2, ly + 1 + self.row - top));
+        f_at(g, 4, x + 3, r2, "~RGB of a Color...");
+        let c0 = c + 3;
+        let c = dlg::choice(wp, g, c0, r2, 'T', "Rese~t...", false);
+        f_at(g, 5, c0, r2, "Rese~t...");
+        let cn = c + 3;
+        dlg::choice(wp, g, cn, r2, 'N', "~Name Search", false);
+        f_at(g, 6, cn, r2, "~Name Search");
+        let bx = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", self.focus.is(7), Input::Func(Func::Exit));
+        dlg::button(wp, g, bx + 2, y + h - 2, "Cancel", self.focus.is(8), Input::Func(Func::Cancel));
+        g.cursor = Some(match self.focus.at {
+            k @ 0..=1 => (x + 3, y + 3 + k),
+            3 => (x + 6, r1),
+            4 => (x + 6, r2),
+            5 => (c0 + 3, r2),
+            6 => (cn + 3, r2),
+            7 => (x + w - 19, y + h - 2),
+            8 => (bx + 3, y + h - 2),
+            _ => (lx + 2, ly + 1 + self.row - top),
+        });
         if let Some(s) = &self.search {
             let c = g.text(x + 3, y + h - 2, "Name Search: ", dlg::BOX);
             g.cursor = Some((g.text(c, y + h - 2, s, dlg::BOX), y + h - 2));
@@ -231,8 +286,14 @@ impl ColorSetup {
                 }
             }
         }
-        let bx = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", true, Input::Func(Func::Enter));
-        dlg::button(wp, g, bx + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
+        // (OK clicked takes the colours wherever the focus is: Exit)
+        let bx = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", self.pick_focus.is(1), Input::Func(Func::Exit));
+        dlg::button(wp, g, bx + 2, y + h - 2, "Cancel", self.pick_focus.is(2), Input::Func(Func::Cancel));
+        match self.pick_focus.at {
+            1 => g.cursor = Some((x + w - 19, y + h - 2)),
+            2 => g.cursor = Some((bx + 3, y + h - 2)),
+            _ => {}
+        }
     }
 }
 
@@ -316,6 +377,59 @@ mod tests {
         assert_eq!(wp.settings.custom.pairs()[2], (2, 1));
         click(&mut wp, " OK ");
         assert!(!wp.has_screens());
+        crate::dlg::set(false);
+    }
+
+    #[test]
+    fn the_colors_box_of_6_2_has_a_focus() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        let mut wp = Wp::new(80, 25);
+        wp.settings.interface = "62".into();
+        wp.settings.colors = "wp".into();
+        crate::dlg::set(true);
+        wp.apply_doc_theme();
+        wp.input(Input::Func(Func::Setup));
+        keys(&mut wp, "222ncu");
+        wp.input(Input::Func(Func::Enter));
+        keys(&mut wp, "3");
+        // (`w` on the first line that has it; " Cancel " on the last, the
+        // sample box has one too)
+        let bg = |wp: &Wp, w: &str| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            let s = screen(wp);
+            let mut found = s.lines().enumerate().filter(|(_, l)| l.contains(w));
+            let (row, l) = if w == " Cancel " { found.last() } else { found.next() }.unwrap_or_else(|| panic!("no {w} in\n{s}"));
+            // (the second cell of the label: behind a number "4. ")
+            let at = l.find(w).unwrap() + if w.as_bytes()[1] == b'.' { 3 } else { 0 };
+            g.cells[row * g.cols + l[..at].chars().count() + 1].bg
+        };
+        // the list keeps Up and Down; Tab: 4 Color, Enter opens the box Colors
+        wp.input(Input::Func(Func::Down));
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg(&wp, "4. Color..."), dlg::SEL.bg);
+        wp.input(Input::Func(Func::Enter));
+        assert!(screen(&wp).contains("═ Colors ═"));
+        // in it the arrows choose, Tab goes to OK, Enter there takes the colour
+        let (f, b) = wp.settings.custom.pairs()[1];
+        wp.input(Input::Func(Func::Right));
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg(&wp, " OK "), dlg::SEL.bg);
+        wp.input(Input::Func(Func::Enter));
+        assert!(!screen(&wp).contains("═ Colors ═"));
+        assert_eq!(wp.settings.custom.pairs()[1], ((f + 1).min(15), b));
+        // Shift-Tab back over the list to 2, Space takes Menus & Dialogs
+        for _ in 0..2 {
+            wp.input(Input::Func(Func::MarRel));
+        }
+        keys(&mut wp, " ");
+        assert!(screen(&wp).contains("2. (■) Menus & Dialogs"), "{}", screen(&wp));
+        // round to Cancel, Enter
+        wp.input(Input::Func(Func::Up));
+        wp.input(Input::Func(Func::Up));
+        assert_eq!(bg(&wp, " Cancel "), dlg::SEL.bg);
+        wp.input(Input::Func(Func::Enter));
+        assert!(!screen(&wp).contains("Edit Text Screen Colors"));
         crate::dlg::set(false);
     }
 }

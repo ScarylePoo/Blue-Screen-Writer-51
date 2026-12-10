@@ -35,6 +35,11 @@ pub struct Renderer {
     /// Draw bold/italic/underline as real typography (true) or only as
     /// colours like DOS text mode (false).
     pub typographic: bool,
+    /// With typography: bold also in heavy letters (Setup: Display, Bold
+    /// on Screen).  Otherwise bold shows by its colour only, as on the
+    /// DOS text screen, except on the black-and-white screen black letters
+    /// on white (a reverse bar), which no colour can brighten.
+    pub bold_heavy: bool,
     /// Own RGB values of the 16 colours (custom colour set), if any.
     pub palette: Option<[u32; 16]>,
     /// The black-and-white screen: underlines show also without
@@ -57,9 +62,17 @@ impl Renderer {
             px: 14.0,
             ascent: 12.0,
             typographic: true,
+            bold_heavy: false,
             palette: None,
             mono: false,
         }
+    }
+
+    /// Is a character with `flags` in `fg` on `bg` (pixels) drawn in the
+    /// heavy letters of the bold font?  (See `bold_heavy`.)
+    pub(crate) fn heavy(&self, flags: u8, fg: u32, bg: u32) -> bool {
+        let dark_on_light = crate::mono::lum(Rgb(fg)) < crate::mono::lum(Rgb(bg));
+        self.typographic && flags & F_BOLD != 0 && (self.bold_heavy || (self.mono && dark_on_light))
     }
 
     /// Width/height ratio of a character cell for the screen font.
@@ -300,7 +313,7 @@ impl Renderer {
                     let fg = rgb(cell.fg);
                     if !Self::draw_box_char(buf, w, x0, y0, cw, chh, cell.ch, fg) {
                         let face = if self.typographic {
-                            (cell.flags & F_BOLD != 0) as u8 | (((cell.flags & F_ITALIC != 0) as u8) << 1)
+                            self.heavy(cell.flags, fg, rgb(cell.bg)) as u8 | (((cell.flags & F_ITALIC != 0) as u8) << 1)
                         } else {
                             0
                         };
@@ -459,9 +472,57 @@ fn blend(dst: u32, src: u32, a: u32) -> u32 {
     (r << 16) | (g << 8) | b
 }
 
+/// Setup: Display, Bold on Screen, for the renderer: heavy letters when
+/// chosen, and also when the colours in use give bold text the colour of
+/// normal text (a colour set of one's own), so that bold still shows.
+pub fn bold_heavy(wp: &crate::ui::Wp) -> bool {
+    let t = &wp.theme;
+    wp.settings.bold_heavy || t.attr[crate::doc::Attr::Bold as usize].fg == t.normal.fg
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bold_shows_by_its_colour_only() {
+        let mut r = Renderer::new();
+        let (grey, white, black) = (pal::LGRAY.0, pal::WHITE.0, pal::BLACK.0);
+        // colour only (the default): the normal letters, also in the boxes
+        assert!(!r.heavy(F_BOLD, white, black));
+        assert!(!r.heavy(F_BOLD, pal::RED.0, white));
+        // black and white: black letters on white (a reverse bar) stay heavy
+        r.mono = true;
+        assert!(!r.heavy(F_BOLD, white, black));
+        assert!(r.heavy(F_BOLD, black, white));
+        assert!(!r.heavy(0, black, white));
+        // colour and heavy letters
+        r.mono = false;
+        r.bold_heavy = true;
+        assert!(r.heavy(F_BOLD, grey, black) && !r.heavy(F_ITALIC, grey, black));
+        // colours only (DOS): never
+        r.typographic = false;
+        assert!(!r.heavy(F_BOLD, black, white));
+        // the built-in colour sets show bold in a colour of its own; one's
+        // own colours with bold like normal text get the heavy letters
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        let mut wp = crate::ui::Wp::new(80, 25);
+        for c in ["her", "wp", "mono", "light", "contrast", "amber"] {
+            wp.settings.colors = c.into();
+            crate::schemes::load_active(&mut wp.settings);
+            wp.apply_doc_theme();
+            assert!(!bold_heavy(&wp), "{c}");
+            assert!(wp.theme.attr[crate::doc::Attr::Bold as usize].fg != wp.theme.normal.fg, "{c}");
+        }
+        wp.theme.attr[crate::doc::Attr::Bold as usize] = wp.theme.normal;
+        assert!(bold_heavy(&wp));
+        wp.apply_doc_theme();
+        wp.settings.bold_heavy = true;
+        assert!(bold_heavy(&wp));
+        // the setting is kept
+        let back = crate::settings::Settings::parse(&wp.settings.text());
+        assert!(back.bold_heavy);
+    }
 
     #[test]
     fn a_fixed_screen_keeps_the_shape_of_its_cells_in_a_wide_window() {

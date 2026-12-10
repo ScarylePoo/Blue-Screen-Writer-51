@@ -283,6 +283,46 @@ fn the_box_of_6_2_takes_them_too() {
     crate::dlg::set(false);
 }
 
+/// The focus (forum): Tab goes from the characters to Attributes, OK
+/// and Cancel; Left and Right stay the keys of the characters.
+#[test]
+fn tab_moves_the_focus_in_the_overstrike_box() {
+    let mut wp = new(true);
+    let bg = |wp: &Wp, s: &str| {
+        let mut g = crate::grid::Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let t = screen(wp);
+        let (y, line) = t.lines().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{t}"));
+        g.cells[y * g.cols + line[..line.find(s).unwrap()].chars().count()].bg
+    };
+    keys(&mut wp, "x");
+    f(&mut wp, F::Format);
+    keys(&mut wp, "65");
+    keys(&mut wp, "ac");
+    f(&mut wp, F::Left);
+    keys(&mut wp, "b");
+    // Tab: Attributes, Enter opens its box; 3 4: italic
+    f(&mut wp, F::Tab);
+    assert_eq!(bg(&wp, "Attributes... Ctrl+F8"), crate::dlg::SEL.bg, "{}", screen(&wp));
+    f(&mut wp, F::Enter);
+    assert!(screen(&wp).contains("Overstrike Attributes"), "{}", screen(&wp));
+    keys(&mut wp, "34");
+    // Tab Tab: Cancel; Shift-Tab: OK, Space makes it
+    f(&mut wp, F::Tab);
+    f(&mut wp, F::Tab);
+    assert_eq!(bg(&wp, " Cancel "), crate::dlg::SEL.bg, "{}", screen(&wp));
+    f(&mut wp, F::MarRel);
+    keys(&mut wp, " ");
+    assert!(codes(&wp).ends_with("x[Ovrstk:ab[ITALC]c]"), "{}", codes(&wp));
+    // Cancel with the focus: nothing made
+    f(&mut wp, F::Format);
+    keys(&mut wp, "65q");
+    f(&mut wp, F::Up);
+    f(&mut wp, F::Enter);
+    assert!(codes(&wp).ends_with("x[Ovrstk:ab[ITALC]c]"), "{}", codes(&wp));
+    crate::dlg::set(false);
+}
+
 #[test]
 fn a_double_click_on_the_code_edits_it() {
     let mut wp = new(false);

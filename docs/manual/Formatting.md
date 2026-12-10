@@ -28,7 +28,7 @@ The first five choices are those of 5.1. **6 Other** holds [Hidden Text](#hidden
 
 With a Block on, only **1 Size**, **2 Appearance** and **3 Hidden Text** are offered, and they apply to the Block (3 Hidden Text is missing when the extras are hidden).
 
-*6.2 interface: **Ctrl-F8** opens the Font box. It has **1** Font (the Base Font), **3** Appearance, **4** Relative Size, **5** Position (Normal, Superscript, Subscript), **6** Hidden Text, **7** Drop Cap and **8** Print Color. Mark what you want with Space or the highlighted letter, go from group to group with Tab, and press Enter. **Shift-F1** in the box opens [Font Setup](#font-setup). The **Font** menu of the menu bar switches each attribute directly.*
+*6.2 interface: **Ctrl-F8** opens the Font box, laid out as 6.2's. **1** Font and **2** Size open drop-down lists (type the start of a name, or any size such as `10.5`, and press Enter); **3** Appearance, **4** Relative Size, **5** Position (Normal, Superscript, Subscript) and **6** Underline (Spaces, Tabs) are groups in frames: the number chooses the group, its highlighted letters or Space mark its items, Tab goes to the next group. *Resulting Font* shows what you have chosen. The buttons are **Normal** (all attributes off), **Color...** (Print Color, **L**), **OK** (Enter) and **Cancel**; **H** is Hidden Text and **P** Drop Cap. With Block on, OK changes the font, the size and the attributes of the block only. **Shift-F1** in the box opens [Font Setup](#font-setup). The **Font** menu of the menu bar switches each attribute directly.*
 
 ### 1 Size
 
@@ -69,7 +69,7 @@ Old WordPerfect font names in old documents (for example "Helvetica" or "Times R
 
 ### 5 Print Color
 
-*6.2 interface: **Ctrl-F8**, **8** Print Color, or **Font**, **Print Color** on the menu bar. The box has the same numbers and letters.*
+*6.2 interface: **Ctrl-F8**, **L** (the Color... button of the Font box), or **Font**, **Print Color** on the menu bar. The box has the same numbers and letters.*
 
 Print Color prints text in a colour. **Ctrl-F8**, **5** shows the colours of 5.1 with their mixture of red, green and blue:
 
@@ -174,7 +174,7 @@ In the editor of a palette, **1** adds a colour, **2** (or **Enter**) changes th
 | Interface | Keys |
 |---|---|
 | 5.1 | **Ctrl-F8**, **6** Other, **1** Hidden Text. With a Block on: **Ctrl-F8**, **3** Hidden Text |
-| 6.2 | **Ctrl-F8**, **6** Hidden Text; or **Alt-F5**, **7**; or **Font**, **Hidden Text** |
+| 6.2 | **Ctrl-F8**, **H** Hidden Text; or **Alt-F5**, **7**; or **Font**, **Hidden Text** |
 
 Hidden text is text you can switch away: notes to yourself, answers under questions, a remark for a colleague. One switch decides for the whole document whether hidden text is shown.
 
@@ -214,7 +214,7 @@ A hard return inside hidden text is hidden too: the paragraph before it and the 
 | Interface | Keys |
 |---|---|
 | 5.1 | **Ctrl-F8**, **6** Other, **3** Drop Cap |
-| 6.2 | **Ctrl-F8**, **7** Drop Cap; or **Shift-F8**, **6** Character, **8** Drop Cap; or **Font**, **Drop Cap** |
+| 6.2 | **Ctrl-F8**, **P** Drop Cap; or **Shift-F8**, **6** Character, **8** Drop Cap; or **Font**, **Drop Cap** |
 
 A drop cap is a large first letter that reaches down over several lines, with the text of the paragraph beside it. Use it for the first paragraph of a chapter or an article.
 

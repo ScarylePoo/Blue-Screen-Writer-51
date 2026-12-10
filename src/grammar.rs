@@ -1050,6 +1050,12 @@ impl Grammar {
                 wp.ed().cursor = self.end.min(wp.ed_ref().doc.els.len());
                 return self.finish(self.summary());
             };
+            // (text after a [Speller/Grammatik:Off] code is not checked)
+            let c = crate::wtools::proof_mask(els, c);
+            if !c.text.chars().any(|ch| ch.is_alphabetic()) {
+                self.chunk = Some(c);
+                continue;
+            }
             if c.start != self.skipped_at {
                 self.skipped.clear();
                 self.skipped_at = c.start;

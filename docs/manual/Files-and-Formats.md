@@ -175,7 +175,7 @@ Move with the **arrow keys** and **Page Up/Down**; **End** goes to the last file
 | **Alt-F5** | Marks all files, or unmarks all if some are marked. |
 | **Esc**, **F7**, **Space**, **0** | Leaves the list. |
 
-In **Look**, use the **Up/Down arrows** and **Page Up/Down** to read. The bottom line shows `Look: 1 Next Doc; 2 Prev Doc: 0`: **1** (or **N**) shows the next file of the list, **2** (or **P**) the previous one, without going back to the list in between, so you can leaf through a folder until you find the right document. Folders are passed over; at the last (first) file the key does nothing. Any other key returns to the list, with its cursor on the file you looked at last, ready for **1 Retrieve**.
+In **Look** (5.1 interface; for the 6.2 interface see Look at Document in [The 6.2 Interface](The-6.2-Interface)), use the **Up/Down arrows** and **Page Up/Down** to read. The bottom line shows `Look: 1 Next Doc; 2 Prev Doc: 0`: **1** (or **N**) shows the next file of the list, **2** (or **P**) the previous one, without going back to the list in between, so you can leaf through a folder until you find the right document. Folders are passed over; at the last (first) file the key does nothing. Any other key returns to the list, with its cursor on the file you looked at last, ready for **1 Retrieve**.
 
 If the document has a **summary** (see [Document Information](Document-Information)), Look shows the summary first (descriptive name, subject, author, typist and the other fields). The bottom line is then `Look Doc Summ: 1 Next; 2 Prev; 3 Look at Text; 4 Print Summ; 5 Save to File`: **3** shows the text, **4** prints the summary, **5** saves it as a text file. From the text, **3** goes back to the summary. Look at a **picture file** shows the picture itself in Graphics Mode and Page Mode; in Text Mode it shows the type of the picture, the size of the file and its dimensions.
 
@@ -188,7 +188,7 @@ If the document has a **summary** (see [Document Information](Document-Informati
 | 5.1 | **F5**, **Enter** (List Files, above) |
 | 6.2 | **F5**, or **File**, **File Manager** |
 
-In the 6.2 interface **F5** opens the box **Specify File Manager List**: type the folder and pattern at Directory and press **Enter**. In the box, **F6** is QuickList, **F4** QuickFinder, **=** Change Default Dir and **F8** Directory Tree. The list then appears as the **File Manager**, with its commands in a column at the right:
+In the 6.2 interface **F5** opens the box **Specify File Manager List**: type the folder and pattern at Directory and press **Enter**. In the box, **Down** opens the folders listed before, **F6** is QuickList, **F4** QuickFinder, **=** Change Default Dir, **F8** Directory Tree and **F5** Redo (the last list again, with its marks). The list then appears as the **File Manager**, with its commands in a column at the right. **Enter** on a folder lists it at once (on `..` the folder above, with the bar on the folder you came from). Choices that cannot be used on what the bar stands on are dim:
 
 | Key | Action | Same as in the 5.1 list |
 |---|---|---|
@@ -203,13 +203,23 @@ In the 6.2 interface **F5** opens the box **Specify File Manager List**: type th
 | **9** or **I** Create Dir | Makes a new folder. | — |
 | **H** Change Default Dir | Changes the current folder. | 7 Other Directory |
 | **U** Current Dir (**F5**) | The box Specify File Manager List again, for another folder. | — |
-| **F** QuickFinder (**F4**) | See [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates). | K QuickFinder |
-| **E** Search for Word | Keeps only the files that contain a word or phrase. | 9 Find |
-| **N** Name Search (**F2**) | Jumps to a file name. | N Name Search |
-| **Q** QuickList (**F6**) | Your named folders and files. | Q QuickList |
+| **F** QuickFinder (also **F4**) | Finds the files that contain a word or phrase; see [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates). | K QuickFinder, 9 Find |
+| **E** Search (**F2**) | The box **Search for Filename**: type part of a name; **Search F2** (or Enter) moves the bar to the next file whose name contains it (capitals or not), round past the end; **Backward Search** looks upward. | — |
+| **N** Name Search | Type the start of a file name; the bar jumps there. | N Name Search |
+| **Q** QuickList (**F6**) | Your named folders and files (not in 6.2's list; it stands after the real choices). | Q QuickList |
 | **\*** (Un)mark, **Home**, **\*** (Un)mark All | Marks files for Copy, Move, Delete and Print. | \*, Alt-F5 |
 | **Shift-F1** (or **S**) Sort/Setup | The box File Manager Sort/Setup (see below). | U Sort/Setup |
 | **F8** | The directory tree (see below). | T Tree |
+
+### File names in the boxes of the 6.2 interface
+
+Every box of the 6.2 interface that asks for a file name (Open, Save As, Play, Record and Edit Macro, Append To, Hypertext links to a document or macro, Merge files, Styles, Subdocument, Compare, Sort files, Save summary) has **File List... F5** and **QuickList... F6**, and its field has a `↓` (or **Down**) with the names and patterns given there before.
+
+- **F5** shows the box **Select List** with the folder and pattern of the field; **Enter** shows the **File List**: the files and folders (marked ►). Arrows or **N** Name Search choose; **1** Select (or **Enter**, or a double click) answers with the file, or lists the folder; **2** Directory changes the folder and pattern; **3** File Manager (**F5**) opens the File Manager there; **4** Use as Pattern puts the name into the field, to change it before you press Enter.
+- **F6** shows the QuickList: **1** Select answers with the entry (a folder or pattern shows its File List), **5** Use as Pattern puts it into the field.
+- In Open Document a pattern such as `C:\Letters\*.wpd` shows its File List at Enter; the patterns typed there come back under `↓` with the files opened last.
+
+In the 5.1 interface **F5** at a prompt for a file (`Document to be retrieved:`, `Document to be saved:`, `Macro:`, `Append to:` and the others) is List Files, as in 5.1.
 
 ### Tree, Sort/Setup and Print List
 

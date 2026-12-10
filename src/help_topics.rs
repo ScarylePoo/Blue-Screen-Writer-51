@@ -113,8 +113,8 @@ pub fn resolve(wp: &Wp, k: KeyIn) -> Option<String> {
     let input = match &wp.keyboard {
         Some(kb) => match kb.map.get(&k) {
             Some(crate::wpk::KeyAction::Input(i)) => Some(i.clone()),
-            Some(crate::wpk::KeyAction::Macro { name, .. }) => return Some(format!("Runs the macro {name} of the keyboard")),
-            None => crate::keys::default_map(k),
+            Some(crate::wpk::KeyAction::Macro { name, .. } | crate::wpk::KeyAction::Macro6 { name, .. }) => return Some(format!("Runs the macro {name} of the keyboard")),
+            None => kb.base(wp.alternate_keys, k),
         },
         None if wp.alternate_keys => crate::keys::alternate_map(k),
         None => crate::keys::default_map(k),
@@ -313,6 +313,11 @@ pub fn set_window(w: usize, h: usize, cell_w: usize, cell_h: usize) {
     if let Ok(mut g) = WINDOW.lock() {
         *g = Some((w, h, cell_w, cell_h));
     }
+}
+
+/// The height of a cell in pixels as last drawn (None: no window yet).
+pub fn cell_height() -> Option<usize> {
+    WINDOW.lock().ok().and_then(|g| g.map(|w| w.3)).filter(|&h| h > 0)
 }
 
 fn sysinfo(wp: &Wp) -> Vec<String> {

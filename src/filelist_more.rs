@@ -416,7 +416,7 @@ impl FileList {
                     f.remember(wp);
                     Outcome::Replace(Box::new(f))
                 }
-                crate::dirtree::Pick::Pattern(d) => Outcome::Replace(over_list(&back, Box::new(DirPrompt { text: d.join(&back.pattern).display().to_string().chars().collect(), first: false, change_default: false, back: Some(Box::new(back.clone())) }))),
+                crate::dirtree::Pick::Pattern(d) => Outcome::Replace(over_list(&back, Box::new(DirPrompt { text: d.join(&back.pattern).display().to_string().chars().collect(), first: false, change_default: false, back: Some(Box::new(back.clone())), drop: None, focus62: crate::dlg::Focus::new(0) }))),
                 crate::dirtree::Pick::Cancel => Outcome::Replace(Box::new(back.again())),
             }),
         ))
@@ -474,7 +474,7 @@ impl DirPrompt {
             &dir,
             Box::new(move |wp, pick| {
                 let with = |d: &Path| if cd { d.display().to_string() } else { d.join(&pat).display().to_string() };
-                let mk = |t: &str, first: bool| DirPrompt { text: t.chars().collect(), first, change_default: cd, back: list.clone() };
+                let mk = |t: &str, first: bool| DirPrompt { text: t.chars().collect(), first, change_default: cd, back: list.clone(), drop: None, focus62: crate::dlg::Focus::new(0) };
                 match pick {
                     crate::dirtree::Pick::Cancel => Outcome::Replace(Box::new(mk(&text, first))),
                     crate::dirtree::Pick::Pattern(d) => Outcome::Replace(Box::new(mk(&with(&d), false))),
@@ -688,11 +688,18 @@ struct Pic {
 /// What Look knows beside the text: the document summary (shown first), or the picture.
 #[derive(Default)]
 pub struct LookMore {
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     /// The lines of the summary (none: the file has no summary).
-    summary: Vec<String>,
-    showing: bool,
+    pub(crate) summary: Vec<String>,
+    pub(crate) showing: bool,
     pic: Option<Pic>,
+}
+
+impl LookMore {
+    /// A picture is shown (not text).
+    pub(crate) fn is_picture(&self) -> bool {
+        self.pic.is_some()
+    }
 }
 
 /// The picture in a file, if it is one.
@@ -783,7 +790,7 @@ impl Look {
                 }
                 '5' | 's' => {
                     let t = self.summary_text();
-                    return Some(Outcome::Push(Prompt::new("Save summary to file:", "", move |wp, s| {
+                    return Some(Outcome::Push(crate::fileprompt::FilePrompt::new(Prompt::new("Save summary to file:", "", move |wp, s| {
                         if let Some(s) = s.filter(|s| !s.trim().is_empty()) {
                             let p = wp.resolve_path(&s);
                             match std::fs::write(&p, t.replace('\n', "\r\n")) {
@@ -792,7 +799,7 @@ impl Look {
                             }
                         }
                         None
-                    })));
+                    }), "save")));
                 }
                 _ => return None,
             }
@@ -1275,8 +1282,10 @@ mod tests {
             // 3: the text; 3 again: the summary
             keys(&mut wp, "3");
             let s = screen(&wp);
-            assert!(s.contains("text of m") && !s.contains("Descriptive Name:") && s.contains("Look: 1 Next Doc; 2 Prev Doc; 3 Look at Summary: 0"), "{s}");
-            keys(&mut wp, "3");
+            // (6.2: Look at Document, where 3 is Open and L Look at Summary)
+            let back = if six { "Look at Summary" } else { "Look: 1 Next Doc; 2 Prev Doc; 3 Look at Summary: 0" };
+            assert!(s.contains("text of m") && !s.contains("Descriptive Name:") && s.contains(back), "{s}");
+            keys(&mut wp, if six { "l" } else { "3" });
             assert!(screen(&wp).contains("Descriptive Name: Zebra report"));
             // 1 Next: the next file's summary
             keys(&mut wp, "1");
@@ -1286,7 +1295,8 @@ mod tests {
             onto(&mut wp, "beta");
             keys(&mut wp, if six { "3" } else { "6" });
             let s = screen(&wp);
-            assert!(s.contains("22") && s.contains("Look: 1 Next Doc; 2 Prev Doc: 0") && !s.contains("Summary"), "{s}");
+            let foot = if six { "Look at Document" } else { "Look: 1 Next Doc; 2 Prev Doc: 0" };
+            assert!(s.contains("22") && s.contains(foot) && !s.contains("Summary"), "{s}");
         }
         crate::dlg::set(false);
         let _ = std::fs::remove_dir_all(&dir);

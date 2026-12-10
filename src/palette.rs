@@ -635,7 +635,7 @@ mod tests {
             assert!(!wp.has_screens());
             // Print Color offers the palette's colours; O Other the RGB screen
             wp.input(Input::Func(Func::Font));
-            keys(&mut wp, if six { "8" } else { "5" });
+            keys(&mut wp, if six { "l" } else { "5" });
             let t = text(&wp);
             assert!(t.contains("Palette Colors") && t.contains("Leaf") && !t.contains("Black"), "{t}");
             keys(&mut wp, "nle");
@@ -644,7 +644,7 @@ mod tests {
             assert!(!wp.has_screens());
             assert_eq!(wp.ed_ref().doc.els[2], El::Code(Code::Fmt(Fmt::Color(0, 60, 0))));
             wp.input(Input::Func(Func::Font));
-            keys(&mut wp, if six { "8o" } else { "5o" });
+            keys(&mut wp, if six { "lo" } else { "5o" });
             assert!(text(&wp).contains("Other"), "{}", text(&wp));
             wp.input(Input::Func(Func::Cancel));
             // 4 Delete the palette in use: back to the standard one

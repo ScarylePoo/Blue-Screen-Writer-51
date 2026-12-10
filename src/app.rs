@@ -148,6 +148,7 @@ impl App {
             self.grid = Grid::new(self.wp.cols, self.wp.rows, self.wp.theme.normal);
         }
         self.renderer.typographic = self.wp.settings.typographic;
+        self.renderer.bold_heavy = crate::render::bold_heavy(&self.wp);
         self.renderer.palette = self.wp.palette();
         self.renderer.mono = crate::mono::on(&self.wp);
         self.renderer.fit(wd, ht, self.grid.cols, self.grid.rows);
@@ -309,7 +310,7 @@ impl App {
             return;
         }
         let cur = if self.wp.settings.zoom_px > 0 { self.wp.settings.zoom_px as i32 } else { self.renderer.cell_h as i32 };
-        let nz = if delta == 0 { 0 } else { (cur + delta * 2).clamp(10, 80) as u32 };
+        let nz = if delta == 0 { 0 } else { (cur + delta * 2).clamp(crate::setup::MIN_ZOOM_PX as i32, crate::setup::MAX_ZOOM_PX as i32) as u32 };
         let mut s = self.wp.settings.clone();
         s.zoom_px = nz;
         if s.screen_mode != "fit" {

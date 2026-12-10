@@ -340,7 +340,7 @@ The programming commands of the language (variables, loops, procedures, handlers
 - **Colours of macro messages.** `SHOWCOLOR` is accepted and changes nothing: what a macro paints uses the colours of your screen. `DISPLAY(Off!)` and `DISPLAY(On!)` are accepted: the screen is redrawn when the macro waits or ends.
 - **`STEP`**, the debugger that goes through a macro command by command, is not here. The error message names the line.
 - **Shell commands** (`SHELLMACRO`, `SHELLASSIGN`, `SHELLVARIABLE`) and `USERFUNCTION` do nothing.
-- **Keyboards and button bars of 6.x.** The macros inside a 6.x keyboard file (`.WPK`) can be read, but the file cannot be chosen as a keyboard layout; button bar files (`.WPB`) are not used. Keyboard layouts are those of 5.1 (see [Macros and Keyboard Layouts](Macros-and-Keyboard-Layouts)).
+- **Keyboards and button bars of 6.x.** A 6.x keyboard file (`.WPK`) can be selected in Shift-F1, 4 Keyboard Layout; its keys play the macros it holds (see [For WordPerfect 6 Users](For-WordPerfect-6-Users#keyboards-of-62)). It cannot be edited here: Edit and Map work on keyboards of 5.1. Button bar files (`.WPB`) are not used.
 - **`ConvertCaseInitialCaps`** capitalises every word of the block.
 - **The menu.** **Tools**, **Macro** has Play, Record and Control, as in 6.2, and also Stop and Edit. The boxes are called Macro and Define macro, not Play Macro and Record Macro.
 - **Commands of functions that are not in this program** stop the macro with `Macro command … is not available`; see the lists above and [For WordPerfect 6 Users](For-WordPerfect-6-Users).

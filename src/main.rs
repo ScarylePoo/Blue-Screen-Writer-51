@@ -41,6 +41,8 @@ mod wpg;
 mod filelist;
 mod quickfinder;
 mod qfsearch;
+mod qfindex;
+mod qfbox;
 mod summary62;
 mod fileio;
 mod fmt;
@@ -154,6 +156,10 @@ mod dlg_font;
 #[cfg(test)]
 mod dlg62_tests;
 #[cfg(test)]
+mod frames62_tests;
+#[cfg(test)]
+mod keys62_tests;
+#[cfg(test)]
 mod pgnum_tests;
 #[cfg(test)]
 mod parfmt_tests;
@@ -179,6 +185,7 @@ mod spellsetup;
 mod extras;
 mod recent;
 mod open62;
+mod fileprompt;
 mod save62;
 mod persinfo;
 mod pagerender;
@@ -223,6 +230,11 @@ mod wp5w;
 mod wpchars;
 mod wpk;
 mod wpm;
+mod wtools;
+#[cfg(test)]
+mod wtools_tests;
+#[cfg(test)]
+mod focus206_tests;
 
 use keys::{Func, Input, K, KeyIn, Mods};
 use std::path::PathBuf;
@@ -242,7 +254,20 @@ pub fn dispatch_key(wp: &mut Wp, ki: KeyIn) {
                 wpm::run_body(wp, &name, body);
                 return;
             }
-            None => keys::default_map(ki),
+            Some(wpk::KeyAction::Macro6 { name, src }) => {
+                let (name, src) = (name.clone(), src.clone());
+                match src {
+                    Some(src) => {
+                        if let Err(e) = mac6_vm::run_source(wp, &name, &src) {
+                            let first = e.first().map(|e| format!(" (line {}: {})", e.line, e.msg)).unwrap_or_default();
+                            wp.flash(&format!("ERROR: The macro {name} of the keyboard cannot be played{first}"));
+                        }
+                    }
+                    None => wp.flash(&format!("ERROR: The macro {name} of the keyboard is in compiled form only and cannot be played")),
+                }
+                return;
+            }
+            None => kb.base(wp.alternate_keys, ki),
         }
     } else if wp.alternate_keys {
         keys::alternate_map(ki)

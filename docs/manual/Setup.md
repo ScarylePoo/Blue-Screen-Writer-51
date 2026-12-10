@@ -30,7 +30,7 @@ Setup
 | **3 Double Click Interval** | Two clicks on the same place within this time are a double click. In 100ths of a second, from 10 to 200. Standard: 45. |
 | **1 Type and Port**, **5 Acceleration Factor**, **6 Left-Handed Mouse** | Information only. These belong to your system: set them there. |
 
-*6.2 interface: **Shift-F1**, **1** Mouse, **D** Double-click Interval (the others are **T**, **A** and **L**, information only).* Kept in `settings.txt` as `double_click`. See [The Screen and Keyboard](The-Screen-and-Keyboard) for what the mouse does.
+*6.2 interface: **Shift-F1**, **1** Mouse, with the numbers of 6.2: **1** Type, **2** Port, **3** Double-click Interval, **4** Acceleration Factor, **5** Left-handed Mouse. All but 3 belong to your system and are shown dim. **OK** (Enter, F7) keeps the interval, **Cancel** (Esc) puts back the one the box opened with. The letters D, T, P, A and L work too.* Kept in `settings.txt` as `double_click`. See [The Screen and Keyboard](The-Screen-and-Keyboard) for what the mouse does.
 
 ## 2 Display
 
@@ -40,11 +40,12 @@ Setup
 | **2 Screen Font Attributes** | 1 Real bold/italic/underline (letters are drawn bold, slanted, underlined, on top of the colours); 2 Colours only (as on a DOS screen) | Real bold/italic/underline |
 | **3 Text Screen Type** | 1 80x25; 2 80x43; 3 80x50 (number of lines). The menu shows it as, for example, `80x25 16 Color`. | 80x25 |
 | **4 Menu Options** | See below | |
-| **5 Screen Size** | 1 Automatic (large letters: 80 columns fill the window; documents with Chinese, Japanese or Korean get just enough extra columns for their lines); 2 Whole page; 3 Classic 80 columns; 4 Larger text; 5 Smaller text | Automatic (large letters) |
+| **5 Screen Size** | 1 Automatic (large letters: 80 columns fill the window; documents with Chinese, Japanese or Korean get just enough extra columns for their lines); 2 Whole page; 3 Classic 80 columns; 4 Larger text; 5 Smaller text; 6 Smallest text (letters 8 pixels high, the smallest the screen draws, as small as they get when the window is made small with the mouse). Larger and Smaller start from the letters as they are on the screen. | Automatic (large letters) |
 | **6 Reveal Codes Window Size** | Number of lines of the Reveal Codes part (1–20), for a 25-line screen | 10 |
 | **7 Filename on the Status Line** | Yes / No | Yes |
 | **8 Comments Display** | Yes / No: show document comments in boxes on the screen | Yes |
 | **A Window at Start** | 1 Normal; 2 Maximized; 3 Full Screen (the whole screen, without a title bar). The window changes at once and starts that way from then on. With Classic 80 columns the text screen keeps the shape of its letters and stands in the middle of a wider window. *Not in 5.1 or 6.2.* | Normal |
+| **D Bold on Screen** | 1 Colour only: bold text has the letters of normal text and shows only by its colour (brighter, or the colour chosen for Bold), as on the DOS screen; 2 Colour and heavy letters: also in the heavy letters of a bold font. Counts with 2 Screen Font Attributes set to Real bold/italic/underline. It is the same for the document, the menus, the letters that choose in the boxes and the titles. With your own colours where Bold has the colour of normal text, and on the Black & White screen in a reverse (black on white) bar, bold keeps the heavy letters, or it could not be seen. Page Mode, View Document and printing are not affected. Kept as `bold_heavy`. *Not in 5.1 or 6.2.* | Colour only |
 | **B Button Bar** | Yes: a row of buttons for the mouse under the menu bar. *From WordPerfect 6.* See [Screen Views and Bars](Screen-Views-and-Bars). | No |
 | **H Horizontal Scroll Bar** | Yes: a scroll bar on the row above the status line shows which part of the width of the page is on the screen; a click or a drag on it moves the view. *From WordPerfect 6.* | No |
 | **I Interface** | 1 5.1 menus; 2 6.2 dialog boxes. With 2, the menus appear as boxes over the document, laid out and numbered as in WordPerfect 6.2, and the menu bar with the ten menus of 6.2 is always shown. The function keys stay the same. To come back, press the same keys: Shift-F1, 2, I, 1. See [For WordPerfect 6 Users](For-WordPerfect-6-Users) and [The 6.2 Interface](The-6.2-Interface). | 5.1 menus |
@@ -60,18 +61,20 @@ Setup
 
 The items stand in this order on the screen. Kept in `settings.txt`: `ruler`, `button_bar`, `ribbon`, `scroll_bar` (vertical), `hscroll_bar`, `outline_bar`, `filename_on_status`, `comments_display` (each `yes` or `no`), `reveal_rows`, `show_extras=yes` or `no`, `interface=51` or `62`, `window_margin` (pixels for letters 18 pixels high: None 0, Small 4, Medium 8, Large 14; any number up to 40; 0 is the look of earlier versions), `window_start=normal`, `maximized` or `full`. The zoom of the text screen (Ctrl + =, Ctrl + Shift + minus, Ctrl + 0, or Screen Size) is kept as `zoom_px`, the height of a line in pixels (0 = automatic) with `screen_mode=fit`; the number of lines then follows from the height of the window. `rows` (Text Screen Type) only counts with `screen_mode=classic`.
 
-*6.2 interface:* **Shift-F1**, **2** Display is a smaller box, and the same settings sit one or two boxes deeper:
+*6.2 interface:* **Shift-F1**, **2** Display is a smaller box: **1** Graphics Mode Screen Type/Colors (dim: nothing to set), **2** Text Mode Screen Type/Colors, **3** Screen Setup, **4** Zoom (Screen Size), **5** Interface, **6** Window at Start. The other settings sit one or two boxes deeper:
 
 | 6.2 keys | Holds |
 |---|---|
-| **2** Text Mode Screen Type/Colors | **1** Screen Type, **2** Color Schemes, **F** Screen Font Attributes |
-| **S** Screen Setup, **1** Screen Options | **1** Pull-Down Menus, **2** Alt Key Activates Menus, **R** Ribbon, **O** Outline Bar, **B** Button Bar, **8** Select Button Bar, **9** Button Bar Options, **M** 5.1 Menu Options |
-| **S**, **2** Display Characters | **H** Hard Return Character, **S** Space Character |
-| **S**, **4** Window Options | **1** Framed Window, **3** Hor. Scroll Bar, **V** Vert. Scroll Bar, **R** Ruler, **C** Display Comments, **F** Status Line Filename |
-| **S**, **5** and **S**, **6** | Reveal Codes Window Size; Zoom (the Screen Size of 5.1) |
-| **S**, **M** | Window Margin (not in 6.2) |
-| **S**, **A** | Window at Start (not in 6.2) |
-| **I** Interface | as in 5.1 |
+| **2** Text Mode Screen Type/Colors | **1** Screen Type, **2** Color Schemes, **F** Screen Font Attributes, **B** Bold on Screen |
+| **3** Screen Setup, **1** Screen Options | **1** Pull-Down Menus, **2** Alt Key Activates Menus, **4** Ribbon, **5** Outline Bar, **7** Button Bar, **8** Select Button Bar, **9** Button Bar Options, **M** 5.1 Menu Options |
+| **3**, **2** Display Characters | **H** Hard Return Character, **S** Space Character |
+| **3**, **4** Window Options | **1** Framed Window, **3** Hor. Scroll Bar, **5** Vert. Scroll Bar, **6** Ruler, **7** Display Comments, **8** Status Line Filename |
+| **3**, **5** and **3**, **6** | Reveal Codes Window Size; Zoom (the Screen Size of 5.1, also **4** in Display) |
+| **3**, **7** | Window Margin (not in 6.2) |
+| **6** | Window at Start (not in 6.2) |
+| **5** Interface | as in 5.1 |
+
+The numbers are those of 6.2 where 6.2 has the item; a number 6.2 gives to something this program does not have stays free. Screen Setup is also in the Screen box: **Ctrl-F3**, then **Shift-F1** (or **S**), as in 6.2.
 
 **X** WordPerfect 6 Extras is not in the 6.2 box: it changes only the 5.1 menus. The bars are also on the **View** menu.
 
@@ -138,7 +141,7 @@ A scheme of your own is a file `<name>.txt` in the folder `schemes` of the setti
 
 ### Menu Options (Shift-F1, 2, 4)
 
-These are the options of the menus and the menu bar of the 5.1 interface. *6.2 interface: **Shift-F1**, **2**, **S** Screen Setup, **1** Screen Options, **M** 5.1 Menu Options.*
+These are the options of the menus and the menu bar of the 5.1 interface. *6.2 interface: **Shift-F1**, **2**, **3** Screen Setup, **1** Screen Options, **M** 5.1 Menu Options.*
 
 | Item | Choices | Standard |
 |---|---|---|
@@ -160,7 +163,7 @@ In the 6.2 interface the menu bar stays on the top row unless **Shift-F1**, **2*
 | **3 Cursor Speed** | How far a held key goes. Your system sends the repeats of a held key; the program cannot make them come faster. It can count each repeat more than once: 1 Normal, 2, 3 or 4 steps for each repeat. This holds for the cursor keys, PgUp, PgDn, Del and Backspace in the document, not in menus. Standard: Normal. |
 | **7 Prompt for Hyphenation** | When automatic hyphenation is on: 1 Never ask (hyphenate automatically), 2 When Required (ask only in some cases, when the program cannot decide by itself; the standard), 3 Always ask. |
 | **8 Units of Measure** | See below. |
-| **9 Alternate Keyboard** | Yes: F1 = Help, Esc = Cancel, F3 = Repeat (the standard). No: the original keyboard, F1 = Cancel, F3 = Help, Esc = Repeat. Has no effect while a .WPK keyboard file is selected. |
+| **9 Alternate Keyboard** | Yes: F1 = Help, Esc = Cancel, F3 = Repeat (the standard; in the 6.2 interface F3 = Switch To and Ctrl-R = Repeat, as on the keyboard of 6.2). No: the original keyboard, F1 = Cancel, F3 = Help, Esc = Repeat. Has no effect while a .WPK keyboard file of 5.1 is selected; under a keyboard file of 6.2 it decides the keys the file leaves alone. |
 | **D Delimited Text Options** | *From WordPerfect 6.* See below. |
 | **F Default Save Format** | The format of a document saved without an extension: 1 Word (.docx), 2 WordPerfect 5.1 (.wp5), 3 WordPerfect 6 (.wpd), 4 OpenDocument (.odt), 5 RTF, 6 Text, 7 Markdown. See [Files and Formats](Files-and-Formats). Standard: Word. |
 | **G Language** | *From WordPerfect 6.* The language of text that has no Language code: the Speller, the Thesaurus and hyphenation use it. It is the same choice as the language in the Speller. A Language code in a document (Shift-F8, 4, 4) still wins. A new installation starts with the language of your system if its dictionary is installed (German on a German system), else with US English. |

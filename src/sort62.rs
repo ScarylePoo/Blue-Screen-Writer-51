@@ -12,16 +12,27 @@ pub(super) struct SrcDst {
     to: String,
     /// typing the file name of 2 or 4
     edit: Option<u8>,
+    /// the focus: 0 to 3 the choices 1 to 4, 4 OK, 5 Cancel
+    focus: dlg::Focus,
 }
 
 impl SrcDst {
     pub(super) fn new() -> SrcDst {
-        SrcDst { from: String::new(), to: String::new(), edit: None }
+        SrcDst { from: String::new(), to: String::new(), edit: None, focus: dlg::Focus::new(4) }
     }
 }
 
 impl Screen for SrcDst {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // Tab and the arrows (they end a file name); Enter or Space on a choice
+        if self.focus.key(i, 6) {
+            self.edit = None;
+            return Outcome::Keep;
+        }
+        if self.edit.is_none() && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.focus.at != 4 {
+            let k = if self.focus.at == 5 { Input::Func(Func::Cancel) } else { Input::Char((b'1' + self.focus.at as u8) as char) };
+            return self.input(wp, &k);
+        }
         if let Some(f) = self.edit {
             let s = if f == 2 { &mut self.from } else { &mut self.to };
             match i {
@@ -63,26 +74,59 @@ impl Screen for SrcDst {
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, "Sort (Source and Destination)");
         let mut cursor = None;
+        let at = self.focus.at;
         for (gy, title, name, k1, l1, k2, l2, f) in [(y + 2, "From (Source)", &self.from, '1', "~Document on Screen", '2', "~File:", 2u8), (y + 6, "To (Destination)", &self.to, '3', "D~ocument on Screen", '4', "Fi~le:", 4u8)] {
             dlg::inner(g, x + 2, gy, w - 4, 4, title);
             let file = !name.trim().is_empty() || self.edit == Some(f);
-            dlg::choice(wp, g, x + 4, gy + 1, k1, &format!("{} {l1}", if file { "[ ]" } else { "[X]" }), false);
-            let c = dlg::choice(wp, g, x + 4, gy + 2, k2, &format!("{} {l2}", if file { "[X]" } else { "[ ]" }), false);
+            let l1 = format!("{} {l1}", if file { "[ ]" } else { "[X]" });
+            dlg::choice(wp, g, x + 4, gy + 1, k1, &l1, false);
+            let l2 = format!("{} {l2}", if file { "[X]" } else { "[ ]" });
+            let c = dlg::choice(wp, g, x + 4, gy + 2, k2, &l2, false);
+            // (the choice with the focus: its label in reverse)
+            let k = (f - 2) as usize;
+            if at == k || at == k + 1 {
+                dlg::label(g, x + 7, gy + 1 + at - k, if at == k { &l1 } else { &l2 }, true);
+                cursor = Some((x + 7, gy + 1 + at - k));
+            }
             let e = g.text(c + 2, gy + 2, &name.chars().take(w - 24).collect::<String>(), dlg::BOX);
             if self.edit == Some(f) {
                 cursor = Some((e, gy + 2));
             }
         }
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = cursor.or(Some((x + w - 19, y + h - 2)));
+        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", at != 5, Input::Func(Func::Exit));
+        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", at == 5, Input::Func(Func::Cancel));
+        g.cursor = cursor.or(Some(if at == 5 { (b + 3, y + h - 2) } else { (x + w - 19, y + h - 2) }));
     }
 }
+
+/// The places of the box Sort in the order of Tab: the keys of the
+/// choices, then the buttons Perform Action, View, Close and Cancel.
+const PLACES62: [char; 6] = ['1', 'o', '2', '3', '4', '5'];
+/// The place of Perform Action, where the focus starts.
+pub(super) const PERFORM62: usize = PLACES62.len();
 
 /// Height of the box Sort.
 const H: usize = 14;
 
 impl SortScreen {
+    /// Tab and the arrows move the focus of the box Sort (`None`: done);
+    /// Enter or Space on a place: the key that does the same.
+    pub(super) fn focus62_key(&mut self, i: &Input) -> Option<Input> {
+        if self.focus62.key(i, PERFORM62 + 4) {
+            return None;
+        }
+        if !matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+            return Some(i.clone());
+        }
+        Some(match self.focus62.at {
+            k if k < PERFORM62 => Input::Char(PLACES62[k]),
+            PERFORM62 => Input::Char('p'),
+            k if k == PERFORM62 + 1 => Input::Char('v'),
+            k if k == PERFORM62 + 2 => Input::Func(Func::Exit),
+            _ => Input::Func(Func::Cancel),
+        })
+    }
+
     /// A key of the box Sort; `None`: it does what it does in 5.1.
     pub(super) fn menu62(&mut self, i: &Input) -> Option<Outcome> {
         let Input::Char(c) = i else { return None };
@@ -130,8 +174,21 @@ impl SortScreen {
         g.text(x + 18, y + 1, &format!("[{kind:<16}↕]"), dlg::BOX);
         dlg::choice(wp, g, x + 42, y + 1, 'O', "~Order", false);
         g.text(x + 52, y + 1, &format!("[{:<11}↕]", if self.def.descending { "Descending" } else { "Ascending" }), dlg::BOX);
+        let menu = self.mode == Mode::Menu;
+        let at = if menu { self.focus62.at } else { usize::MAX };
+        // (the place with the focus: its label in reverse)
+        let lit = |g: &mut Grid, cx: usize, cy: usize, label: &str, k: usize| {
+            if at == k {
+                dlg::label(g, cx + 3, cy, label, true);
+            }
+        };
+        if !self.fixed_kind() {
+            lit(g, x + 2, y + 1, "~Record Type", 0);
+        }
+        lit(g, x + 42, y + 1, "~Order", 1);
         // the keys
         dlg::choice(wp, g, x + 2, y + 3, '2', "Sort ~Keys (Sort Priority)", false);
+        lit(g, x + 2, y + 3, "Sort ~Keys (Sort Priority)", 2);
         let (lx, lw, vis) = (x + 40, w - 42, 4);
         dlg::inner(g, lx, y + 3, lw, vis + 2, "");
         let labels = self.def.kind.labels();
@@ -163,6 +220,7 @@ impl SortScreen {
         }
         // select
         let c = dlg::choice(wp, g, x + 2, y + 9, '3', "~Select Records:", false);
+        lit(g, x + 2, y + 9, "~Select Records:", 3);
         let sel: String = self.sel_text.iter().collect();
         g.text(c + 1, y + 9, &sel.chars().take(w - 24).collect::<String>(), dlg::BOX);
         if let Mode::Select { pos } = self.mode {
@@ -172,7 +230,9 @@ impl SortScreen {
         if sel.trim().is_empty() {
             dlg::choice_off(g, x + 2, y + 10, '4', "[ ] Select ~Without Sorting");
         } else {
-            dlg::choice(wp, g, x + 2, y + 10, '4', &format!("{} Select ~Without Sorting", if self.def.select_only { "[X]" } else { "[ ]" }), false);
+            let l = format!("{} Select ~Without Sorting", if self.def.select_only { "[X]" } else { "[ ]" });
+            dlg::choice(wp, g, x + 2, y + 10, '4', &l, false);
+            lit(g, x + 2, y + 10, &l, 4);
         }
         // what the keys do now, and the buttons
         let hint = match self.mode {
@@ -184,12 +244,22 @@ impl SortScreen {
         g.text(x + 2, y + 11, &hint.chars().take(w - 4).collect::<String>(), dlg::BOX);
         let by = y + H - 2;
         let c = dlg::choice(wp, g, x + 2, by, '5', "~Case", false);
+        lit(g, x + 2, by, "~Case", 5);
         g.text(c + 2, by, &format!("[{:<16}↕]", CASES[self.def.case as usize % 3]), dlg::BOX);
-        let menu = self.mode == Mode::Menu;
-        let c = dlg::button_hit(wp, g, x + 32, by, "~Perform Action", menu, Some(HitAction::Input(Input::Char('p'))));
-        let c2 = dlg::button_hit(wp, g, c + 2, by, "View", false, Some(HitAction::Input(Input::Char('v'))));
-        let c3 = dlg::button(wp, g, c2 + 2, by, "Close", false, Input::Func(Func::Exit));
-        dlg::button(wp, g, c3 + 2, by, "Cancel", false, Input::Func(Func::Cancel));
+        // (Perform Action is the default while an item has the focus)
+        let p = PERFORM62;
+        let c = dlg::button_hit(wp, g, x + 32, by, "~Perform Action", menu && at <= p, Some(HitAction::Input(Input::Char('p'))));
+        let c2 = dlg::button_hit(wp, g, c + 2, by, "View", at == p + 1, Some(HitAction::Input(Input::Char('v'))));
+        let c3 = dlg::button(wp, g, c2 + 2, by, "Close", at == p + 2, Input::Func(Func::Exit));
+        dlg::button(wp, g, c3 + 2, by, "Cancel", at == p + 3, Input::Func(Func::Cancel));
+        let rows = [(2, 1), (42, 1), (2, 3), (2, 9), (2, 10), (2, H - 2)];
+        let focus_at = match at {
+            k if k < p => Some((x + rows[k].0 + 3, y + rows[k].1)),
+            k if k == p + 1 => Some((c + 3, by)),
+            k if k == p + 2 => Some((c2 + 3, by)),
+            k if k == p + 3 => Some((c3 + 3, by)),
+            _ => Some((x + 33, by)),
+        };
         if let Mode::Choice(which) = self.mode {
             let (title, items): (&str, &[&str]) = match which {
                 5 => ("Action", &["~Select and Sort", "Select ~Only"]),
@@ -207,7 +277,7 @@ impl SortScreen {
         }
         g.cursor = match self.mode {
             Mode::View => g.cursor,
-            Mode::Menu => Some((x + 33, by)),
+            Mode::Menu => focus_at,
             _ => cursor,
         };
     }
@@ -295,14 +365,72 @@ mod tests {
         wp.apply_doc_theme();
         wp.input(Input::Func(Func::Enter));
         let s = screen(&wp);
-        for w in ["( Perform Action )", "( View )", "( Close )", "( Cancel )"] {
+        // (the chosen one reversed between them, the others close round their label)
+        for w in ["( Perform Action )", "(View)", "(Close)", "(Cancel)"] {
             assert!(s.contains(w), "no \"{w}\" in\n{s}");
         }
         // the mouse still presses them
-        click(&mut wp, "View )");
+        click(&mut wp, "View)");
         assert!(screen(&wp).contains("Press F7 when done"), "{}", screen(&wp));
         wp.settings.colors = "wp".into();
         wp.apply_doc_theme();
+        crate::dlg::set(false);
+    }
+
+    /// The background colour of the cell where `s` begins on the screen.
+    fn bg(wp: &Wp, s: &str) -> crate::grid::Rgb {
+        let g = grid(wp);
+        let t = screen(wp);
+        let (y, line) = t.lines().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{t}"));
+        g.cells[y * g.cols + line[..line.find(s).unwrap()].chars().count()].bg
+    }
+
+    /// The focus (forum): in both Sort boxes Tab and the arrows reach the
+    /// choices and the buttons, Enter does what the key does.
+    #[test]
+    fn tab_moves_the_focus_in_the_sort_boxes() {
+        let mut wp = open();
+        // Source and Destination: from OK, Shift-Tab is 4 File, Enter types its name
+        assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        wp.input(Input::Func(Func::MarRel));
+        wp.input(Input::Func(Func::Enter));
+        keys(&mut wp, "x.txt");
+        // Tab ends the name and goes to OK; Up Up is 3, Space: the screen again
+        wp.input(Input::Func(Func::Tab));
+        assert!(screen(&wp).contains("4. [X] File:  x.txt"), "{}", screen(&wp));
+        wp.input(Input::Func(Func::Up));
+        wp.input(Input::Func(Func::Up));
+        keys(&mut wp, " ");
+        assert!(screen(&wp).contains("3. [X] Document on Screen"), "{}", screen(&wp));
+        wp.input(Input::Func(Func::Tab));
+        wp.input(Input::Func(Func::Tab));
+        wp.input(Input::Func(Func::Enter));
+        // Sort: the focus on Perform Action; Tab to View, Enter views
+        assert_eq!(bg(&wp, " Perform Action "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg(&wp, " View    Close"), crate::dlg::SEL.bg, "{}", screen(&wp));
+        wp.input(Input::Func(Func::Enter));
+        assert!(screen(&wp).contains("Press F7 when done"), "{}", screen(&wp));
+        wp.input(Input::Func(Func::Exit));
+        // Close, Cancel, 1 Record Type, O Order: Enter turns the order round
+        for _ in 0..4 {
+            wp.input(Input::Func(Func::Tab));
+        }
+        assert_eq!(bg(&wp, "Order"), crate::dlg::SEL.bg, "{}", screen(&wp));
+        wp.input(Input::Func(Func::Enter));
+        assert!(screen(&wp).contains("[Descending"), "{}", screen(&wp));
+        // the letter still works; Shift-Tab and Left back to Perform Action, Enter sorts
+        keys(&mut wp, "o");
+        for _ in 0..2 {
+            wp.input(Input::Func(Func::MarRel));
+        }
+        wp.input(Input::Func(Func::Left));
+        wp.input(Input::Func(Func::Left));
+        wp.input(Input::Func(Func::Left));
+        assert_eq!(bg(&wp, " Perform Action "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        wp.input(Input::Func(Func::Enter));
+        assert!(!wp.has_screens());
+        assert_eq!(text(&wp), "a 3\nb 2\nc 1\n");
         crate::dlg::set(false);
     }
 

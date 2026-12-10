@@ -74,6 +74,11 @@ impl Screen for RecentPrompt {
                 self.show();
                 Outcome::Keep
             }
+            // F5: List Files, as at every file prompt of 5.1
+            Input::Func(Func::List) => {
+                let s: String = self.inner.text.iter().collect();
+                Outcome::Replace(crate::filelist::dir_prompt(&crate::fileprompt::list_spec(wp, &s, None, "*.*")))
+            }
             _ => self.inner.input(wp, i),
         }
     }

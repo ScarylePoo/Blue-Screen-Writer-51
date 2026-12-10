@@ -12,8 +12,7 @@ use crate::keys::{Func, Input};
 use crate::screens::*;
 use crate::ui::{Outcome, Screen, Wp};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Write;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
@@ -22,341 +21,14 @@ use std::time::{Duration, Instant, SystemTime};
 const MAX_FILE: u64 = 64 << 20;
 /// A file that takes longer than this to read is left out.
 const FILE_TIMEOUT: Duration = Duration::from_secs(20);
-/// Words of one file that are indexed, and the letters kept of one word.
-const MAX_TOKENS: u32 = 2_000_000;
-const MAX_WORD: usize = 40;
-/// Positions of words in a file name start here (so that a file name is
-/// searched like a second small text).
-const NAME_BASE: u32 = 1 << 30;
-const MAGIC: &[u8; 8] = b"BSW51QF\x01";
 pub const DEFAULT_EXCLUDE: &str = "*.exe;*.com;*.dll;*.sys;*.bin;*.zip;*.7z;*.rar;*.iso;*.jpg;*.jpeg;*.png;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.wpg;*.mp3;*.mp4;*.wav;*.avi;*.mov;*.ttf;*.otf;*.tmp;*.lnk;*.bk!";
 
-// ------------------------------------------------------------ the words
-
-/// One letter in lower case and without its accent ("É" → "e", "ß" → "ss").
-pub fn fold(c: char, out: &mut String) {
-    if c.is_ascii() {
-        out.push(c.to_ascii_lowercase());
-        return;
-    }
-    for l in c.to_lowercase() {
-        let plain = match l {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' | 'ǎ' => "a",
-            'æ' => "ae",
-            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
-            'ď' | 'đ' | 'ð' => "d",
-            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
-            'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
-            'ĥ' | 'ħ' => "h",
-            'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
-            'ĵ' => "j",
-            'ķ' => "k",
-            'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
-            'ñ' | 'ń' | 'ņ' | 'ň' => "n",
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
-            'œ' => "oe",
-            'ŕ' | 'ŗ' | 'ř' => "r",
-            'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => "s",
-            'ß' => "ss",
-            'ţ' | 'ť' | 'ŧ' | 'ț' => "t",
-            'þ' => "th",
-            'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
-            'ŵ' => "w",
-            'ý' | 'ÿ' | 'ŷ' => "y",
-            'ź' | 'ż' | 'ž' => "z",
-            other => {
-                out.push(other);
-                continue;
-            }
-        };
-        out.push_str(plain);
-    }
-}
-
-/// Chinese, Japanese and Korean text has no spaces: every sign is a word.
-fn is_cjk(c: char) -> bool {
-    matches!(c as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0x20000..=0x2FFFF)
-}
-
-/// Combining accents and soft hyphens neither end a word nor belong to it.
-fn is_joiner(c: char) -> bool {
-    matches!(c, '\u{300}'..='\u{36f}' | '\u{ad}' | '\u{200b}'..='\u{200d}')
-}
-
-/// Call `f` with every word of a text, folded.  `keep` names characters
-/// that count as letters besides the real ones (the wildcards of a search).
-fn each_word_with(text: &str, keep: &str, mut f: impl FnMut(&str)) {
-    let (mut w, mut n) = (String::new(), 0);
-    for c in text.chars() {
-        if is_joiner(c) {
-            continue;
-        }
-        if is_cjk(c) {
-            if !w.is_empty() {
-                f(&w);
-                w.clear();
-                n = 0;
-            }
-            f(c.encode_utf8(&mut [0; 4]));
-        } else if c.is_alphanumeric() || keep.contains(c) {
-            if n < MAX_WORD {
-                fold(c, &mut w);
-                n += 1;
-            }
-        } else if !w.is_empty() {
-            f(&w);
-            w.clear();
-            n = 0;
-        }
-    }
-    if !w.is_empty() {
-        f(&w);
-    }
-}
-
-/// The words of a text in order: lower case, no accents, split at
-/// everything that is not a letter or a digit.
-pub fn tokenize(text: &str) -> Vec<String> {
-    let mut v = Vec::new();
-    each_word_with(text, "", |w| v.push(w.to_string()));
-    v
-}
-
-type Words = HashMap<String, Vec<u32>>;
-
-/// Every word of a text with the places it stands at.
-fn word_places(text: &str) -> (Words, u32) {
-    let (mut m, mut n) = (Words::new(), 0u32);
-    each_word_with(text, "", |w| {
-        if n < MAX_TOKENS {
-            match m.get_mut(w) {
-                Some(v) => v.push(n),
-                None => {
-                    m.insert(w.to_string(), vec![n]);
-                }
-            }
-            n += 1;
-        }
-    });
-    (m, n)
-}
-
-/// Read one document through the normal loader (any supported format).
-fn read_words(p: &Path) -> Option<(Words, u32)> {
-    let d = crate::fileio::load(p).ok()?;
-    Some(word_places(&whole_text(&d)))
-}
-
-/// The text of a document and, behind it, the fields of its summary.
-pub(crate) fn whole_text(d: &crate::doc::Document) -> String {
-    let mut t = d.plain_text(0, d.len());
-    for k in 0..8 {
-        let f = crate::summary62::field(&d.summary, k).trim();
-        if !f.is_empty() {
-            t.push('\n');
-            t.push_str(f);
-        }
-    }
-    t
-}
-
-/// One text as an index of its own (a search without an index goes file by file).
-pub(crate) fn index_of(mut rec: FileRec, text: &str) -> Index {
-    let (words, n) = word_places(text);
-    rec.tokens = n;
-    rec.ok = true;
-    let mut ix = Index::default();
-    ix.add(rec, words);
-    ix
-}
-
-// ------------------------------------------------------------ the index
-
-fn put(v: &mut Vec<u8>, mut n: u64) {
-    while n >= 0x80 {
-        v.push(n as u8 | 0x80);
-        n >>= 7;
-    }
-    v.push(n as u8);
-}
-
-fn get(b: &[u8], at: &mut usize) -> Option<u64> {
-    let (mut n, mut sh) = (0u64, 0);
-    loop {
-        let c = *b.get(*at)?;
-        *at += 1;
-        n |= u64::from(c & 0x7f) << sh;
-        if c < 0x80 {
-            return Some(n);
-        }
-        sh += 7;
-        if sh > 63 {
-            return None;
-        }
-    }
-}
-
-fn put_str(v: &mut Vec<u8>, s: &str) {
-    put(v, s.len() as u64);
-    v.extend_from_slice(s.as_bytes());
-}
-
-fn get_str(b: &[u8], at: &mut usize) -> Option<String> {
-    let n = get(b, at)? as usize;
-    let s = b.get(*at..at.checked_add(n)?)?;
-    *at += n;
-    String::from_utf8(s.to_vec()).ok()
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct FileRec {
-    pub path: PathBuf,
-    pub size: u64,
-    /// Seconds since 1970.
-    pub mtime: u64,
-    /// Words in the file.
-    pub tokens: u32,
-    /// False: the file could not be read (remembered, so that an update
-    /// does not try it again until it changes).
-    pub ok: bool,
-}
-
-/// The files of an index and, for every word, a packed list of
-/// (file number, how often, the places as differences).
-#[derive(Default)]
-pub struct Index {
-    pub files: Vec<FileRec>,
-    pub words: BTreeMap<String, Vec<u8>>,
-}
-
-fn unpack(b: &[u8]) -> Vec<(u32, Vec<u32>)> {
-    let (mut out, mut at) = (Vec::new(), 0);
-    while at < b.len() {
-        let (Some(f), Some(n)) = (get(b, &mut at), get(b, &mut at)) else { break };
-        let (mut pos, mut p) = (Vec::with_capacity(n.min(1 << 16) as usize), 0u32);
-        for _ in 0..n {
-            let Some(d) = get(b, &mut at) else { break };
-            p = p.wrapping_add(d as u32);
-            pos.push(p);
-        }
-        out.push((f as u32, pos));
-    }
-    out
-}
-
-fn pack(v: &mut Vec<u8>, file: u32, pos: &[u32]) {
-    put(v, u64::from(file));
-    put(v, pos.len() as u64);
-    let mut last = 0;
-    for &p in pos {
-        put(v, u64::from(p - last));
-        last = p;
-    }
-}
-
-impl Index {
-    fn add(&mut self, rec: FileRec, words: Words) {
-        let id = self.files.len() as u32;
-        self.files.push(rec);
-        for (w, pos) in words {
-            pack(self.words.entry(w).or_default(), id, &pos);
-        }
-    }
-
-    /// Drop the files not marked in `keep`; the others are renumbered.
-    fn retain(&mut self, keep: &[bool]) {
-        if keep.iter().all(|k| *k) {
-            return;
-        }
-        let mut new_id = vec![u32::MAX; self.files.len()];
-        let mut n = 0;
-        for (k, id) in new_id.iter_mut().enumerate() {
-            if keep[k] {
-                *id = n;
-                n += 1;
-            }
-        }
-        let mut k = 0;
-        self.files.retain(|_| {
-            k += 1;
-            keep[k - 1]
-        });
-        for list in self.words.values_mut() {
-            let mut v = Vec::new();
-            for (f, pos) in unpack(list) {
-                if let Some(&id) = new_id.get(f as usize).filter(|id| **id != u32::MAX) {
-                    pack(&mut v, id, &pos);
-                }
-            }
-            *list = v;
-        }
-        self.words.retain(|_, l| !l.is_empty());
-    }
-
-    pub fn save(&self, p: &Path) -> std::io::Result<()> {
-        if let Some(d) = p.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        let tmp = p.with_extension("qfx.tmp");
-        {
-            let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
-            let mut b = MAGIC.to_vec();
-            put(&mut b, self.files.len() as u64);
-            for f in &self.files {
-                put_str(&mut b, &f.path.to_string_lossy());
-                put(&mut b, f.size);
-                put(&mut b, f.mtime);
-                put(&mut b, u64::from(f.tokens));
-                b.push(u8::from(f.ok));
-            }
-            put(&mut b, self.words.len() as u64);
-            w.write_all(&b)?;
-            for (word, list) in &self.words {
-                b.clear();
-                put_str(&mut b, word);
-                put(&mut b, list.len() as u64);
-                w.write_all(&b)?;
-                w.write_all(list)?;
-            }
-            w.flush()?;
-        }
-        let _ = std::fs::remove_file(p);
-        std::fs::rename(&tmp, p)
-    }
-
-    pub fn load(p: &Path) -> std::io::Result<Index> {
-        let b = std::fs::read(p)?;
-        Self::parse(&b).ok_or_else(|| std::io::Error::other("damaged index file"))
-    }
-
-    fn parse(b: &[u8]) -> Option<Index> {
-        if !b.starts_with(MAGIC) {
-            return None;
-        }
-        let mut at = MAGIC.len();
-        let mut ix = Index::default();
-        for _ in 0..get(b, &mut at)? {
-            let path = PathBuf::from(get_str(b, &mut at)?);
-            let (size, mtime, tokens) = (get(b, &mut at)?, get(b, &mut at)?, get(b, &mut at)? as u32);
-            let ok = *b.get(at)? != 0;
-            at += 1;
-            ix.files.push(FileRec { path, size, mtime, tokens, ok });
-        }
-        for _ in 0..get(b, &mut at)? {
-            let w = get_str(b, &mut at)?;
-            let n = get(b, &mut at)? as usize;
-            let list = b.get(at..at.checked_add(n)?)?.to_vec();
-            at += n;
-            ix.words.insert(w, list);
-        }
-        Some(ix)
-    }
-}
+pub use crate::qfindex::{Content, FileRec, Found, Index, Level, Made, Opts, Q, Words, parse_query, search};
 
 // --------------------------------------------------------- definitions
 
 /// An index definition, with what the last generation counted.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Def {
     pub name: String,
     /// Name of the index file (without folder and extension).
@@ -370,6 +42,29 @@ pub struct Def {
     pub words: u64,
     /// When the index was last generated (seconds since 1970; 0 = never).
     pub built: u64,
+    /// Index Options: the level, what of a document is taken, only
+    /// documents, numbers too, left out by Update Index.
+    pub level: Level,
+    pub content: Content,
+    pub docs_only: bool,
+    pub numbers: bool,
+    pub manual: bool,
+}
+
+impl Default for Def {
+    fn default() -> Def {
+        Def { name: String::new(), file: String::new(), paths: vec![], subdirs: false, exclude: String::new(), files: 0, words: 0, built: 0, level: Level::default(), content: Content::default(), docs_only: true, numbers: true, manual: false }
+    }
+}
+
+impl Def {
+    /// What an index of this definition is generated with.
+    pub fn made(&self) -> Made {
+        Made { level: self.level, content: self.content, numbers: self.numbers, docs_only: self.docs_only }
+    }
+    pub fn opts(&self) -> Opts {
+        Opts { level: self.level, content: self.content, numbers: self.numbers, fold: true }
+    }
 }
 
 #[cfg(test)]
@@ -418,6 +113,11 @@ pub fn load_defs() -> (Vec<Def>, String) {
             (Some(d), "files") => d.files = v.parse().unwrap_or(0),
             (Some(d), "words") => d.words = v.parse().unwrap_or(0),
             (Some(d), "built") => d.built = v.parse().unwrap_or(0),
+            (Some(d), "level") => d.level = Level::parse(v).unwrap_or_default(),
+            (Some(d), "content") => d.content = Content::parse(v).unwrap_or_default(),
+            (Some(d), "documents_only") => d.docs_only = v == "1",
+            (Some(d), "numbers") => d.numbers = v == "1",
+            (Some(d), "manual") => d.manual = v == "1",
             _ => {}
         }
     }
@@ -433,18 +133,19 @@ pub fn save_defs(defs: &[Def], last: &str) -> std::io::Result<()> {
             s.push_str(&format!("path={p}\n"));
         }
         s.push_str(&format!("subdirs={}\nexclude={}\nfiles={}\nwords={}\nbuilt={}\n", u8::from(d.subdirs), d.exclude, d.files, d.words, d.built));
+        s.push_str(&format!("level={}\ncontent={}\ndocuments_only={}\nnumbers={}\nmanual={}\n", d.level.key(), d.content.key(), u8::from(d.docs_only), u8::from(d.numbers), u8::from(d.manual)));
     }
     std::fs::create_dir_all(root())?;
     std::fs::write(defs_file(), s)
 }
 
 /// A name as typed, made fit for a section heading.
-fn clean_name(s: &str) -> String {
+pub(crate) fn clean_name(s: &str) -> String {
     s.trim().chars().filter(|c| !matches!(c, '[' | ']' | '\n' | '\r')).collect()
 }
 
 /// "a; b" → the single entries.
-fn split_list(s: &str) -> Vec<String> {
+pub(crate) fn split_list(s: &str) -> Vec<String> {
     s.split(';').map(|p| p.trim().trim_matches('"').to_string()).filter(|p| !p.is_empty()).collect()
 }
 
@@ -471,6 +172,27 @@ pub fn store_def(mut d: Def) -> Def {
     d
 }
 
+/// Give an index another file name (its index file goes along).
+pub fn rename_file(d: &Def, file: &str) -> Result<Def, String> {
+    let file: String = file.trim().trim_end_matches(".qfx").chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    if file.is_empty() || file == d.file {
+        return Ok(d.clone());
+    }
+    if load_defs().0.iter().any(|o| o.file.eq_ignore_ascii_case(&file)) {
+        return Err(format!("The index file {file} belongs to another index"));
+    }
+    let mut n = d.clone();
+    n.file = file;
+    let (old, new) = (index_path(d), index_path(&n));
+    if old.is_file() {
+        std::fs::rename(&old, &new).map_err(|e| format!("Can't rename the index file -- {e}"))?;
+    }
+    let (mut defs, last) = load_defs();
+    defs.retain(|o| o.file != d.file);
+    let _ = save_defs(&defs, &last);
+    Ok(store_def(n))
+}
+
 pub fn delete_def(name: &str) {
     let (mut defs, last) = load_defs();
     for d in defs.iter().filter(|d| d.name == name) {
@@ -489,19 +211,25 @@ fn now_secs() -> u64 {
 /// The thread that reads the documents, so that one file that takes
 /// forever (or breaks its reader) cannot hold up the program.
 struct Worker {
-    tx: Sender<(usize, PathBuf)>,
-    rx: Receiver<(usize, Option<(Words, u32)>)>,
+    tx: Sender<(usize, PathBuf, Opts)>,
+    rx: Receiver<(usize, Option<(Words, crate::qfindex::Meta)>)>,
+}
+
+/// Read one document through the normal loader (any supported format).
+fn read_words(p: &Path, o: &Opts) -> Option<(Words, crate::qfindex::Meta)> {
+    let d = crate::fileio::load(p).ok()?;
+    Some(crate::qfindex::analyze(&d, o))
 }
 
 fn spawn_worker() -> Option<Worker> {
-    let (tx, job_rx) = channel::<(usize, PathBuf)>();
+    let (tx, job_rx) = channel::<(usize, PathBuf, Opts)>();
     let (res_tx, rx) = channel();
     std::thread::Builder::new()
         .name("quickfinder".into())
         .stack_size(32 << 20)
         .spawn(move || {
-            for (k, p) in job_rx {
-                let r = std::panic::catch_unwind(|| read_words(&p)).ok().flatten();
+            for (k, p, o) in job_rx {
+                let r = std::panic::catch_unwind(|| read_words(&p, &o)).ok().flatten();
                 if res_tx.send((k, r)).is_err() {
                     break;
                 }
@@ -530,6 +258,11 @@ pub struct Stats {
     pub removed: usize,
     /// Files that could not be read.
     pub skipped: usize,
+    /// Files left out as no documents (Index Documents Only).
+    pub nodoc: usize,
+    /// Why every file was read again (an index of an older version, or
+    /// other options).
+    pub anew: Option<&'static str>,
     pub cancelled: bool,
     pub error: Option<String>,
     pub secs: f32,
@@ -557,13 +290,20 @@ pub struct Job {
 impl Job {
     /// `regenerate`: read every file again instead of only the changed ones.
     pub fn new(def: Def, regenerate: bool) -> Job {
-        let index = if regenerate { Index::default() } else { Index::load(&index_path(&def)).unwrap_or_default() };
+        let mut anew = None;
+        let mut index = if regenerate { Index::default() } else { Index::load(&index_path(&def)).unwrap_or_default() };
+        // an index made otherwise (or by 2.0.5) can't be updated: all again
+        if !index.files.is_empty() && index.made != Some(def.made()) {
+            anew = Some(if index.made.is_none() { "made by an older version" } else { "its options changed" });
+            index = Index::default();
+        }
+        index.made = Some(def.made());
         let mut dirs = Vec::new();
         for p in def.paths.iter().rev() {
             let (dir, pat) = split_pattern(&normalize(Path::new(p)));
             dirs.push((dir, pat, 0, true));
         }
-        Job { def, index, dirs, seen: HashSet::new(), found: vec![], todo: vec![], next: 0, sent: None, worker: None, phase: Phase::Scan, started: Instant::now(), cancel: false, stats: Stats::default(), told: false }
+        Job { def, index, dirs, seen: HashSet::new(), found: vec![], todo: vec![], next: 0, sent: None, worker: None, phase: Phase::Scan, started: Instant::now(), cancel: false, stats: Stats { anew, ..Stats::default() }, told: false }
     }
 
     pub fn done(&self) -> bool {
@@ -615,7 +355,7 @@ impl Job {
                 }
             } else if wild_match(&pat, &name) && !self.excluded(&name) && self.seen.insert(de.path()) {
                 let mtime = md.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
-                self.found.push(FileRec { path: de.path(), size: md.len(), mtime, tokens: 0, ok: true });
+                self.found.push(FileRec { path: de.path(), size: md.len(), mtime, tokens: 0, ok: true, ..FileRec::default() });
             }
         }
         subs.sort();
@@ -639,11 +379,12 @@ impl Job {
         self.phase = Phase::Read;
     }
 
-    fn take(&mut self, words: Option<(Words, u32)>) {
+    fn take(&mut self, words: Option<(Words, crate::qfindex::Meta)>) {
         let mut rec = self.todo[self.next].clone();
         match words {
-            Some((w, n)) => {
-                rec.tokens = n;
+            Some((w, meta)) => {
+                rec.tokens = meta.parts[9];
+                rec.meta = meta;
                 self.index.add(rec, w);
                 self.stats.read += 1;
             }
@@ -668,10 +409,22 @@ impl Job {
                     self.take(None);
                     continue;
                 }
+                // Filename Only: nothing to read
+                if self.def.content == Content::Filename {
+                    self.take(Some(Default::default()));
+                    continue;
+                }
+                // Index Documents Only: a program or a picture is left out
+                if self.def.docs_only && crate::qfindex::no_document(&rec.path, DEFAULT_EXCLUDE) {
+                    self.take(None);
+                    self.stats.skipped -= 1;
+                    self.stats.nodoc += 1;
+                    continue;
+                }
                 if self.worker.is_none() {
                     self.worker = spawn_worker();
                 }
-                let sent = self.worker.as_ref().is_some_and(|w| w.tx.send((self.next, rec.path.clone())).is_ok());
+                let sent = self.worker.as_ref().is_some_and(|w| w.tx.send((self.next, rec.path.clone(), self.def.opts())).is_ok());
                 if !sent {
                     self.worker = None;
                     self.take(None);
@@ -760,9 +513,15 @@ fn report(name: &str, s: &Stats) -> String {
     if s.skipped > 0 {
         m.push_str(&format!(", {} not readable", s.skipped));
     }
+    if s.nodoc > 0 {
+        m.push_str(&format!(", {} no documents", s.nodoc));
+    }
     m.push_str(&format!(" ({:.1} s)", s.secs));
     if s.cancelled {
         m.push_str(" -- stopped");
+    }
+    if let Some(why) = s.anew {
+        m.push_str(&format!(" -- generated anew ({why})"));
     }
     m
 }
@@ -770,6 +529,8 @@ fn report(name: &str, s: &Stats) -> String {
 thread_local! {
     /// The index being generated (one at a time, on the UI thread).
     static JOB: RefCell<Option<Job>> = const { RefCell::new(None) };
+    /// The indexes that follow it (Update Index, Generate Marked Indexes).
+    static QUEUE: RefCell<std::collections::VecDeque<(Def, bool)>> = const { RefCell::new(std::collections::VecDeque::new()) };
 }
 
 /// Called from the event loop: go on with the index being generated.
@@ -802,15 +563,27 @@ pub fn step(wp: &mut Wp) -> bool {
     }
 }
 
+type Then = Box<dyn FnOnce(String) -> Box<dyn Screen>>;
+
 /// The status line while an index is generated; Cancel stops it.
 struct Progress {
-    back: Option<Box<dyn Screen>>,
-    ctx: PathBuf,
+    /// What comes when all are done, with the message.
+    then: Option<Then>,
+    told: Vec<String>,
 }
 
+/// Generate one index; then the list of indexes with what was done.
 pub(crate) fn start_job(def: Def, regenerate: bool, back: Option<Box<dyn Screen>>, ctx: PathBuf) -> Box<dyn Screen> {
-    JOB.with(|j| *j.borrow_mut() = Some(Job::new(def, regenerate)));
-    Box::new(Progress { back, ctx })
+    start_jobs(vec![(def, regenerate)], Box::new(move |m| indexes_with(back, ctx, &m)))
+}
+
+/// Generate several indexes one after the other (`true`: all files
+/// again, else only what changed); `then` gets the message at the end.
+pub(crate) fn start_jobs(mut jobs: Vec<(Def, bool)>, then: Then) -> Box<dyn Screen> {
+    let first = (!jobs.is_empty()).then(|| jobs.remove(0));
+    QUEUE.with(|q| *q.borrow_mut() = jobs.into_iter().collect());
+    JOB.with(|j| *j.borrow_mut() = first.map(|(d, r)| Job::new(d, r)));
+    Box::new(Progress { then: Some(then), told: vec![] })
 }
 
 impl Screen for Progress {
@@ -824,14 +597,33 @@ impl Screen for Progress {
                     }
                     None
                 }
-                _ => Some(j.take().map(|job| report(&job.def.name, &job.stats)).unwrap_or_default()),
+                _ => {
+                    let cancelled = j.as_ref().is_some_and(|job| job.stats.cancelled);
+                    let msg = j.take().map(|job| report(&job.def.name, &job.stats));
+                    // the next one, unless Cancel stopped this one
+                    let next = QUEUE.with(|q| if cancelled { q.borrow_mut().clear(); None } else { q.borrow_mut().pop_front() });
+                    if let Some((d, r)) = next {
+                        *j = Some(Job::new(d, r));
+                    }
+                    Some((msg, j.is_none()))
+                }
             }
         });
         match done {
-            Some(msg) => {
-                let mut p = Pick::new(Kind::Finder, self.back.take(), self.ctx.clone());
-                p.msg = msg;
-                Outcome::Replace(Box::new(p))
+            Some((msg, last)) => {
+                self.told.extend(msg);
+                if !last {
+                    return Outcome::Keep;
+                }
+                let msg = match self.told.len() {
+                    0 => "No index to generate".to_string(),
+                    1 => self.told[0].clone(),
+                    n => format!("{n} indexes: {}", self.told.iter().map(|m| m.strip_prefix("Index ").unwrap_or(m)).collect::<Vec<_>>().join(" | ")),
+                };
+                match self.then.take() {
+                    Some(f) => Outcome::Replace(f(msg)),
+                    None => Outcome::Close,
+                }
             }
             None => Outcome::Keep,
         }
@@ -846,319 +638,6 @@ impl Screen for Progress {
         g.text(c, row, hint, st);
         g.cursor = Some(((c + hint.len()).min(g.cols - 1), row));
     }
-}
-
-// ------------------------------------------------------------ searching
-
-/// A search: words and phrases joined by the operators.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Q {
-    /// One word, or several that must follow each other; `*` and `?`
-    /// stand for any letters / one letter.
-    Phrase(Vec<String>),
-    And(Vec<Q>),
-    Or(Vec<Q>),
-    Not(Box<Q>),
-    /// The first somewhere before the second.
-    Then(Box<Q>, Box<Q>),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-enum Tok {
-    Phrase(Vec<String>),
-    And,
-    Or,
-    Not,
-    Then,
-    Open,
-    Close,
-}
-
-fn lex(s: &str) -> Result<Vec<Tok>, String> {
-    let c: Vec<char> = s.chars().collect();
-    let (mut out, mut k) = (Vec::new(), 0);
-    let words = |t: &str| {
-        let mut v = Vec::new();
-        each_word_with(t, "*?", |w| v.push(w.to_string()));
-        v
-    };
-    while k < c.len() {
-        let at_start = k == 0 || c[k - 1].is_whitespace() || c[k - 1] == '(';
-        match c[k] {
-            ch if ch.is_whitespace() => k += 1,
-            '&' => {
-                out.push(Tok::And);
-                k += 1;
-            }
-            '|' => {
-                out.push(Tok::Or);
-                k += 1;
-            }
-            '!' => {
-                out.push(Tok::Not);
-                k += 1;
-            }
-            '-' if at_start => {
-                out.push(Tok::Not);
-                k += 1;
-            }
-            '(' => {
-                out.push(Tok::Open);
-                k += 1;
-            }
-            ')' => {
-                out.push(Tok::Close);
-                k += 1;
-            }
-            '.' if c.get(k + 1) == Some(&'.') => {
-                out.push(Tok::Then);
-                k += 2;
-            }
-            '"' | '\u{201c}' | '\u{201d}' => {
-                let end = (k + 1..c.len()).find(|&e| matches!(c[e], '"' | '\u{201c}' | '\u{201d}')).ok_or("A quotation mark is missing")?;
-                let w = words(&c[k + 1..end].iter().collect::<String>());
-                if !w.is_empty() {
-                    out.push(Tok::Phrase(w));
-                }
-                k = end + 1;
-            }
-            _ => {
-                let mut end = k;
-                while end < c.len() && !c[end].is_whitespace() && !matches!(c[end], '&' | '|' | '!' | '(' | ')' | '"') && !(c[end] == '.' && c.get(end + 1) == Some(&'.')) {
-                    end += 1;
-                }
-                // "well-known" typed without quotes: the words next to each other
-                let w = words(&c[k..end].iter().collect::<String>());
-                if !w.is_empty() {
-                    out.push(Tok::Phrase(w));
-                }
-                k = end.max(k + 1);
-            }
-        }
-    }
-    Ok(out)
-}
-
-struct Parser {
-    t: Vec<Tok>,
-    k: usize,
-}
-
-impl Parser {
-    fn peek(&self) -> Option<&Tok> {
-        self.t.get(self.k)
-    }
-    fn or(&mut self) -> Result<Q, String> {
-        let mut v = vec![self.and()?];
-        while self.peek() == Some(&Tok::Or) {
-            self.k += 1;
-            v.push(self.and()?);
-        }
-        Ok(if v.len() == 1 { v.pop().unwrap() } else { Q::Or(v) })
-    }
-    fn and(&mut self) -> Result<Q, String> {
-        let mut v = vec![self.not()?];
-        loop {
-            match self.peek() {
-                Some(Tok::And) => self.k += 1,
-                Some(Tok::Phrase(_) | Tok::Not | Tok::Open) => {}
-                _ => break,
-            }
-            v.push(self.not()?);
-        }
-        Ok(if v.len() == 1 { v.pop().unwrap() } else { Q::And(v) })
-    }
-    fn not(&mut self) -> Result<Q, String> {
-        if self.peek() == Some(&Tok::Not) {
-            self.k += 1;
-            return Ok(Q::Not(Box::new(self.not()?)));
-        }
-        let mut q = self.prim()?;
-        while self.peek() == Some(&Tok::Then) {
-            self.k += 1;
-            q = Q::Then(Box::new(q), Box::new(self.prim()?));
-        }
-        Ok(q)
-    }
-    fn prim(&mut self) -> Result<Q, String> {
-        self.k += 1;
-        match self.t.get(self.k - 1) {
-            Some(Tok::Phrase(w)) => Ok(Q::Phrase(w.clone())),
-            Some(Tok::Open) => {
-                let q = self.or()?;
-                if self.peek() != Some(&Tok::Close) {
-                    return Err("A closing parenthesis is missing".into());
-                }
-                self.k += 1;
-                Ok(q)
-            }
-            Some(_) => Err("A word is missing next to an operator".into()),
-            None => Err("A word is missing at the end".into()),
-        }
-    }
-}
-
-/// `mountain & bike`, `mountain | hill`, `mountain ! bike` (also `-bike`),
-/// `"mountain bike"`, `mount*`, `t?n`, `first .. second`, `( )`.
-/// A space between two words means the same as `&`.
-pub fn parse_query(s: &str) -> Result<Q, String> {
-    let t = lex(s)?;
-    if t.is_empty() {
-        return Err("Nothing to search for".into());
-    }
-    let mut p = Parser { t, k: 0 };
-    let q = p.or()?;
-    match p.peek() {
-        None => Ok(q),
-        Some(Tok::Close) => Err("An opening parenthesis is missing".into()),
-        Some(_) => Err("A word is missing next to an operator".into()),
-    }
-}
-
-/// Does a word match a pattern with `*` and `?`?  (Both folded already.)
-fn word_match(pat: &[char], w: &[char]) -> bool {
-    match (pat.first(), w.first()) {
-        (None, None) => true,
-        (Some('*'), _) => word_match(&pat[1..], w) || (!w.is_empty() && word_match(pat, &w[1..])),
-        (Some('?'), Some(_)) => word_match(&pat[1..], &w[1..]),
-        (Some(a), Some(b)) => a == b && word_match(&pat[1..], &w[1..]),
-        _ => false,
-    }
-}
-
-/// What a file scored for (part of) a search.
-#[derive(Clone, Copy, Debug)]
-struct Hit {
-    n: u32,
-    first: u32,
-    last: u32,
-}
-
-type Hits = HashMap<u32, Hit>;
-
-struct Searcher<'a> {
-    ix: &'a Index,
-    /// The words of every file name.
-    names: Vec<Vec<String>>,
-}
-
-impl Searcher<'_> {
-    /// The places of one word (or pattern) in every file.
-    fn word(&self, pat: &str) -> HashMap<u32, Vec<u32>> {
-        let mut out: HashMap<u32, Vec<u32>> = HashMap::new();
-        let mut take = |list: &[u8]| {
-            for (f, pos) in unpack(list) {
-                out.entry(f).or_default().extend(pos);
-            }
-        };
-        if pat.contains(['*', '?']) {
-            let p: Vec<char> = pat.chars().collect();
-            // the letters before the first wildcard narrow the words to look at
-            let lead: String = p.iter().take_while(|c| !matches!(c, '*' | '?')).collect();
-            for (w, list) in self.ix.words.range(lead.clone()..) {
-                if !w.starts_with(&lead) {
-                    break;
-                }
-                if word_match(&p, &w.chars().collect::<Vec<_>>()) {
-                    take(list);
-                }
-            }
-            for (f, toks) in self.names.iter().enumerate() {
-                for (k, t) in toks.iter().enumerate() {
-                    if word_match(&p, &t.chars().collect::<Vec<_>>()) {
-                        out.entry(f as u32).or_default().push(NAME_BASE + k as u32);
-                    }
-                }
-            }
-        } else {
-            if let Some(list) = self.ix.words.get(pat) {
-                take(list);
-            }
-            for (f, toks) in self.names.iter().enumerate() {
-                for (k, t) in toks.iter().enumerate() {
-                    if t == pat {
-                        out.entry(f as u32).or_default().push(NAME_BASE + k as u32);
-                    }
-                }
-            }
-        }
-        for v in out.values_mut() {
-            v.sort_unstable();
-            v.dedup();
-        }
-        out
-    }
-
-    fn eval(&self, q: &Q) -> Hits {
-        match q {
-            Q::Phrase(words) => {
-                let mut lists: Vec<HashMap<u32, Vec<u32>>> = words.iter().map(|w| self.word(w)).collect();
-                let first = lists.remove(0);
-                let mut out = Hits::new();
-                for (f, starts) in first {
-                    let at: Vec<u32> = starts.into_iter().filter(|&p| lists.iter().enumerate().all(|(k, l)| l.get(&f).is_some_and(|v| v.binary_search(&(p + k as u32 + 1)).is_ok()))).collect();
-                    if let (Some(&a), Some(&b)) = (at.first(), at.last()) {
-                        out.insert(f, Hit { n: at.len() as u32, first: a, last: b });
-                    }
-                }
-                out
-            }
-            Q::And(v) => {
-                let mut it = v.iter().map(|q| self.eval(q));
-                let mut out = it.next().unwrap_or_default();
-                for o in it {
-                    out.retain(|f, _| o.contains_key(f));
-                    for (f, h) in out.iter_mut() {
-                        let b = o[f];
-                        *h = Hit { n: h.n + b.n, first: h.first.min(b.first), last: h.last.max(b.last) };
-                    }
-                }
-                out
-            }
-            Q::Or(v) => {
-                let mut out = Hits::new();
-                for q in v {
-                    for (f, b) in self.eval(q) {
-                        out.entry(f).and_modify(|h| *h = Hit { n: h.n + b.n, first: h.first.min(b.first), last: h.last.max(b.last) }).or_insert(b);
-                    }
-                }
-                out
-            }
-            Q::Not(q) => {
-                let no = self.eval(q);
-                (0..self.ix.files.len() as u32).filter(|f| !no.contains_key(f)).map(|f| (f, Hit { n: 0, first: u32::MAX, last: 0 })).collect()
-            }
-            Q::Then(a, b) => {
-                let (a, b) = (self.eval(a), self.eval(b));
-                a.into_iter().filter_map(|(f, x)| b.get(&f).filter(|y| x.first < y.last).map(|y| (f, Hit { n: x.n + y.n, first: x.first, last: y.last }))).collect()
-            }
-        }
-    }
-}
-
-/// A file a search found.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Found {
-    pub path: PathBuf,
-    /// How often the words of the search stand in it.
-    pub hits: u32,
-}
-
-/// The files that fit, the best first: many hits in a short document
-/// count more than the same number in a long one.
-pub fn search(ix: &Index, q: &Q) -> Vec<Found> {
-    let names = ix.files.iter().map(|f| tokenize(&f.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())).collect();
-    let hits = Searcher { ix, names }.eval(q);
-    let mut v: Vec<(f32, Found)> = hits
-        .into_iter()
-        .filter(|(f, _)| ix.files[*f as usize].ok)
-        .map(|(f, h)| {
-            let rec = &ix.files[f as usize];
-            (h.n as f32 / (rec.tokens as f32 + 50.0).sqrt(), Found { path: rec.path.clone(), hits: h.n })
-        })
-        .collect();
-    v.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.path.cmp(&b.1.path)));
-    v.into_iter().map(|(_, f)| f).collect()
 }
 
 // ------------------------------------------------------------ QuickList
@@ -1229,7 +708,27 @@ pub fn finder(back: Option<Box<dyn Screen>>, ctx: PathBuf) -> Box<dyn Screen> {
 
 /// The list of the indexes: search, create, update.
 pub fn indexer(back: Option<Box<dyn Screen>>, ctx: PathBuf) -> Box<dyn Screen> {
-    Box::new(Pick::new(Kind::Finder, back, ctx))
+    indexes_with(back, ctx, "")
+}
+
+/// The indexes with a message (what a generation did): the File Indexer
+/// box of the 6.2 interface, the list of the 5.1 one.
+pub fn indexes_with(back: Option<Box<dyn Screen>>, ctx: PathBuf, msg: &str) -> Box<dyn Screen> {
+    if crate::dlg::on() {
+        return crate::qfbox::indexer(back, ctx, msg);
+    }
+    let mut p = Pick::new(Kind::Finder, back, ctx);
+    p.msg = msg.to_string();
+    Box::new(p)
+}
+
+/// Search one index (its level must allow the search).
+pub fn search_def(def: &Def, q: &Q) -> Result<Vec<Found>, String> {
+    let ix = Index::load(&index_path(def)).map_err(|e| format!("Can't read the index {} -- {e}", def.name))?;
+    if let Some(m) = ix.made {
+        crate::qfindex::check_level(q, m.level, &def.name)?;
+    }
+    Ok(search(&ix, q))
 }
 
 /// The QuickList screen.
@@ -1347,13 +846,12 @@ impl Pick {
                         Ok(q) => q,
                         Err(e) => return again(back, &format!("ERROR: {e}")),
                     };
-                    let ix = match Index::load(&index_path(&def)) {
-                        Ok(ix) => ix,
-                        Err(e) => return again(back, &format!("ERROR: Can't read the index -- {e}")),
+                    let found = match search_def(&def, &q) {
+                        Ok(f) => f,
+                        Err(e) => return again(back, &format!("ERROR: {e}")),
                     };
                     let (defs, _) = load_defs();
                     let _ = save_defs(&defs, &def.name);
-                    let found = search(&ix, &q);
                     match FileList::found(&format!("QuickFinder {}: {}", def.name, text.trim()), found.into_iter().map(|f| (f.path, f.hits)).collect()) {
                         Some(list) => Some(Box::new(list) as Box<dyn Screen>),
                         None => again(back, "* Not found *"),
@@ -1378,6 +876,12 @@ impl Pick {
     fn quick_key(&mut self, wp: &mut Wp, key: char) -> Outcome {
         let ctx = self.ctx.clone();
         let cur = self.rows.get(self.sel).cloned();
+        // opened from a prompt for a file name: Select and Use as Pattern answer it
+        if let (Some((_, path)), '1' | '5') = (&cur, key) {
+            if let Some(out) = crate::fileprompt::hand_back(wp, &mut self.back, path, key == '1') {
+                return out;
+            }
+        }
         match (key, cur) {
             ('2', _) | ('1', None) => Outcome::Replace(quick_edit(None, self.back.take(), ctx)),
             ('3', Some(e)) => Outcome::Replace(quick_edit(Some(e), self.back.take(), ctx)),
@@ -1445,7 +949,7 @@ fn edit_menu(def: Def, back: Option<Box<dyn Screen>>, ctx: PathBuf) -> Box<dyn S
     // the two closures share the screen to go back to
     let back = std::rc::Rc::new(RefCell::new(back));
     let back2 = back.clone();
-    let mut m = MenuLine::new(&["~Name", "~Directories and Files", sub.as_str(), "~Leave Out"], move |_wp, k| {
+    let mut m = MenuLine::new(&["~Name", "~Directories and Files", sub.as_str(), "~Leave Out", "~Options"], move |_wp, k| {
         let back = back.borrow_mut().take();
         let mut def = def;
         match k {
@@ -1470,6 +974,12 @@ fn edit_menu(def: Def, back: Option<Box<dyn Screen>>, ctx: PathBuf) -> Box<dyn S
             2 => {
                 def.subdirs = !def.subdirs;
                 Some(edit_menu(store_def(def), back, ctx))
+            }
+            // Index Options: the same items as the box of the 6.2 interface
+            4 => {
+                let shared = std::rc::Rc::new(RefCell::new(def));
+                let s2 = shared.clone();
+                Some(crate::qfbox::then(crate::qfbox::options(shared), move |_, _| Some(edit_menu(s2.borrow().clone(), back, ctx))))
             }
             _ => Some(Prompt::new("Files to leave out:", &def.exclude.clone(), move |_wp, s| {
                 if let Some(s) = s {
@@ -1650,6 +1160,7 @@ impl Pick {
 mod tests {
     use super::*;
     use crate::doc::Document;
+    use crate::qfindex::tokenize;
 
     /// A scratch folder for one test: its documents in `docs`, its lists
     /// in `cfg` (never the real settings folder).
@@ -1945,8 +1456,77 @@ mod tests {
         assert!(screen(&wp).contains("QuickFinder Search"), "{}", screen(&wp));
         func(&mut wp, Func::Indent);
         let s = screen(&wp);
-        assert!(s.contains("╔") && s.contains("QuickFinder: Indexes") && s.contains("Trips") && !s.contains("Find Files"), "{s}");
+        assert!(s.contains("╔") && s.contains("QuickFinder File Indexer") && s.contains("Trips") && s.contains("1. Create Index Definition...") && !s.contains("Find Files"), "{s}");
         crate::dlg::set(false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Measures (cargo test --release speed_of -- --ignored --nocapture):
+    /// 3000 documents of 400 words each.
+    #[test]
+    #[ignore]
+    fn speed_of_a_large_index() {
+        let dir = scratch("speed");
+        let d = dir.join("docs");
+        let mut x: u64 = 88172645463325252;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let vocab: Vec<String> = (0..5000).map(|k| (0..4 + k % 7).map(|_| (b'a' + (next() % 26) as u8) as char).collect()).collect();
+        let t = Instant::now();
+        for f in 0..3000 {
+            let mut text = String::new();
+            for w in 0..400 {
+                // a few words often, most seldom
+                let r = next();
+                let k = ((r % 5000) * ((r >> 32) % 1000) / 1000) as usize;
+                text.push_str(&vocab[k]);
+                text.push_str(if w % 12 == 11 { ". " } else { " " });
+                if w % 60 == 59 {
+                    text.push('\n');
+                }
+            }
+            std::fs::write(d.join(format!("doc{f:04}.txt")), text).unwrap();
+        }
+        eprintln!("wrote 3000 files in {:.2?}", t.elapsed());
+        let def = store_def(Def { name: "Speed".into(), paths: vec![d.display().to_string()], exclude: DEFAULT_EXCLUDE.into(), ..Def::default() });
+        let t = Instant::now();
+        let st = Job::new(def.clone(), true).run();
+        eprintln!("generated (Sentence level): {} files, {} words, {:.2?}, index {} KB", st.files, st.words, t.elapsed(), std::fs::metadata(index_path(&def)).unwrap().len() / 1024);
+        let t = Instant::now();
+        let ix = Index::load(&index_path(&def)).unwrap();
+        eprintln!("index loaded in {:.2?}", t.elapsed());
+        let (a, b, c) = (&vocab[3], &vocab[40], &vocab[700]);
+        for q in [a.clone(), c.clone(), format!("{a} {b}"), format!("\"{a} {b}\""), format!("{}*", &b[..2]), format!("/Sentence {a} {b}"), format!("/Paragraph {a} {c}"), format!("{a} ! {b}"), format!("/5 {a} {b}"), format!("({a} | {c}) .. {b}")] {
+            let t = Instant::now();
+            let r = search(&ix, &parse_query(&q).unwrap());
+            eprintln!("search {q:<30} {:>5} files in {:.2?}", r.len(), t.elapsed());
+        }
+        let t = Instant::now();
+        let r = search_def(&load_defs().0[0], &parse_query(&format!("/Sentence {a} {b}")).unwrap()).unwrap();
+        eprintln!("load + search as the box does it: {} files in {:.2?}", r.len(), t.elapsed());
+        let t = Instant::now();
+        let st = Job::new(load_defs().0.remove(0), false).run();
+        eprintln!("update, nothing changed: {} read in {:.2?}", st.read, t.elapsed());
+        for f in 0..10 {
+            std::fs::write(d.join(format!("doc{f:04}.txt")), format!("changed text {f}")).unwrap();
+        }
+        let t = Instant::now();
+        let st = Job::new(load_defs().0.remove(0), false).run();
+        eprintln!("update, 10 changed: {} read in {:.2?}", st.read, t.elapsed());
+        assert_eq!(st.read, 10);
+        // Line level: every document laid out
+        let def = store_def(Def { level: Level::Line, ..load_defs().0.remove(0) });
+        let t = Instant::now();
+        let st = Job::new(def.clone(), false).run();
+        eprintln!("generated (Line level, laid out): {} files in {:.2?} ({:?})", st.files, t.elapsed(), st.anew);
+        let ix = Index::load(&index_path(&def)).unwrap();
+        let t = Instant::now();
+        let r = search(&ix, &parse_query(&format!("/Line {a} {b}")).unwrap());
+        eprintln!("search /Line {a} {b}: {} files in {:.2?}", r.len(), t.elapsed());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

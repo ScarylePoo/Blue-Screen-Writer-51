@@ -130,7 +130,7 @@ The blocked text is removed from the document and becomes a comment.
 
 To hide the comment boxes on the screen, press **Shift-F1** (Setup), **2** (Display), **8** (Comments Display), **N**. The comments are still in the document; set it back to **Y** to see them again.
 
-*6.2 interface: **Shift-F1**, **2** Display, **S** Screen Setup, **4** Window Options, **C** Display Comments.*
+*6.2 interface: **Shift-F1**, **2** Display, **3** Screen Setup, **4** Window Options, **7** Display Comments.*
 
 ### Comments and Word
 

@@ -629,6 +629,8 @@ impl Writer {
                     o.extend_from_slice(data);
                 } else if let (Some(l), true) = (name.strip_prefix("Lang:"), data.is_empty()) {
                     self.fmt(&Fmt::Lang(l.into()), st, o);
+                } else if crate::wtools::proof_code(name).is_some() {
+                    // (Writing Tools, Disable Speller/Grammar: only this program checks by it)
                 } else if !name.starts_with('\u{0}') {
                     self.lose("codes of other file formats");
                 }

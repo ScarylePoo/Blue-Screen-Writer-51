@@ -17,7 +17,10 @@ The text is kept in the revision history. Open the document (or, for an unnamed 
 ## Keyboard
 
 **F1 shows Help instead of Cancel (or the other way round).**
-The program starts with the Alternate keyboard (F1 Help, Esc Cancel, F3 Repeat). To use the original keyboard (F1 Cancel, F3 Help, Esc Repeat): **Shift-F1**, **3**, **9**, **N**. If you selected a `.WPK` keyboard file, it decides; choose **A** (Alternate) or **6** (Original) in Shift-F1, 5 to go back to a built-in layout. (6.2 interface: Shift-F1, 4, then **A** or **O**.)
+The program starts with the Alternate keyboard (F1 Help, Esc Cancel, F3 Repeat). To use the original keyboard (F1 Cancel, F3 Help, Esc Repeat): **Shift-F1**, **3**, **9**, **N**. If you selected a `.WPK` keyboard file, it decides; choose **A** (Alternate) or **6** (Original) in Shift-F1, 5 to go back to a built-in layout. (6.2 interface: Shift-F1, 4, then **A** or **O**; there the Alternate keyboard is that of 6.2, with F3 Switch To and Ctrl-R Repeat.)
+
+**I select a keyboard file in Shift-F1, Keyboard Layout, but the old keyboard stays.**
+Select names the keyboard now in use on the message line; Setup shows it beside Keyboard Layout. If the file cannot be used, the message says why and the list stays open. Keyboard files of 5.1 and of 6.2 are both read.
 
 **Ctrl-B does not make text bold. Ctrl-C and Ctrl-V do not copy and paste.**
 Those are the Ctrl-letter keys of WordPerfect 6.2. 5.1 used some of these keys for other things (Ctrl-V is Compose), so you choose: **Shift-F1**, **L** Work Like, **C** Ctrl-Letter Keys, **2**. Without them, F6 is Bold, and Ctrl-Ins and Shift-Ins copy and paste. See [Setup](Setup#l-work-like).

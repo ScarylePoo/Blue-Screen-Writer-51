@@ -368,3 +368,67 @@ fn gboxdlg_51_keeps_the_definition_screen() {
     assert!(crate::gboxui::edit_box_at(&mut wp, idx));
     assert!(shown(&wp).contains("Definition: Figure") && !shown(&wp).contains("Graphics Box"), "{}", shown(&wp));
 }
+
+/// The style of the cell where `s` begins on the screen.
+fn cell(wp: &Wp, s: &str) -> crate::grid::Cell {
+    let mut g = Grid::new(80, 25, wp.theme.normal);
+    wp.draw(&mut g);
+    let t = lines(wp);
+    let (r, line) = t.iter().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{}", t.join("\n")));
+    g.cells[r * 80 + line[..line.find(s).unwrap()].chars().count()]
+}
+
+/// The focus (forum): Shift-Tab goes back, Space acts as Enter; in the
+/// file name box and in Which Box to Edit Tab reaches the buttons.
+#[test]
+fn gboxdlg_focus_moves_with_tab_and_acts_with_enter() {
+    let mut wp = new62();
+    f(&mut wp, Func::Graphics);
+    keys(&mut wp, "11");
+    // from OK: Shift-Tab back to Help, Tab twice to Cancel, Space closes
+    f(&mut wp, Func::MarRel);
+    assert_eq!(cell(&wp, " Help ").bg, dlg::SEL.bg, "{}", shown(&wp));
+    f(&mut wp, Func::Tab);
+    f(&mut wp, Func::Tab);
+    assert_eq!(cell(&wp, " Cancel ").bg, dlg::SEL.bg, "{}", shown(&wp));
+    keys(&mut wp, " ");
+    assert!(!wp.has_screens(), "{}", shown(&wp));
+    // the file name box: Tab to Built-in Pictures, Enter opens the list
+    f(&mut wp, Func::Graphics);
+    keys(&mut wp, "111");
+    keys(&mut wp, "arrow");
+    f(&mut wp, Func::Tab);
+    assert_eq!(cell(&wp, " Built-in Pictures").bg, dlg::SEL.bg, "{}", shown(&wp));
+    f(&mut wp, Func::Enter);
+    f(&mut wp, Func::Cancel);
+    // Tab twice more: Cancel, Enter leaves the name
+    keys(&mut wp, "1");
+    keys(&mut wp, "x.wpg");
+    for _ in 0..3 {
+        f(&mut wp, Func::Tab);
+    }
+    f(&mut wp, Func::Enter);
+    assert!(!shown(&wp).contains("Filename:") && !shown(&wp).contains("X.WPG"), "{}", shown(&wp));
+    f(&mut wp, Func::Cancel);
+    // Which Box to Edit: the focus on Edit; Up is Previous Box, Enter chooses it
+    let mut d = Document::from_text("one two");
+    d.els.insert(0, El::Code(Code::GBox(Box::new(GBox::new(BoxKind::Figure)))));
+    wp.ed().doc = d;
+    wp.after_edit();
+    wp.ed().cursor = wp.ed_ref().doc.els.len();
+    f(&mut wp, Func::Graphics);
+    keys(&mut wp, "12");
+    assert_eq!(cell(&wp, " Edit    Cancel").bg, dlg::SEL.bg, "{}", shown(&wp));
+    f(&mut wp, Func::Up);
+    f(&mut wp, Func::Enter);
+    assert!(shown(&wp).contains("(•) Previous Box"), "{}", shown(&wp));
+    // Tab: Edit, Enter edits it; the letters still choose
+    f(&mut wp, Func::Tab);
+    keys(&mut wp, "3");
+    assert!(shown(&wp).contains("(•) Next Box"), "{}", shown(&wp));
+    keys(&mut wp, "4");
+    f(&mut wp, Func::Enter);
+    assert!(shown(&wp).contains("Edit Graphics Box (1)"), "{}", shown(&wp));
+    f(&mut wp, Func::Cancel);
+    dlg::set(false);
+}

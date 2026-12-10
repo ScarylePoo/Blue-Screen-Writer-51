@@ -1,10 +1,9 @@
 //! WordPerfect 5.1 macros (.WPM) — loader and player.  (Interpreter is
 //! filled in from docs/formats/wpm_wpk_set.md.)
 
-use crate::grid::Grid;
-use crate::keys::{Func, Input};
+use crate::fileprompt::FilePrompt;
 use crate::screens::*;
-use crate::ui::{Outcome, Screen, ScreenKind, Wp};
+use crate::ui::Wp;
 use std::path::PathBuf;
 
 pub fn find_macro(wp: &Wp, name: &str) -> Option<PathBuf> {
@@ -50,8 +49,9 @@ pub fn run_prompt(wp: &mut Wp) {
         run_named(wp, &s);
         None
     });
-    let list = wp.settings.ext.macros_played.clone();
-    wp.push(NamePrompt::new(p, list));
+    let dir = wp.macro_dirs.iter().find(|d| d.is_dir()).cloned();
+    let fp = FilePrompt::new(p, "macro_played").title("Play Macro").files(dir, "*.WPM");
+    wp.push(fp);
 }
 
 /// Put a macro name at the front of the list of those played (or of those
@@ -67,100 +67,6 @@ fn remember(wp: &mut Wp, edited: bool, name: &str) {
     list.truncate(crate::recent::MAX);
     if !cfg!(test) {
         let _ = wp.settings.save();
-    }
-}
-
-/// A prompt for a macro name that offers the names used before.  In the 6.2
-/// interface the field has a list that Down opens; in the 5.1 interface Up
-/// and Down put the names into the prompt one after the other.
-pub struct NamePrompt {
-    inner: Box<Prompt>,
-    list: Vec<String>,
-    k: Option<usize>,
-    /// (6.2 interface) the list is open
-    open: bool,
-}
-
-impl NamePrompt {
-    pub fn new(inner: Box<Prompt>, list: Vec<String>) -> Box<NamePrompt> {
-        Box::new(NamePrompt { inner, list, k: None, open: false })
-    }
-    fn show(&mut self) {
-        self.inner.text = self.k.map(|k| self.list[k].clone()).unwrap_or_default().chars().collect();
-        self.inner.pos = self.inner.text.len();
-        self.inner.first_key = true;
-        self.inner.replace_on_type = true;
-    }
-}
-
-impl Screen for NamePrompt {
-    fn kind(&self) -> ScreenKind {
-        self.inner.kind()
-    }
-    fn take_text(&mut self, s: &str) -> bool {
-        self.open = false;
-        self.inner.take_text(s)
-    }
-    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        let n = self.list.len();
-        if n == 0 {
-            return self.inner.input(wp, i);
-        }
-        if crate::dlg::on() {
-            match i {
-                Input::Func(Func::Down) => {
-                    self.k = Some(match self.k {
-                        Some(k) if self.open => (k + 1).min(n - 1),
-                        Some(k) => k,
-                        None => 0,
-                    });
-                    self.open = true;
-                    self.show();
-                    return Outcome::Keep;
-                }
-                Input::Func(Func::Up) if self.open => {
-                    self.k = self.k.map(|k| k.saturating_sub(1));
-                    self.show();
-                    return Outcome::Keep;
-                }
-                // the name chosen goes to the field; Enter once more plays it
-                Input::Func(Func::Enter | Func::Cancel | Func::Esc) if self.open => {
-                    self.open = false;
-                    return Outcome::Keep;
-                }
-                _ => self.open = false,
-            }
-            return self.inner.input(wp, i);
-        }
-        match i {
-            Input::Func(Func::Up) => self.k = Some(self.k.map_or(0, |k| (k + 1) % n)),
-            Input::Func(Func::Down) => self.k = self.k.and_then(|k| k.checked_sub(1)),
-            _ => return self.inner.input(wp, i),
-        }
-        self.show();
-        Outcome::Keep
-    }
-
-    fn draw(&self, wp: &Wp, g: &mut Grid) {
-        self.inner.draw(wp, g);
-        if crate::dlg::on() {
-            // (the field of the box as `Prompt` places it)
-            let field = (g.cols.saturating_sub(8)).min(60).max(20);
-            let (x, y) = crate::dlg::place(g, field + 6, 5);
-            g.put(x + 2 + field, y + 2, '\u{2193}', crate::dlg::BTN);
-            if self.open {
-                for (k, name) in self.list.iter().enumerate() {
-                    let (r, st) = (y + 3 + k, if self.k == Some(k) { crate::dlg::SEL } else { crate::dlg::BTN });
-                    if r < g.rows {
-                        g.fill_row(r, x + 3, x + 3 + field, ' ', st);
-                        g.text(x + 4, r, name, st);
-                    }
-                }
-            }
-        } else if self.k.is_none() && self.inner.text.is_empty() && !self.list.is_empty() && crate::dlg::extras() {
-            let hint = "(\u{2191} = macros used before)";
-            g.text(g.cols.saturating_sub(hint.chars().count() + 1), g.rows - 1, hint, wp.theme.normal);
-        }
     }
 }
 
@@ -227,8 +133,8 @@ pub fn define_toggle(wp: &mut Wp) {
         }
         return;
     }
-    let list = wp.settings.ext.macros_edited.clone();
-    wp.push(NamePrompt::new(
+    let dir = Some(save_dir(wp));
+    let fp = FilePrompt::new(
         Prompt::new("Define macro:", "", |wp, s| {
             let name = s?.trim().to_string();
             if name.is_empty() {
@@ -268,8 +174,12 @@ pub fn define_toggle(wp: &mut Wp) {
             )
         })
         .with_alt_letters(),
-        list,
-    ));
+        "macro_edited",
+    )
+    .title("Record Macro")
+    .label62("Macro:")
+    .files(dir, "*.WPM");
+    wp.push(fp);
 }
 
 /// Home, Ctrl-F10: edit a macro (new or existing) in the macro editor.
@@ -278,8 +188,8 @@ pub fn edit_prompt(wp: &mut Wp) {
         define_toggle(wp);
         return;
     }
-    let list = wp.settings.ext.macros_edited.clone();
-    wp.push(NamePrompt::new(
+    let dir = Some(save_dir(wp));
+    let fp = FilePrompt::new(
         Prompt::new("Define macro:", "", |wp, s| {
             let name = s?.trim().to_string();
             if name.is_empty() {
@@ -303,13 +213,19 @@ pub fn edit_prompt(wp: &mut Wp) {
             }))
         })
         .with_alt_letters(),
-        list,
-    ));
+        "macro_edited",
+    )
+    .title("Edit Macro")
+    .label62("Macro:")
+    .files(dir, "*.WPM");
+    wp.push(fp);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grid::Grid;
+    use crate::keys::{Func, Input};
 
     fn lines(wp: &Wp) -> Vec<String> {
         let mut g = Grid::new(80, 25, wp.theme.normal);
@@ -353,12 +269,15 @@ mod tests {
         run_prompt(&mut wp);
         let t = lines(&wp);
         assert!(t.iter().any(|l| l.contains('\u{2193}')) && !t.iter().any(|l| l.contains("SECOND")), "{t:#?}");
+        assert!(t.iter().any(|l| l.contains("Play Macro")) && t.iter().any(|l| l.contains("File List... F5") && l.contains("QuickList... F6")), "{t:#?}");
         wp.input(Input::Func(Func::Down));
         wp.input(Input::Func(Func::Down));
         let t = lines(&wp);
         let at = |n: &str| t.iter().position(|l| l.contains(n)).unwrap_or(99);
         // the field shows the name chosen; the list stands under it
-        assert!(at("THIRD") == at("FIRST") + 1 && at("SECOND") == at("THIRD") + 2 && at("SECOND") < 25, "{t:#?}");
+        let third = at("THIRD");
+        assert!(at("FIRST") < third && t[third + 1].contains("FIRST") && t[third + 2].contains("SECOND") && third + 2 < 25, "{t:#?}");
+
         wp.input(Input::Func(Func::Enter));
         let t = lines(&wp);
         assert!(wp.has_screens() && t.iter().any(|l| l.contains("FIRST")) && !t.iter().any(|l| l.contains("SECOND")), "{t:#?}");

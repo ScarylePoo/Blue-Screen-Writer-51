@@ -125,19 +125,21 @@ pub struct BoxDlg {
     pop: Option<Pop>,
     /// the file name being typed
     file: Option<String>,
+    /// the focus of the file name box: 0 the name, 1 Built-in Pictures, 2 OK, 3 Cancel
+    file_focus: dlg::Focus,
     /// Home pressed (Home, PgUp / Home, PgDn: the box before / after)
     home: bool,
 }
 
 impl BoxDlg {
     pub fn new(b: GBox, target: Option<usize>) -> BoxDlg {
-        BoxDlg { orig: b.clone(), st: Rc::new(RefCell::new(b)), target, focus: IOk, sub: None, pop: None, file: None, home: false }
+        BoxDlg { orig: b.clone(), st: Rc::new(RefCell::new(b)), target, focus: IOk, sub: None, pop: None, file: None, file_focus: dlg::Focus::new(0), home: false }
     }
 
     /// The same box editor once more (after a sub-editor that needs the
     /// whole screen).
     fn again(&self) -> BoxDlg {
-        BoxDlg { st: self.st.clone(), orig: self.orig.clone(), target: self.target, focus: self.focus, sub: None, pop: None, file: None, home: false }
+        BoxDlg { st: self.st.clone(), orig: self.orig.clone(), target: self.target, focus: self.focus, sub: None, pop: None, file: None, file_focus: dlg::Focus::new(0), home: false }
     }
 
     /// The box as it is now.
@@ -221,7 +223,7 @@ impl BoxDlg {
         let target = self.target;
         Outcome::Push(match a {
             IFile => {
-                self.file = Some(String::new());
+                (self.file, self.file_focus) = (Some(String::new()), dlg::Focus::new(0));
                 return Outcome::Keep;
             }
             IContents | IAttach | IFlow => {
@@ -310,6 +312,19 @@ impl BoxDlg {
     }
 
     fn file_input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if self.file.is_none() {
+            return Outcome::Keep;
+        }
+        // Tab and the arrows: the name, Built-in Pictures, OK, Cancel
+        if self.file_focus.key(i, 4) {
+            return Outcome::Keep;
+        }
+        let i = &match (i, self.file_focus.at) {
+            (Input::Func(Func::Enter), 1) | (Input::Char(' '), 1) => Input::Func(Func::List),
+            (Input::Func(Func::Enter), 3) | (Input::Char(' '), 3) => Input::Func(Func::Cancel),
+            (Input::Char(' '), 2) => Input::Func(Func::Enter),
+            _ => i.clone(),
+        };
         let Some(s) = self.file.as_mut() else { return Outcome::Keep };
         match i {
             Input::Char(c) => s.push(*c),
@@ -467,7 +482,9 @@ impl Screen for BoxDlg {
             }
             Input::Func(Func::Enter) => return self.act(wp, self.focus),
             Input::Func(Func::Down | Func::Tab | Func::Right) => self.move_focus(1),
-            Input::Func(Func::Up | Func::Left) => self.move_focus(-1),
+            Input::Func(Func::Up | Func::Left | Func::MarRel) => self.move_focus(-1),
+            // Space: as Enter, the place with the focus
+            Input::Char(' ') => return self.act(wp, self.focus),
             Input::Char(c) => {
                 let c = c.to_ascii_lowercase();
                 match (self.sub.take(), c) {
@@ -655,10 +672,16 @@ impl Screen for BoxDlg {
             let room = fw - 16;
             let shown: String = s.chars().skip(s.chars().count().saturating_sub(room)).collect();
             let e = g.text(fx + 13, fy + 2, &shown, dlg::BOX);
-            dlg::button(wp, g, fx + 2, fy + 4, "Built-in Pictures F5", false, Input::Func(Func::List));
-            let o = dlg::button(wp, g, fx + fw - 20, fy + 4, "OK", true, Input::Func(Func::Enter));
-            dlg::button(wp, g, o + 2, fy + 4, "Cancel", false, Input::Func(Func::Cancel));
-            cursor = Some((e, fy + 2));
+            let ff = self.file_focus.at;
+            dlg::button(wp, g, fx + 2, fy + 4, "Built-in Pictures F5", ff == 1, Input::Func(Func::List));
+            let o = dlg::button(wp, g, fx + fw - 20, fy + 4, "OK", ff == 0 || ff == 2, Input::Func(Func::Enter));
+            dlg::button(wp, g, o + 2, fy + 4, "Cancel", ff == 3, Input::Func(Func::Cancel));
+            cursor = Some(match ff {
+                1 => (fx + 3, fy + 4),
+                2 => (fx + fw - 19, fy + 4),
+                3 => (o + 3, fy + 4),
+                _ => (e, fy + 2),
+            });
         }
         g.cursor = cursor;
     }
@@ -676,13 +699,19 @@ struct SelectBox {
     cnum: String,
     /// typing the number of mode 0 or 1
     typing: bool,
+    /// the focus: 0 Document Box Number, 1 Number of Its Kind, 2 Kind,
+    /// 3 Next Box, 4 Previous Box, 5 Edit, 6 Cancel
+    focus: dlg::Focus,
 }
+
+/// The keys of the places of Which Box to Edit before its buttons.
+const SELECT_KEYS: [char; 5] = ['1', '2', 'k', '3', '4'];
 
 pub(crate) fn select_box(wp: &Wp) -> Box<dyn Screen> {
     let e = wp.ed_ref();
     let all = box_indices(&e.doc);
     let n = all.iter().position(|i| *i >= e.cursor).unwrap_or(all.len().saturating_sub(1)) + 1;
-    Box::new(SelectBox { mode: 0, num: n.to_string(), kind: Rc::new(Cell::new(0)), cnum: "1".into(), typing: false })
+    Box::new(SelectBox { mode: 0, num: n.to_string(), kind: Rc::new(Cell::new(0)), cnum: "1".into(), typing: false, focus: dlg::Focus::new(5) })
 }
 
 impl SelectBox {
@@ -724,13 +753,28 @@ impl Screen for SelectBox {
                 Input::Func(Func::Backspace) => {
                     s.pop();
                 }
-                Input::Func(Func::Enter | Func::Tab) => self.typing = false,
+                Input::Func(Func::Enter) => self.typing = false,
                 Input::Func(Func::Exit) => return self.edit(wp),
                 Input::Func(Func::Cancel | Func::Esc) => self.typing = false,
+                // (Tab and the arrows end the number and move the focus)
+                _ if dlg::focus_step(i).is_some() => {
+                    self.typing = false;
+                    self.focus.key(i, 7);
+                }
                 _ => {}
             }
             return Outcome::Keep;
         }
+        if self.focus.key(i, 7) {
+            return Outcome::Keep;
+        }
+        // Enter or Space on a place: its key; on Cancel: Cancel
+        let i = &match (i, self.focus.at) {
+            (Input::Func(Func::Enter) | Input::Char(' '), k) if k < 5 => Input::Char(SELECT_KEYS[k]),
+            (Input::Func(Func::Enter) | Input::Char(' '), 6) => Input::Func(Func::Cancel),
+            (Input::Char(' '), _) => Input::Func(Func::Enter),
+            _ => i.clone(),
+        };
         match i {
             Input::Char(c) => match c.to_ascii_lowercase() {
                 '1' | 'd' => (self.mode, self.typing) = (0, true),
@@ -761,13 +805,23 @@ impl Screen for SelectBox {
         dlg::frame(g, x, y, w, h, "Which Box to Edit");
         let mark = |m: usize| if self.mode == m { "(•)" } else { "( )" };
         let mut cursor = None;
+        // (the place with the focus: its label in reverse)
+        let at = self.focus.at;
+        let lit = |g: &mut Grid, cx: usize, cy: usize, label: &str, k: usize| {
+            if at == k {
+                dlg::label(g, cx, cy, label, true);
+            }
+        };
         let c = dlg::choice(wp, g, x + 3, y + 2, '1', &format!("{} ~Document Box Number:", mark(0)), false);
+        lit(g, x + 6, y + 2, &format!("{} ~Document Box Number:", mark(0)), 0);
         let e = g.text(c + 2, y + 2, &self.num, dlg::BOX);
         if self.typing && self.mode == 0 {
             cursor = Some((e, y + 2));
         }
         dlg::choice(wp, g, x + 3, y + 4, '2', &format!("{} ~Number of Its Kind", mark(1)), false);
+        lit(g, x + 6, y + 4, &format!("{} ~Number of Its Kind", mark(1)), 1);
         dlg::choice(wp, g, x + 11, y + 5, 'K', "Kind", false);
+        lit(g, x + 14, y + 5, "Kind", 2);
         let e = g.text(x + 22, y + 5, &format!("[{:<16}↕]", KIND_NAMES[self.kind.get().min(4)]), dlg::MN);
         wp.hit(y + 5, x + 14, e, HitAction::Input(Input::Char('k')));
         g.text(x + 14, y + 6, "Number:", dlg::BOX);
@@ -776,10 +830,17 @@ impl Screen for SelectBox {
             cursor = Some((e, y + 6));
         }
         dlg::choice(wp, g, x + 3, y + 8, '3', &format!("{} Ne~xt Box", mark(2)), false);
+        lit(g, x + 6, y + 8, &format!("{} Ne~xt Box", mark(2)), 3);
         dlg::choice(wp, g, x + 3, y + 10, '4', &format!("{} ~Previous Box", mark(3)), false);
-        let b = dlg::button(wp, g, x + w - 22, y + h - 2, "Edit", true, Input::Func(Func::Enter));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = cursor.or(Some((x + w - 21, y + h - 2)));
+        lit(g, x + 6, y + 10, &format!("{} ~Previous Box", mark(3)), 4);
+        let b = dlg::button(wp, g, x + w - 22, y + h - 2, "Edit", at < 6, Input::Func(Func::Enter));
+        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", at == 6, Input::Func(Func::Cancel));
+        let rows = [2, 4, 5, 8, 10];
+        g.cursor = cursor.or(Some(match at {
+            k if k < 5 => (x + if k == 2 { 14 } else { 6 }, y + rows[k]),
+            6 => (b + 3, y + h - 2),
+            _ => (x + w - 21, y + h - 2),
+        }));
     }
 }
 

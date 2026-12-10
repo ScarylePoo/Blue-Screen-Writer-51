@@ -127,10 +127,28 @@ struct Checks {
     attrs: &'static [Attr],
     scope: usize,
     from: Option<(usize, usize)>,
+    /// the focus: the check boxes, then OK
+    focus: dlg::Focus,
+}
+
+impl Checks {
+    fn new(title: &'static str, names: &'static [&'static str], attrs: &'static [Attr], scope: usize, from: Option<(usize, usize)>) -> Checks {
+        Checks { title, names, attrs, scope, from, focus: dlg::Focus::new(names.len()) }
+    }
 }
 
 impl Screen for Checks {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // Tab and the arrows move the focus; Enter or Space on a check box ticks it
+        if self.focus.key(i, self.names.len() + 1) {
+            return Outcome::Keep;
+        }
+        if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+            if self.focus.at < self.names.len() {
+                return self.input(wp, &Input::Char(char::from_digit(self.focus.at as u32 + 1, 10).unwrap_or('0')));
+            }
+            return Outcome::Close;
+        }
         match i {
             Input::Char(c) => {
                 let c = c.to_ascii_lowercase();
@@ -158,10 +176,14 @@ impl Screen for Checks {
                 break;
             }
             let key = char::from_digit(k as u32 + 1, 10).unwrap_or('0');
-            dlg::choice(wp, g, x + 3, y + 1 + k, key, &format!("[{}] {name}", if bits & a.bit() != 0 { 'X' } else { ' ' }), false);
+            let label = format!("[{}] {name}", if bits & a.bit() != 0 { 'X' } else { ' ' });
+            dlg::choice(wp, g, x + 3, y + 1 + k, key, &label, false);
+            if self.focus.is(k) {
+                dlg::label(g, x + 6, y + 1 + k, &label, true);
+            }
         }
         dlg::button(wp, g, x + w - 9, y + h - 2, "OK", true, Input::Func(Func::Exit));
-        g.cursor = Some((x + w - 8, y + h - 2));
+        g.cursor = Some(if self.focus.at < self.names.len() { (x + 6, y + 1 + self.focus.at) } else { (x + w - 8, y + h - 2) });
     }
 }
 
@@ -179,13 +201,13 @@ pub(super) fn attr_items(scope: usize, from: Option<(usize, usize)>) -> Vec<Item
             key: '1',
             labels: vec!["~Appearance..."],
             value: Rc::new(move |wp| vec![names_of(cur_attrs(wp, scope), &APPEARANCE, &APPEARANCE_NAMES)]),
-            edit: Edit::Sub(Rc::new(move |_| Box::new(Checks { title: "Appearance", names: &APPEARANCE_NAMES, attrs: &APPEARANCE, scope, from }))),
+            edit: Edit::Sub(Rc::new(move |_| Box::new(Checks::new("Appearance", &APPEARANCE_NAMES, &APPEARANCE, scope, from)))),
         },
         Item {
             key: '2',
             labels: vec!["~Size..."],
             value: Rc::new(move |wp| vec![names_of(cur_attrs(wp, scope), &SIZES, &SIZE_NAMES)]),
-            edit: Edit::Sub(Rc::new(move |_| Box::new(Checks { title: "Size", names: &SIZE_NAMES, attrs: &SIZES, scope, from }))),
+            edit: Edit::Sub(Rc::new(move |_| Box::new(Checks::new("Size", &SIZE_NAMES, &SIZES, scope, from)))),
         },
         Item {
             key: '3',
@@ -298,7 +320,12 @@ struct RowBox {
     single: bool,
     /// the field being typed
     typing: Option<usize>,
+    /// the focus: 0 to 6 the items 1 to 7, 7 OK, 8 Cancel
+    focus: dlg::Focus,
 }
+
+/// The place of OK in the Row Format box.
+const ROW_OK: usize = 7;
 
 pub(super) fn row_box(wp: &Wp, from: Option<(usize, usize)>) -> Box<dyn Screen> {
     let e = wp.ed_ref();
@@ -310,10 +337,17 @@ pub(super) fn row_box(wp: &Wp, from: Option<(usize, usize)>) -> Box<dyn Screen> 
         })
         .unwrap_or_default();
     let mar = row.mar.unwrap_or(pad);
-    Box::new(RowBox { from, vals: [fmt_inches(mar[0]), fmt_inches(mar[1]), row.height.map(fmt_inches).unwrap_or_default(), hdr.to_string()], fixed: row.height.is_some(), single: row.single, typing: None })
+    Box::new(RowBox { from, vals: [fmt_inches(mar[0]), fmt_inches(mar[1]), row.height.map(fmt_inches).unwrap_or_default(), hdr.to_string()], fixed: row.height.is_some(), single: row.single, typing: None, focus: dlg::Focus::new(ROW_OK) })
 }
 
 impl RowBox {
+    /// The end of the typing (a fixed height that is none: Auto).
+    fn stop_typing(&mut self) {
+        if self.typing.take() == Some(2) && parse_measure(&self.vals[2]).is_none_or(|h| h <= 0) {
+            (self.fixed, self.vals[2]) = (false, String::new());
+        }
+    }
+
     fn apply(&self, wp: &mut Wp) {
         let pad = cur_opt(wp);
         let mar = [parse_measure(&self.vals[0]).unwrap_or(pad.pad[2]).clamp(0, 1200), parse_measure(&self.vals[1]).unwrap_or(pad.pad[3]).clamp(0, 1200)];
@@ -333,18 +367,28 @@ impl RowBox {
 
 impl Screen for RowBox {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // Tab and the arrows end the typing and move the focus; Enter ends
+        // the typing (once more: OK); Enter or Space acts on the place
+        if dlg::focus_step(i).is_some() {
+            self.stop_typing();
+            self.focus.key(i, ROW_OK + 2);
+            return Outcome::Keep;
+        }
+        if self.typing.is_some() && *i == Input::Func(Func::Enter) {
+            self.focus.at = ROW_OK;
+        } else if self.typing.is_none() && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.focus.at != ROW_OK {
+            if self.focus.at > ROW_OK {
+                return Outcome::Close;
+            }
+            return self.input(wp, &Input::Char(char::from_digit(self.focus.at as u32 + 1, 10).unwrap_or('0')));
+        }
         if let Some(k) = self.typing {
             match i {
                 Input::Char(c) if self.vals[k].chars().count() < 8 => self.vals[k].push(*c),
                 Input::Func(Func::Backspace) => {
                     self.vals[k].pop();
                 }
-                Input::Func(Func::Enter | Func::Exit | Func::Tab | Func::Cancel | Func::Esc) => {
-                    self.typing = None;
-                    if k == 2 && parse_measure(&self.vals[2]).is_none_or(|h| h <= 0) {
-                        (self.fixed, self.vals[2]) = (false, String::new());
-                    }
-                }
+                Input::Func(Func::Enter | Func::Exit | Func::Tab | Func::Cancel | Func::Esc) => self.stop_typing(),
                 _ => {}
             }
             return Outcome::Keep;
@@ -383,6 +427,7 @@ impl Screen for RowBox {
         dlg::frame(g, x, y, w, h, if self.from.is_some() { "Row Format: Block" } else { "Row Format" });
         let mark = |on: bool| if on { "(•)" } else { "( )" };
         let mut cur = None;
+        let at = self.focus.at;
         g.text(x + 2, y + 2, "Row Margins", dlg::BOX);
         for (k, (row, key, label)) in [(3, '1', "~Top:"), (4, '2', "~Bottom:")].into_iter().enumerate() {
             dlg::choice(wp, g, x + 4, y + row, key, label, false);
@@ -406,8 +451,23 @@ impl Screen for RowBox {
         if self.typing == Some(3) {
             cur = Some((e, y + 14));
         }
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = cur.or(Some((x + w - 19, y + h - 2)));
+        // (the item with the focus: its label in reverse)
+        if at < ROW_OK && self.typing.is_none() {
+            let rows = [3, 4, 7, 8, 11, 12, 14];
+            let labels = [
+                "~Top:".to_string(),
+                "~Bottom:".to_string(),
+                format!("{} ~Fixed:", mark(self.fixed)),
+                format!("{} ~Auto", mark(!self.fixed)),
+                format!("{} ~Single", mark(self.single)),
+                format!("{} ~Multiple", mark(!self.single)),
+                "~Header Rows:".to_string(),
+            ];
+            dlg::label(g, x + 7, y + rows[at], &labels[at], true);
+            cur = Some((x + 7, y + rows[at]));
+        }
+        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", at != ROW_OK + 1, Input::Func(Func::Exit));
+        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", at == ROW_OK + 1, Input::Func(Func::Cancel));
+        g.cursor = cur.or(Some(if at > ROW_OK { (b + 3, y + h - 2) } else { (x + w - 19, y + h - 2) }));
     }
 }

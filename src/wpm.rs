@@ -205,7 +205,10 @@ pub fn key_func(code: u16) -> Func {
         0x8027 => Underline,
         0x8028 => EndField,
         0x8029 => Save,
-        // F11 / F12 (and their Shift/Alt/Ctrl variants) on the enhanced keyboard
+        // F11 / F12 (and their Shift/Alt/Ctrl variants) on the enhanced
+        // keyboard; in the 6.2 interface the keys of 6.2 (keys::map62)
+        0x8036 if crate::dlg::on() => Compose,
+        0x8037 | 0x8042 | 0x8043 | 0x804E | 0x804F if crate::dlg::on() => Other(code),
         0x802A | 0x8036 | 0x8042 | 0x804E => RevealCodes,
         0x802B | 0x8037 | 0x8043 | 0x804F => Block,
         0x802C => Setup,
@@ -1103,7 +1106,8 @@ impl MacroVm {
         if cond_msg(&wp.message).is_some() {
             wp.message = None;
         }
-        wp.input(i);
+        // (QuickCorrect leaves what a macro types as it is)
+        crate::wtools::playing(|| wp.input(i));
         if let Some(c) = cond_msg(&wp.message) {
             self.raise(wp, c, None);
         }

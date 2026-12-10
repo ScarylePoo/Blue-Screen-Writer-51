@@ -23,7 +23,7 @@ Press **F1** (Help). On the original keyboard, Help is F3.
 |---|---|
 | A **letter** | The features that begin with that letter, each with its key and the keystrokes of the 5.1 menus. If the list is long, press the same letter again for the next part. |
 | A **function key**, alone or with Shift, Ctrl or Alt | What that key does and what its menu choices are. |
-| **Help** again | The keyboard template: all function keys at a glance. It shows the keyboard you use: with the Alternate keyboard F1 is Help and F3 Repeat, with the original keyboard F1 is Cancel and F3 Help. |
+| **Help** again | The keyboard template: all function keys at a glance. It shows the keyboard you use: with the Alternate keyboard F1 is Help and F3 Repeat, with the original keyboard F1 is Cancel and F3 Help. (The 6.2 interface shows the template of 6.2; see below.) |
 | **1** to **6** | The topics: What's New, Glossary, Keystrokes, Error Messages, Macros, System Information (see *The topics* below). In a topic, the arrow keys and PgUp/PgDn move; in the Glossary, Keystrokes and Error Messages a letter goes to the next entry that begins with it. |
 | **Enter** or **Space** | Leaves Help. |
 
@@ -52,7 +52,7 @@ Where the Help key has a meaning of its own, it keeps it: in the macro editor it
 
 *6.2 interface: **F1**, or **Help** on the menu bar: **Contents...**, **Index...**, **How Do I...**, **Template**, **Coaches...**, **Macros...**, **Tutorial...**, **System Information...***
 
-With the 6.2 interface, Help is a box with a list of contents (Index, What's New, How Do I, Glossary, Keyboard Template, Keystrokes, Error Messages, Macros, System Information) and four buttons: **Name Search**, **Contents**, **Look** and **Previous**. The keys of 5.1 still work in it: a function key shows the page of that key, a letter goes to the features that begin with it (in the Glossary, Keystrokes and Error Messages: to the entry that begins with it), Help once more shows the template. **Name Search** works in the Index and in those three topics. **Esc** (Cancel) or **F7** leaves Help. The keys of the box are listed in [The 6.2 Interface](The-6.2-Interface).
+With the 6.2 interface, Help is a box with a list of contents (Index, What's New, How Do I, Glossary, Keyboard Template, Keystrokes, Error Messages, Macros, System Information) and four buttons: **Name Search**, **Contents**, **Look** and **Previous**. The keys of 5.1 still work in it: a function key shows the page of that key, a letter goes to the features that begin with it (in the Glossary, Keystrokes and Error Messages: to the entry that begins with it), Help once more shows the template. **Name Search** works in the Index and in those three topics. **Esc** (Cancel) or **F7** leaves Help. The keyboard template of this interface is that of 6.2, with all of F11 and F12: one row per key, the columns Ctrl, Shift, Alt and plain (F1 Shell / Setup / Writing Tools / Help, … F11 Tab Set / WP Characters / Table Edit / Reveal Codes, F12 Save / Bookmark / Envelope / Block); the line under it names the keyboard in use and its F1, F3 and Esc. The keys of the box are listed in [The 6.2 Interface](The-6.2-Interface).
 
 The Index gives the keys of the interface in use: in the 6.2 interface those of the 6.2 boxes (for example `Make It Fit  Shft-F8,8`), in the 5.1 interface those of the 5.1 menus (`Shft-F8,M`). The page of a function key starts with the keystrokes of the 6.2 interface for the features of that key; the text under them describes the key with the numbers of the 5.1 menus.
 

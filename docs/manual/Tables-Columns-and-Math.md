@@ -49,7 +49,7 @@ With **Block** on, Create makes the table from the blocked text instead: see [A 
 ### Typing in a table
 
 - Type into a cell as usual. Text wraps inside the cell; Enter starts a new line inside the cell.
-- **Tab** moves to the next cell; in the last cell of a row it goes to the first cell of the next row, and in the very last cell it leaves the table. **Shift-Tab** moves to the previous cell.
+- **Tab** moves to the next cell; in the last cell of a row it goes to the first cell of the next row, and in the very last cell it leaves the table. *6.2 interface:* in the very last cell **Tab** adds a new row at the end of the table, with the lines, fill, attributes and number types of the row above, and puts the cursor into its first cell (as in WordPerfect 6.2; **Ctrl-Z** takes the row back). Table Format (**Alt-F7**, **4**), **R** Auto Row Insert = No makes Tab leave the table instead; Reveal Codes then shows `No Auto Row` in the `[Tbl Opt]` code. **Shift-Tab** moves to the previous cell.
 - **Alt + arrow keys** move to the neighbouring cell in that direction.
 - In Table Edit the cell address is shown at the right above the menu, for example *Cell B3*.
 
@@ -99,7 +99,7 @@ A number, the highlighted letter or a mouse click chooses a command:
 | **1** or **C** | Cell | The Cell Format box: Appearance, Size, Normal, Justification, Vertical Alignment, Number Type, Use Column, Lock, Ignore When Calculating |
 | **2** or **O** | Column | The Column Format box: Appearance, Size, Normal, Justification, Decimal Align Position, Number Type, Width, Fixed Width, Size Column to Fit |
 | **3** or **R** | Row | The Row Format box: row margins, row height, lines of text, header rows |
-| **4** or **T** | Table | The Table Format box: Justification, Number Type, Column Margins, Position, Display Negative Results, Table Size, Join with Next Table, Split Table Here |
+| **4** or **T** | Table | The Table Format box: Justification, Number Type, Column Margins, Position, Display Negative Results, Auto Row Insert, Table Size, Join with Next Table, Split Table Here |
 | **5** or **F** | Formula | The Table Formula box: Formula, Formula Recognition while Typing, Copy Formula, Subtotal, Total, Grand Total, Functions |
 | **6** or **L** | Lines/Fill | The Table Lines box: Default Line, Border/Fill, the sides, Fill |
 | **7** or **J**, **8** or **S** | Join, Split | Join the blocked cells; split a joined cell |

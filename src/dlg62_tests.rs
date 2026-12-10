@@ -145,11 +145,13 @@ fn format_numbers_of_6_2_do_what_they_name() {
 #[test]
 fn setup_boxes_have_the_numbers_of_6_2() {
     shows(F::Setup, "", &["1. Mouse...", "2. Display...", "3. Environment...", "4. Keyboard Layout...", "5. Location of Files...", "I. Initial Settings..."]);
-    shows(F::Setup, "2", &["Display", "2. Text Mode Screen Type/Colors...", "S. Screen Setup...", "I. Interface"]);
+    shows(F::Setup, "2", &["Display", "1. Graphics Mode Screen Type/Colors...", "2. Text Mode Screen Type/Colors...", "3. Screen Setup...", "4. Zoom (Screen Size)", "5. Interface", "6. Window at Start"]);
     shows(F::Setup, "22", &["Text Mode Screen Type/Colors", "1. Screen Type", "2. Color Schemes", "F. Screen Font Attributes"]);
-    shows(F::Setup, "2s", &["Screen Setup", "1. Screen Options...", "4. Window Options...", "5. Reveal Codes Window Size", "6. Zoom", "M. Window Margin"]);
-    shows(F::Setup, "2s1", &["Screen Options", "R. Ribbon", "B. Button Bar", "M. 5.1 Menu Options..."]);
-    shows(F::Setup, "2s4", &["Window Options", "V. Vert. Scroll Bar", "R. Ruler", "C. Display Comments", "F. Status Line Filename"]);
+    shows(F::Setup, "23", &["Screen Setup", "1. Screen Options", "2. Display Characters", "4. Window Options", "5. Reveal Codes Window Size", "6. Zoom", "7. Window Margin"]);
+    shows(F::Setup, "231", &["Screen Options", "1. Pull-Down Menus", "2. Alt Key Activates Menus", "4. Ribbon", "5. Outline Bar", "7. Button Bar", "8. Select Button Bar...", "9. Button Bar Options...", "M. 5.1 Menu Options..."]);
+    shows(F::Setup, "234", &["Window Options", "1. Framed Window", "3. Hor. Scroll Bar", "5. Vert. Scroll Bar", "6. Ruler", "7. Display Comments", "8. Status Line Filename"]);
+    // the letters work as before
+    shows(F::Setup, "2s4", &["Window Options"]);
     shows(F::Setup, "3", &["Environment", "1. Backup Options...", "2. Beep Options...", "3. Units of Measure...", "7. Prompt for Hyphenation", "K. Alternate Keyboard", "V. Leave Block On", "Y. Typing Replaces Blocked Text", "Q. Typing Aids", "S. Default Save Format"]);
     shows(F::Setup, "31", &["Backup", "1. Timed Document Backup", "2. Minutes Between Backups", "3. Back Up Original Document", "D. Backup Directory"]);
     shows(F::Setup, "33", &["Units of Measure", "1. Display and Entry of Numbers", "2. Status Line Display"]);
@@ -199,7 +201,7 @@ fn menu_boxes_have_the_numbers_of_6_2() {
     assert!(has(&wp, |c| matches!(c, Code::Outline(true))), "{}", codes(&wp));
     let wp = open(true, F::DateOutline, "4");
     assert!(wp.has_screens() && !has(&wp, |c| matches!(c, Code::Outline(_))), "4 is not a number of the Date box");
-    shows(F::ColumnsTable, "", &["Columns/Tables", "1. Columns...", "2. Tables", "3. Math", "4. Floating Cell...", "5. Spreadsheet"]);
+    shows(F::ColumnsTable, "", &["Columns/Tables", "1. Columns...", "2. Tables", "3. Math", "4. Floating Cell", "5. Spreadsheet"]);
     shows(F::ColumnsTable, "1", &["Text Columns", "1. Column Type", "Newspaper", "2. Number of Columns", "3. Distance Between Columns", "5. Column Borders...", "F. Off", "W. Custom Widths"]);
     shows(F::ColumnsTable, "11", &["1. Newspaper", "2. Balanced Newspaper", "3. Parallel", "4. Parallel with Block Protect"]);
     shows(F::ColumnsTable, "15", &["Column Border", "1. Border Style", "4. Lines"]);
@@ -230,19 +232,19 @@ fn menu_boxes_have_the_numbers_of_6_2() {
     shows(F::Graphics, "11", &["Create Graphics Box", "1. Filename...", "2. Contents", "Y. Box Style...", "Figure Box"]);
     shows(F::Graphics, "2", &["Graphics Lines", "1. Horizontal"]);
     shows(F::Graphics, "3", &["Borders", "1. Paragraph", "2. Page", "3. Columns"]);
-    shows(F::MarkText, "", &["Mark", "1. Mark Text...", "2. Define...", "3. Master Document...", "4. Generate...", "5. Bookmark...", "6. Hypertext...", "7. Hidden Text...", "8. Add Markings...", "9. Remove Markings...", "C. Track Changes..."]);
+    shows(F::MarkText, "", &["Mark", "1. Mark Text", "2. Define", "3. Master Document", "4. Generate...", "5. Bookmark...", "6. Hypertext...", "7. Hidden Text...", "8. Add Markings...", "9. Remove Markings...", "C. Track Changes..."]);
     shows(F::MarkText, "1", &["Mark Text", "1. Index...", "2. ToA Short Form...", "3. Cross-Reference..."]);
     shows(F::MarkText, "11", &["Index heading"]);
     shows(F::MarkText, "2", &["Define", "1. Define Table of Contents"]);
     shows(F::MarkText, "3", &["Master Document", "1. Expand", "2. Condense", "3. Subdocument..."]);
-    shows(F::MarkText, "33", &["Subdoc Filename"]);
+    shows(F::MarkText, "33", &["Include Subdocument"]);
     shows(F::MarkText, "4", &["Continue?"]);
     shows(F::MarkText, "5", &["Bookmark", "1. Find", "2. Find and Block", "Create...", "4. Rename..."]);
     shows(F::MarkText, "53", &["Bookmark name"]);
     shows(F::MarkText, "6", &["Hypertext", "1. Create Link..."]);
     shows(F::MarkText, "61", &["Address"]);
     shows(F::MarkText, "7", &["Hidden Text"]);
-    shows(F::MarkText, "8", &["Other Document"]);
+    shows(F::MarkText, "8", &["Document on Disk"]);
     shows(F::MarkText, "9", &["Delete redline markings"]);
     shows(F::MarkText, "c", &["Track", "1. Track On/Off"]);
     shows(F::MergeSort, "", &["Merge/Sort", "1. Merge", "2. Sort", "C. Convert Old Merge Codes"]);
@@ -256,9 +258,9 @@ fn menu_boxes_have_the_numbers_of_6_2() {
     shows(F::TextInOut, "", &["Text In/Out", "3. Save As"]);
     shows(F::MergeCodes, "", &["Merge Codes", "1. Form", "2. Data [Text]", "3. Data [Table]"]);
     shows(F::MergeCodes, "1", &["Merge Codes (Form File)", "1. Field"]);
-    shows(F::Print, "", &["═ Print ═", "1. Full Document", "2. Page", "3. Document on Disk...", "4. Multiple Pages...", "6. Control Printer...", "7. Print Preview...", "8. Initialize Printer", "N. Number of Copies"]);
+    shows(F::Print, "", &["═ Print ═", "1. (■) Full Document", "2. ( ) Page", "3. ( ) Document on Disk...", "4. ( ) Multiple Pages...", "6. Control Printer...", "7. Print Preview...", "8. Initialize Printer", "Number of Copies:"]);
     shows(F::Print, "4", &["Page(s)"]);
-    shows(F::Print, "3", &["Document name"]);
+    shows(F::Print, "3", &["Document on Disk", "Document Name:"]);
     let wp = open(true, F::Print, "7");
     assert!(wp.has_screens() && !screen(&wp).contains("═ Print ═"), "7 is the preview:\n{}", screen(&wp));
     crate::dlg::set(false);
@@ -361,7 +363,9 @@ fn window_margin_is_a_choice_of_setup_display() {
     let wp = open(false, F::Setup, "2");
     assert!(!screen(&wp).contains("Window Margin"));
     crate::dlg::set_extras(true);
-    // 6.2: Screen Setup
+    // 6.2: Screen Setup, 7 (and its letter)
+    let wp = open(true, F::Setup, "2373");
+    assert_eq!(wp.settings.window_margin, 8);
     let wp = open(true, F::Setup, "2sm1");
     assert_eq!(wp.settings.window_margin, 0);
     assert!(crate::settings::Settings::parse(&wp.settings.text()).window_margin == 0 && crate::settings::Settings::parse("").window_margin == 4);
@@ -375,8 +379,8 @@ fn window_at_start_is_a_choice_of_setup_display() {
     let wp = open(false, F::Setup, "2a2");
     assert_eq!(wp.settings.window_start, "maximized");
     assert!(screen(&wp).contains("Maximized"));
-    // 6.2: Screen Setup
-    let wp = open(true, F::Setup, "2sa3");
+    // 6.2: Display, 6
+    let wp = open(true, F::Setup, "263");
     assert_eq!(wp.settings.window_start, "full");
     let s = crate::settings::Settings::parse(&wp.settings.text());
     assert!(s.window_start == "full" && crate::settings::Settings::parse("window_start=odd").window_start == "normal");
@@ -525,10 +529,15 @@ fn the_ctrl_letter_keys_of_6_2() {
         let mut wp = open(boxes, F::End, "");
         shortcuts(&mut wp, false);
         let was = codes(&wp);
-        for key in ['I', 'U', 'N', 'C', 'X', 'A', 'W', 'R', 'T', 'P'] {
+        for key in ['I', 'U', 'N', 'C', 'X', 'A', 'W', 'T', 'P'] {
             ctrl(&mut wp, key);
             assert!(!wp.has_screens() && codes(&wp) == was && wp.message.is_none(), "Ctrl-{key} ({boxes}) without the 6.2 keys: {} {:?}", codes(&wp), wp.message);
         }
+        // Ctrl-R is Repeat of 6.2 all the same (F3 is Switch To there); nothing in 5.1
+        ctrl(&mut wp, 'R');
+        assert_eq!(wp.message.as_deref().is_some_and(|m| m.contains("Repeat Value")), boxes, "Ctrl-R ({boxes}): {:?}", wp.message);
+        wp.input(Input::Func(F::Cancel));
+        assert_eq!(codes(&wp), was, "Cancel leaves Repeat Value");
         keys(&mut wp, "z");
         ctrl(&mut wp, 'Z');
         ctrl(&mut wp, 'Y');
@@ -639,7 +648,7 @@ fn small_labels_and_messages() {
     // the Print box of 6.2: no fax, and "Generated by" with its value in full
     let wp = open(true, F::Print, "");
     let s = screen(&wp);
-    assert!(s.contains("═ Print ═") && s.contains("Generated by:  Blue Screen Writer 51") && !s.contains("Fax"), "{s}");
+    assert!(s.contains("═ Print ═") && s.contains("Generated by") && s.contains("[Blue Screen Writer 51 ↕]") && !s.contains("Fax"), "{s}");
     // the Interface choice is finished
     let wp = open(false, F::Setup, "2i");
     assert!(screen(&wp).contains("1 5.1 menus; 2 6.2 dialog boxes: 0"), "{}", screen(&wp));
@@ -925,5 +934,88 @@ fn boxes_are_spaced_as_in_6_2() {
     let l = lines(&wp);
     let r1 = row_of(&l, "1. Mouse...");
     assert_eq!(row_of(&l, "2. Display..."), r1 + 1, "{}", l.join("\n"));
+    crate::dlg::set(false);
+}
+
+/// Issue 21: Setup, Mouse has the numbers of 6.2, what the system sets is
+/// dim, and OK and Cancel; the 5.1 menu is as it was.
+#[test]
+fn the_mouse_box_has_the_numbers_of_6_2() {
+    let mut wp = shows(F::Setup, "1", &["Mouse", "1. Type...", "2. Port", "3. Double-click Interval", "4. Acceleration Factor", "5. Left-handed Mouse", "(set in your system)", "OK", "Cancel"]);
+    // dim: the colour of a choice that is not available
+    let mut g = crate::grid::Grid::new(wp.cols, wp.rows, wp.theme.normal);
+    wp.draw(&mut g);
+    let at = |t: &str| {
+        let s = screen(&wp);
+        let (r, l) = s.lines().enumerate().find(|(_, l)| l.contains(t)).unwrap();
+        g.get(l[..l.find(t).unwrap()].chars().count(), r).unwrap().fg
+    };
+    assert!(at("Port") == crate::dlg::dim().fg && at("Double-click") != crate::dlg::dim().fg);
+    // 3: the interval; Cancel puts it back, OK keeps it
+    keys(&mut wp, "3");
+    keys(&mut wp, "60");
+    wp.input(Input::Func(F::Enter));
+    assert_eq!(wp.settings.env.double_click, 60);
+    wp.input(Input::Func(F::Cancel));
+    assert_eq!(wp.settings.env.double_click, 45);
+    let mut wp = open(true, F::Setup, "1d70");
+    wp.input(Input::Func(F::Enter));
+    wp.input(Input::Func(F::Exit));
+    assert_eq!(wp.settings.env.double_click, 70);
+    crate::setup::change(&mut wp, |s| s.env.double_click = 45);
+    crate::dlg::set(false);
+    let wp = open(false, F::Setup, "1");
+    let s = screen(&wp);
+    assert!(s.contains("1 - Type and Port") && s.contains("3 - Double Click Interval") && s.contains("6 - Left-Handed Mouse"), "{s}");
+}
+
+/// Issue 21: Screen Setup from the Screen box (Ctrl-F3, Shift-F1 or S).
+#[test]
+fn screen_setup_is_in_the_screen_box() {
+    let wp = shows(F::Screen, "", &["Screen", "S. Setup...  Shft+F1"]);
+    drop(wp);
+    let mut wp = open(true, F::Screen, "");
+    wp.input(Input::Func(F::Setup));
+    assert!(screen(&wp).contains("═ Screen Setup ═") && screen(&wp).contains("7. Window Margin"), "{}", screen(&wp));
+    shows(F::Screen, "s", &["═ Screen Setup ═"]);
+    crate::dlg::set(false);
+    // 5.1: Ctrl-F3 as it was
+    let wp = open(false, F::Screen, "");
+    assert!(!screen(&wp).contains("Setup"), "{}", screen(&wp));
+}
+
+/// Issue 21: Zoom reaches the smallest letters the screen draws; its list
+/// has a blank line above and below, and the arrows move in it.
+#[test]
+fn zoom_goes_down_to_the_smallest_letters() {
+    let mut wp = open(true, F::Setup, "24");
+    let s = screen(&wp);
+    assert!(s.contains("6. Smallest text"), "{s}");
+    // the blank lines: the line under the title and the one over the bottom frame
+    let lines: Vec<&str> = s.lines().collect();
+    let top = lines.iter().position(|l| l.contains("Zoom (Screen Size) ═")).unwrap();
+    let first = lines.iter().position(|l| l.contains("1. Automatic")).unwrap();
+    let last = lines.iter().position(|l| l.contains("6. Smallest text")).unwrap();
+    assert_eq!((first, lines[last + 2].contains('╚')), (top + 2, true), "{s}");
+    keys(&mut wp, "6");
+    assert_eq!((wp.settings.zoom_px, wp.settings.screen_mode.as_str()), (crate::setup::MIN_ZOOM_PX, "fit"));
+    // Smaller text stops there too
+    let mut wp = open(true, F::Setup, "24");
+    for _ in 0..5 {
+        keys(&mut wp, "5");
+        keys(&mut wp, "4");
+    }
+    assert_eq!(wp.settings.zoom_px, crate::setup::MIN_ZOOM_PX);
+    // the arrows and Enter
+    let mut wp = open(true, F::Setup, "24");
+    for _ in 0..3 {
+        wp.input(Input::Func(F::Down));
+    }
+    wp.input(Input::Func(F::Enter));
+    assert!(wp.settings.zoom_px > 0, "{}", wp.settings.zoom_px);
+    let mut s = wp.settings.clone();
+    s.zoom_px = 0;
+    s.screen_mode = "fit".into();
+    let _ = s.save();
     crate::dlg::set(false);
 }

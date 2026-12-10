@@ -32,7 +32,7 @@ Press **F11** or **Alt-F3** again to close Reveal Codes.
 
 The size of the lower part is set in **Shift-F1**, **2** Display, **6** Reveal Codes Window Size (standard: 10 lines on a 25-line screen).
 
-*6.2 interface: **Shift-F1**, **2** Display, **S** Screen Setup, **5** Reveal Codes Window Size.*
+*6.2 interface: **Shift-F1**, **2** Display, **3** Screen Setup, **5** Reveal Codes Window Size.*
 
 Each document has its own Reveal Codes: you can have it open in Doc 1 and closed in Doc 2.
 

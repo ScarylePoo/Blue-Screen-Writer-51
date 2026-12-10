@@ -343,3 +343,63 @@ fn every_menu_item_path_can_be_found_again() {
     assert!(!crate::menubar::run_path(&mut wp, "View > No Such Thing"));
     wp.settings.ruler = r;
 }
+
+/// The background colour of the cell where `s` begins on the screen.
+fn bg(wp: &Wp, s: &str) -> crate::grid::Rgb {
+    let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+    wp.draw(&mut g);
+    let t = lines(wp);
+    let (y, line) = t.iter().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{}", t.join("\n")));
+    g.cells[y * g.cols + line[..line.find(s).unwrap()].chars().count()].bg
+}
+
+/// The focus (forum): in Select Button Bar the list has it, Up and Down
+/// stay its own; Tab goes on to the choices and the buttons, Enter does
+/// what the key does; in Button Bar Options Tab reaches the positions.
+#[test]
+fn tab_moves_the_focus_in_the_button_bar_boxes() {
+    setup();
+    let mut wp = Wp::new(80, 25);
+    wp.settings.interface = "62".into();
+    crate::dlg::set(true);
+    crate::menubar::open(&mut wp, None);
+    keys(&mut wp, "ves");
+    // Tab to 3 Edit: Enter edits the built-in bar (its copy)
+    for _ in 0..3 {
+        wp.input(Input::Func(Func::Tab));
+    }
+    assert_eq!(bg(&wp, "Edit..."), crate::dlg::SEL.bg, "{}", screen(&wp));
+    // Shift-Tab back to the list, Down stays in it
+    for _ in 0..3 {
+        wp.input(Input::Func(Func::MarRel));
+    }
+    wp.input(Input::Func(Func::Down));
+    assert_eq!(bg(&wp, " OK "), crate::dlg::BTN.bg, "{}", screen(&wp));
+    // Shift-Tab twice from the list: Cancel, Enter closes
+    wp.input(Input::Func(Func::MarRel));
+    assert_eq!(bg(&wp, " Cancel "), crate::dlg::SEL.bg, "{}", screen(&wp));
+    enter(&mut wp);
+    assert!(!screen(&wp).contains("Select Button Bar"), "{}", screen(&wp));
+    // Options: the focus on OK; Up to Right Side, Space marks it, Tab to OK, Enter
+    crate::menubar::open(&mut wp, None);
+    keys(&mut wp, "veo");
+    assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
+    wp.input(Input::Func(Func::Up));
+    keys(&mut wp, " ");
+    assert!(screen(&wp).contains("4. (■) Right Side"), "{}", screen(&wp));
+    wp.input(Input::Func(Func::Tab));
+    enter(&mut wp);
+    assert_eq!(wp.settings.bars.pos, Pos::Right);
+    // the number still chooses
+    crate::menubar::open(&mut wp, None);
+    keys(&mut wp, "veo");
+    keys(&mut wp, "1");
+    enter(&mut wp);
+    assert_eq!(wp.settings.bars.pos, Pos::Top);
+    crate::setup::change(&mut wp, |s| {
+        s.bars = Setup::default();
+        s.button_bar = false;
+        s.interface = "51".into();
+    });
+    crate::dlg::set(false);
+}

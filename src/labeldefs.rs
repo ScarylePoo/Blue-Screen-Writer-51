@@ -196,12 +196,14 @@ pub fn prompts_in(doc: &Document, defs: &[PaperDef], feed: impl Fn(&str) -> Hand
 /// Before a print job with paper to load: a question that names it
 /// (Enter or G runs `go`, Esc or Cancel stops the job).
 pub fn ask_before_print(wp: &Wp, go: impl FnOnce(&mut Wp) + 'static) -> Box<dyn Screen> {
-    Box::new(LoadAsk { names: load_prompts(&wp.ed_ref().doc), go: Some(Box::new(go)) })
+    Box::new(LoadAsk { names: load_prompts(&wp.ed_ref().doc), go: Some(Box::new(go)), focus: crate::dlg::Focus::new(0) })
 }
 
 struct LoadAsk {
     names: Vec<String>,
     go: Option<Box<dyn FnOnce(&mut Wp)>>,
+    /// (6.x) the button with the focus: 0 Go, 1 Stop
+    focus: crate::dlg::Focus,
 }
 
 impl LoadAsk {
@@ -216,6 +218,14 @@ impl Screen for LoadAsk {
         ScreenKind::Question
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if crate::dlg::on() {
+            if self.focus.key(i, 2) {
+                return Outcome::Keep;
+            }
+            if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+                return self.input(wp, &Input::Char(if self.focus.is(1) { 's' } else { 'g' }));
+            }
+        }
         match i {
             Input::Func(Func::Enter) | Input::Char('g' | 'G') => {
                 if let Some(f) = self.go.take() {
@@ -241,9 +251,9 @@ impl Screen for LoadAsk {
             }
             let by = y + h - 2;
             let bx = x + (w - 18) / 2;
-            let e = crate::dlg::button(wp, g, bx, by, "Go", true, Input::Char('g'));
-            crate::dlg::button(wp, g, e + 4, by, "Stop", false, Input::Func(Func::Cancel));
-            g.cursor = Some((bx + 1, by));
+            let e = crate::dlg::button(wp, g, bx, by, "Go", self.focus.is(0), Input::Char('g'));
+            crate::dlg::button(wp, g, e + 4, by, "Stop", self.focus.is(1), Input::Func(Func::Cancel));
+            g.cursor = Some((if self.focus.is(1) { e + 5 } else { bx + 1 }, by));
             return;
         }
         let row = g.rows - 1;

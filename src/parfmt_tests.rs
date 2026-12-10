@@ -339,7 +339,7 @@ fn the_other_boxes_of_6_2() {
     let mut wp = open(true, "text");
     wp.input(Input::Func(F::Format));
     keys(&mut wp, "12");
-    assert!(screen(&wp).contains("5. Full, All Lines"), "{}", screen(&wp));
+    assert!(screen(&wp).contains("( ) Full, All Lines"), "{}", screen(&wp));
     keys(&mut wp, "5");
     assert!(wp.ed_ref().doc.els.contains(&El::Code(Code::Just(Justify::FullAll))));
     // Character, 3 Dot Leader Character

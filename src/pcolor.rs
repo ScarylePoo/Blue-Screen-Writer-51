@@ -232,9 +232,9 @@ mod tests {
             crate::dlg::set(boxes);
             let mut wp = Wp::new(80, 25);
             keys(&mut wp, "ab");
-            // Ctrl-F8, 5 Print Color (6.x: 8 in the Font box), 3 Red
+            // Ctrl-F8, 5 Print Color (6.x: Color..., L in the Font box), 3 Red
             wp.input(Input::Func(Func::Font));
-            keys(&mut wp, if boxes { "8" } else { "5" });
+            keys(&mut wp, if boxes { "l" } else { "5" });
             let mut g = crate::grid::Grid::new(80, 25, wp.theme.normal);
             wp.draw(&mut g);
             let s: String = (0..25).flat_map(|r| (0..80).map(move |c| (c, r))).map(|(c, r)| g.get(c, r).unwrap().ch).collect();
@@ -244,12 +244,12 @@ mod tests {
             assert_eq!(wp.ed_ref().doc.els[2], code(67, 0, 0));
             // a second colour at the same place takes the first one's place
             wp.input(Input::Func(Func::Font));
-            keys(&mut wp, if boxes { "8a" } else { "5a" });
+            keys(&mut wp, if boxes { "la" } else { "5a" });
             assert_eq!(wp.ed_ref().doc.els[2..], [code(50, 50, 50)]);
             // O Other: 10 %, 20 %, 30 %
             keys(&mut wp, "c");
             wp.input(Input::Func(Func::Font));
-            keys(&mut wp, if boxes { "8o10" } else { "5o10" });
+            keys(&mut wp, if boxes { "lo10" } else { "5o10" });
             wp.input(Input::Func(Func::Enter));
             keys(&mut wp, "20");
             wp.input(Input::Func(Func::Enter));

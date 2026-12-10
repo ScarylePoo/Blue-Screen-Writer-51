@@ -69,6 +69,69 @@ pub(super) fn map_key62(i: &Input) -> Option<Input> {
     translate(&MAP, i)
 }
 
+/// What a key does to the focus of a 6.2 box of this file: the list (or
+/// the map) first, then its choices, then its buttons.
+pub(super) enum Step {
+    /// the focus moved
+    Moved,
+    /// act as if this key had been pressed
+    Act(Input),
+    /// the key is the box's own (the list's arrows, a letter …)
+    Pass,
+}
+
+/// Which box: its choices, the keys of those not available now, its buttons.
+pub(super) enum Which {
+    List,
+    Edit,
+    Map,
+}
+
+fn table(w: &Which) -> &'static [(char, &'static str, char)] {
+    match w {
+        Which::List => &CHOICES,
+        Which::Edit => &EDIT,
+        Which::Map => &MAP,
+    }
+}
+
+fn buttons(w: &Which) -> &'static [Func] {
+    match w {
+        Which::List => &[Func::Exit],
+        _ => &[Func::Exit, Func::Cancel],
+    }
+}
+
+/// The focus of a box with a list (or map): Tab and Shift-Tab go from the
+/// list to the choices and the buttons; the arrows move in the list while
+/// it has the focus and from place to place elsewhere; Enter or Space acts
+/// on what has the focus (on the list Enter is the list's own).  `off`:
+/// the keys of the choices not available now (the focus passes them).
+pub(super) fn focus_key(focus: &mut dlg::Focus, w: Which, off: &str, i: &Input) -> Step {
+    let t = table(&w);
+    let b = buttons(&w);
+    let n = 1 + t.len() + b.len();
+    let tab = matches!(i, Input::Func(Func::Tab | Func::MarRel));
+    if (tab || focus.at != 0) && focus.key(i, n) {
+        while (1..=t.len()).contains(&focus.at) && off.contains(t[focus.at - 1].0) {
+            focus.key(i, n);
+        }
+        return Step::Moved;
+    }
+    if !matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) || focus.at == 0 {
+        return Step::Pass;
+    }
+    match focus.at {
+        k if k <= t.len() => Step::Act(Input::Char(t[k - 1].0)),
+        k => Step::Act(Input::Func(b[(k - 1 - t.len()).min(b.len() - 1)])),
+    }
+}
+
+/// The place of the first button of the box (after the list and the choices).
+pub(super) fn first_button(w: Which) -> usize {
+    1 + table(&w).len()
+}
+
 impl KbEdit {
     pub(super) fn draw62(&self, wp: &Wp, g: &mut Grid) {
         let s = self.st.borrow();
@@ -96,16 +159,22 @@ impl KbEdit {
         }
         // no key on the bar: only Create, Retrieve and the search
         let none = s.sel >= s.defs.len();
+        let f = self.focus62;
         for (r, (key, label, _)) in EDIT.iter().enumerate() {
             if none && "23PMS".contains(*key) {
                 dlg::choice_off(g, lx + lw + 2, y + 3 + r, *key, label);
             } else {
-                dlg::choice(wp, g, lx + lw + 2, y + 3 + r, *key, label, false);
+                dlg::choice_focus(wp, g, lx + lw + 2, y + 3 + r, *key, label, false, f.is(1 + r));
             }
         }
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = Some((lx + 2, y + 3 + s.sel.min(s.defs.len().saturating_sub(1)) - start.min(s.sel)));
+        let ok = first_button(Which::Edit);
+        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", f.is(ok), Input::Func(Func::Exit));
+        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", f.is(ok + 1), Input::Func(Func::Cancel));
+        g.cursor = Some(match f.at {
+            0 => (lx + 2, y + 3 + s.sel.min(s.defs.len().saturating_sub(1)) - start.min(s.sel)),
+            k if k < ok => (lx + lw + 5, y + 2 + k),
+            k => (if k == ok { x + w - 19 } else { b + 3 }, y + h - 2),
+        });
     }
 }
 
@@ -156,16 +225,24 @@ impl KbMap {
                 g.text(x + 36, y + 17, "(original)", dlg::BOX);
             }
         }
+        let f = self.focus62;
         let mut c = x + 2;
         for (k, (key, label, _)) in MAP.iter().enumerate() {
             let row = y + 18 + k / 5;
             if k == 5 {
                 c = x + 2;
             }
-            c = dlg::choice(wp, g, c, row, *key, label, false) + 2;
+            if f.is(1 + k) {
+                cursor = Some((c + 3, row));
+            }
+            c = dlg::choice_focus(wp, g, c, row, *key, label, false, f.is(1 + k)) + 2;
         }
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
+        let ok = first_button(Which::Map);
+        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", f.is(ok), Input::Func(Func::Exit));
+        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", f.is(ok + 1), Input::Func(Func::Cancel));
+        if f.at >= ok {
+            cursor = Some((if f.at == ok { x + w - 19 } else { b + 3 }, y + h - 2));
+        }
         g.cursor = cursor;
     }
 }
@@ -208,18 +285,21 @@ impl KeyboardList {
         let cx = lx + lw + 3;
         // no keyboard file: nothing to edit, delete, copy, rename or map
         let none = self.selected().is_none();
+        let f = self.focus62;
         for (r, (key, label, _)) in CHOICES.iter().enumerate() {
             if none && "34567".contains(*key) {
                 dlg::choice_off(g, cx, y + 2 + r, *key, label);
                 continue;
             }
-            let c = g.text(cx, y + 2 + r, &format!("{key}."), dlg::MN);
-            let c = g.text(c, y + 2 + r, if r == 0 { "→" } else { " " }, dlg::BOX);
-            let e = g.text_mn(c, y + 2 + r, label, dlg::BOX, dlg::MN);
-            wp.hit(y + 2 + r, cx, e, HitAction::Input(Input::Char(key.to_ascii_lowercase())));
+            dlg::choice_focus(wp, g, cx, y + 2 + r, *key, label, r == 0, f.is(1 + r));
         }
-        dlg::button(wp, g, x + w - 10, y + h - 2, "Close", false, Input::Func(Func::Exit));
-        g.cursor = Some((lx + 1, y + 2 + self.sel.get() - start.min(self.sel.get())));
+        let close = first_button(Which::List);
+        dlg::button(wp, g, x + w - 10, y + h - 2, "Close", f.is(close), Input::Func(Func::Exit));
+        g.cursor = Some(match f.at {
+            0 => (lx + 1, y + 2 + self.sel.get() - start.min(self.sel.get())),
+            k if k < close => (cx + 3, y + 1 + k),
+            _ => (x + w - 9, y + h - 2),
+        });
     }
 }
 
@@ -332,6 +412,77 @@ mod tests {
         for d in [dir, dir2] {
             let _ = std::fs::remove_dir_all(&d);
         }
+    }
+
+    /// The background of the cell where `w` begins on the screen.
+    fn bg(wp: &Wp, w: &str) -> crate::grid::Rgb {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let s = screen(wp);
+        let (r, line) = s.lines().enumerate().find(|(_, l)| l.contains(w)).unwrap_or_else(|| panic!("no {w} in\n{s}"));
+        g.cells[r * g.cols + line[..line.find(w).unwrap()].chars().count()].bg
+    }
+
+    /// Round 2.0.6: the focus of the Keyboard Layout box starts on the
+    /// list (its arrows move the bar); Tab goes to the choices and Close,
+    /// Enter or Space does what has it; the file prompts have File List.
+    #[test]
+    fn the_keyboard_boxes_have_a_focus() {
+        let sel = crate::dlg::SEL.bg;
+        let (mut wp, dir) = list("focus");
+        wp.input(Input::Func(Func::Down));
+        assert_eq!(bg(&wp, "BETA.WPK"), sel, "Down moves in the list");
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg(&wp, "Select"), sel, "{}", screen(&wp));
+        wp.input(Input::Func(Func::Down));
+        assert_eq!(bg(&wp, "Create..."), sel);
+        // 2 Create by Enter: the file prompt box
+        wp.input(Input::Func(Func::Enter));
+        let s = screen(&wp);
+        for w in ["═ Keyboard Filename ═", "File List... F5", "QuickList... F6"] {
+            assert!(s.contains(w), "no {w} in\n{s}");
+        }
+        wp.input(Input::Func(Func::Cancel));
+        // Shift-Tab back to the list, and once more: Close; Space closes
+        wp.input(Input::Func(Func::MarRel));
+        wp.input(Input::Func(Func::MarRel));
+        wp.input(Input::Func(Func::MarRel));
+        assert_eq!(bg(&wp, " Close "), sel, "{}", screen(&wp));
+        key(&mut wp, ' ');
+        assert!(!wp.has_screens());
+        // Enter on the list selects the keyboard under the bar
+        let l = KeyboardList::new(&wp);
+        wp.push(Box::new(l));
+        wp.input(Input::Func(Func::Down));
+        wp.input(Input::Func(Func::Enter));
+        assert_eq!(wp.settings.keyboard, Some(dir.join("BETA.WPK")));
+        crate::dlg::set(true);
+        let _ = std::fs::remove_dir_all(&dir);
+        // Edit Keyboard: Tab to its choices, past those without a key; OK by Tab
+        let (mut wp, p) = boxed(false);
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg(&wp, "Create..."), sel);
+        wp.input(Input::Func(Func::MarRel));
+        wp.input(Input::Func(Func::MarRel));
+        assert_eq!(bg(&wp, " Cancel "), sel, "{}", screen(&wp));
+        wp.input(Input::Func(Func::MarRel));
+        assert_eq!(bg(&wp, " OK "), sel);
+        // Save as Macro: a file prompt box
+        let (mut wp2, _) = boxed(false);
+        key(&mut wp2, 's');
+        assert!(screen(&wp2).contains("═ Save as Macro ═") && screen(&wp2).contains("File List... F5"), "{}", screen(&wp2));
+        wp.input(Input::Func(Func::Enter));
+        assert!(!wp.has_screens());
+        // Keyboard Map: the arrows move on the map, Tab goes to the choices
+        let (mut wp, _) = boxed(true);
+        wp.input(Input::Func(Func::Right));
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg(&wp, "Create..."), sel, "{}", screen(&wp));
+        wp.input(Input::Func(Func::Right));
+        wp.input(Input::Func(Func::Right));
+        assert_eq!(bg(&wp, "Delete Mapping"), sel);
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
+        crate::dlg::set(false);
     }
 
     fn defs() -> Vec<KeyDef> {

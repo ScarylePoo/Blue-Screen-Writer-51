@@ -68,12 +68,14 @@ struct ListPick {
     names: Vec<String>,
     cur: usize,
     done: Done<usize>,
+    /// (6.x) the focus on Select, not on the list
+    on_btn: bool,
 }
 
 /// A list of names to choose one of (`cur`: where the cursor starts).
 pub fn list_screen(title: &str, names: Vec<String>, cur: usize, done: Done<usize>) -> Box<dyn Screen> {
     let cur = cur.min(names.len().saturating_sub(1));
-    Box::new(ListPick { title: title.into(), names, cur, done })
+    Box::new(ListPick { title: title.into(), names, cur, done, on_btn: false })
 }
 
 impl ListPick {
@@ -95,6 +97,18 @@ impl Screen for ListPick {
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let n = self.names.len();
+        // 6.x: Tab goes between the list (Up and Down its own) and Select;
+        // on Select the arrows move back too, Space presses it
+        if crate::dlg::on() {
+            let list = !self.on_btn && matches!(i, Input::Func(Func::Up | Func::Down));
+            if !list && crate::dlg::focus_step(i).is_some() {
+                self.on_btn = !self.on_btn;
+                return Outcome::Keep;
+            }
+            if self.on_btn && matches!(i, Input::Char(' ')) {
+                return self.input(wp, &Input::Func(Func::Enter));
+            }
+        }
         match i {
             Input::Func(Func::Up) => self.cur = self.cur.saturating_sub(1),
             Input::Func(Func::Down) => self.cur = (self.cur + 1).min(n.saturating_sub(1)),
@@ -121,6 +135,7 @@ impl Screen for ListPick {
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
         if n < self.names.len() {
             self.cur = n;
+            self.on_btn = false;
             if double {
                 (self.done)(wp, n);
                 return Outcome::Close;
@@ -147,8 +162,8 @@ impl Screen for ListPick {
                 g.text(x + 3, y + 1 + r, &line(k), st);
                 wp.hit(y + 1 + r, x + 1, x + w - 1, HitAction::Select(k));
             }
-            dlg::button(wp, g, x + w - 11, y + h - 2, "Select", true, Input::Func(Func::Enter));
-            g.cursor = Some((x + 3, y + 1 + self.cur - top));
+            dlg::button(wp, g, x + w - 11, y + h - 2, "Select", self.on_btn, Input::Func(Func::Enter));
+            g.cursor = Some(if self.on_btn { (x + w - 10, y + h - 2) } else { (x + 3, y + 1 + self.cur - top) });
         } else {
             let st = wp.theme.normal;
             g.clear(st);
@@ -869,6 +884,34 @@ mod tests {
         let got = Rc::new(RefCell::new(None));
         let g = got.clone();
         (got, Rc::new(move |_, v| *g.borrow_mut() = Some(v)))
+    }
+
+    #[test]
+    fn the_list_box_of_6_2_has_a_focus() {
+        crate::dlg::set(true);
+        let mut wp = Wp::new(80, 25);
+        let (got, done) = cell::<usize>();
+        wp.push(list_screen("Pick", vec!["One".into(), "Two".into(), "Three".into()], 0, done));
+        // Down in the list, Tab to Select (in reverse), Enter takes the row
+        wp.input(Input::Func(Func::Down));
+        wp.input(Input::Func(Func::Tab));
+        let mut g = Grid::new(80, 25, wp.theme.normal);
+        wp.draw(&mut g);
+        let t = shown(&wp);
+        let (row, l) = t.lines().enumerate().find(|(_, l)| l.contains(" Select ")).unwrap();
+        assert_eq!(g.cells[row * 80 + l[..l.find(" Select ").unwrap()].chars().count() + 1].bg, crate::dlg::SEL.bg);
+        // (the arrows on the button go back to the list)
+        wp.input(Input::Func(Func::Up));
+        wp.input(Input::Func(Func::Down));
+        wp.input(Input::Func(Func::MarRel));
+        enter(&mut wp);
+        assert_eq!(*got.borrow(), Some(2));
+        // a number still chooses at once
+        let (got, done) = cell::<usize>();
+        wp.push(list_screen("Pick", vec!["One".into(), "Two".into()], 0, done));
+        keys(&mut wp, "2");
+        assert_eq!(*got.borrow(), Some(1));
+        crate::dlg::set(false);
     }
 
     #[test]

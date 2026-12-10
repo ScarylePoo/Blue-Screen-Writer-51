@@ -191,7 +191,7 @@ pub fn open(wp: &mut Wp) {
 
 /// The editor of the colours in use (the custom set or a scheme of one's own).
 pub(crate) fn editor() -> Box<dyn Screen> {
-    Box::new(ColorSetup { row: 0, col: 0, pick: None, search: None, boxes: false })
+    Box::new(ColorSetup { row: 0, col: 0, pick: None, search: None, boxes: false, focus: crate::dlg::Focus::new(2), pick_focus: crate::dlg::Focus::new(0) })
 }
 
 /// The colour set the editor changes: a scheme of one's own when one is
@@ -230,6 +230,10 @@ pub struct ColorSetup {
     search: Option<String>,
     /// 6.x interface: the colours of the boxes are edited (Menus & Dialogs)
     boxes: bool,
+    /// 6.x interface: the focus of the box (1, 2, the list, 4, R, T, N,
+    /// OK, Cancel) and of the box Colors (the colours, OK, Cancel)
+    focus: crate::dlg::Focus,
+    pick_focus: crate::dlg::Focus,
 }
 
 impl ColorSetup {
@@ -275,6 +279,7 @@ impl Screen for ColorSetup {
         }
         self.row = (n / 2).min(self.count() - 1);
         self.col = n % 2;
+        self.focus = crate::dlg::Focus::new(2);
         Outcome::Keep
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {

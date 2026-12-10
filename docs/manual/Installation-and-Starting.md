@@ -143,7 +143,7 @@ To open it, type that line into the address bar of Windows Explorer and press En
 | `Backup` | Timed backup files (Setup, Backup Options), unless you chose another folder there. |
 | `Templates` | Your templates, unless you chose another folder (**Shift-F1**, **6**, **T**). |
 | `WPM` | Macros and keyboards kept in the settings folder (on a Mac the place where new ones are recorded; see [Macros and Keyboard Layouts](Macros-and-Keyboard-Layouts)). |
-| `autocorrect.txt` | Your own autocorrect list. |
+| `autocorrect.txt` | Your own autocorrect list (the QuickCorrect list of the 6.2 interface): `wrong=right` lines, `DE:wrong=right` for one language, `!word` for a built-in entry you deleted. |
 | `spell_lang.txt` | The speller language you chose last. |
 | `sup_xx.txt` | Words you added to the speller, one file per language (for example `sup_de.txt`): the supplemental dictionary of that language, unless Speller Setup names others. |
 | `hyph_prompt.txt` | The setting Prompt for Hyphenation. |

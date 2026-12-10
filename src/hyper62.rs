@@ -257,10 +257,13 @@ fn change(wp: &mut Wp, at: usize, url: &str, button: bool) {
 
 /// The Hypertext box of 6.2 (Alt-F5, 6), or its choices in 5.1 (extras).
 pub fn menu() -> Box<dyn Screen> {
-    Box::new(Menu)
+    Box::new(Menu { focus: dlg::Focus::new(ITEMS.len()) })
 }
 
-struct Menu;
+/// The focus of the 6.2 box: the items, then OK and Cancel.
+struct Menu {
+    focus: dlg::Focus,
+}
 
 const ITEMS: [(char, &str); 8] = [
     ('1', "~Create Link..."),
@@ -275,6 +278,18 @@ const ITEMS: [(char, &str); 8] = [
 
 impl Screen for Menu {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the 6.2 box: Tab and the arrows move the focus, Enter or Space acts on it
+        if dlg::on() {
+            if self.focus.key(i, ITEMS.len() + 2) {
+                return Outcome::Keep;
+            }
+            if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.focus.at < ITEMS.len() {
+                return self.input(wp, &Input::Char(ITEMS[self.focus.at].0));
+            }
+            if *i == Input::Char(' ') {
+                return Outcome::Close;
+            }
+        }
         let c = match i {
             Input::Char(c) => c.to_ascii_lowercase(),
             Input::Func(Func::Exit | Func::Cancel | Func::Esc | Func::Enter) => return Outcome::Close,
@@ -331,12 +346,20 @@ impl Screen for Menu {
                     dlg::choice_off(g, x + 2, row, *n, &label);
                 } else {
                     dlg::choice(wp, g, x + 2, row, *n, &label, false);
+                    if self.focus.is(k) {
+                        dlg::label(g, x + 5, row, &label, true);
+                    }
                 }
             }
             let by = y + h - 2;
-            let b = dlg::button(wp, g, x + w - 19, by, "OK", true, Input::Func(Func::Exit));
-            dlg::button(wp, g, b + 1, by, "Cancel", false, Input::Func(Func::Cancel));
-            g.cursor = Some((x + w - 18, by));
+            let at = self.focus.at;
+            let b = dlg::button(wp, g, x + w - 19, by, "OK", at != ITEMS.len() + 1, Input::Func(Func::Exit));
+            dlg::button(wp, g, b + 1, by, "Cancel", at == ITEMS.len() + 1, Input::Func(Func::Cancel));
+            g.cursor = Some(match at {
+                k if k < ITEMS.len() => (x + 5, y + 2 + k + usize::from(k == ITEMS.len() - 1)),
+                k if k == ITEMS.len() => (x + w - 18, by),
+                _ => (b + 2, by),
+            });
             return;
         }
         let row = g.rows - 1;
@@ -370,14 +393,22 @@ struct LinkBox {
     button: bool,
     /// the field being typed
     typing: Option<usize>,
+    /// the focus of the 6.2 box: 0 to 4 the fields of `FIELD_OF`, 5 and 6
+    /// the appearance, 7 File List, 8 QuickList, 9 OK, 10 Cancel
+    focus: dlg::Focus,
 }
+
+/// The places of the link box: the keys of its fields and choices.
+const LINK_KEYS: [char; 7] = ['1', '2', 'b', '3', '4', '5', '6'];
+const LINK_OK: usize = 9;
 
 impl LinkBox {
     fn new(wp: &Wp, at: Option<usize>) -> LinkBox {
-        let mut b = LinkBox { at, kind: 0, f: Default::default(), button: false, typing: Some(0) };
+        let mut b = LinkBox { at, kind: 0, f: Default::default(), button: false, typing: Some(0), focus: dlg::Focus::new(0) };
         let els = &wp.ed_ref().doc.els;
         if let Some(El::Code(Code::Link(u))) = at.and_then(|k| els.get(k)) {
             b.typing = None;
+            b.focus = dlg::Focus::new(LINK_OK);
             b.kind = kind_of(u);
             b.button = els.get(at.unwrap() + 1).is_some_and(is_button);
             match b.kind {
@@ -419,8 +450,61 @@ impl LinkBox {
 
 const FIELD_OF: [(char, u8, usize); 5] = [('1', 0, 0), ('2', 1, 1), ('b', 1, 2), ('3', 2, 3), ('4', 3, 4)];
 
+impl LinkBox {
+    /// The file field F5 and F6 fill: the macro's while that is the action, else the document's.
+    fn file_field(&self) -> usize {
+        if self.kind == 2 { 3 } else { 1 }
+    }
+}
+
 impl Screen for LinkBox {
+    fn takes_file(&self) -> bool {
+        true
+    }
+    /// File List and QuickList (F5, F6): the document (or macro) linked to.
+    fn take_file(&mut self, _wp: &mut Wp, path: &str, _select: bool) -> Outcome {
+        let f = self.file_field();
+        self.kind = if f == 3 { 2 } else { 1 };
+        self.f[f] = path.to_string();
+        self.typing = None;
+        Outcome::Keep
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // 6.x: F5 File List, F6 QuickList, for the document or macro to link to
+        if dlg::on() && matches!(i, Input::Func(Func::List | Func::Bold)) {
+            let f = self.file_field();
+            let (dir, pat) = if f == 3 { (wp.macro_dirs.iter().find(|d| d.is_dir()).cloned(), "*.WPM") } else { (None, "*.*") };
+            let spec = crate::fileprompt::list_spec(wp, &self.f[f], dir.as_deref(), pat);
+            if matches!(i, Input::Func(Func::Bold)) {
+                let (d, _) = crate::filelist::split_pattern(std::path::Path::new(&spec));
+                return Outcome::Push(crate::quickfinder::quicklist(None, d));
+            }
+            return Outcome::Push(crate::fileprompt::select_list(wp, &spec));
+        }
+        // the 6.2 box: Tab and the arrows end the typing and move the
+        // focus; Enter or Space acts on the place with it
+        if dlg::on() {
+            if self.focus.key(i, LINK_OK + 2) {
+                self.typing = None;
+                return Outcome::Keep;
+            }
+            if self.typing.is_some() {
+                if *i == Input::Func(Func::Enter) {
+                    // (the typing ends; Enter once more makes the link)
+                    self.typing = None;
+                    self.focus.at = LINK_OK;
+                    return Outcome::Keep;
+                }
+            } else if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.focus.at != LINK_OK {
+                let k = match self.focus.at {
+                    k if k < LINK_KEYS.len() => Input::Char(LINK_KEYS[k]),
+                    7 => Input::Func(Func::List),
+                    8 => Input::Func(Func::Bold),
+                    _ => Input::Func(Func::Cancel),
+                };
+                return self.input(wp, &k);
+            }
+        }
         if let Some(k) = self.typing {
             match i {
                 Input::Char(c) => self.f[k].push(*c),
@@ -440,9 +524,10 @@ impl Screen for LinkBox {
         match i {
             Input::Char(c) => {
                 let c = c.to_ascii_lowercase();
-                if let Some((_, kind, f)) = FIELD_OF.iter().find(|x| x.0 == c) {
+                if let Some((n, (_, kind, f))) = FIELD_OF.iter().enumerate().find(|x| x.1 .0 == c) {
                     self.kind = *kind;
                     self.typing = Some(*f);
+                    self.focus.at = n;
                 }
                 match c {
                     '5' | 'h' => self.button = false,
@@ -495,6 +580,10 @@ impl Screen for LinkBox {
             let r = y + 2 + n;
             let label = if *f == 2 { format!("    ~{}", labels[n]) } else { format!("{} {}", if self.kind == *kind { "(•)" } else { "( )" }, labels[n]) };
             dlg::choice(wp, g, x + 4, r, key.to_ascii_uppercase(), &label, false);
+            if self.focus.is(n) && self.typing.is_none() {
+                dlg::label(g, x + 7, r, &label, true);
+                cursor = Some((x + 7, r));
+            }
             g.fill_row(r, fx, x + w - 4, ' ', dlg::BTN);
             let e = g.text(fx, r, &self.f[*f].chars().take(x + w - 5 - fx).collect::<String>(), dlg::BTN);
             if self.typing == Some(*f) {
@@ -502,12 +591,33 @@ impl Screen for LinkBox {
             }
         }
         dlg::inner(g, x + 2, y + 8, 30, 4, "Hypertext Appearance");
-        dlg::choice(wp, g, x + 4, y + 9, '5', &format!("{} ~Highlighted Text", if self.button { "( )" } else { "(•)" }), false);
-        dlg::choice(wp, g, x + 4, y + 10, '6', &format!("{} B~utton (Graphic)", if self.button { "(•)" } else { "( )" }), false);
+        let looks = [format!("{} ~Highlighted Text", if self.button { "( )" } else { "(•)" }), format!("{} B~utton (Graphic)", if self.button { "(•)" } else { "( )" })];
+        for (k, label) in looks.iter().enumerate() {
+            dlg::choice(wp, g, x + 4, y + 9 + k, (b'5' + k as u8) as char, label, false);
+            if self.focus.is(5 + k) {
+                dlg::label(g, x + 7, y + 9 + k, label, true);
+                cursor = Some((x + 7, y + 9 + k));
+            }
+        }
         let by = y + h - 2;
-        let b = dlg::button(wp, g, x + w - 21, by, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 1, by, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = cursor.or(Some((x + w - 20, by)));
+        let at = self.focus.at;
+        let e = crate::fileprompt::key_button(wp, g, x + 2, by, "File List... F5", Some(Input::Func(Func::List)));
+        crate::fileprompt::key_button(wp, g, e + 1, by, "QuickList... F6", Some(Input::Func(Func::Bold)));
+        // (the one with the focus in reverse)
+        for (k, bx, label) in [(7, x + 3, "File List... F5"), (8, e + 2, "QuickList... F6")] {
+            if at == k {
+                dlg::label(g, bx, by, label, true);
+            }
+        }
+        let b = dlg::button(wp, g, x + w - 21, by, "OK", at < 7 || at == LINK_OK, Input::Func(Func::Exit));
+        dlg::button(wp, g, b + 1, by, "Cancel", at == LINK_OK + 1, Input::Func(Func::Cancel));
+        let place = match at {
+            7 => Some((x + 3, by)),
+            8 => Some((e + 2, by)),
+            10 => Some((b + 2, by)),
+            _ => None,
+        };
+        g.cursor = cursor.or(place).or(Some((x + w - 20, by)));
     }
 }
 
@@ -657,6 +767,58 @@ mod tests {
         assert!(wp.message.as_deref().is_some_and(|m| m.contains("No more")));
         delete(&mut wp);
         assert!(codes(&wp).starts_with("Start here"), "{}", codes(&wp));
+        crate::dlg::set(false);
+    }
+
+    /// The focus (forum): Tab and the arrows in the Hypertext box and in
+    /// Create Hypertext Link; Enter does what the key of the place does.
+    #[test]
+    fn tab_moves_the_focus_in_the_hypertext_boxes() {
+        let bg = |wp: &Wp, s: &str| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            let t = screen(wp);
+            let (y, line) = t.lines().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{t}"));
+            g.cells[y * g.cols + line[..line.find(s).unwrap()].chars().count()].bg
+        };
+        let mut wp = doc(true);
+        f(&mut wp, Func::Block);
+        f(&mut wp, Func::WordRight);
+        f(&mut wp, Func::Left);
+        wp.push(menu());
+        // from OK: Down Down is 1 Create Link, Enter opens it
+        assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        f(&mut wp, Func::Down);
+        f(&mut wp, Func::Down);
+        assert_eq!(bg(&wp, "Create Link"), crate::dlg::SEL.bg, "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
+        assert!(screen(&wp).contains("═ Create Hypertext Link ═"), "{}", screen(&wp));
+        // typing into the first field; Tab ends it, five more Tabs: Button, Space marks it
+        keys(&mut wp, "end");
+        for _ in 0..6 {
+            f(&mut wp, Func::Tab);
+        }
+        assert_eq!(bg(&wp, "Button (Graphic)"), crate::dlg::SEL.bg, "{}", screen(&wp));
+        keys(&mut wp, " ");
+        assert!(screen(&wp).contains("6. (•) Button"), "{}", screen(&wp));
+        // Tab Tab Tab: OK, Enter makes the link
+        for _ in 0..3 {
+            f(&mut wp, Func::Tab);
+        }
+        assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
+        assert!(codes(&wp).starts_with("[Link:#end][Hypertext Button]Start[Link End] here"), "{}", codes(&wp));
+        // the box again: Up from OK is 9 Hypertext is Active, Space ticks it
+        wp.push(menu());
+        f(&mut wp, Func::Up);
+        keys(&mut wp, " ");
+        assert!(screen(&wp).contains("9. [X] Hypertext is Active"), "{}", screen(&wp));
+        // Tab Tab: Cancel
+        f(&mut wp, Func::Tab);
+        f(&mut wp, Func::Tab);
+        f(&mut wp, Func::Enter);
+        assert!(!wp.has_screens());
+        set_active(false);
         crate::dlg::set(false);
     }
 

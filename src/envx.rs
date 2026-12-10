@@ -334,12 +334,28 @@ pub fn display_characters() -> Box<dyn Screen> {
     form
 }
 
-/// Setup, Mouse.
-pub fn mouse() -> Box<dyn Screen> {
+/// Setup, Mouse.  6.x: the numbers of 6.2 (1 Type, 2 Port, 3 Double-click
+/// Interval, 4 Acceleration Factor, 5 Left-handed Mouse; the letters work
+/// too), what the system decides dim, and OK and Cancel.
+pub fn mouse_box(wp: &Wp) -> Box<dyn Screen> {
+    let mut f = mouse();
+    if crate::dlg::on() {
+        let was = wp.settings.env.double_click;
+        f.cancel = Some(Rc::new(move |wp: &mut Wp| {
+            if wp.settings.env.double_click != was {
+                set(wp, |e| e.double_click = was);
+            }
+        }));
+    }
+    f
+}
+
+/// Setup, Mouse (the box without its Cancel).
+pub fn mouse() -> Box<crate::menus::Form> {
     let six = crate::dlg::on();
     let theirs = |key, label| item(key, label, |_| vec!["(set in your system)".into()], Edit::None);
     let dbl = item(
-        if six { 'D' } else { '3' },
+        '3',
         if six { "~Double-click Interval" } else { "~Double Click Interval" },
         |wp| vec![format!("{} (100ths of a second)", wp.settings.env.double_click)],
         Edit::Fields(Rc::new(|wp, v| match v[0].split_whitespace().next().unwrap_or("").parse::<u32>() {
@@ -348,7 +364,7 @@ pub fn mouse() -> Box<dyn Screen> {
         })),
     );
     let items = if six {
-        vec![theirs('T', "~Type and Port"), dbl, theirs('A', "~Acceleration Factor"), theirs('L', "~Left-handed Mouse")]
+        vec![theirs('1', "~Type..."), theirs('2', "~Port"), dbl, theirs('4', "~Acceleration Factor"), theirs('5', "~Left-handed Mouse")]
     } else {
         vec![theirs('1', "~Type and Port"), dbl, theirs('5', "~Acceleration Factor"), theirs('6', "~Left-Handed Mouse")]
     };

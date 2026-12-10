@@ -443,7 +443,7 @@ pub fn edit_in_use(wp: &mut Wp) {
 }
 
 pub fn select_screen() -> Box<dyn Screen> {
-    Box::new(BarList { sel: None, search: None })
+    Box::new(BarList { sel: None, search: None, focus: dlg::Focus::new(0) })
 }
 
 /// View, Button Bar Setup, Select.
@@ -459,7 +459,7 @@ pub fn open_options(wp: &mut Wp) {
 
 pub fn options_screen(wp: &Wp) -> Box<dyn Screen> {
     if dlg::on() {
-        return Box::new(Options { pos: wp.settings.bars.pos });
+        return Box::new(Options { pos: wp.settings.bars.pos, focus: dlg::Focus::new(POS.len()) });
     }
     let items: Vec<&str> = POS.iter().map(|p| p.2).collect();
     MenuLine::new(&items, |wp, k| {
@@ -486,7 +486,7 @@ pub fn setup_menu51() -> Box<dyn Screen> {
 /// or a full 5.1 screen: the rows, the choices and what they do; the
 /// choices of `off` are not available now (dim in the box).
 #[allow(clippy::too_many_arguments)]
-fn draw_list(wp: &Wp, g: &mut Grid, title: &str, rows: &[String], k: usize, choices: &[(char, &str)], off: &[char], search: Option<&str>, footer: &str) {
+fn draw_list(wp: &Wp, g: &mut Grid, title: &str, rows: &[String], k: usize, choices: &[(char, &str)], off: &[char], search: Option<&str>, footer: &str, focus: dlg::Focus) {
     if !dlg::on() {
         let st = wp.theme.normal;
         g.clear(st);
@@ -533,11 +533,20 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, rows: &[String], k: usize, choi
             dlg::choice_off(g, lx + lw + 2, y + 3 + n, *key, label);
         } else {
             dlg::choice(wp, g, lx + lw + 2, y + 3 + n, *key, label, n == 0);
+            if focus.is(1 + n) {
+                dlg::label(g, lx + lw + 5, y + 3 + n, label, true);
+            }
         }
     }
-    let bx = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", false, Input::Func(Func::Exit));
-    dlg::button(wp, g, bx + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
-    g.cursor = Some((lx + 2, y + 3 + k - top));
+    let ok = 1 + choices.len();
+    let bx = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", focus.is(ok), Input::Func(Func::Exit));
+    dlg::button(wp, g, bx + 2, y + h - 2, "Cancel", focus.is(ok + 1), Input::Func(Func::Cancel));
+    g.cursor = Some(match focus.at {
+        0 => (lx + 2, y + 3 + k - top),
+        n if n < ok => (lx + lw + 5, y + 2 + n),
+        n if n == ok => (x + w - 19, y + h - 2),
+        _ => (bx + 3, y + h - 2),
+    });
     if let Some(s) = search {
         let c = g.text(x + 3, y + h - 2, "Name Search: ", dlg::BOX);
         g.cursor = Some((g.text(c, y + h - 2, s, dlg::BOX), y + h - 2));
@@ -545,6 +554,32 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, rows: &[String], k: usize, choi
 }
 
 const LIST_HIT: usize = 100;
+
+/// Tab, Shift-Tab and the arrows in a box of 6.2 whose place 0 is a list
+/// (`n` places in all): while the list has the focus Up and Down are its
+/// own.  True: the focus moved.
+fn ring_key(focus: &mut dlg::Focus, i: &Input, n: usize) -> bool {
+    if !dlg::on() || (focus.at == 0 && matches!(i, Input::Func(Func::Up | Func::Down))) {
+        return false;
+    }
+    focus.key(i, n)
+}
+
+/// Enter or Space on place `at` of a box whose places are the list, the
+/// `keys` of its choices, OK and Cancel: the key that does the same
+/// (`None`: the key as it is).
+fn ring_act(i: &Input, at: usize, keys: &[char]) -> Option<Input> {
+    if !dlg::on() || !matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+        return None;
+    }
+    let a = match at {
+        0 => Input::Func(Func::Enter),
+        k if k <= keys.len() => Input::Char(keys[k - 1]),
+        k if k == keys.len() + 1 => Input::Func(Func::Exit),
+        _ => Input::Func(Func::Cancel),
+    };
+    (a != *i).then_some(a)
+}
 
 /// Name Search typing in a list; Some = the key was for it.
 fn search_key(search: &mut Option<String>, sel: &mut Option<usize>, names: &[String], i: &Input) -> Option<Outcome> {
@@ -574,7 +609,11 @@ fn search_key(search: &mut Option<String>, sel: &mut Option<usize>, names: &[Str
 pub struct BarList {
     sel: Option<usize>,
     search: Option<String>,
+    /// the focus of the 6.2 box: the list, the six choices, OK, Cancel
+    focus: dlg::Focus,
 }
+
+const LIST_KEYS: [char; 6] = ['1', '2', '3', '4', '5', 'n'];
 
 impl BarList {
     /// The bars: name in settings (`""` built-in) and name shown.
@@ -666,6 +705,10 @@ impl Screen for BarList {
         if let Some(o) = search_key(&mut self.search, &mut self.sel, &names, i) {
             return o;
         }
+        if ring_key(&mut self.focus, i, LIST_KEYS.len() + 3) {
+            return Outcome::Keep;
+        }
+        let i = &ring_act(i, self.focus.at, &LIST_KEYS).unwrap_or_else(|| i.clone());
         let k = self.sel(wp, &list);
         match i {
             Input::Func(Func::Up) => self.sel = Some(k.saturating_sub(1)),
@@ -692,7 +735,7 @@ impl Screen for BarList {
         let title = if dlg::on() { "Select Button Bar" } else { "Button Bar Setup: Select" };
         // the built-in bar cannot be deleted or renamed
         let off: &[char] = if list[k].0.is_empty() { &['4', '5'] } else { &[] };
-        draw_list(wp, g, title, &rows, k, &choices, off, self.search.as_deref(), ": 1");
+        draw_list(wp, g, title, &rows, k, &choices, off, self.search.as_deref(), ": 1", self.focus);
     }
 }
 
@@ -704,12 +747,16 @@ pub struct BarEdit {
     work: Rc<RefCell<Vec<Button>>>,
     sel: Rc<Cell<usize>>,
     moving: bool,
+    /// the focus of the 6.2 box: the list, the five choices, OK, Cancel
+    focus: dlg::Focus,
 }
+
+const EDIT_KEYS: [char; 5] = ['1', '2', '3', '4', '5'];
 
 impl BarEdit {
     pub fn open(name: &str) -> Box<dyn Screen> {
         let work = load(name).unwrap_or_default();
-        Box::new(BarEdit { name: name.to_string(), work: Rc::new(RefCell::new(work)), sel: Rc::new(Cell::new(0)), moving: false })
+        Box::new(BarEdit { name: name.to_string(), work: Rc::new(RefCell::new(work)), sel: Rc::new(Cell::new(0)), moving: false, focus: dlg::Focus::new(0) })
     }
 
     fn save(&self, wp: &mut Wp) {
@@ -734,6 +781,14 @@ impl Screen for BarEdit {
         Outcome::Keep
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if !self.moving {
+            if ring_key(&mut self.focus, i, EDIT_KEYS.len() + 3) {
+                return Outcome::Keep;
+            }
+            if let Some(a) = ring_act(i, self.focus.at, &EDIT_KEYS) {
+                return self.input(wp, &a);
+            }
+        }
         let n = self.work.borrow().len();
         let k = self.sel.get().min(n.saturating_sub(1));
         let to = match i {
@@ -786,7 +841,7 @@ impl Screen for BarEdit {
             }
             '3' | 'c' => {
                 let (work, sel) = (self.work.clone(), self.sel.clone());
-                Outcome::Push(Prompt::new("Macro:", "", move |_wp, s| {
+                Outcome::Push(crate::fileprompt::FilePrompt::new(Prompt::new("Macro:", "", move |_wp, s| {
                     let s = s?;
                     let m = s.trim();
                     if !m.is_empty() {
@@ -795,7 +850,7 @@ impl Screen for BarEdit {
                         insert(&work, &sel, Button { label: label.into(), act: Act::Macro(m.into()) });
                     }
                     None
-                }))
+                }), "bbar_macro"))
             }
             '4' | 'd' => {
                 if n > 0 {
@@ -848,23 +903,33 @@ impl Screen for BarEdit {
             if rows.is_empty() {
                 g.text(lx + 2, y + 3, "(no buttons yet)", dlg::BOX);
             }
+            let at = self.focus.at;
             for (n, (key, label)) in choices.iter().enumerate() {
                 // Delete needs a button, Move two
                 if (*key == '4' && rows.is_empty()) || (*key == '5' && rows.len() < 2) {
                     dlg::choice_off(g, lx + lw + 2, y + 3 + n, *key, label);
                 } else {
                     dlg::choice(wp, g, lx + lw + 2, y + 3 + n, *key, label, false);
+                    if at == 1 + n {
+                        dlg::label(g, lx + lw + 5, y + 3 + n, label, true);
+                    }
                 }
             }
             if self.moving {
                 g.text(x + 3, y + bh - 2, "Move with the arrows, Enter when done", dlg::MN);
             }
-            let bx = dlg::button(wp, g, x + bw - 20, y + bh - 2, "OK", true, Input::Func(Func::Exit));
-            dlg::button(wp, g, bx + 2, y + bh - 2, "Cancel", false, Input::Func(Func::Cancel));
-            g.cursor = Some((lx + 2, y + 3 + k - top));
+            let ok = 1 + choices.len();
+            let bx = dlg::button(wp, g, x + bw - 20, y + bh - 2, "OK", at == 0 || at == ok, Input::Func(Func::Exit));
+            dlg::button(wp, g, bx + 2, y + bh - 2, "Cancel", at == ok + 1, Input::Func(Func::Cancel));
+            g.cursor = Some(match at {
+                0 => (lx + 2, y + 3 + k - top),
+                n if n < ok => (lx + lw + 5, y + 2 + n),
+                n if n == ok => (x + bw - 19, y + bh - 2),
+                _ => (bx + 3, y + bh - 2),
+            });
             return;
         }
-        draw_list(wp, g, &title, &rows, k, &choices, &[], None, ": 0");
+        draw_list(wp, g, &title, &rows, k, &choices, &[], None, ": 0", self.focus);
         if rows.is_empty() {
             g.text(2, 2, "(no buttons yet)", wp.theme.normal);
         }
@@ -894,11 +959,13 @@ pub struct Pick {
     sel: usize,
     find: String,
     done: Option<Box<dyn FnOnce(&mut Wp, usize)>>,
+    /// the focus of the 6.2 box: the list, OK, Cancel
+    focus: dlg::Focus,
 }
 
 impl Pick {
     fn open(title: &'static str, items: Vec<String>, done: impl FnOnce(&mut Wp, usize) + 'static) -> Box<dyn Screen> {
-        Box::new(Pick { title, items, sel: 0, find: String::new(), done: Some(Box::new(done)) })
+        Box::new(Pick { title, items, sel: 0, find: String::new(), done: Some(Box::new(done)), focus: dlg::Focus::new(0) })
     }
 
     fn take(&mut self, wp: &mut Wp) -> Outcome {
@@ -921,6 +988,12 @@ impl Screen for Pick {
         if double { self.take(wp) } else { Outcome::Keep }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if ring_key(&mut self.focus, i, 3) {
+            return Outcome::Keep;
+        }
+        if dlg::on() && self.focus.at > 0 && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+            return if self.focus.at == 1 { self.take(wp) } else { Outcome::Close };
+        }
         let last = self.items.len().saturating_sub(1);
         match i {
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
@@ -971,8 +1044,13 @@ impl Screen for Pick {
         let e = g.text(c, fr, &self.find, st);
         g.cursor = Some((e, fr));
         if dlg::on() {
-            let bx = dlg::button(wp, g, x + w - 18, fr + 1, "OK", true, Input::Func(Func::Enter));
-            dlg::button(wp, g, bx + 2, fr + 1, "Cancel", false, Input::Func(Func::Cancel));
+            let bx = dlg::button(wp, g, x + w - 18, fr + 1, "OK", !self.focus.is(2), Input::Func(Func::Enter));
+            dlg::button(wp, g, bx + 2, fr + 1, "Cancel", self.focus.is(2), Input::Func(Func::Cancel));
+            match self.focus.at {
+                1 => g.cursor = Some((x + w - 17, fr + 1)),
+                2 => g.cursor = Some((bx + 3, fr + 1)),
+                _ => {}
+            }
         } else {
             g.text(40, fr, "Enter chooses; Cancel goes back", st);
         }
@@ -983,6 +1061,8 @@ impl Screen for Pick {
 /// their text: pictures have no meaning on a text screen.
 pub struct Options {
     pos: Pos,
+    /// the focus: the four positions, OK, Cancel
+    focus: dlg::Focus,
 }
 
 impl Screen for Options {
@@ -990,6 +1070,20 @@ impl Screen for Options {
         ScreenKind::Menu(0)
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if self.focus.key(i, POS.len() + 2) {
+            return Outcome::Keep;
+        }
+        // Enter or Space: the position with the focus, OK or Cancel
+        if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+            match self.focus.at {
+                k if k < POS.len() => {
+                    self.pos = POS[k].0;
+                    return Outcome::Keep;
+                }
+                k if k > POS.len() => return Outcome::Close,
+                _ => return self.input(wp, &Input::Func(Func::Exit)),
+            }
+        }
         match i {
             Input::Char(c @ '1'..='4') => self.pos = POS[(*c as u8 - b'1') as usize].0,
             Input::Char(c) => {
@@ -1016,17 +1110,21 @@ impl Screen for Options {
         for (k, (p, _, label)) in POS.iter().enumerate() {
             let c = g.text(x + 3, y + 3 + k, &format!("{}. ", k + 1), dlg::MN);
             let e = g.text(c, y + 3 + k, &format!("({}) ", if *p == self.pos { '■' } else { ' ' }), dlg::BOX);
-            let e = g.text_mn(e, y + 3 + k, label, dlg::BOX, dlg::MN);
+            let e = dlg::label(g, e, y + 3 + k, label, self.focus.is(k));
             wp.hit(y + 3 + k, x + 3, e, HitAction::Input(Input::Char((b'1' + k as u8) as char)));
         }
         dlg::inner(g, x + 25, y + 2, 28, 6, "Style");
         g.text(x + 27, y + 3, "Text Only", dlg::BOX);
         g.text(x + 27, y + 5, "(the buttons show their", dlg::BOX);
         g.text(x + 27, y + 6, "names)", dlg::BOX);
-        let bx = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, bx + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
-        let k = POS.iter().position(|p| p.0 == self.pos).unwrap_or(0);
-        g.cursor = Some((x + 7, y + 3 + k));
+        let n = POS.len();
+        let bx = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", self.focus.at <= n, Input::Func(Func::Exit));
+        dlg::button(wp, g, bx + 2, y + h - 2, "Cancel", self.focus.is(n + 1), Input::Func(Func::Cancel));
+        g.cursor = Some(match self.focus.at {
+            k if k < n => (x + 10, y + 3 + k),
+            k if k == n => (x + w - 19, y + h - 2),
+            _ => (bx + 3, y + h - 2),
+        });
     }
 }
 

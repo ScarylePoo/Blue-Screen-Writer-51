@@ -37,6 +37,9 @@ pub struct Settings {
     /// Draw bold/italic/underline with real typography on the edit screen
     /// (otherwise colours only, like DOS).
     pub typographic: bool,
+    /// With typography: bold text also in the heavy letters of the bold
+    /// font (otherwise bold shows only by its colour, as on a DOS screen).
+    pub bold_heavy: bool,
     /// The format of a new document saved without an extension, and the
     /// one offered for a document opened from a format that is not written
     /// (an extension from `fileio::SAVE_FORMATS`).
@@ -179,6 +182,7 @@ impl Default for Settings {
             repeat_value: 8,
             initial_codes: String::new(),
             typographic: true,
+            bold_heavy: false,
             default_format: "docx".into(),
             block_stays: false,
             quickmark_on_save: false,
@@ -315,6 +319,7 @@ impl Settings {
                 "repeat_value" => s.repeat_value = v.parse().unwrap_or(8).max(1),
                 "initial_codes" => s.initial_codes = v.to_string(),
                 "typographic" => s.typographic = v == "yes",
+                "bold_heavy" => s.bold_heavy = v == "yes",
                 "default_format" => s.default_format = v.to_ascii_lowercase(),
                 "block_stays" => s.block_stays = v == "yes",
                 "quickmark_on_save" => s.quickmark_on_save = v == "yes",
@@ -408,6 +413,7 @@ impl Settings {
         t.push_str(&format!("repeat_value={}\n", self.repeat_value));
         t.push_str(&format!("initial_codes={}\n", self.initial_codes));
         t.push_str(&format!("typographic={}\n", yes(self.typographic)));
+        t.push_str(&format!("bold_heavy={}\n", yes(self.bold_heavy)));
         t.push_str(&format!("default_format={}\n", self.default_format));
         t.push_str(&format!("block_stays={}\n", yes(self.block_stays)));
         if self.quickmark_on_save {

@@ -150,13 +150,22 @@ pub struct Form {
     /// The first label of an item with several is a heading without a
     /// value of its own (Table Options: Spacing Between Text and Lines).
     pub headings: bool,
+    /// The 6.x box: the item with the focus (Tab and the arrows move it,
+    /// Enter acts on it); the number of items = the Close button, where
+    /// 6.2 starts.
+    pub focus: usize,
+    /// The 6.x box: the choice with the focus in the list of choices.
+    choice_focus: usize,
+    /// The 6.x box has OK and Cancel (as 6.2's Mouse box) instead of
+    /// Close: Cancel (Esc) calls this to put back what the box changed.
+    pub cancel: Option<Rc<dyn Fn(&mut Wp)>>,
 }
 
 impl Form {
     pub fn new(title: &str, items: Vec<Item>) -> Box<Form> {
         // Setup, Display: the 5.1 menus without the choices from 6.x
         let items: Vec<Item> = items.into_iter().filter(|it| !crate::dlg::hidden(title, it.key)).collect();
-        Box::new(Form { title: title.into(), items, editing: None, choice: None, footer: "Selection: 0".into(), value_col: 44, headings: false })
+        Box::new(Form { title: title.into(), items, editing: None, choice: None, footer: "Selection: 0".into(), value_col: 44, headings: false, focus: usize::MAX, choice_focus: 0, cancel: None })
     }
 }
 
@@ -211,6 +220,7 @@ impl Form {
     /// same items, numbers and values, a Close button for F7.
     fn draw_box(&self, wp: &Wp, g: &mut Grid) {
         use crate::dlg;
+        let under = if self.choice.is_some() { g.cells.clone() } else { Vec::new() };
         // one line per label: (item, sub-row, value)
         let mut lines: Vec<(usize, usize, String)> = Vec::new();
         for (k, it) in self.items.iter().enumerate() {
@@ -224,6 +234,13 @@ impl Form {
                 }
                 lines.push((k, s, v));
             }
+        }
+        // (6.2: groups side by side, `dlg::bands`, when the screen has room)
+        if let Some(radios) = self.draw_bands(wp, g, &lines) {
+            if self.choice.is_some_and(|ci| !radios.contains(&self.items[ci].key)) {
+                self.draw_choice(wp, g, &under);
+            }
+            return;
         }
         let lw = lines.iter().map(|&(k, s, _)| dlg::width(self.items[k].labels[s]) + 3).max().unwrap_or(0);
         // (a box too wide for the screen takes the whole width, and one
@@ -239,23 +256,48 @@ impl Form {
         // (6.2: a blank line above and below the items, and between them
         // when the box has room for it)
         let keys: Vec<(char, usize)> = self.items.iter().map(|it| (it.key, it.labels.len())).collect();
-        let sp = dlg::Spacing::new(&self.title, &keys, g.rows);
+        let sp = dlg::Spacing::framed(&self.title, &keys, g.rows);
+        // (6.2: titled frames around groups of items, `dlg::frames`; the
+        // items move in by two columns, the box grows by four)
+        let groups = sp.frame_lines(&self.title, &keys);
+        let ind = if groups.is_empty() { 0 } else { 2 };
+        let w = (w + 2 * ind).min(g.cols);
         let h = sp.height().min(g.rows.saturating_sub(1)).max(4);
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, &self.title);
+        let (x, w) = (x + ind, w - 2 * ind);
+        for &(top, n, t) in &groups {
+            dlg::group(g, x, y + 1 + sp.top + top, w, n, t);
+        }
         let vcol = x + 2 + lw + gap;
         let mut cursor = None;
+        let mut focus_at = None;
         for (k, s, v) in lines.iter() {
             let (it, row) = (&self.items[*k], y + 1 + sp.top + sp.at[*k] + s);
             // (what the screen has no room for is left out)
             if row + 3 >= y + h {
                 continue;
             }
+            // (a choice that can do nothing here: dim, without the mouse)
+            if matches!(it.edit, Edit::None) {
+                let st = dlg::dim();
+                if *s == 0 {
+                    g.text(x + 2, row, &format!("{}. ", it.key), st);
+                }
+                g.text_mn(x + 5, row, it.labels[*s], st, st);
+                g.text(vcol, row, &fit_value(v, (x + w).saturating_sub(2 + vcol)), st);
+                continue;
+            }
             if *s == 0 {
                 g.text(x + 2, row, &format!("{}. ", it.key), dlg::MN);
                 wp.hit(row, x + 1, x + w - 1, crate::ui::HitAction::Input(Input::Char(it.key)));
             }
-            g.text_mn(x + 5, row, it.labels[*s], dlg::BOX, dlg::MN);
+            if *s == 0 && self.focus == *k {
+                dlg::label(g, x + 5, row, it.labels[0], true);
+                focus_at = Some((x + 5, row));
+            } else {
+                g.text_mn(x + 5, row, it.labels[*s], dlg::BOX, dlg::MN);
+            }
             let room = (x + w).saturating_sub(2 + vcol);
             let editing = matches!(&self.editing, Some((ei, es, _, _)) if ei == k && es == s);
             let n = v.chars().count();
@@ -274,24 +316,260 @@ impl Form {
             }
         }
         let by = y + h - 2;
-        dlg::button(wp, g, x + w - 10, by, "Close", true, Input::Func(crate::keys::Func::Exit));
-        g.cursor = cursor.or(Some((x + w - 9, by)));
-        // the choices of one item: a small list on top
+        if self.cancel.is_some() {
+            // OK and Cancel (the focus on OK, where Enter takes it)
+            dlg::button(wp, g, x + w - 17, by, "OK", self.focus >= self.items.len() && self.focus != CANCEL_FOCUS, Input::Func(crate::keys::Func::Exit));
+            dlg::button(wp, g, x + w - 11, by, "Cancel", self.focus == CANCEL_FOCUS, Input::Func(crate::keys::Func::Cancel));
+        } else {
+            dlg::button(wp, g, x + w - 10, by, "Close", self.focus >= self.items.len(), Input::Func(crate::keys::Func::Exit));
+        }
+        g.cursor = cursor.or(focus_at).or(Some((x + w - 9, by)));
+        self.draw_choice(wp, g, &under);
+    }
+
+    /// The choices of one item: a small list on top, the box under it inactive.
+    fn draw_choice(&self, wp: &Wp, g: &mut Grid, under: &[crate::grid::Cell]) {
+        use crate::dlg;
         if let Some(ci) = self.choice {
+            dlg::make_inactive(g, under);
             if let Edit::Choice(opts, _) = &self.items[ci].edit {
                 let w2 = (opts.iter().map(|o| dlg::width(o)).max().unwrap_or(0) + 9).min(g.cols);
-                let h2 = opts.len() + 2;
+                // (6.2: a blank line above and below the list, when the screen has room)
+                let pad = usize::from(opts.len() + 4 < g.rows);
+                let h2 = opts.len() + 2 + 2 * pad;
                 let (x2, y2) = dlg::place(g, w2, h2);
-                dlg::frame(g, x2, y2, w2, h2, self.items[ci].labels[0]);
+                let y2 = y2 + pad;
+                dlg::frame(g, x2, y2 - pad, w2, h2, self.items[ci].labels[0]);
                 for (n, o) in opts.iter().enumerate() {
                     let key = char::from_digit((n + 1) as u32 % 10, 10).unwrap_or('0');
                     let c = g.text(x2 + 3, y2 + 1 + n, &format!("{}. ", (n + 1) % 10), dlg::MN);
-                    g.text_mn(c, y2 + 1 + n, o, dlg::BOX, dlg::MN);
+                    dlg::label(g, c, y2 + 1 + n, o, n == self.choice_focus);
                     wp.hit(y2 + 1 + n, x2 + 1, x2 + w2 - 1, crate::ui::HitAction::Input(Input::Char(key)));
                 }
-                g.cursor = Some((x2 + 3, y2 + 1));
+                g.cursor = Some((x2 + 6, y2 + 1 + self.choice_focus.min(opts.len().saturating_sub(1))));
             }
         }
+    }
+
+    /// The choice of a `Radio` item its value names (none: no choice
+    /// marked; a value no choice names: the last, `Fixed:`, with the value).
+    fn radio_at(&self, wp: &Wp, k: usize) -> Option<usize> {
+        let Edit::Choice(opts, _) = &self.items[k].edit else { return None };
+        let v = (self.items[k].value)(wp).first().cloned().unwrap_or_default();
+        if v.trim().is_empty() {
+            return None;
+        }
+        let plain = |o: &str| o.replace('~', "").to_lowercase();
+        opts.iter().position(|o| plain(o) == v.trim().to_lowercase()).or(Some(opts.len().saturating_sub(1)))
+    }
+
+    /// The 6.x box laid out in bands as 6.2 has it (`dlg::bands`): groups
+    /// side by side in titled frames, the choices of a `Radio` item as
+    /// radio buttons.  None when the box has no bands or the screen no
+    /// room for them (then the single column is drawn); else the keys of
+    /// the items drawn as radio buttons.
+    fn draw_bands(&self, wp: &Wp, g: &mut Grid, lines: &[(usize, usize, String)]) -> Option<Vec<char>> {
+        use crate::dlg::{self, Part};
+        use crate::ui::HitAction;
+        let bands = dlg::bands(&self.title);
+        if bands.is_empty() {
+            return None;
+        }
+        let find = |c: char| self.items.iter().position(|it| it.key == c);
+        // (an item: `N. Label  value`, the values of its lines one under the other)
+        let label_w = |k: usize| self.items[k].labels.iter().map(|l| dlg::width(l)).max().unwrap_or(0);
+        let value_w = |k: usize| lines.iter().filter(|l| l.0 == k).map(|l| l.2.chars().count()).max().unwrap_or(0).min(30);
+        let radio = |c: char| find(c).filter(|&k| matches!(self.items[k].edit, Edit::Choice(..)));
+        let size = |p: &Part| -> (usize, usize) {
+            match *p {
+                Part::Item(c) => find(c).map_or((0, 0), |k| {
+                    let v = value_w(k);
+                    (self.items[k].labels.len(), 3 + label_w(k) + if v > 0 { 2 + v } else { 0 })
+                }),
+                Part::Radio(c, _) => radio(c).map_or((0, 0), |k| {
+                    let Edit::Choice(opts, _) = &self.items[k].edit else { return (0, 0) };
+                    let w = opts.iter().map(|o| dlg::width(o)).max().unwrap_or(0);
+                    let v = (self.items[k].value)(wp).first().map_or(0, |v| v.chars().count());
+                    (opts.len(), w.max(opts.last().map_or(0, |o| dlg::width(o)) + 2 + v))
+                }),
+                Part::Group(c, _, subs) => find(c).map_or((0, 0), |_| (subs.len(), subs.iter().map(|s| dlg::width(s)).max().unwrap_or(0))),
+                _ => (0, 0),
+            }
+        };
+        // (a Radio part whose item is not a choice is left out)
+        let (placed, w, body) = dlg::lay_bands(bands, &size);
+        let w = w.max(dlg::width(&self.title) + 8).max(24);
+        let room = g.rows.saturating_sub(2);
+        if w + 2 > g.cols || body + 3 > room {
+            return None;
+        }
+        let top = usize::from(body + 4 <= room);
+        let h = top + body + 3;
+        let (x, y) = dlg::place(g, w, h);
+        dlg::frame(g, x, y, w, h, &self.title);
+        let y0 = y + 1 + top;
+        let mut focus_at = None;
+        let mut cursor = None;
+        let mut radios = Vec::new();
+        for p in placed.iter().filter(|p| p.h > 0) {
+            let (px, py) = (x + p.x, y0 + p.y);
+            match p.part {
+                Part::Gap | Part::List(..) => {}
+                Part::Rule => {
+                    g.fill_row(py, px, px + p.w.saturating_sub(1), '─', dlg::BOX);
+                }
+                Part::Frame(t, _) => dlg::group(g, px, py, p.w, p.h, t),
+                Part::Group(c, t, subs) => {
+                    dlg::group(g, px, py, p.w, p.h, &format!("{c}. {t}"));
+                    if find(c) == Some(self.focus) {
+                        dlg::label(g, px + 5, py, t, true);
+                        focus_at = Some((px + 5, py));
+                    }
+                    wp.hit(py, px + 1, px + p.w - 1, HitAction::Input(Input::Char(c)));
+                    for (n, s) in subs.iter().enumerate() {
+                        g.text(px + 5, py + 1 + n, s, dlg::BOX);
+                        wp.hit(py + 1 + n, px + 1, px + p.w - 1, HitAction::Input(Input::Char(c)));
+                    }
+                }
+                Part::Radio(c, t) => {
+                    let Some(k) = radio(c) else { continue };
+                    let Edit::Choice(opts, _) = &self.items[k].edit else { continue };
+                    radios.push(c);
+                    dlg::group(g, px, py, p.w, p.h, &format!("{c}. {t}"));
+                    let on = self.radio_at(wp, k);
+                    // (the list open on it: its bar on the choice with the focus)
+                    let open = self.choice == Some(k);
+                    for (n, o) in opts.iter().enumerate() {
+                        let r = py + 1 + n;
+                        let c0 = g.text(px + 6, r, if on == Some(n) { "(■) " } else { "( ) " }, dlg::BOX);
+                        let lit = if open { n == self.choice_focus } else { self.focus == k && on.map_or(n == 0, |a| a == n) };
+                        let e = dlg::label(g, c0, r, o, lit);
+                        if lit {
+                            focus_at = Some((px + 7, r));
+                        }
+                        // (a value no choice names stands after the last: `Fixed: 0.2"`)
+                        if on == Some(n) && n + 1 == opts.len() {
+                            let v = (self.items[k].value)(wp).first().cloned().unwrap_or_default();
+                            if !v.eq_ignore_ascii_case(&o.replace('~', "")) {
+                                g.text(e + 2, r, &fit_value(&v, (px + p.w).saturating_sub(e + 4)), dlg::BOX);
+                            }
+                        }
+                        wp.hit(r, px + 1, px + p.w - 1, HitAction::Select(RADIO_HIT + k * 64 + n));
+                    }
+                }
+                Part::Item(c) => {
+                    let Some(k) = find(c) else { continue };
+                    let it = &self.items[k];
+                    let lx = px + 2;
+                    let vcol = lx + 3 + label_w(k) + 2;
+                    let end = px + p.w - 1;
+                    let dim = matches!(it.edit, Edit::None);
+                    let (st, mn) = if dim { (dlg::dim(), dlg::dim()) } else { (dlg::BOX, dlg::MN) };
+                    for (s, label) in it.labels.iter().enumerate() {
+                        let r = py + s;
+                        if s == 0 {
+                            g.text(lx, r, &format!("{}. ", it.key), mn);
+                            if !dim {
+                                wp.hit(r, px + 1, end, HitAction::Input(Input::Char(it.key)));
+                            }
+                        }
+                        if s == 0 && self.focus == k && !dim {
+                            dlg::label(g, lx + 3, r, label, true);
+                            focus_at = Some((lx + 3, r));
+                        } else {
+                            g.text_mn(lx + 3, r, label, st, mn);
+                        }
+                        let v = lines.iter().find(|l| l.0 == k && l.1 == s).map(|l| l.2.clone()).unwrap_or_default();
+                        let room = end.saturating_sub(vcol + 1);
+                        let editing = matches!(&self.editing, Some((ei, es, _, _)) if *ei == k && *es == s);
+                        let n = v.chars().count();
+                        let v: String = if n <= room {
+                            v
+                        } else if editing {
+                            v.chars().skip(n - room).collect()
+                        } else {
+                            fit_value(&v, room)
+                        };
+                        let e = g.text(vcol, r, &v, st);
+                        if editing {
+                            cursor = Some((e.min(end.saturating_sub(1)), r));
+                        }
+                    }
+                }
+            }
+        }
+        let by = y + h - 2;
+        if self.cancel.is_some() {
+            dlg::button(wp, g, x + w - 17, by, "OK", self.focus >= self.items.len() && self.focus != CANCEL_FOCUS, Input::Func(crate::keys::Func::Exit));
+            dlg::button(wp, g, x + w - 11, by, "Cancel", self.focus == CANCEL_FOCUS, Input::Func(crate::keys::Func::Cancel));
+        } else {
+            dlg::button(wp, g, x + w - 10, by, "Close", self.focus >= self.items.len(), Input::Func(crate::keys::Func::Exit));
+        }
+        g.cursor = cursor.or(focus_at).or(Some((x + w - 9, by)));
+        Some(radios)
+    }
+}
+
+/// `HitAction::Select` of a radio button of a `Form` (item × 64 + choice).
+const RADIO_HIT: usize = 1 << 20;
+
+/// `Form::focus` on the Cancel button (of a box with OK and Cancel).
+const CANCEL_FOCUS: usize = usize::MAX - 1;
+
+impl Form {
+    /// The 6.x box: move the focus to the next item that does something
+    /// (or the one before), the Close button included.
+    fn move_focus(&mut self, fwd: bool) {
+        let mut places: Vec<usize> = (0..self.items.len()).filter(|&k| !matches!(self.items[k].edit, Edit::None)).collect();
+        places.push(usize::MAX);
+        // (OK and Cancel: Cancel after OK)
+        if self.cancel.is_some() {
+            places.push(CANCEL_FOCUS);
+        }
+        let at = places.iter().position(|&p| p == self.focus).unwrap_or(places.len() - 1);
+        self.focus = places[crate::dlg::step(at, places.len(), fwd)];
+    }
+
+    /// Item `k` chosen (its key, or Enter on it in the 6.x box).
+    fn choose(&mut self, wp: &mut Wp, k: usize) -> Outcome {
+        match &self.items[k].edit {
+            Edit::Fields(_) => {
+                let vals = (self.items[k].value)(wp);
+                let first = (self.headings && vals.len() > 1) as usize;
+                self.editing = Some((k, first, vals, true));
+            }
+            Edit::YesNo(f) => {
+                let f = f.clone();
+                // the value now is what Enter keeps: `Yes (No)` while it is Yes
+                let now = (self.items[k].value)(wp).first().is_some_and(|v| v == "Yes");
+                return Outcome::Push(YesNo::new(&self.items[k].labels[0].trim_end_matches(':').replace('~', ""), now, move |wp, y| {
+                    f(wp, y);
+                    wp.after_edit();
+                    None
+                }));
+            }
+            Edit::Choice(_, _) => {
+                self.choice = Some(k);
+                self.choice_focus = 0;
+                // (radio buttons in place, 6.2's bands: the bar starts on the one marked)
+                let key = self.items[k].key;
+                if crate::dlg::on() && crate::dlg::bands(&self.title).iter().flat_map(|b| b.0.iter().chain(b.1.iter())).any(|p| matches!(p, crate::dlg::Part::Radio(c, _) if *c == key)) {
+                    self.choice_focus = self.radio_at(wp, k).unwrap_or(0);
+                }
+            }
+            Edit::Sub(f) => {
+                let s = f(wp);
+                return Outcome::Push(s);
+            }
+            Edit::Action(f) => {
+                let f = f.clone();
+                wp.close_menus();
+                f(wp);
+                return Outcome::Close;
+            }
+            Edit::None => {}
+        }
+        Outcome::Keep
     }
 }
 
@@ -303,10 +581,40 @@ impl Screen for Form {
         !crate::dlg::on()
     }
 
+    /// A click on a radio button of the 6.x box (`draw_bands`): that choice.
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, _double: bool) -> Outcome {
+        let Some(n) = n.checked_sub(RADIO_HIT) else { return Outcome::Keep };
+        let (k, c) = (n / 64, n % 64);
+        if let Some(Edit::Choice(opts, f)) = self.items.get(k).map(|it| &it.edit) {
+            if c < opts.len() {
+                let f = f.clone();
+                self.choice = None;
+                self.focus = k;
+                f(wp, c);
+                wp.after_edit();
+            }
+        }
+        Outcome::Keep
+    }
+
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         if let Some(ci) = self.choice {
             if let Edit::Choice(opts, f) = &self.items[ci].edit {
                 let n = opts.len();
+                // (the 6.x box: the arrows move in the list, Enter takes the choice)
+                if crate::dlg::on() {
+                    if let Some(fwd) = crate::dlg::focus_step(i) {
+                        self.choice_focus = crate::dlg::step(self.choice_focus, n, fwd);
+                        return Outcome::Keep;
+                    }
+                    if *i == Input::Func(Func::Enter) && self.choice_focus < n {
+                        let f = f.clone();
+                        f(wp, self.choice_focus);
+                        wp.after_edit();
+                        self.choice = None;
+                        return Outcome::Keep;
+                    }
+                }
                 match i {
                     Input::Char(c) if c.is_ascii_digit() => {
                         let d = c.to_digit(10).unwrap() as usize;
@@ -385,7 +693,28 @@ impl Screen for Form {
             }
             return Outcome::Keep;
         }
+        // the 6.x box: Tab and the arrows move the focus, Enter acts on it
+        if crate::dlg::on() {
+            if let Some(fwd) = crate::dlg::focus_step(i) {
+                self.move_focus(fwd);
+                return Outcome::Keep;
+            }
+            // (Space too, on an item; on Close it closes as before)
+            if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.focus < self.items.len() {
+                return self.choose(wp, self.focus);
+            }
+            if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.focus == CANCEL_FOCUS && self.cancel.is_some() {
+                return self.input(wp, &Input::Func(Func::Cancel));
+            }
+        }
         match i {
+            Input::Func(Func::Cancel | Func::Esc) if crate::dlg::on() && self.cancel.is_some() => {
+                if let Some(f) = self.cancel.clone() {
+                    f(wp);
+                    wp.after_edit();
+                }
+                Outcome::Close
+            }
             Input::Func(Func::Exit) | Input::Func(Func::Cancel) | Input::Func(Func::Enter) | Input::Char('0') | Input::Char(' ') => {
                 if matches!(i, Input::Func(Func::Exit)) {
                     // F7 returns all the way to the document
@@ -409,38 +738,10 @@ impl Screen for Form {
                             == Some(lc)
                     })
                 });
-                if let Some(k) = idx {
-                    match &self.items[k].edit {
-                        Edit::Fields(_) => {
-                            let vals = (self.items[k].value)(wp);
-                            let first = (self.headings && vals.len() > 1) as usize;
-                            self.editing = Some((k, first, vals, true));
-                        }
-                        Edit::YesNo(f) => {
-                            let f = f.clone();
-                            // the value now is what Enter keeps: `Yes (No)` while it is Yes
-                            let now = (self.items[k].value)(wp).first().is_some_and(|v| v == "Yes");
-                            return Outcome::Push(YesNo::new(&self.items[k].labels[0].trim_end_matches(':').replace('~', ""), now, move |wp, y| {
-                                f(wp, y);
-                                wp.after_edit();
-                                None
-                            }));
-                        }
-                        Edit::Choice(_, _) => self.choice = Some(k),
-                        Edit::Sub(f) => {
-                            let s = f(wp);
-                            return Outcome::Push(s);
-                        }
-                        Edit::Action(f) => {
-                            let f = f.clone();
-                            wp.close_menus();
-                            f(wp);
-                            return Outcome::Close;
-                        }
-                        Edit::None => {}
-                    }
+                match idx {
+                    Some(k) => self.choose(wp, k),
+                    None => Outcome::Keep,
                 }
-                Outcome::Keep
             }
             _ => Outcome::Keep,
         }
@@ -842,19 +1143,7 @@ pub fn date_menu(wp: &mut Wp) {
 
 /// Alt-F1 in the 6.x interface: the Writing Tools box (5.1: the Thesaurus).
 pub fn writing_tools(wp: &mut Wp) {
-    wp.push(
-        MenuLine::new(&["~Speller...", "~Thesaurus...", "~Grammar...", "~Document Information..."], |wp, k| {
-            match k {
-                0 => crate::spell::start(wp),
-                1 => crate::spell::thesaurus(wp),
-                2 => crate::grammar::start(wp),
-                _ => crate::docinfo::open(wp),
-            }
-            None
-        })
-        .title62("Writing Tools")
-        .keys62("1234"),
-    );
+    crate::wtools::writing_tools(wp);
 }
 
 // =============================================================== Compose
@@ -992,6 +1281,11 @@ pub fn screen_menu(wp: &mut Wp) {
     // after the three choices of 5.1: Page Mode / Text Mode (and Zoom)
     let mut items = vec!["~Window", "~Line Draw", "~Rewrite"];
     items.extend(crate::pagemode::screen_items(wp));
+    // 6.x: Setup... (Shift-F1) at the foot of the box opens Screen Setup
+    let setup = crate::dlg::on().then_some(items.len());
+    if setup.is_some() {
+        items.push("~Setup...  Shft+F1");
+    }
     // 6.x: 1 Window, 2 Text, 4 Page, 5 Line Draw, 7 Zoom; Rewrite is a button there
     let keys62: String = items.iter().map(|it| match *it {
         "~Window" => '1',
@@ -1002,9 +1296,10 @@ pub fn screen_menu(wp: &mut Wp) {
         "~Zoom" => '7',
         _ => ' ',
     }).collect();
-    wp.push(
-        MenuLine::new(&items, |wp, k| {
+    let line =
+        MenuLine::new(&items, move |wp, k| {
         match k {
+            _ if Some(k) == setup => return Some(crate::setup::screen_setup62()),
             3.. => return crate::pagemode::screen_pick(wp, k - 3),
             // 6.2: the box Window (Minimize, Frame, Move, Size...); 5.1: the split screen
             0 if crate::dlg::on() => return Some(crate::frames::window_box()),
@@ -1024,8 +1319,35 @@ pub fn screen_menu(wp: &mut Wp) {
     })
         .func_pick(Func::Screen, 2)
         .title62("Screen")
-        .keys62(&keys62),
-    );
+        .keys62(&keys62);
+    match setup {
+        Some(_) => wp.push(Box::new(ScreenBox(line))),
+        None => wp.push(line),
+    }
+}
+
+/// The Screen box of 6.x: Shift-F1 there is its Setup... button.
+struct ScreenBox(Box<MenuLine>);
+
+impl Screen for ScreenBox {
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        match i {
+            Input::Func(Func::Setup) => self.0.input(wp, &Input::Char('s')),
+            _ => self.0.input(wp, i),
+        }
+    }
+    fn kind(&self) -> crate::ui::ScreenKind {
+        self.0.kind()
+    }
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        self.0.mouse_select(wp, n, double)
+    }
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        self.0.draw(wp, g)
+    }
+    fn full_screen(&self) -> bool {
+        self.0.full_screen()
+    }
 }
 
 // ============================================================ Text In/Out
@@ -1073,7 +1395,7 @@ fn text_in_out_menu() -> Box<dyn Screen> {
             if k == 0 {
                 let label = wp.doc_label();
                 let label = std::path::Path::new(&label).with_extension("txt").display().to_string();
-                Some(Prompt::new("Document to be saved (DOS Text):", &label, |wp, s| {
+                Some(crate::fileprompt::FilePrompt::new(Prompt::new("Document to be saved (DOS Text):", &label, |wp, s| {
                     let s = s?;
                     let p = wp.resolve_path(&s);
                     let d = wp.ed_ref().doc.plain_text(0, wp.ed_ref().doc.len()).replace('\n', "\r\n");
@@ -1081,9 +1403,9 @@ fn text_in_out_menu() -> Box<dyn Screen> {
                         wp.flash(&format!("ERROR: {e}"));
                     }
                     None
-                }) as Box<dyn Screen>)
+                }), "save") as Box<dyn Screen>)
             } else {
-                Some(Prompt::new("Document to be retrieved:", "", move |wp, s| {
+                Some(crate::fileprompt::FilePrompt::new(Prompt::new("Document to be retrieved:", "", move |wp, s| {
                     let s = s?;
                     let p = wp.resolve_path(&s);
                     match std::fs::read(&p) {
@@ -1102,7 +1424,7 @@ fn text_in_out_menu() -> Box<dyn Screen> {
                         Err(e) => wp.flash(&format!("ERROR: {e}")),
                     }
                     None
-                }) as Box<dyn Screen>)
+                }), "open") as Box<dyn Screen>)
             }
         })
         .title62("DOS Text") as Box<dyn Screen>),

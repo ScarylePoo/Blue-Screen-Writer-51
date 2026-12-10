@@ -922,3 +922,50 @@ fn decimal_aligned_numbers_stay_in_their_cell_on_paper() {
     // a number with only a comma aligns on the comma
     assert_eq!(point("1,5", ','), point("567,845", '.'));
 }
+
+/// The focus (forum): in Appearance and Row Format Tab and the arrows
+/// reach the items and the buttons, Enter or Space acts on them.
+#[test]
+fn tab_moves_the_focus_in_the_table_boxes() {
+    let bg = |wp: &Wp, s: &str| {
+        let mut g = crate::grid::Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let t = screen(wp);
+        let lines: Vec<&str> = t.lines().collect();
+        let (y, line) = lines.iter().enumerate().rev().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{t}"));
+        g.cells[y * g.cols + line[..line.find(s).unwrap()].chars().count()].bg
+    };
+    let mut wp = edit(true, &NINE, 0, 0);
+    keys(&mut wp, "11");
+    // from OK: Tab is 1 Bold, Space ticks it; Up Up from Bold: OK, Enter closes
+    assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
+    f(&mut wp, Func::Tab);
+    keys(&mut wp, " ");
+    assert!(screen(&wp).contains("1. [X] Bold"), "{}", screen(&wp));
+    f(&mut wp, Func::Up);
+    f(&mut wp, Func::Enter);
+    assert!(!screen(&wp).contains("═ Appearance ═"), "{}", screen(&wp));
+    assert_eq!(info(&wp).attrs(0, 0), Attr::Bold.bit());
+    f(&mut wp, Func::Exit);
+    // Row Format: Shift-Tab from OK: 7 Header Rows, Enter types it
+    let mut wp = edit(true, &NINE, 1, 0);
+    keys(&mut wp, "3");
+    f(&mut wp, Func::MarRel);
+    assert_eq!(bg(&wp, "Header Rows"), crate::dlg::SEL.bg, "{}", screen(&wp));
+    f(&mut wp, Func::Enter);
+    keys(&mut wp, "1");
+    // Up twice (the typing ends): 5 Single, Space marks it
+    f(&mut wp, Func::Up);
+    f(&mut wp, Func::Up);
+    keys(&mut wp, " ");
+    assert!(screen(&wp).contains("5. (•) Single") && screen(&wp).contains("7. Header Rows: 1"), "{}", screen(&wp));
+    // Tab Tab Tab: OK, Enter
+    for _ in 0..3 {
+        f(&mut wp, Func::Tab);
+    }
+    assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
+    f(&mut wp, Func::Enter);
+    assert!(info(&wp).row(1).single);
+    assert_eq!(opt_at(&wp.ed_ref().doc.els, 0).header_rows, 1);
+    crate::dlg::set(false);
+}

@@ -240,11 +240,14 @@ pub struct TblOpt {
     pub pos: TblPos,
     /// Darkness of shaded cells, % of black.
     pub gray: u8,
+    /// 6.2's Table Format, Auto Row Insert switched off: Tab in the last
+    /// cell leaves the table instead of adding a row (6.2 interface).
+    pub no_auto_row: bool,
 }
 
 impl Default for TblOpt {
     fn default() -> Self {
-        TblOpt { header_rows: 0, pad: [120, 120, 0, 0], neg_paren: false, pos: TblPos::Left, gray: 10 }
+        TblOpt { header_rows: 0, pad: [120, 120, 0, 0], neg_paren: false, pos: TblPos::Left, gray: 10, no_auto_row: false }
     }
 }
 

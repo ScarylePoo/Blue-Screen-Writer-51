@@ -251,3 +251,34 @@ fn eq_editor_long_text_breaks_at_a_blank() {
     let (wp, _) = open(false, long);
     assert!(screen(&wp).lines().filter(|l| l.contains('+')).count() >= 2);
 }
+
+#[test]
+fn eq_editor_62_tab_moves_the_focus() {
+    let (mut wp, got) = open(true, "");
+    // Tab from the text: Set (Enter opens its list), the list, Keyword
+    f(&mut wp, Func::Tab);
+    f(&mut wp, Func::Enter);
+    assert!(screen(&wp).contains("Functions"), "{}", screen(&wp));
+    for _ in 0..3 {
+        f(&mut wp, Func::Down);
+    }
+    f(&mut wp, Func::Enter);
+    assert!(screen(&wp).contains("Set [Greek    ↕]"));
+    f(&mut wp, Func::Tab);
+    f(&mut wp, Func::Tab);
+    f(&mut wp, Func::Enter);
+    // the arrows of the list are its own; Tab, Tab, Tab to Symbol
+    f(&mut wp, Func::Tab);
+    f(&mut wp, Func::Tab);
+    f(&mut wp, Func::Right);
+    f(&mut wp, Func::Tab);
+    f(&mut wp, Func::Down);
+    keys(&mut wp, " ");
+    // Shift-Tab from the text goes back to the buttons; typing in the text
+    f(&mut wp, Func::MarRel);
+    f(&mut wp, Func::Tab);
+    keys(&mut wp, "x");
+    f(&mut wp, Func::Exit);
+    let t = got.borrow().clone().flatten().unwrap_or_default();
+    assert!(t.starts_with("alpha") && t.contains('β') && t.ends_with('x'), "{t:?}");
+}

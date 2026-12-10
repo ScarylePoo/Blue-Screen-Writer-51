@@ -327,7 +327,7 @@ pub fn menu(wp: &mut Wp) {
                     }) as Box<dyn crate::ui::Screen>);
                 }
                 _ => {
-                    return Some(Prompt::new("Other Document:", "", |wp, s| {
+                    return Some(crate::fileprompt::FilePrompt::new(Prompt::new("Other Document:", "", |wp, s| {
                         let s = s?;
                         let p = wp.resolve_path(&s);
                         match crate::fileio::load(&p) {
@@ -335,7 +335,7 @@ pub fn menu(wp: &mut Wp) {
                             Err(e) => wp.flash(&format!("ERROR: {e}")),
                         }
                         None
-                    }) as Box<dyn crate::ui::Screen>);
+                    }), "document").title("Compare Documents").label62("Document on Disk:") as Box<dyn crate::ui::Screen>);
                 }
             }
             wp.after_edit();

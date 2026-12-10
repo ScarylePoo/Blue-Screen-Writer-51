@@ -4,6 +4,11 @@
 //! Search For; Enter or Tab leaves a text field, then the letters choose.
 //! In Search and Replace the first F2 out of Search For goes to Replace
 //! With, so that the keys "text, F2, new text, F2" of the prompts work.
+//! As in 6.2 the items show their numbers (1 Search For, 2 Backward
+//! Search …) while no text field is being typed in, and the numbers
+//! choose then; Tab, Shift-Tab and the arrows take the focus from the
+//! text to the check boxes and the buttons (Codes only serves a text
+//! field).
 
 use crate::dlg;
 use crate::grid::Grid;
@@ -16,7 +21,12 @@ enum Focus {
     Search,
     Replace,
     Limit,
+    /// the check box of this letter
+    Check(char),
+    Specific,
+    /// Search F2 (Replace F2)
     Buttons,
+    Cancel,
 }
 
 pub struct SearchBox {
@@ -68,8 +78,41 @@ impl SearchBox {
         o
     }
 
-    /// The letter of a choice.
+    /// The places Tab goes to, in their order.
+    fn places(&self) -> Vec<Focus> {
+        let mut v = vec![Focus::Search];
+        if self.replace {
+            v.push(Focus::Replace);
+        }
+        let keys: &[char] = if self.replace { &['f', 'b', 'c', 'w', 'x', 'l'] } else { &['b', 'c', 'w', 'x'] };
+        v.extend(keys.iter().map(|&k| Focus::Check(k)));
+        v.extend([Focus::Specific, Focus::Buttons, Focus::Cancel]);
+        v
+    }
+
+    /// Tab (the next place) or Shift-Tab (the one before).
+    fn step(&mut self, fwd: bool) {
+        let p = self.places();
+        let cur = if self.focus == Focus::Limit { Focus::Check('l') } else { self.focus };
+        let at = p.iter().position(|&f| f == cur).unwrap_or(0);
+        self.to(p[dlg::step(at, p.len(), fwd)]);
+    }
+
+    /// The letter of the item with number `d` (as 6.2 numbers them).
+    fn number(&self, d: char) -> Option<char> {
+        let keys = if self.replace { "srfbcwxl" } else { "sbcwx" };
+        let k = d.to_digit(10)? as usize;
+        keys.chars().nth(k.checked_sub(1)?)
+    }
+
+    /// The numbers show, as in 6.2, while no text field has the focus.
+    fn numbered(&self) -> bool {
+        !matches!(self.focus, Focus::Search | Focus::Replace | Focus::Limit)
+    }
+
+    /// The letter of a choice (or its number).
     fn letter(&mut self, wp: &mut Wp, c: char) -> Outcome {
+        let c = if c.is_ascii_digit() { self.number(c).unwrap_or(' ') } else { c };
         match (c.to_ascii_lowercase(), self.replace) {
             ('s', _) => self.to(Focus::Search),
             ('r', true) => self.to(Focus::Replace),
@@ -195,13 +238,28 @@ impl Screen for SearchBox {
             _ => {}
         }
         match self.focus {
-            Focus::Buttons => match i {
-                Input::Char(c) => return self.letter(wp, *c),
-                Input::Func(Func::Enter) => return self.go(wp),
-                Input::Func(Func::Tab | Func::Down) => self.to(Focus::Search),
-                Input::Func(Func::MarRel | Func::Up) => self.to(if self.replace { Focus::Replace } else { Focus::Search }),
-                _ => {}
-            },
+            Focus::Check(_) | Focus::Specific | Focus::Buttons | Focus::Cancel => {
+                if let Some(fwd) = dlg::focus_step(i) {
+                    self.step(fwd);
+                    return Outcome::Keep;
+                }
+                match (i, self.focus) {
+                    // Space ticks a check box; Enter too, and goes on to Search F2 (as 6.2)
+                    (Input::Char(' '), Focus::Check(k)) => return self.letter(wp, k),
+                    (Input::Func(Func::Enter), Focus::Check(k)) => {
+                        self.letter(wp, k);
+                        if self.focus == Focus::Check(k) {
+                            self.to(Focus::Buttons);
+                        }
+                    }
+                    // (Space on a button presses it, as Enter)
+                    (Input::Func(Func::Enter) | Input::Char(' '), Focus::Specific) => self.pick = Some(Pick::new(true, self.replace)),
+                    (Input::Func(Func::Enter) | Input::Char(' '), Focus::Cancel) => return Outcome::Close,
+                    (Input::Func(Func::Enter) | Input::Char(' '), _) => return self.go(wp),
+                    (Input::Char(c), _) => return self.letter(wp, *c),
+                    _ => {}
+                }
+            }
             Focus::Limit => match i {
                 Input::Func(Func::Enter | Func::Tab | Func::MarRel) => self.to(Focus::Buttons),
                 Input::Char(c) if !c.is_ascii_digit() => {}
@@ -214,8 +272,9 @@ impl Screen for SearchBox {
                 match i {
                     // (Compose: what it makes comes back through `take_text`)
                     Input::Func(Func::Compose) => return Outcome::Push(crate::menus::compose()),
-                    Input::Func(Func::Enter | Func::Tab) => self.to(if k == 0 && self.replace { Focus::Replace } else { Focus::Buttons }),
-                    Input::Func(Func::MarRel) => self.to(if k == 1 { Focus::Search } else { Focus::Buttons }),
+                    Input::Func(Func::Enter) => self.to(if k == 0 && self.replace { Focus::Replace } else { Focus::Buttons }),
+                    Input::Func(Func::Tab) => self.step(true),
+                    Input::Func(Func::MarRel) => self.step(false),
                     // (the earlier texts: Down the one before, Up back again)
                     Input::Func(Func::Down | Func::Up) => {
                         let h = s62::history(k);
@@ -252,6 +311,7 @@ impl Screen for SearchBox {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        let under = if self.pick.is_some() { g.cells.clone() } else { Vec::new() };
         let (w, h) = (78.min(g.cols), if self.replace { 12 } else { 10 });
         let (x, y) = ((g.cols - w) / 2, g.rows.saturating_sub(h + 1));
         dlg::frame(g, x, y, w, h, if self.replace { "Search and Replace" } else { "Search" });
@@ -261,8 +321,12 @@ impl Screen for SearchBox {
         let fx = x + if self.replace { 19 } else { 17 };
         let fw = (x + w).saturating_sub(fx + 2);
         dlg::inner(g, fx, y + 1, fw, 3, "");
+        let numbered = self.numbered();
+        if numbered {
+            g.text(x + 2, y + 2, "1.", dlg::MN);
+        }
         let e = g.text_mn(x + 5, y + 2, "~Search For:", dlg::BOX, dlg::MN);
-        wp.hit(y + 2, x + 5, e, alt('s'));
+        wp.hit(y + 2, x + 2, e, alt('s'));
         let c = self.f[0].draw(g, fx + 2, y + 2, fw - 4, dlg::BOX);
         g.text(fx + fw - 2, y + 2, "↓", dlg::BOX);
         if self.focus == Focus::Search {
@@ -270,8 +334,11 @@ impl Screen for SearchBox {
         }
         let mut row = y + 4;
         if self.replace {
+            if numbered {
+                g.text(x + 2, row, "2.", dlg::MN);
+            }
             let e = g.text_mn(x + 5, row, "~Replace With:", dlg::BOX, dlg::MN);
-            wp.hit(row, x + 5, e, alt('r'));
+            wp.hit(row, x + 2, e, alt('r'));
             g.text(fx, row, "[", dlg::BOX);
             g.text(fx + fw - 2, row, "↓]", dlg::BOX);
             if self.f[1].text.is_empty() && self.focus != Focus::Replace {
@@ -288,11 +355,20 @@ impl Screen for SearchBox {
         let limit = !self.limit.string().trim().is_empty() || self.focus == Focus::Limit;
         let (b, c, f, wh, e, l) = ((self.o.backward, "~Backward Search", 'b'), (self.o.case, "~Case Sensitive Search", 'c'), (self.o.confirm, "Con~firm Replacement", 'f'), (self.o.whole, "Find ~Whole Words Only", 'w'), (self.o.extended, "E~xtended Search (Hdrs, Ftrs, etc.)", 'x'), (limit, "~Limit Number of Matches:", 'l'));
         let boxes: Vec<(usize, usize, (bool, &str, char))> = if self.replace { vec![(0, 0, f), (0, 1, wh), (1, 0, b), (1, 1, e), (2, 0, c), (2, 1, l)] } else { vec![(0, 0, b), (0, 1, wh), (2, 0, c), (2, 1, e)] };
+        let numbers = if self.replace { "srfbcwxl" } else { "sbcwx" };
         for (r, col, (on, label, key)) in boxes {
             let (cx, cy) = (x + 5 + 30 * col, row + r);
-            let e = g.text(cx, cy, if on { "[X] " } else { "[ ] " }, dlg::BOX);
-            let e = g.text_mn(e, cy, label, dlg::BOX, dlg::MN);
-            wp.hit(cy, cx, e, alt(key));
+            if numbered {
+                let n = numbers.chars().position(|c| c == key).map_or(0, |n| n + 1);
+                g.text(cx - 3, cy, &format!("{n}."), dlg::MN);
+            }
+            let focused = self.focus == Focus::Check(key);
+            let e = g.text(cx, cy, if on { "[X] " } else { "[ ] " }, if focused { dlg::SEL } else { dlg::BOX });
+            let e = dlg::label(g, e, cy, label, focused);
+            if focused {
+                cursor = Some((cx + 4, cy));
+            }
+            wp.hit(cy, cx - 3, e, alt(key));
             if key == 'l' {
                 let c = self.limit.draw(g, e + 1, cy, 7, dlg::BOX);
                 if self.focus == Focus::Limit {
@@ -301,19 +377,23 @@ impl Screen for SearchBox {
             }
         }
         // the buttons
+        // (Codes puts a code into a text: available while one has the focus)
         let by = y + h - 2;
-        let e = g.text(x + 4, by, "Codes... F5", dlg::BOX);
-        wp.hit(by, x + 4, e, HitAction::Input(Input::Func(Func::List)));
-        let e = g.text_mn(x + 18, by, "S~pecific Codes... Shft+F5", dlg::BOX, dlg::MN);
-        wp.hit(by, x + 18, e, HitAction::Input(Input::Func(Func::DateOutline)));
-        let (ax, label) = if self.replace { (x + 51, "R~eplace F2") } else { (x + 52, "S~earch F2") };
-        let on = self.focus == Focus::Buttons;
-        let e = g.text_mn(ax, by, label, if on { dlg::SEL } else { dlg::BOX }, if on { dlg::SEL } else { dlg::MN });
-        wp.hit(by, ax, e, alt('e'));
-        let e = g.text(x + 67, by, "Cancel", dlg::BOX);
-        wp.hit(by, x + 67, e, HitAction::Input(Input::Func(Func::Cancel)));
-        g.cursor = cursor.or(Some((ax, by)));
+        let codes = matches!(self.focus, Focus::Search | Focus::Replace);
+        dlg::key_button(wp, g, x + 3, by, "Codes...", "F5", false, codes.then_some(HitAction::Input(Input::Func(Func::List))));
+        dlg::key_button(wp, g, x + 17, by, "S~pecific Codes...", "Shft+F5", self.focus == Focus::Specific, Some(HitAction::Input(Input::Func(Func::DateOutline))));
+        let (ax, label) = if self.replace { (x + 50, "R~eplace") } else { (x + 51, "S~earch") };
+        dlg::key_button(wp, g, ax, by, label, "F2", self.focus == Focus::Buttons, Some(alt('e')));
+        dlg::button_hit(wp, g, x + 65, by, "Cancel", self.focus == Focus::Cancel, Some(HitAction::Input(Input::Func(Func::Cancel))));
+        let bx = match self.focus {
+            Focus::Specific => x + 18,
+            Focus::Cancel => x + 66,
+            _ => ax + 1,
+        };
+        g.cursor = cursor.or(Some((bx, by)));
+        // (the list of codes over the box: the box inactive under it)
         if let Some(p) = &self.pick {
+            dlg::make_inactive(g, &under);
             p.draw(wp, g);
         }
     }

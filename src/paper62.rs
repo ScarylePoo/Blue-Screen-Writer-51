@@ -98,6 +98,21 @@ impl Screen for Saving {
 }
 
 impl PaperList {
+    /// The focus of the box: the list (where Up and Down stay its own),
+    /// the six choices, Close.  None: not a key of the focus; Some(None):
+    /// done; Some(Some(k)): do `k` instead.
+    pub(super) fn focus62(&mut self, i: &Input) -> Option<Option<Input>> {
+        let list = self.focus.at == 0 && matches!(i, Input::Func(Func::Up | Func::Down));
+        if !list && self.focus.key(i, 8) {
+            return Some(None);
+        }
+        match (i, self.focus.at) {
+            (Input::Func(Func::Enter) | Input::Char(' '), k @ 1..=6) => Some(Some(Input::Char(choices(self.labels)[k - 1].0))),
+            (Input::Func(Func::Enter) | Input::Char(' '), 7) => Some(Some(Input::Func(Func::Cancel))),
+            _ => None,
+        }
+    }
+
     pub(super) fn draw62(&self, wp: &Wp, g: &mut Grid) {
         let defs = self.list();
         let nuser = if self.labels { load_papers().len() } else { defs.len() };
@@ -124,6 +139,9 @@ impl PaperList {
         }
         for (r, (key, label, _)) in choices(self.labels).iter().enumerate() {
             dlg::choice(wp, g, lx + lw + 2, y + 2 + r, *key, label, r == 0);
+            if self.focus.is(r + 1) {
+                dlg::label(g, lx + lw + 5, y + 2 + r, label, true);
+            }
         }
         // the details of the chosen definition
         let dy = y + vis + 3;
@@ -145,12 +163,34 @@ impl PaperList {
             g.text(lx + 2, dy + 3, &format!("Location: {}", feed.location_text()), dlg::BOX);
             g.text(lx + 34, dy + 3, &format!("Prompt to Load: {}", yn(feed.prompt)), dlg::BOX);
         }
-        dlg::button(wp, g, x + w - 10, y + h - 2, "Close", false, Input::Func(Func::Cancel));
-        g.cursor = Some((lx + 2, y + 2 + sel - top.min(sel)));
+        dlg::button(wp, g, x + w - 10, y + h - 2, "Close", self.focus.is(7), Input::Func(Func::Cancel));
+        g.cursor = Some(match self.focus.at {
+            0 => (lx + 2, y + 2 + sel - top.min(sel)),
+            7 => (x + w - 9, y + h - 2),
+            k => (lx + lw + 5, y + 1 + k),
+        });
     }
 }
 
 impl PickList {
+    /// The focus of the box: its rows, then Cancel (where it starts).
+    /// None: not a key of the focus; Some(None): done; Some(Some(k)): do
+    /// `k` instead.
+    pub(super) fn focus62(&mut self, i: &Input) -> Option<Option<Input>> {
+        let n = self.rows.len() + 1;
+        let at = self.pick.unwrap_or(n - 1);
+        if let Some(fwd) = dlg::focus_step(i) {
+            let a = dlg::step(at, n, fwd);
+            self.pick = (a + 1 < n).then_some(a);
+            return Some(None);
+        }
+        match (i, self.pick) {
+            (Input::Func(Func::Enter) | Input::Char(' '), Some(k)) => Some(Some(Input::Char(self.rows[k].0))),
+            (Input::Char(' '), None) => Some(Some(Input::Func(Func::Cancel))),
+            _ => None,
+        }
+    }
+
     /// The pick list as a box (Paper Type, Paper Size).
     pub(super) fn draw62(&self, wp: &Wp, g: &mut Grid) {
         let title = self.title.trim_start_matches("Format: ");
@@ -160,9 +200,15 @@ impl PickList {
         dlg::frame(g, x, y, w, h, title);
         for (k, (key, t)) in self.rows.iter().enumerate().take(h.saturating_sub(5)) {
             dlg::choice(wp, g, x + 3, y + 2 + k, key.to_ascii_uppercase(), t, false);
+            if self.pick == Some(k) {
+                dlg::label(g, x + 6, y + 2 + k, t, true);
+            }
         }
-        dlg::button(wp, g, x + w - 11, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = Some((x + w - 10, y + h - 2));
+        dlg::button(wp, g, x + w - 11, y + h - 2, "Cancel", self.pick.is_none(), Input::Func(Func::Cancel));
+        g.cursor = Some(match self.pick {
+            Some(k) => (x + 6, y + 2 + k),
+            None => (x + w - 10, y + h - 2),
+        });
     }
 }
 
@@ -242,6 +288,46 @@ mod tests {
         assert!(paper(&wp).is_some_and(|p| p.w == 16800), "{:?}", paper(&wp));
         let mut wp = open("4");
         click(&mut wp, " Close ");
+        assert!(screen(&wp).contains("═ Page Format ═") && !screen(&wp).contains("═ Paper Size/Type ═"), "{}", screen(&wp));
+        crate::dlg::set(false);
+    }
+
+    /// Is the second cell of `label` in reverse (the item with the focus)?
+    /// (`label` after a `|`: on the line that has the whole of it.)
+    fn focused(wp: &Wp, label: &str) -> bool {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let s = screen(wp);
+        let (line_of, label) = label.split_once('|').map_or((label.to_string(), label), |(a, b)| (format!("{a}{b}"), b));
+        let (row, line) = s.lines().enumerate().find(|(_, l)| l.contains(&line_of)).unwrap_or_else(|| panic!("no {label} in\n{s}"));
+        let col = line[..line.find(label).unwrap()].chars().count();
+        g.cells[row * g.cols + col + 1].bg == dlg::SEL.bg
+    }
+
+    #[test]
+    fn the_paper_list_of_6_2_has_a_focus() {
+        // Tab from the list over the choices to Close
+        let mut wp = open("4");
+        for _ in 0..7 {
+            wp.input(Input::Func(F::Tab));
+        }
+        assert!(focused(&wp, " Close "));
+        // back to Create: Enter opens Paper Type, whose focus is on Cancel
+        for _ in 0..5 {
+            wp.input(Input::Func(F::MarRel));
+        }
+        assert!(focused(&wp, "Create...") && !focused(&wp, " Close "));
+        wp.input(Input::Func(F::Enter));
+        assert!(screen(&wp).contains("═ Paper Type ═") && focused(&wp, " Cancel "), "{}", screen(&wp));
+        // Tab to Standard, Enter: on to Paper Size
+        wp.input(Input::Func(F::Tab));
+        assert!(focused(&wp, "1. |Standard"));
+        wp.input(Input::Func(F::Enter));
+        assert!(screen(&wp).contains("═ Paper Size ═"), "{}", screen(&wp));
+        // Enter on Close leaves the list
+        let mut wp = open("4");
+        wp.input(Input::Func(F::MarRel));
+        wp.input(Input::Func(F::Enter));
         assert!(screen(&wp).contains("═ Page Format ═") && !screen(&wp).contains("═ Paper Size/Type ═"), "{}", screen(&wp));
         crate::dlg::set(false);
     }

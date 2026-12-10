@@ -224,6 +224,19 @@ impl Screen for SaveBox {
     fn kind(&self) -> ScreenKind {
         ScreenKind::Prompt
     }
+    fn takes_file(&self) -> bool {
+        true
+    }
+    fn take_file(&mut self, wp: &mut Wp, path: &str, select: bool) -> Outcome {
+        self.list = None;
+        self.focus = 0;
+        self.name.set(path);
+        let p = wp.resolve_path(path);
+        if !select || path.contains(['*', '?']) || p.is_dir() {
+            return Outcome::Keep;
+        }
+        self.ok(wp)
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         if let Some((list, sel)) = &mut self.list {
             let (list, items) = (*list, Self::items(*list));
@@ -261,7 +274,11 @@ impl Screen for SaveBox {
             Input::Func(Func::Enter) if self.focus == 1 => self.list = format_list,
             Input::Func(Func::Setup) => return Outcome::Push(Box::new(SaveSetup { list: None })),
             Input::Func(Func::EndField) => self.list = Some((List::CodePage, self.enc)),
-            Input::Func(Func::List) => crate::filelist::open_dir_prompt(wp),
+            // File List and QuickList: what is chosen there comes back into the name
+            Input::Func(Func::List) => {
+                let spec = crate::fileprompt::list_spec(wp, &self.name.string(), None, "*.*");
+                return Outcome::Push(crate::fileprompt::select_list(wp, &spec));
+            }
             Input::Func(Func::Bold) => return Outcome::Push(crate::quickfinder::quicklist(None, wp.cwd.clone())),
             Input::Func(Func::Underline) => return Outcome::Push(crate::password::menu()),
             Input::Func(Func::Enter | Func::Exit) => return self.ok(wp),

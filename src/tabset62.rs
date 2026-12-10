@@ -6,7 +6,40 @@ use super::*;
 use crate::dlg;
 use crate::ui::HitAction;
 
+/// The places of the box after the ruler (0), in the order Tab takes
+/// them: the key each acts with (Enter or Space on it); then OK, Cancel.
+const PLACES: [char; 11] = ['b', 'e', 't', 'l', 'r', 'c', 'd', 's', 'p', 'o', 'a'];
+const OK_AT: usize = PLACES.len() + 1;
+const N_PLACES: usize = PLACES.len() + 3;
+
 impl TabRuler {
+    /// The focus of the box (6.2): Tab and Shift-Tab leave the ruler, where
+    /// the arrows stay the ruler's own; away from it the arrows move the
+    /// focus too, and Enter or Space acts on it.  None: not a key of the
+    /// focus; Some(None): done; Some(Some(k)): do `k` instead.
+    pub(super) fn focus62(&mut self, i: &Input) -> Option<Option<Input>> {
+        let ruler = self.focus.at == 0;
+        let step = dlg::focus_step(i).is_some() && !(ruler && matches!(i, Input::Func(Func::Up | Func::Down | Func::Left | Func::Right)));
+        if step {
+            // (a number being typed is set first)
+            if !self.typed.is_empty() {
+                self.key62(&Input::Func(Func::Enter));
+            }
+            self.repeat = false;
+            self.focus.key(i, N_PLACES);
+            return Some(None);
+        }
+        if !self.typed.is_empty() || self.repeat {
+            return None;
+        }
+        match (i, self.focus.at) {
+            (Input::Func(Func::Enter) | Input::Char(' '), k @ 1..=11) => Some(Some(Input::Char(PLACES[k - 1]))),
+            (Input::Func(Func::Enter) | Input::Char(' '), OK_AT) => Some(Some(Input::Func(Func::Exit))),
+            (Input::Func(Func::Enter) | Input::Char(' '), _) if self.focus.at > OK_AT => Some(Some(Input::Func(Func::Cancel))),
+            _ => None,
+        }
+    }
+
     /// A key in the 6.x interface; `false`: it does what it does in 5.1.
     pub(super) fn key62(&mut self, i: &Input) -> bool {
         let c = match i {
@@ -154,9 +187,10 @@ impl TabRuler {
         let at = self.tabs.stops.iter().find(|t| t.pos == self.pos);
         let kind = at.map(|t| t.kind).unwrap_or(self.kind);
         let dot = at.map(|t| t.dot_leader).unwrap_or(self.dot);
+        let f = |key: char| self.focus.at > 0 && PLACES.get(self.focus.at - 1) == Some(&key);
         let radio = |g: &mut Grid, cx: usize, row: usize, on: bool, label: &str| {
             let c = g.text(cx, row, if on { "(■) " } else { "( ) " }, dlg::BOX);
-            let e = g.text_mn(c, row, label, dlg::BOX, dlg::MN);
+            let e = dlg::label(g, c, row, label, dlg::mnemonic(label).is_some_and(f));
             if let Some(m) = dlg::mnemonic(label) {
                 wp.hit(row, cx, e, HitAction::Input(Input::Char(m)));
             }
@@ -168,28 +202,43 @@ impl TabRuler {
         radio(g, x + 17, by + 2, kind == TabKind::Center, "~Center");
         radio(g, x + 17, by + 3, kind == TabKind::Decimal, "~Decimal");
         let c = g.text(x + 2, by + 3, if dot { "[X] " } else { "[ ] " }, dlg::BOX);
-        let e = g.text_mn(c, by + 3, "Do~t Leader", dlg::BOX, dlg::MN);
+        let e = dlg::label(g, c, by + 3, "Do~t Leader", f('t'));
         wp.hit(by + 3, x + 2, e, HitAction::Input(Input::Char('t')));
         let (sx, rx, fw) = (x + 28, x + 50, 22);
         dlg::inner(g, sx, by, fw, 3, if self.tabs.relative { "Relative to Margin" } else { "Absolute" });
         dlg::inner(g, rx, by, fw, 3, "");
-        let c = g.text_mn(sx + 1, by + 1, "~Set Tab:  ", dlg::BOX, dlg::MN);
+        let c = dlg::label(g, sx + 1, by + 1, "~Set Tab:", f('s')) + 2;
         let set = if self.repeat || self.typed.is_empty() { fmt_inches(self.pos) } else { self.typed.clone() };
         let se = g.text(c, by + 1, &set, dlg::BOX);
         wp.hit(by + 1, sx, sx + fw, HitAction::Input(Input::Char('s')));
-        let c = g.text_mn(rx + 1, by + 1, "Re~peat Every:  ", dlg::BOX, dlg::MN);
+        let c = dlg::label(g, rx + 1, by + 1, "Re~peat Every:", f('p')) + 2;
         let re = g.text(c, by + 1, &if self.repeat { self.typed.clone() } else { fmt_inches(0) }, dlg::BOX);
         wp.hit(by + 1, rx, rx + fw, HitAction::Input(Input::Char('p')));
-        let c = g.text_mn(x + 30, by + 3, "Clear ~One", dlg::BOX, dlg::MN);
+        let c = dlg::label(g, x + 30, by + 3, "Clear ~One", f('o'));
         wp.hit(by + 3, x + 30, c, HitAction::Input(Input::Char('o')));
-        let c = g.text_mn(x + 43, by + 3, "Clear ~All", dlg::BOX, dlg::MN);
+        let c = dlg::label(g, x + 43, by + 3, "Clear ~All", f('a'));
         wp.hit(by + 3, x + 43, c, HitAction::Input(Input::Char('a')));
-        let b = dlg::button(wp, g, x + w - 19, by + 3, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, by + 3, "Cancel", false, Input::Func(Func::Cancel));
+        let b = dlg::button(wp, g, x + w - 19, by + 3, "OK", self.focus.is(OK_AT), Input::Func(Func::Exit));
+        dlg::button(wp, g, b + 2, by + 3, "Cancel", self.focus.is(OK_AT + 1), Input::Func(Func::Cancel));
+        // (the cursor on the item with the focus, as 6.2 puts it)
+        let place = match self.focus.at {
+            0 => None,
+            1 | 3 => Some((x + 6, by + (self.focus.at - 1) * 3 / 2)),
+            2 => Some((x + 6, by + 1)),
+            k @ 4..=7 => Some((x + 21, by + k - 4)),
+            8 => Some((sx + 1, by + 1)),
+            9 => Some((rx + 1, by + 1)),
+            10 => Some((x + 30, by + 3)),
+            11 => Some((x + 43, by + 3)),
+            OK_AT => Some((x + w - 18, by + 3)),
+            _ => Some((b + 3, by + 3)),
+        };
         g.cursor = if self.repeat {
             Some((re, by + 1))
         } else if !self.typed.is_empty() {
             Some((se, by + 1))
+        } else if place.is_some() {
+            place
         } else {
             Some((col_of(self.pos).unwrap_or(ix), y + 3))
         };
@@ -286,6 +335,41 @@ mod tests {
         let mut wp = open();
         keys(&mut wp, "a");
         click(&mut wp, " Cancel ");
+        assert!(!wp.has_screens() && !wp.ed_ref().doc.els.iter().any(|e| matches!(e, El::Code(Code::TabSet(_)))));
+        // the focus: Tab leaves the ruler for Absolute, the arrows move it
+        // away from the ruler, Space and Enter choose
+        let mut wp = open();
+        wp.input(Input::Func(Func::Tab));
+        keys(&mut wp, " ");
+        assert!(screen(&wp).contains("(■) Absolute"), "{}", screen(&wp));
+        for _ in 0..3 {
+            wp.input(Input::Func(Func::Tab));
+        }
+        wp.input(Input::Func(Func::Down));
+        wp.input(Input::Func(Func::Enter));
+        assert!(screen(&wp).contains("(■) Right"), "{}", screen(&wp));
+        for _ in 0..5 {
+            wp.input(Input::Func(Func::MarRel));
+        }
+        // back on the ruler the arrows are the ruler's own
+        wp.input(Input::Func(Func::Right));
+        keys(&mut wp, "c");
+        wp.input(Input::Func(Func::MarRel));
+        wp.input(Input::Func(Func::Up));
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let s = screen(&wp);
+        let (row, line) = s.lines().enumerate().find(|(_, l)| l.contains(" OK ")).unwrap();
+        let col = line[..line.find(" OK ").unwrap()].chars().count();
+        assert_eq!(g.cells[row * g.cols + col + 1].bg, dlg::SEL.bg, "OK has the focus");
+        wp.input(Input::Func(Func::Enter));
+        let (rel, t) = tabs(&wp);
+        assert!(!rel && t.contains(&(1200, TabKind::Right, false)) && t.contains(&(1200 + COL_WPU, TabKind::Center, false)), "{t:?}");
+        // Enter on Cancel
+        let mut wp = open();
+        keys(&mut wp, "a");
+        wp.input(Input::Func(Func::MarRel));
+        wp.input(Input::Func(Func::Enter));
         assert!(!wp.has_screens() && !wp.ed_ref().doc.els.iter().any(|e| matches!(e, El::Code(Code::TabSet(_)))));
         // 5.1 is what it was
         crate::dlg::set(false);

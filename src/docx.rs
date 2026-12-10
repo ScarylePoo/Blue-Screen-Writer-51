@@ -60,6 +60,8 @@ struct RunProps {
     rstyle: Option<String>,
     /// print colour `0xRRGGBB` (0 = none)
     color: u32,
+    /// after a [Speller/Grammatik:Off]: Word's "do not check spelling or grammar"
+    noproof: bool,
 }
 
 static REV_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
@@ -94,6 +96,9 @@ fn rpr_xml(rp: &RunProps, base: &FontSpec, gray: bool) -> String {
     }
     if a.has(Attr::Shadow) {
         s.push_str("<w:shadow/>");
+    }
+    if rp.noproof {
+        s.push_str("<w:noProof/>");
     }
     if a.has(Attr::Hidden) {
         s.push_str("<w:vanish/>");
@@ -426,6 +431,8 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
     let mut attrs = AttrSet::default();
     // print colour ([Color]); nested text starts black
     let mut color = 0u32;
+    // spelling and grammar not checked ([Speller/Grammatik:Off]); nested text is checked
+    let mut noproof = false;
     if parts.nested == 0 {
         for e in &doc.initial_codes {
             if let El::Code(Code::Fmt(crate::fmt::Fmt::Color(r, g, b))) = e {
@@ -719,7 +726,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                 let opt = crate::fmt::DropOpt::before(els, dc);
                 drop_n = opt.span(&els[..j], dk);
                 let text: String = els[dk..dk + drop_n].iter().filter_map(|e| if let El::Ch(c) = e { Some(*c) } else { None }).collect();
-                let rp = RunProps { attrs, font: st_font.clone(), rev: None, link: false, rstyle: None, color };
+                let rp = RunProps { attrs, font: st_font.clone(), rev: None, link: false, rstyle: None, color, noproof };
                 body.push_str(&drop_cap_xml(&text, *lines, *margin, &opt, &rp, pf.spacing, &base_font));
             }
         }
@@ -736,7 +743,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
 
         // runs
         let mut text = String::new();
-        let mut cur = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone(), color };
+        let mut cur = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone(), color, noproof };
         let mut indent_skipping = true;
         // runs of Arabic/Hebrew carry <w:rtl/>; neutral characters (spaces,
         // punctuation) stay with the run they are in
@@ -768,7 +775,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                 El::Ch(_) if drop_at.is_some_and(|d| (d.1..d.1 + drop_n).contains(&k)) => indent_skipping = false,
                 El::Ch(c) => {
                     indent_skipping = false;
-                    let rp = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone(), color };
+                    let rp = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone(), color, noproof };
                     let rtl = if crate::bidi::is_rtl_char(*c) && c.is_alphabetic() {
                         true
                     } else if c.is_alphanumeric() {
@@ -803,7 +810,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                     }
                 }
                 El::Code(c) => {
-                    let rp_now = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone(), color };
+                    let rp_now = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone(), color, noproof };
                     match c {
                         Code::Tab | Code::Indent | Code::DblIndent | Code::MarRel if numbered && k < lead => {}
                         Code::StyleOn(_) | Code::StyleOff(_) | Code::ParNumDef(_) | Code::ParNum(_) if k < lead => {}
@@ -1034,6 +1041,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                         Code::AttrOn(a) => attrs.set(*a, true),
                         Code::AttrOff(a) => attrs.set(*a, false),
                         Code::Fmt(crate::fmt::Fmt::Color(r, g, b)) => color = crate::pcolor::rgb(*r, *g, *b),
+                        Code::Unknown { name, .. } if crate::wtools::proof_code(name).is_some() => noproof = crate::wtools::proof_code(name) == Some(true),
                         other => apply_para(&mut pf, &mut st_font, other),
                     }
                 }
@@ -1819,6 +1827,8 @@ struct RState {
     vanish: bool,
     /// `w:color` (None: automatic)
     color: Option<u32>,
+    /// `w:noProof`: spelling and grammar not checked
+    noproof: bool,
 }
 
 fn attr_of(name: &[u8]) -> Option<&'static str> {
@@ -1833,6 +1843,7 @@ fn attr_of(name: &[u8]) -> Option<&'static str> {
         b"sz" => "sz",
         b"vanish" => "vanish",
         b"color" => "color",
+        b"noProof" => "noProof",
         _ => return None,
     })
 }
@@ -2159,12 +2170,18 @@ pub fn parse_document_xml_full(
     };
     // print colour: a [Color] code wherever the runs' w:color changes
     let cur_color = std::cell::Cell::new(0u32);
+    // not checked (w:noProof): a [Speller/Grammatik:Off] code where it begins, :On where it ends
+    let cur_noproof = std::cell::Cell::new(false);
     let set_run_attrs = |d: &mut Document, cur: &mut AttrSet, cur_font: &mut FontSpec, rs: &RState, base: &FontSpec| {
         let color = rs.color.unwrap_or(0);
         if color != cur_color.get() {
             let (r, g, b) = crate::pcolor::from_rgb(color);
             d.els.push(El::Code(Code::Fmt(crate::fmt::Fmt::Color(r, g, b))));
             cur_color.set(color);
+        }
+        if rs.noproof != cur_noproof.get() {
+            d.els.push(El::Code(crate::wtools::proof(rs.noproof)));
+            cur_noproof.set(rs.noproof);
         }
         let mut want = AttrSet::default();
         want.set(Attr::Bold, rs.b);
@@ -2413,6 +2430,7 @@ pub fn parse_document_xml_full(
                         // (the size of a drop cap comes from its [Drop Cap] code)
                         "sz" if !drop_para => run.sz = get_attr(e, b"val").and_then(|v| v.parse().ok()),
                         "vanish" => run.vanish = toggle_on(e),
+                        "noProof" => run.noproof = toggle_on(e),
                         // (not the gray our own watermark text is written in)
                         "color" => {
                             run.color = get_attr(e, b"val").and_then(|v| u32::from_str_radix(&v, 16).ok().filter(|_| v.len() == 6)).filter(|c| *c != crate::page::WATERMARK_GRAY as u32 * 0x010101)

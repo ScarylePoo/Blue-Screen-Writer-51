@@ -204,7 +204,7 @@ In **F5** List Files, highlight a document and press **4** (Print). *6.2 interfa
 | Interface | Keys |
 |---|---|
 | 5.1 | **Shift-F7**, **B** Binding Offset |
-| 6.2 | **Shift-F7**, **B** Binding Offset |
+| 6.2 | **Shift-F8**, **7** Other, **9** Printer Functions, **2** Binding Offset (as in 6.2) |
 
 Binding Offset gives the pages extra room at the edge where they are bound or punched. Use it for a document that goes into a folder or is bound as a book.
 
@@ -220,7 +220,7 @@ The bound edge follows Double-sided Printing (**Shift-F8**, **2**, **L**; *6.2 i
 
 **In other programs and files:** Word gets it as a gutter with mirrored margins, which looks the same; a gutter in a Word document you open becomes the binding offset. WordPerfect 5.1 and WordPerfect 6 files do not keep it; the program tells you so when you save one.
 
-**Limits:** WordPerfect 5.1 only moves the printed page over; here the text is wrapped again so that nothing is pushed off the paper. WordPerfect 6 has the setting under Format, Other, Printer Functions; here it stays on the Print screen in both interfaces.
+**Limits:** WordPerfect 5.1 only moves the printed page over; here the text is wrapped again so that nothing is pushed off the paper. WordPerfect 6 has the setting under Format, Other, Printer Functions; so has the 6.2 interface here, while the 5.1 interface keeps it on the Print screen.
 
 ### Booklet
 

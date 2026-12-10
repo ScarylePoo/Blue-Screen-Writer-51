@@ -112,6 +112,8 @@ pub fn word_name(w: u16) -> String {
         0xFD00..=0xFDFF => format!("{{KEY MACRO {}}}", w & 0xFF),
         0xFE00..=0xFEFF => format!("{{ALT {}}}", ((w & 0xFF) as u8 as char).to_ascii_uppercase()),
         0xFF00..=0xFF09 => format!("{{VAR {}}}", w & 0xF),
+        // F3 Switch To and Ctrl-F5 Outline of the 6.2 interface
+        crate::keys::K62_SWITCH_TO | crate::keys::K62_OUTLINE => format!("{{{}}}", crate::keys::name62(w).unwrap_or_default()),
         _ => format!("{{{w:04X}}}"),
     }
 }

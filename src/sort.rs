@@ -672,6 +672,8 @@ pub struct SortScreen {
     range: Option<(usize, usize)>,
     mode: Mode,
     sel_text: Vec<char>,
+    /// the focus of the box Sort of the 6.x interface (sort62.rs)
+    focus62: crate::dlg::Focus,
 }
 
 fn default_kind(els: &[El], in_table: bool) -> RecType {
@@ -697,7 +699,7 @@ fn make(wp: &Wp, src: Src, dst: Option<PathBuf>, range: Option<(usize, usize)>, 
         def.kind = kind;
     }
     let sel_text = def.select.chars().collect();
-    SortScreen { def, src, dst, range, mode: Mode::Menu, sel_text }
+    SortScreen { def, src, dst, range, mode: Mode::Menu, sel_text, focus62: crate::dlg::Focus::new(sort62::PERFORM62) }
 }
 
 /// The Sort screen for the parallel columns `range` of the document.
@@ -796,10 +798,10 @@ pub fn open_prompts(_wp: &mut Wp) -> Next {
     if crate::dlg::on() {
         return Some(Box::new(sort62::SrcDst::new()));
     }
-    Some(Prompt::new("Input file to sort:", "(Screen)", |_wp, s| {
+    Some(crate::fileprompt::FilePrompt::new(Prompt::new("Input file to sort:", "(Screen)", |_wp, s| {
         let input = s?;
-        Some(Prompt::new("Output file for sort:", "(Screen)", move |wp, s| start(wp, &input, &s?)) as Box<dyn Screen>)
-    }))
+        Some(crate::fileprompt::FilePrompt::new(Prompt::new("Output file for sort:", "(Screen)", move |wp, s| start(wp, &input, &s?)), "sort") as Box<dyn Screen>)
+    }), "sort"))
 }
 
 /// The Sort screen for the files named (nothing or `(Screen)`: the document).
@@ -1034,11 +1036,18 @@ impl Screen for SortScreen {
             Mode::Menu => {}
         }
         // the 6.x interface numbers the choices its own way
-        if crate::dlg::on() {
-            if let Some(out) = self.menu62(i) {
+        let focused;
+        let i = if crate::dlg::on() {
+            // (Tab and the arrows move the focus; Enter acts on it)
+            let Some(k) = self.focus62_key(i) else { return Outcome::Keep };
+            focused = k;
+            if let Some(out) = self.menu62(&focused) {
                 return out;
             }
-        }
+            &focused
+        } else {
+            i
+        };
         let c = match i {
             Input::Char(c) => c.to_ascii_lowercase(),
             Input::Func(Func::Exit) | Input::Func(Func::Cancel) | Input::Func(Func::Enter) => return Outcome::Close,

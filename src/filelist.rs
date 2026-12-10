@@ -12,6 +12,8 @@ use std::time::SystemTime;
 mod filelist62;
 #[path = "filelist_more.rs"]
 pub(crate) mod more;
+#[path = "look62.rs"]
+mod look62;
 pub use more::{apply_saved, print_text};
 #[cfg(test)]
 pub use more::last_printed;
@@ -152,12 +154,12 @@ pub fn open_dir_prompt(wp: &mut Wp) {
     // F5 always suggests the home directory when one is set; otherwise the
     // current directory (as in 5.1).
     let dir = wp.home_dir().unwrap_or_else(|| wp.cwd.clone());
-    wp.push(Box::new(DirPrompt { text: format!("{}", dir.join("*.*").display()).chars().collect(), first: true, change_default: false, back: None }));
+    wp.push(Box::new(DirPrompt { text: format!("{}", dir.join("*.*").display()).chars().collect(), first: true, change_default: false, back: None, drop: None, focus62: crate::dlg::Focus::new(0) }));
 }
 
 /// The Dir prompt with another suggestion (QuickList: Use as Pattern).
 pub fn dir_prompt(text: &str) -> Box<dyn Screen> {
-    Box::new(DirPrompt { text: text.chars().collect(), first: true, change_default: false, back: None })
+    Box::new(DirPrompt { text: text.chars().collect(), first: true, change_default: false, back: None, drop: None, focus62: crate::dlg::Focus::new(0) })
 }
 
 /// "Dir C:\WP51\*.*" — typing '=' first switches to "New directory =".
@@ -168,10 +170,85 @@ struct DirPrompt {
     /// Asked from inside List Files (Enter on a directory, the tree, 6.x
     /// Current Dir): Cancel goes back to this list, as in 5.1.
     back: Option<Box<FileList>>,
+    /// (6.x) the list of the directories listed before is open, on this one
+    drop: Option<usize>,
+    /// (6.x) the place with the focus: the field, QuickList, QuickFinder,
+    /// Directory Tree, Redo, OK, Cancel (`filelist62::DIR_PLACES`)
+    focus62: crate::dlg::Focus,
 }
 
+thread_local! {
+    /// The marked files of the list shown last (F5 Redo brings them back).
+    static LAST_MARKS: std::cell::RefCell<(PathBuf, Vec<String>)> = std::cell::RefCell::new((PathBuf::new(), vec![]));
+}
+
+/// The directories and patterns listed before (the `↓` of Specify File Manager List).
+const DIRS_KIND: &str = "fm_list";
+
 impl Screen for DirPrompt {
+    fn takes_file(&self) -> bool {
+        true
+    }
+    fn take_file(&mut self, wp: &mut Wp, path: &str, select: bool) -> Outcome {
+        // (QuickList, Select on a file: it is retrieved, as before)
+        let p = normalize(&wp.resolve_path(path));
+        if select && !path.contains(['*', '?']) && p.is_file() {
+            wp.retrieve(&p);
+            return Outcome::Close;
+        }
+        self.text = path.chars().collect();
+        self.first = false;
+        self.drop = None;
+        if select { self.input(wp, &Input::Func(Func::Enter)) } else { Outcome::Keep }
+    }
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, _double: bool) -> Outcome {
+        let list = crate::fileprompt::history(wp, DIRS_KIND);
+        if self.drop.is_some() && n < list.len() {
+            self.text = list[n].chars().collect();
+            self.first = true;
+            self.drop = None;
+        }
+        Outcome::Keep
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // (6.x) the focus of the box: Tab and the arrows, Enter on a button
+        if crate::dlg::on() && self.drop.is_none() {
+            if let Some(o) = self.focus_key62(wp, i) {
+                return o;
+            }
+        }
+        // (6.x) Down: the directories listed before
+        if crate::dlg::on() && !self.change_default {
+            let list = crate::fileprompt::history(wp, DIRS_KIND);
+            if let Some(sel) = &mut self.drop {
+                match i {
+                    Input::Func(Func::Enter | Func::Exit) => {
+                        self.text = list.get(*sel).cloned().unwrap_or_default().chars().collect();
+                        self.first = true;
+                        self.drop = None;
+                    }
+                    Input::Func(Func::Cancel | Func::Esc) => self.drop = None,
+                    _ => {
+                        crate::open62::list_move(sel, list.len(), i);
+                    }
+                }
+                return Outcome::Keep;
+            }
+            if matches!(i, Input::Func(Func::Down)) {
+                if !list.is_empty() {
+                    self.drop = Some(0);
+                }
+                return Outcome::Keep;
+            }
+            // F5 Redo: the list shown last, wherever the cursor is (dim while there is none)
+            if matches!(i, Input::Func(Func::List)) {
+                if let Some(f) = FileList::reopen(wp) {
+                    return Outcome::Replace(Box::new(f));
+                }
+                wp.last_list = None;
+                return Outcome::Keep;
+            }
+        }
         let first = std::mem::replace(&mut self.first, false);
         match i {
             Input::Char('=') if first => {
@@ -203,7 +280,7 @@ impl Screen for DirPrompt {
             Input::Func(f @ (Func::Bold | Func::Indent)) if !self.change_default && crate::dlg::extras() => {
                 let s: String = self.text.iter().collect();
                 let (dir, _) = split_pattern(&normalize(&wp.resolve_path(&s)));
-                let back: Option<Box<dyn Screen>> = Some(dir_prompt(&s));
+                let back: Option<Box<dyn Screen>> = Some(Box::new(DirPrompt { text: self.text.clone(), first: true, change_default: false, back: self.back.clone(), drop: None, focus62: crate::dlg::Focus::new(0) }));
                 return Outcome::Replace(if *f == Func::Bold { crate::quickfinder::quicklist(back, dir) } else { crate::quickfinder::finder(back, dir) });
             }
             // F5, F5: back to the list shown last time (as in 5.1)
@@ -236,6 +313,7 @@ impl Screen for DirPrompt {
                         return Outcome::Close;
                     }
                 }
+                crate::fileprompt::remember(wp, DIRS_KIND, &s);
                 let (dir, pat) = split_pattern(&p);
                 let f = FileList::open(dir, pat);
                 f.remember(wp);
@@ -447,6 +525,9 @@ impl Screen for FileList {
         // double-click: open a folder, retrieve a file
         let e = self.cur().clone();
         let p = self.cur_path();
+        if e.is_dir && crate::dlg::on() {
+            return self.enter_dir(wp);
+        }
         if e.is_dir {
             let pat = self.pattern.clone();
             return Outcome::Replace(Box::new(FileList::open(p, pat)));
@@ -460,9 +541,13 @@ impl Screen for FileList {
     }
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        let had = wp.last_list.clone();
         let out = self.input_inner(wp, i);
-        // remembered for F5, F5 (the last list, cursor on the same file)
-        self.remember(wp);
+        // remembered for F5, F5 (the last list, cursor on the same file);
+        // a list that took this one's place has remembered itself
+        if !(matches!(out, Outcome::Replace(_)) && wp.last_list != had) {
+            self.remember(wp);
+        }
         out
     }
 
@@ -526,6 +611,8 @@ impl FileList {
         }
         let name = self.entries.get(self.sel).map(|e| e.name.clone()).unwrap_or_default();
         wp.last_list = Some((self.dir.clone(), self.pattern.clone(), name));
+        let marks: Vec<String> = self.entries.iter().zip(&self.marked).filter(|(_, m)| **m).map(|(e, _)| e.name.clone()).collect();
+        LAST_MARKS.with(|m| *m.borrow_mut() = (self.dir.clone(), marks));
     }
 
     /// The list shown last time, with the cursor on the same file.
@@ -538,10 +625,38 @@ impl FileList {
         if let Some(k) = f.entries.iter().position(|e| e.name == name) {
             f.sel = k;
         }
+        // (6.x Redo: and its marks)
+        LAST_MARKS.with(|m| {
+            let m = m.borrow();
+            if m.0 == f.dir && crate::dlg::on() {
+                for (k, e) in f.entries.iter().enumerate() {
+                    f.marked[k] = !e.special && m.1.contains(&e.name);
+                }
+            }
+        });
+        f.top = (f.sel + 1).saturating_sub(f.list_rows(wp.rows).max(1));
         Some(f)
     }
 
     fn input_inner(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // (from Look at Document: a file was deleted, or (un)marked)
+        match i {
+            Input::Func(Func::Other(look62::LIST_RELOAD)) => {
+                let marks: Vec<String> = self.entries.iter().zip(&self.marked).filter(|(_, m)| **m).map(|(e, _)| e.name.clone()).collect();
+                *self = self.again();
+                for (k, e) in self.entries.iter().enumerate() {
+                    self.marked[k] = marks.contains(&e.name);
+                }
+                return Outcome::Keep;
+            }
+            Input::Func(Func::Other(look62::LIST_MARK)) => {
+                if !self.cur().special && !self.cur().is_dir {
+                    self.marked[self.sel] = !self.marked[self.sel];
+                }
+                return Outcome::Keep;
+            }
+            _ => {}
+        }
         let rows = wp.rows;
         let page = self.list_rows(rows) * self.cols();
         let n = self.entries.len();
@@ -645,13 +760,15 @@ impl FileList {
                 let p = self.cur_path();
                 if e.is_dir {
                     let pat = self.pattern.clone();
-                    let q = DirPrompt { text: format!("{}", p.join(&pat).display()).chars().collect(), first: true, change_default: false, back: Some(Box::new(self.clone())) };
+                    let q = DirPrompt { text: format!("{}", p.join(&pat).display()).chars().collect(), first: true, change_default: false, back: Some(Box::new(self.clone())), drop: None, focus62: crate::dlg::Focus::new(0) };
                     return Outcome::Replace(over_list(self, Box::new(q)));
                 }
                 // 1 Next Doc / 2 Prev Doc walk through the files of the list
                 let files: Vec<(usize, PathBuf)> = self.entries.iter().enumerate().filter(|(_, e)| !e.is_dir).map(|(k, e)| (k, self.path_of(e))).collect();
                 let at = files.iter().position(|f| f.0 == self.sel).unwrap_or(0);
-                return Outcome::Push(Box::new(Look::open(&p).in_list(files, at)));
+                let mut look = Look::open(&p).in_list(files.clone(), at);
+                look.l62.marks = files.iter().map(|f| self.marked[f.0]).collect();
+                return Outcome::Push(Box::new(look));
             }
             Input::Char('7') | Input::Char('o') | Input::Char('O') => {
                 let start = self.cur_path();
@@ -944,6 +1061,8 @@ pub struct Look {
     at: usize,
     /// (the summary shown first, or the picture)
     more: more::LookMore,
+    /// (6.x: Look at Document, with a cursor, a block, a search)
+    l62: look62::State,
 }
 
 impl Look {
@@ -955,11 +1074,12 @@ impl Look {
             if chars.is_empty() {
                 lines.push(String::new());
             }
-            for ch in chars.chunks(78) {
+            // (6.x: the scroll bar takes the last columns)
+            for ch in chars.chunks(if crate::dlg::on() { 76 } else { 78 }) {
                 lines.push(ch.iter().collect());
             }
         }
-        Look { title: format!("File: {}", crate::ui::short_path(&p.display().to_string(), 72)), lines, top: 0, files: vec![], at: 0, more }
+        Look { title: format!("File: {}", crate::ui::short_path(&p.display().to_string(), 72)), lines, top: 0, files: vec![], at: 0, more, l62: Default::default() }
     }
 
     fn in_list(mut self, files: Vec<(usize, PathBuf)>, at: usize) -> Look {
@@ -976,7 +1096,9 @@ impl Look {
             return;
         };
         let files = std::mem::take(&mut self.files);
+        let marks = std::mem::take(&mut self.l62.marks);
         *self = Look::open(&p).in_list(files, to);
+        self.l62.marks = marks;
         if let Some(mut list) = wp.screens.pop() {
             if list.kind() == crate::ui::ScreenKind::List {
                 list.mouse_select(wp, entry, false);
@@ -993,6 +1115,14 @@ impl Screen for Look {
         true
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // 6.x: Look at Document (its summary and pictures as before)
+        if crate::dlg::on() && !self.more.showing && !self.more.is_picture() {
+            if matches!(i, Input::Char('l' | 'L')) && !self.more.summary.is_empty() {
+                self.more.showing = true;
+                return Outcome::Keep;
+            }
+            return self.input62(wp, i);
+        }
         if let Some(out) = self.more_input(wp, i) {
             return out;
         }
@@ -1017,6 +1147,9 @@ impl Screen for Look {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         if self.more_draw(wp, g) {
             return;
+        }
+        if crate::dlg::on() {
+            return self.draw62(wp, g);
         }
         let st = wp.theme.normal;
         g.clear(st);

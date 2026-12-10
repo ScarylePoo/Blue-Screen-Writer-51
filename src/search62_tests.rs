@@ -301,3 +301,88 @@ fn the_5_1_prompt_names_its_extra_keys_only_while_extras_are_shown() {
     f(&mut wp, F::Save);
     assert!(!screen(&wp).contains("Shift-F1"));
 }
+
+/// The box Search of 6.2: the items show their numbers while no text is typed (as in the real
+/// box), Tab and the arrows take the focus from the text to the check
+/// boxes and the buttons; on the black-and-white screen the buttons stand
+/// in parentheses, Codes only while a text has the focus (issue #21,
+/// forum #58).
+#[test]
+fn the_box_search_has_numbers_out_of_the_text_and_a_focus() {
+    let mut wp = doc(true, "a cat and a Cat");
+    wp.ed().cursor = 15;
+    f(&mut wp, F::SearchFwd);
+    let s = screen(&wp);
+    for want in ["    Search For:", "    [ ] Backward Search", "    [ ] Case Sensitive Search", "[ ] Find Whole Words Only", "[ ] Extended Search"] {
+        assert!(s.contains(want), "no {want} in\n{s}");
+    }
+    assert!(!s.contains("1. ") && !s.contains("4. ["), "6.2 shows no numbers while a text is typed:\n{s}");
+    keys(&mut wp, "Cat");
+    // Tab: Backward Search; Tab: Case Sensitive Search, Space ticks it
+    f(&mut wp, F::Tab);
+    f(&mut wp, F::Tab);
+    keys(&mut wp, " ");
+    assert!(screen(&wp).contains("[X] Case Sensitive Search") && screen(&wp).contains("[ ] Backward Search"), "{}", screen(&wp));
+    // out of the text the numbers of 6.2 show and choose, as the letters do
+    let s = screen(&wp);
+    assert!(s.contains("1. Search For:") && s.contains("2. [ ] Backward Search") && s.contains("5. [ ] Extended Search"), "{s}");
+    keys(&mut wp, "4");
+    assert!(screen(&wp).contains("4. [X] Find Whole Words Only"), "{}", screen(&wp));
+    keys(&mut wp, "w");
+    assert!(screen(&wp).contains("[ ] Find Whole Words Only"), "{}", screen(&wp));
+    keys(&mut wp, "w");
+    // Enter on a check box ticks it and goes on to Search F2; Enter searches
+    f(&mut wp, F::Up);
+    f(&mut wp, F::Enter);
+    assert!(screen(&wp).contains("[X] Case Sensitive Search") && screen(&wp).contains("[X] Backward Search"), "{}", screen(&wp));
+    f(&mut wp, F::Enter);
+    assert!(!wp.has_screens());
+    assert_eq!(wp.ed_ref().cursor, 12, "backward, case sensitive: Cat {:?}", wp.message);
+    // Shift-Tab from the text goes round to Cancel, Enter there closes
+    wp.ed().cursor = 0;
+    f(&mut wp, F::SearchFwd);
+    f(&mut wp, F::MarRel);
+    f(&mut wp, F::Enter);
+    assert!(!wp.has_screens() && wp.ed_ref().cursor == 0);
+    s62::set_opts(s62::Opts::default());
+    // black and white: buttons in parentheses; Codes without them when a check box has the focus
+    wp.settings.colors = "mono".into();
+    wp.apply_doc_theme();
+    f(&mut wp, F::SearchFwd);
+    let s = screen(&wp);
+    assert!(s.contains("(Codes... F5)") && s.contains("(Specific Codes... Shft+F5)") && s.contains("(Search F2)") && s.contains("(Cancel)"), "{s}");
+    f(&mut wp, F::Tab);
+    let s = screen(&wp);
+    assert!(s.contains(" Codes... F5 ") && !s.contains("(Codes... F5)") && s.contains("(Search F2)"), "{s}");
+    f(&mut wp, F::Cancel);
+    s62::set_opts(s62::Opts::default());
+    crate::dlg::set(false);
+}
+
+#[test]
+/// The box Search and Replace of 6.2 has its numbers 1 to 8 out of the text (the real one,
+/// Alt-F2: "Search For:", "Replace With:", then the check boxes in two
+/// columns).
+fn the_box_replace_has_numbers_out_of_the_text() {
+    let mut wp = doc(true, "x x");
+    f(&mut wp, F::Replace);
+    let s = screen(&wp);
+    for want in ["    Search For:", "    Replace With:", "    [ ] Confirm Replacement       [ ] Find Whole Words Only", "    [ ] Backward Search           [ ] Extended Search", "    [ ] Case Sensitive Search     [ ] Limit Number of Matches:", "Replace F2"] {
+        assert!(s.contains(want), "no {want} in\n{s}");
+    }
+    assert!(!s.contains("1. ") && !s.contains("3. ["), "{s}");
+    // Tab to the check boxes: the numbers show; 3 is Confirm Replacement, as F is
+    f(&mut wp, F::Tab);
+    f(&mut wp, F::Tab);
+    let s = screen(&wp);
+    assert!(s.contains("1. Search For:") && s.contains("2. Replace With:") && s.contains("8. [ ] Limit Number of Matches:"), "{s}");
+    keys(&mut wp, "3");
+    assert!(screen(&wp).contains("3. [X] Confirm Replacement"), "{}", screen(&wp));
+    keys(&mut wp, "f");
+    assert!(screen(&wp).contains("[ ] Confirm Replacement"), "{}", screen(&wp));
+    keys(&mut wp, "f");
+    assert!(screen(&wp).contains("[X] Confirm Replacement"), "{}", screen(&wp));
+    f(&mut wp, F::Cancel);
+    s62::set_opts(s62::Opts::default());
+    crate::dlg::set(false);
+}

@@ -21,13 +21,15 @@ pub struct TabRuler {
     kind: TabKind,
     dot: bool,
     repeat: bool,
+    /// 6.x interface: the place Tab moves to (the ruler, the choices, the buttons)
+    focus: crate::dlg::Focus,
 }
 
 impl TabRuler {
     pub fn new(wp: &Wp) -> TabRuler {
         let e = wp.ed_ref();
         let f = e.format_state_at(e.cursor);
-        TabRuler { tabs: f.tabs, left_margin: f.left, pos: 0, typed: String::new(), changed: false, kind: TabKind::Left, dot: false, repeat: false }
+        TabRuler { tabs: f.tabs, left_margin: f.left, pos: 0, typed: String::new(), changed: false, kind: TabKind::Left, dot: false, repeat: false, focus: crate::dlg::Focus::new(0) }
     }
 
     fn base(&self) -> i32 {
@@ -49,9 +51,17 @@ impl Screen for TabRuler {
     fn mouse_select(&mut self, _wp: &mut Wp, n: usize, _double: bool) -> Outcome {
         // (6.x interface) a click on the ruler
         self.pos = n as i32 * COL_WPU - self.base();
+        self.focus = crate::dlg::Focus::new(0);
         Outcome::Keep
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if crate::dlg::on() {
+            match self.focus62(i) {
+                Some(None) => return Outcome::Keep,
+                Some(Some(k)) => return self.input(wp, &k),
+                None => {}
+            }
+        }
         if crate::dlg::on() && self.key62(i) {
             return Outcome::Keep;
         }

@@ -319,7 +319,7 @@ pub fn save_as_menu() -> Box<dyn Screen> {
 fn save_prompt(wp: &mut Wp, ext: &'static str, enc: Option<crate::export::TextEnc>) -> Box<dyn Screen> {
     let label = wp.doc_label();
     let label = if label.is_empty() { String::new() } else { std::path::Path::new(&label).with_extension(ext).display().to_string() };
-    Prompt::new("Document to be saved:", &label, move |wp, s| {
+    crate::fileprompt::FilePrompt::new(Prompt::new("Document to be saved:", &label, move |wp, s| {
         let s = s?;
         if s.trim().is_empty() {
             return None;
@@ -330,7 +330,7 @@ fn save_prompt(wp: &mut Wp, ext: &'static str, enc: Option<crate::export::TextEn
         }
         save_as(wp, &p, ext, enc);
         None
-    })
+    }), "save")
 }
 
 /// Save a copy in another format (the document keeps its own name).

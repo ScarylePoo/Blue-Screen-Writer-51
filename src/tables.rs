@@ -318,12 +318,48 @@ pub fn tab_in_table(e: &mut Editor, forward: bool) -> bool {
     let next = if forward { k + 1 } else { k.wrapping_sub(1) };
     if let Some(&(nr, nc)) = flat.get(next) {
         goto_cell(e, &t, nr, nc);
+    } else if forward && crate::dlg::on() && !opt_at(&e.doc.els, t.def).no_auto_row && t.rows.last().is_some_and(|r| !r.is_empty()) {
+        // 6.2 (Table Format, Auto Row Insert): past the last cell a new
+        // row is added, and the cursor goes into its first cell
+        auto_row(e, &t);
     } else if forward {
         // past the last cell: leave the table
         e.cursor = (t.off + 1).min(e.doc.els.len());
         e.settle();
     }
     true
+}
+
+/// Add a row at the end of table `t`, with the cell settings of the row
+/// above (lines, fill, attributes, number type, lock, row height), and
+/// put the cursor into its first cell.  One step of Undo.
+fn auto_row(e: &mut Editor, t: &Table) {
+    let last = t.rows.len() - 1;
+    let mut v = vec![El::Code(Code::Row)];
+    for c in 0..t.rows[last].len() {
+        v.push(El::Code(Code::Cell));
+        // the codes at the start of the cell above that belong to it alone
+        let mut i = t.rows[last][c] + 1;
+        while let Some(El::Code(code)) = e.doc.els.get(i) {
+            match code {
+                Code::Row | Code::Cell | Code::TblOff | Code::TblDef { .. } | Code::HRt | Code::Tab => break,
+                Code::CellFmt(_) | Code::CellOpt(_) | Code::NumType { scope: NumScope::Cell, .. } => v.push(El::Code(code.clone())),
+                Code::TblX(x) if matches!(x, tblx::TblX::Cell(_) | tblx::TblX::Row(_) | tblx::TblX::Look(_)) => v.push(El::Code(code.clone())),
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    e.snapshot();
+    let at = t.off.min(e.doc.els.len());
+    let tail = e.doc.els.split_off(at);
+    e.doc.els.extend(v);
+    e.doc.els.extend(tail);
+    e.modified = true;
+    e.relayout();
+    if let Some(t) = parse(&e.doc.els, t.def) {
+        goto_cell(e, &t, last + 1, 0);
+    }
 }
 
 /// Is element `i` a table structure code that must not be deleted by
@@ -1944,6 +1980,63 @@ mod tests {
         assert!(c.contains("[Cell]b3[Cell][Tbl Off]"), "{c}");
         wp.ed().undo();
         assert!(codes(&wp).contains("[Cell]a3[Cell][Cell][Tbl Off]"), "{}", codes(&wp));
+    }
+
+    /// Issue #20: in the 6.2 interface Tab in the last cell adds a row
+    /// (Table Format, Auto Row Insert, on in a new table); in 5.1 it
+    /// leaves the table.
+    #[test]
+    fn tab_in_the_last_cell_adds_a_row_in_6_2() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        for page in [false, true] {
+            crate::dlg::set(false);
+            let mut wp = table33();
+            if page {
+                wp.settings.screen_view = "page".into();
+            }
+            // the cells of row 3 have lines, options and bold of their own
+            let t = table_at(&wp.ed_ref().doc.els, wp.ed_ref().cursor).unwrap();
+            let lines = CellFmt { shade: true, ..Default::default() };
+            // (not locked: a locked cell takes no typing, in the new row too)
+            let lock = CellOpt { ignore: true, ..Default::default() };
+            let bold = tblx::TblX::Cell(tblx::CellX { attrs: Some(Attr::Bold.bit()), dec: None });
+            let at = t.rows[2][0] + 1;
+            wp.ed().doc.els.splice(at..at, [El::Code(Code::CellFmt(lines)), El::Code(Code::CellOpt(lock)), El::Code(Code::TblX(bold))]);
+            wp.ed().relayout();
+            wp.ed().cursor = wp.ed_ref().doc.els.iter().position(|e| matches!(e, El::Code(Code::TblOff))).unwrap();
+            wp.ed().settle();
+            let before = codes(&wp);
+            crate::dlg::set(true);
+            f(&mut wp, Func::Tab);
+            keys(&mut wp, "a4");
+            let c = codes(&wp);
+            let t = table_at(&wp.ed_ref().doc.els, wp.ed_ref().cursor).unwrap();
+            assert_eq!((t.rows.len(), t.rows[3].len()), (4, 3), "{c}");
+            assert_eq!(t.locate(wp.ed_ref().cursor), Some((3, 0)), "{c}");
+            // the new row has the settings of the row above, not its text
+            let (s, e) = t.cell_range(&wp.ed_ref().doc.els, 3, 0);
+            let els = &wp.ed_ref().doc.els[s..e];
+            assert!(els.contains(&El::Code(Code::CellFmt(lines))) && els.contains(&El::Code(Code::CellOpt(lock))) && els.contains(&El::Code(Code::TblX(bold))), "{c}");
+            assert!(c.contains("a4[Cell][Cell][Tbl Off]") && !c.contains("a3a4"), "{c}");
+            // Undo: the typing, then the row
+            wp.ed().undo();
+            wp.ed().undo();
+            assert_eq!(codes(&wp), before, "page mode {page}");
+            // Auto Row Insert off (Table Format, R): Tab leaves the table
+            change_opt(&mut wp, |o| o.no_auto_row = true);
+            assert!(crate::reveal::code_text(&Code::TblOpt(opt_at(&wp.ed_ref().doc.els, t.def))).contains("No Auto Row"));
+            wp.ed().cursor = wp.ed_ref().doc.els.iter().position(|e| matches!(e, El::Code(Code::TblOff))).unwrap();
+            f(&mut wp, Func::Tab);
+            assert!(table_at(&wp.ed_ref().doc.els, wp.ed_ref().cursor).is_none());
+            assert_eq!(parse(&wp.ed_ref().doc.els, t.def).unwrap().rows.len(), 3);
+            // the 5.1 interface: Tab leaves the table as before
+            crate::dlg::set(false);
+            let mut wp = table33();
+            f(&mut wp, Func::Tab);
+            assert!(table_at(&wp.ed_ref().doc.els, wp.ed_ref().cursor).is_none());
+            assert_eq!(parse(&wp.ed_ref().doc.els, t.def).unwrap().rows.len(), 3);
+        }
+        crate::dlg::set(false);
     }
 
     #[test]

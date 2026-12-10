@@ -265,6 +265,18 @@ fn the_question_before_printing() {
     ask.draw(&wp, &mut g);
     let s = g.cells.chunks(80).map(|r| r.iter().map(|c| c.ch).collect::<String>()).collect::<Vec<_>>().join("\n");
     assert!(s.contains("Load Paper") && s.contains(" Go ") && s.contains(" Stop "), "{s}");
+    // the focus on Go; Tab takes it to Stop, Enter there stops
+    let bg = |g: &Grid, w: &str| {
+        let s = g.cells.chunks(80).map(|r| r.iter().map(|c| c.ch).collect::<String>()).collect::<Vec<_>>();
+        let (row, l) = s.iter().enumerate().find(|(_, l)| l.contains(w)).unwrap();
+        g.cells[row * 80 + l[..l.find(w).unwrap()].chars().count() + 1].bg
+    };
+    assert_eq!(bg(&g, " Go "), crate::dlg::SEL.bg);
+    assert!(matches!(ask.input(&mut wp, &Input::Func(F::Tab)), Outcome::Keep));
+    let mut g = Grid::new(80, 25, wp.theme.normal);
+    ask.draw(&wp, &mut g);
+    assert!(bg(&g, " Stop ") == crate::dlg::SEL.bg && bg(&g, " Go ") != crate::dlg::SEL.bg);
+    assert!(matches!(ask.input(&mut wp, &Input::Func(F::Enter)), Outcome::Close));
     crate::dlg::set(false);
     drop_def("Feed Test Print");
     assert!(load_prompts(&wp.ed_ref().doc).is_empty());

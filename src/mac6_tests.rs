@@ -775,3 +775,51 @@ fn a_nested_macro_that_is_missing_ends_the_macro() {
     start(&mut w, "LABEL(Top) Type(\"a\") ONERROR(Top) NEST(\"NOSUCH77\") Type(\"b\")");
     assert!(!is_running(&w) && text(&w) == "a" && last_error(&w).is_some_and(|e| e.contains("NOSUCH77")), "{:?}", last_error(&w));
 }
+
+/// The focus (forum): in the box of GETSTRING Tab goes from the field to
+/// OK and Cancel, Enter presses them; the list of compiler errors moves
+/// with Tab and the arrows too.
+#[test]
+fn tab_moves_the_focus_in_the_macro_boxes() {
+    let bg = |w: &Wp, s: &str| {
+        let (g, t) = shown(w);
+        let (y, line) = t.iter().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{}", t.join("\n")));
+        g.get(line[..line.find(s).unwrap()].chars().count(), y).unwrap().bg
+    };
+    crate::dlg::set(true);
+    let mut w = wp();
+    start(&mut w, "ONCANCEL(C) GETSTRING(s;\"Your name\";\"Name\") Type(s) QUIT\nLABEL(C) Type(\"cancelled\")");
+    keys(&mut w, "Ann");
+    press(&mut w, Input::Func(Func::Left));
+    keys(&mut w, "x");
+    // Tab: OK, Tab: Cancel; Shift-Tab: OK, Enter takes the name
+    press(&mut w, Input::Func(Func::Tab));
+    press(&mut w, Input::Func(Func::Tab));
+    assert_eq!(bg(&w, " Cancel "), crate::dlg::SEL.bg);
+    press(&mut w, Input::Func(Func::MarRel));
+    assert_eq!(bg(&w, " OK "), crate::dlg::SEL.bg);
+    keys(&mut w, " ");
+    assert_eq!(text(&w), "Anxn");
+    // Cancel with the focus: Enter cancels
+    let mut w = wp();
+    start(&mut w, "ONCANCEL(C) GETSTRING(s;\"x\") Type(\"got\") QUIT\nLABEL(C) Type(\"cancelled\")");
+    press(&mut w, Input::Func(Func::Up));
+    press(&mut w, Input::Func(Func::Enter));
+    assert_eq!(text(&w), "cancelled");
+    // the errors of the macro editor: Right to Save as it is, Enter saves
+    let dir = temp_dir("focus");
+    let p = dir.join("FOCUS.WPM");
+    let mut w = wp();
+    w.macro_dirs = vec![dir.clone()];
+    crate::mac6_ui::edit_file(&mut w, p.clone());
+    keys(&mut w, "WHILE(1)\n");
+    press(&mut w, Input::Func(Func::Exit));
+    assert_eq!(bg(&w, "Edit   2."), crate::dlg::SEL.bg);
+    press(&mut w, Input::Func(Func::Right));
+    assert_eq!(bg(&w, "Save as it is"), crate::dlg::SEL.bg);
+    press(&mut w, Input::Func(Func::Enter));
+    assert!(!w.has_screens());
+    assert!(source_of_file(&p).starts_with("WHILE(1)"));
+    let _ = std::fs::remove_dir_all(&dir);
+    crate::dlg::set(false);
+}

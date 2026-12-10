@@ -22,6 +22,22 @@ fn quit(i: &Input) -> bool {
     matches!(i, Input::Func(Func::Exit | Func::Cancel | Func::Esc))
 }
 
+/// The focus of a list box of 6.2: the list (place 0; Up and Down are
+/// its own), the buttons of `keys`, Close.  `None`: the key moved the
+/// focus; else the key to do (Enter or Space on a button: its key).
+fn ring(focus: &mut dlg::Focus, i: &Input, keys: &[char]) -> Option<Input> {
+    if !dlg::on() {
+        return Some(i.clone());
+    }
+    if !(focus.at == 0 && matches!(i, Input::Func(Func::Up | Func::Down))) && focus.key(i, keys.len() + 2) {
+        return None;
+    }
+    if focus.at > 0 && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+        return Some(keys.get(focus.at - 1).map_or(Input::Func(Func::Exit), |k| Input::Char(*k)));
+    }
+    Some(i.clone())
+}
+
 /// Speller Setup for the language `lang`.
 pub fn setup_screen(lang: &str) -> Box<dyn Screen> {
     let yn = |key, label, get: fn(&Setup) -> bool, put: fn(&mut Setup, bool)| Item {
@@ -34,7 +50,7 @@ pub fn setup_screen(lang: &str) -> Box<dyn Screen> {
         key,
         labels: vec![label],
         value: Rc::new(|_: &Wp| vec![]),
-        edit: Edit::Sub(Rc::new(move |_| Box::new(Chain { main, lang: lang.clone(), sel: 0, ask: None }) as Box<dyn Screen>)),
+        edit: Edit::Sub(Rc::new(move |_| Box::new(Chain { main, lang: lang.clone(), sel: 0, ask: None, focus: dlg::Focus::new(0) }) as Box<dyn Screen>)),
     };
     let items = vec![
         chain('1', "Chain ~Main Dictionaries...", true, lang.to_string()),
@@ -59,7 +75,11 @@ struct Chain {
     sel: usize,
     /// a language code or file name being typed (Add)
     ask: Option<String>,
+    /// the focus of the 6.2 box: the list, Add, Delete, Move Up, Close
+    focus: dlg::Focus,
 }
+
+const CHAIN_KEYS: [char; 3] = ['a', 'd', 'u'];
 
 impl Chain {
     fn items(&self, wp: &Wp) -> Vec<String> {
@@ -123,6 +143,7 @@ impl Screen for Chain {
             }
             return Outcome::Keep;
         }
+        let Some(i) = &ring(&mut self.focus, i, &CHAIN_KEYS) else { return Outcome::Keep };
         match i {
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
             Input::Func(Func::Down) => self.sel = (self.sel + 1).min(n.saturating_sub(1)),
@@ -177,7 +198,7 @@ impl Screen for Chain {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let items = self.items(wp);
         let ask = self.ask.as_ref().map(|t| (if self.main { "Language code (DE, US, FR …): " } else { "Supplemental file: " }, t.as_str()));
-        draw_list(wp, g, &self.title(), "", &items, self.sel, &[("Add", 'a'), ("Delete", 'd'), ("Move Up", 'u')], ask);
+        draw_list(wp, g, &self.title(), "", &items, self.sel, &[("Add", 'a'), ("Delete", 'd'), ("Move Up", 'u')], ask, self.focus);
     }
 }
 
@@ -188,10 +209,14 @@ pub struct Pick {
     lang: String,
     sel: usize,
     ask: Option<String>,
+    /// the focus of the 6.2 box: the list, Edit, Create New Sup, Close
+    focus: dlg::Focus,
 }
 
+const PICK_KEYS: [char; 2] = ['e', 'c'];
+
 pub fn pick_screen(lang: &str) -> Box<dyn Screen> {
-    Box::new(Pick { lang: lang.to_string(), sel: 0, ask: None })
+    Box::new(Pick { lang: lang.to_string(), sel: 0, ask: None, focus: dlg::Focus::new(0) })
 }
 
 impl Pick {
@@ -235,6 +260,7 @@ impl Screen for Pick {
             }
             return Outcome::Keep;
         }
+        let Some(i) = &ring(&mut self.focus, i, &PICK_KEYS) else { return Outcome::Keep };
         match i {
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
             Input::Func(Func::Down) => self.sel = (self.sel + 1).min(n - 1),
@@ -251,7 +277,7 @@ impl Screen for Pick {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let items = self.items(wp);
         let ask = self.ask.as_ref().map(|t| ("New supplemental file: ", t.as_str()));
-        draw_list(wp, g, "Edit Supplemental Dictionary", &format!("Dictionaries of {}", lang_info(&self.lang).name), &items, self.sel, &[("Edit", 'e'), ("Create New Sup", 'c')], ask);
+        draw_list(wp, g, "Edit Supplemental Dictionary", &format!("Dictionaries of {}", lang_info(&self.lang).name), &items, self.sel, &[("Edit", 'e'), ("Create New Sup", 'c')], ask, self.focus);
     }
 }
 
@@ -278,7 +304,11 @@ pub struct SupEdit {
     changed: bool,
     sel: usize,
     st: Ed,
+    /// the focus of the 6.2 box: the list, Add, Edit, Delete, Name Search, Close
+    focus: dlg::Focus,
 }
+
+const SUP_KEYS: [char; 4] = ['a', 'e', 'd', 'n'];
 
 impl SupEdit {
     pub fn new(wp: &Wp, file: Option<PathBuf>) -> SupEdit {
@@ -287,7 +317,7 @@ impl SupEdit {
             None => wp.ed_ref().doc.sup_words.clone(),
         };
         entries.sort_by_key(|e| e.word().to_lowercase());
-        SupEdit { file, entries, changed: false, sel: 0, st: Ed::List }
+        SupEdit { file, entries, changed: false, sel: 0, st: Ed::List, focus: dlg::Focus::new(0) }
     }
 
     fn name(&self) -> String {
@@ -395,7 +425,10 @@ impl Screen for SupEdit {
                 }
                 _ => self.st = Ed::List,
             },
-            Ed::List => match i {
+            Ed::List => match &ring(&mut self.focus, i, &SUP_KEYS) {
+                None => {}
+                Some(k) if k != i => return self.input(wp, k),
+                Some(_) => match i {
                 Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
                 Input::Func(Func::Down) => self.sel = (self.sel + 1).min(n.saturating_sub(1)),
                 Input::Func(Func::PgUp) => self.sel = self.sel.saturating_sub(10),
@@ -432,6 +465,7 @@ impl Screen for SupEdit {
                     return Outcome::Close;
                 }
                 _ => {}
+                },
             },
         }
         Outcome::Keep
@@ -442,7 +476,7 @@ impl Screen for SupEdit {
             Ed::Search(t) => Some(("Name Search: ", t.as_str())),
             _ => None,
         };
-        draw_list(wp, g, "Edit Supplemental Dictionary", &format!("Editing: {}", self.name()), &lines, self.sel, &[("Add", 'a'), ("Edit", 'e'), ("Delete", 'd'), ("Name Search", 'n')], ask);
+        draw_list(wp, g, "Edit Supplemental Dictionary", &format!("Editing: {}", self.name()), &lines, self.sel, &[("Add", 'a'), ("Edit", 'e'), ("Delete", 'd'), ("Name Search", 'n')], ask, self.focus);
         match &self.st {
             Ed::Kind => {
                 if dlg::on() {
@@ -495,7 +529,7 @@ impl Screen for SupEdit {
 /// A list with a title, a line above it, buttons (6.2: a box; 5.1: the
 /// whole screen with the choices on the bottom line) and maybe a question.
 #[allow(clippy::too_many_arguments)]
-fn draw_list(wp: &Wp, g: &mut Grid, title: &str, head: &str, items: &[String], sel: usize, buttons: &[(&str, char)], ask: Option<(&str, &str)>) {
+fn draw_list(wp: &Wp, g: &mut Grid, title: &str, head: &str, items: &[String], sel: usize, buttons: &[(&str, char)], ask: Option<(&str, &str)>, focus: dlg::Focus) {
     let close = if dlg::on() { "Close" } else { "Exit" };
     if dlg::on() {
         let (w, h) = (74.min(g.cols), (g.rows - 4).min(20));
@@ -512,11 +546,17 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, head: &str, items: &[String], s
         }
         let by = y + h - 2;
         let mut bx = x + 3;
-        for (label, key) in buttons {
-            bx = dlg::button(wp, g, bx, by, label, false, Input::Char(*key)) + 2;
-        }
-        dlg::button(wp, g, x + w - 10, by, close, false, Input::Func(Func::Exit));
         g.cursor = Some((x + 4, y + 3 + sel.saturating_sub(top)));
+        for (k, (label, key)) in buttons.iter().enumerate() {
+            if focus.is(k + 1) {
+                g.cursor = Some((bx + 1, by));
+            }
+            bx = dlg::button(wp, g, bx, by, label, focus.is(k + 1), Input::Char(*key)) + 2;
+        }
+        dlg::button(wp, g, x + w - 10, by, close, focus.is(buttons.len() + 1), Input::Func(Func::Exit));
+        if focus.is(buttons.len() + 1) {
+            g.cursor = Some((x + w - 9, by));
+        }
         if let Some((q, t)) = ask {
             let c = g.text(x + 3, by - 1, q, dlg::BOX);
             g.fill_row(by - 1, c, x + w - 3, ' ', dlg::BTN);
@@ -632,6 +672,52 @@ mod tests {
             assert_eq!(crate::fileio::load(&p).unwrap().sup_words, *v);
             let _ = std::fs::remove_file(&p);
         }
+        crate::dlg::set(false);
+    }
+
+    /// The focus (forum): in the list boxes Tab goes from the list to the
+    /// buttons and Close, Enter presses them; Up and Down stay the list's.
+    #[test]
+    fn tab_moves_the_focus_to_the_buttons_of_the_lists() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        crate::dlg::set(true);
+        let mut wp = Wp::new(80, 25);
+        let bg = |wp: &Wp, s: &str| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            let t = screen(wp);
+            let (y, line) = t.lines().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{t}"));
+            g.cells[y * g.cols + line[..line.find(s).unwrap()].chars().count()].bg
+        };
+        wp.push(Box::new(SupEdit::new(&wp, None)));
+        keys(&mut wp, "a1zorg");
+        f(&mut wp, Func::Enter);
+        keys(&mut wp, "a1abc");
+        f(&mut wp, Func::Enter);
+        // Down in the list: zorg; Tab Tab Tab: Delete, Enter deletes it
+        f(&mut wp, Func::Down);
+        for _ in 0..3 {
+            f(&mut wp, Func::Tab);
+        }
+        assert_eq!(bg(&wp, " Delete "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
+        assert!(!screen(&wp).contains("zorg") && screen(&wp).contains("abc"), "{}", screen(&wp));
+        // Shift-Tab: Edit, Space edits the word
+        f(&mut wp, Func::MarRel);
+        keys(&mut wp, " ");
+        keys(&mut wp, "d");
+        f(&mut wp, Func::Enter);
+        assert!(screen(&wp).contains("abcd"), "{}", screen(&wp));
+        // the letters still work; Tab Tab Tab: Close, Enter keeps the words
+        keys(&mut wp, "a1xyz");
+        f(&mut wp, Func::Enter);
+        for _ in 0..3 {
+            f(&mut wp, Func::Tab);
+        }
+        assert_eq!(bg(&wp, " Close "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
+        assert!(!wp.has_screens());
+        assert_eq!(wp.ed_ref().doc.sup_words, [Entry::Skip("abcd".into()), Entry::Skip("xyz".into())]);
         crate::dlg::set(false);
     }
 

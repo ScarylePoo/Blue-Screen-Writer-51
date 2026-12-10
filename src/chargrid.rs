@@ -176,12 +176,14 @@ pub struct CharGrid {
     focus: Focus,
     /// what is typed in Number (None: it shows where the cursor is)
     typed: Option<String>,
+    /// (6.2) the button with the focus: 0 Insert, 1 Close
+    btn: Option<u8>,
 }
 
 pub fn screen() -> Box<dyn Screen> {
     // (the 6.2 box starts in Number, so that the keys of Compose work)
     let (set, idx) = LAST.with(|l| l.get());
-    Box::new(CharGrid { set, idx, focus: if dlg::on() { Focus::Number } else { Focus::Chars }, typed: None })
+    Box::new(CharGrid { set, idx, focus: if dlg::on() { Focus::Number } else { Focus::Chars }, typed: None, btn: None })
 }
 
 /// The hint of the 5.1 prompt `Key =` (none with the extras hidden).
@@ -264,9 +266,16 @@ impl CharGrid {
 
 /// Clicks on the list of sets: `LIST + set`.
 const LIST: usize = 100_000;
+/// A click on Insert (6.2): Enter where the focus is, never Close.
+const INSERT_HIT: usize = LIST - 1;
 
 impl Screen for CharGrid {
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        self.btn = None;
+        if n == INSERT_HIT {
+            // (as Enter was before the buttons had the focus)
+            return self.input(wp, &Input::Func(Func::Enter));
+        }
         if n >= LIST {
             if n - LIST < ALL {
                 self.to_set((n - LIST) as i32);
@@ -288,6 +297,42 @@ impl Screen for CharGrid {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         if let Input::Func(Func::Cancel | Func::Esc | Func::Exit) = i {
             return self.close();
+        }
+        // 6.2: Tab goes Set, Number, Characters, Insert, Close and round;
+        // on the buttons the arrows move too, Enter or Space presses one
+        if dlg::on() {
+            if let Some(b) = self.btn {
+                if let Some(fwd) = dlg::focus_step(i) {
+                    match (b, fwd) {
+                        (0, true) => self.btn = Some(1),
+                        (1, false) => self.btn = Some(0),
+                        (_, true) => {
+                            self.btn = None;
+                            self.focus = Focus::Set;
+                        }
+                        _ => self.btn = None,
+                    }
+                    return Outcome::Keep;
+                }
+                if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+                    return if b == 0 { self.done(wp) } else { self.close() };
+                }
+                // (any other key: the characters again)
+                self.btn = None;
+            } else {
+                match (self.focus, i) {
+                    (Focus::Chars, Input::Func(Func::Tab)) | (Focus::Set, Input::Func(Func::MarRel)) => {
+                        self.btn = Some(if self.focus == Focus::Chars { 0 } else { 1 });
+                        self.focus = Focus::Chars;
+                        return Outcome::Keep;
+                    }
+                    (Focus::Set, Input::Func(Func::Tab)) => {
+                        self.focus = Focus::Number;
+                        return Outcome::Keep;
+                    }
+                    _ => {}
+                }
+            }
         }
         match self.focus {
             Focus::Number => match i {
@@ -423,8 +468,11 @@ impl Screen for CharGrid {
         let code = self.code();
         if boxed {
             g.text(x + 3, by, &code, st);
-            let b = dlg::button(wp, g, x + w - 22, by, "Insert", true, Input::Func(Func::Enter));
-            dlg::button(wp, g, b + 2, by, "Close", false, Input::Func(Func::Cancel));
+            let b = dlg::button_hit(wp, g, x + w - 22, by, "Insert", self.btn == Some(0), Some(HitAction::Select(INSERT_HIT)));
+            dlg::button(wp, g, b + 2, by, "Close", self.btn == Some(1), Input::Func(Func::Cancel));
+            if let Some(k) = self.btn {
+                cursor = (if k == 0 { x + w - 21 } else { b + 3 }, by);
+            }
         } else {
             g.text(x + 3, by, "Enter Insert; PgUp/PgDn Set; Cancel leaves", st);
             g.text(x + w - 3 - code.chars().count(), by, &code, st);
@@ -806,6 +854,39 @@ mod tests {
         // .docx keeps them
         let x = crate::docx::read_docx(&crate::docx::write_docx(&d).unwrap()).unwrap();
         assert_eq!(x.plain_text(0, x.len()).trim_end(), "Ṣa Ṯ");
+    }
+
+    #[test]
+    fn the_box_of_6_2_has_a_focus_on_its_buttons() {
+        let mut wp = start(true);
+        f(&mut wp, Func::Compose);
+        // Number, Tab: the characters (the arrows their own), Tab: Insert
+        f(&mut wp, Func::Tab);
+        f(&mut wp, Func::Right);
+        let want = text_at(1, 24).unwrap();
+        f(&mut wp, Func::Tab);
+        let at = |wp: &Wp, w: &str| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            let s = screen(wp);
+            let (row, l) = s.lines().enumerate().find(|(_, l)| l.contains(w)).unwrap();
+            g.cells[row * g.cols + l[..l.find(w).unwrap()].chars().count() + 1].bg
+        };
+        assert_eq!(at(&wp, " Insert "), dlg::SEL.bg);
+        // Right: Close; Left: Insert again; Enter inserts
+        f(&mut wp, Func::Right);
+        assert!(at(&wp, " Close ") == dlg::SEL.bg && at(&wp, " Insert ") != dlg::SEL.bg);
+        f(&mut wp, Func::Left);
+        f(&mut wp, Func::Enter);
+        assert!(!wp.has_screens() && text(&wp) == want, "{:?}", text(&wp));
+        // Shift-Tab from Number: Set, then Close; Enter closes
+        f(&mut wp, Func::Compose);
+        f(&mut wp, Func::MarRel);
+        f(&mut wp, Func::MarRel);
+        assert_eq!(at(&wp, " Close "), dlg::SEL.bg);
+        f(&mut wp, Func::Enter);
+        assert!(!wp.has_screens() && text(&wp) == want);
+        dlg::set(false);
     }
 
     fn screen_box() -> Box<dyn Screen> {

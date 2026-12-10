@@ -167,12 +167,14 @@ pub struct FieldNames {
     input: String,
     sel: usize,
     table: bool,
+    /// the focus of the 6.2 box: 0 the name and its list, 1 OK, 2 Cancel
+    focus: dlg::Focus,
 }
 
 impl FieldNames {
     pub fn new(wp: &Wp, table: bool) -> Box<dyn Screen> {
         let names = if table { vec![] } else { parse_secondary(&prep(&wp.ed_ref().doc.els)).names };
-        Box::new(FieldNames { sel: names.len(), names, input: String::new(), table })
+        Box::new(FieldNames { sel: names.len(), names, input: String::new(), table, focus: dlg::Focus::new(0) })
     }
 
     fn take_input(&mut self) {
@@ -258,6 +260,20 @@ pub fn table_with_names(wp: &mut Wp, names: &[String]) {
 
 impl Screen for FieldNames {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the 6.2 box: Tab and Shift-Tab go to OK and Cancel (Up and Down
+        // stay the keys of the list), Enter or Space presses them
+        if dlg::on() {
+            if !matches!(i, Input::Func(Func::Up | Func::Down | Func::Left | Func::Right)) && self.focus.key(i, 3) {
+                return Outcome::Keep;
+            }
+            if self.focus.at > 0 && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+                if self.focus.at == 2 {
+                    return Outcome::Close;
+                }
+                self.accept(wp);
+                return Outcome::Close;
+            }
+        }
         match i {
             Input::Char(c) => self.input.push(*c),
             Input::Func(Func::Backspace) => {
@@ -306,9 +322,14 @@ impl Screen for FieldNames {
         g.text(x + 4, y + 17, "Up/Down: a name of the list (the next one goes before it)", st);
         g.text(x + 4, y + 18, "Del: remove that name      Cancel: leave", st);
         let _ = hi;
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = Some((c, y + 2));
+        let at = self.focus.at;
+        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", at != 2, Input::Func(Func::Exit));
+        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", at == 2, Input::Func(Func::Cancel));
+        g.cursor = Some(match at {
+            1 => (x + w - 19, y + h - 2),
+            2 => (b + 3, y + h - 2),
+            _ => (c, y + 2),
+        });
     }
 }
 
@@ -402,12 +423,12 @@ pub fn run_box(_wp: &mut Wp) -> Box<dyn Screen> {
                 Rc::new(|wp, k| {
                     set_opts(|o| o.output = k as u8);
                     if k == 3 {
-                        wp.push(Prompt::new("Merge Output File:", &opts().file, |_, s| {
+                        wp.push(crate::fileprompt::FilePrompt::new(Prompt::new("Merge Output File:", &opts().file, |_, s| {
                             if let Some(s) = s {
                                 set_opts(|o| o.file = s.trim().to_string());
                             }
                             None
-                        }));
+                        }), "merge_out"));
                     }
                 }),
             ),
@@ -459,7 +480,7 @@ pub fn run_box(_wp: &mut Wp) -> Box<dyn Screen> {
                     })),
                     _ => {
                         if let Some(d) = data_for_box(wp) {
-                            wp.push(Box::new(CondBox { names: d.field_list(), c: opts().conds, row: 0, col: 0, edit: false }));
+                            wp.push(Box::new(CondBox { names: d.field_list(), c: opts().conds, row: 0, col: 0, edit: false, focus: dlg::Focus::new(0) }));
                         }
                     }
                 }),
@@ -553,7 +574,11 @@ struct MarkBox {
     field: usize,
     marks: Vec<bool>,
     sel: usize,
+    /// the focus of the 6.2 box: 0 the list, 1 to 5 the choices, 6 OK, 7 Cancel
+    focus: dlg::Focus,
 }
+
+const MARK_CHOICES: [(char, &str); 5] = [('1', "Change ~Field"), ('2', "~Mark Record"), ('3', "~Unmark Record"), ('4', "Mark ~All Records"), ('5', "Unmark All ~Records")];
 
 impl MarkBox {
     fn new(data: Data) -> Box<dyn Screen> {
@@ -562,12 +587,28 @@ impl MarkBox {
             Select::Marked(m) if m.len() == n => m,
             _ => vec![false; n],
         };
-        Box::new(MarkBox { names: data.field_list(), data, field: 0, marks, sel: 0 })
+        Box::new(MarkBox { names: data.field_list(), data, field: 0, marks, sel: 0, focus: dlg::Focus::new(0) })
     }
 }
 
 impl Screen for MarkBox {
-    fn input(&mut self, _wp: &mut Wp, i: &Input) -> Outcome {
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the 6.2 box: Tab and the arrows move the focus (Up and Down are
+        // the list's own while it has it), Enter or Space acts on it
+        if dlg::on() {
+            let list = self.focus.at == 0;
+            if !(list && matches!(i, Input::Func(Func::Up | Func::Down))) && self.focus.key(i, MARK_CHOICES.len() + 3) {
+                return Outcome::Keep;
+            }
+            if !list && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+                let k = match self.focus.at {
+                    k if k <= MARK_CHOICES.len() => Input::Char(MARK_CHOICES[k - 1].0),
+                    k if k == MARK_CHOICES.len() + 1 => Input::Func(Func::Exit),
+                    _ => Input::Func(Func::Cancel),
+                };
+                return self.input(wp, &k);
+            }
+        }
         let n = self.marks.len();
         match i {
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
@@ -617,9 +658,13 @@ impl Screen for MarkBox {
             g.text(x + 3, y + 3 + k - top, &format!("{}{:<40}", if self.marks[k] { '*' } else { ' ' }, clip(&line, 40)), s);
             wp.hit(y + 3 + k - top, x + 3, x + 44, HitAction::Select(k));
         }
-        for (k, (key, label)) in [('1', "Change ~Field"), ('2', "~Mark Record"), ('3', "~Unmark Record"), ('4', "Mark ~All Records"), ('5', "Unmark All ~Records")].into_iter().enumerate() {
+        let at = self.focus.at;
+        for (k, (key, label)) in MARK_CHOICES.into_iter().enumerate() {
             if dlg::on() {
                 dlg::choice(wp, g, x + 48, y + 3 + k, key, label, k == 1);
+                if at == k + 1 {
+                    dlg::label(g, x + 51, y + 3 + k, label, true);
+                }
             } else {
                 g.text(x + 48, y + 3 + k, &format!("{key} "), hi);
                 g.text_mn(x + 50, y + 3 + k, label, st, hi);
@@ -627,9 +672,15 @@ impl Screen for MarkBox {
         }
         g.text(x + 52, y + 9, "*  (Un)mark", st);
         g.text(x + 3, y + h - 2, &format!("{} of {} marked", self.marks.iter().filter(|m| **m).count(), self.marks.len()), st);
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = Some((x + 3, y + 3 + self.sel - top));
+        let ok = MARK_CHOICES.len() + 1;
+        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", at != ok + 1, Input::Func(Func::Exit));
+        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", at == ok + 1, Input::Func(Func::Cancel));
+        g.cursor = Some(match at {
+            k if k > 0 && k < ok => (x + 51, y + 2 + k),
+            k if k == ok => (x + w - 19, y + h - 2),
+            k if k > ok => (b + 3, y + h - 2),
+            _ => (x + 3, y + 3 + self.sel - top),
+        });
     }
 
     fn mouse_select(&mut self, _wp: &mut Wp, n: usize, double: bool) -> Outcome {
@@ -651,6 +702,8 @@ struct CondBox {
     row: usize,
     col: usize,
     edit: bool,
+    /// the focus of the 6.2 box: 0 the conditions, 1 OK, 2 Cancel
+    focus: dlg::Focus,
 }
 
 impl CondBox {
@@ -673,7 +726,7 @@ impl CondBox {
 }
 
 impl Screen for CondBox {
-    fn input(&mut self, _wp: &mut Wp, i: &Input) -> Outcome {
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let save = |c: &Conds| set_opts(|o| o.conds = c.clone());
         if self.edit {
             match i {
@@ -697,11 +750,35 @@ impl Screen for CondBox {
             }
             return Outcome::Keep;
         }
+        // the 6.2 box: Tab goes through the three columns, then OK and
+        // Cancel (Shift-Tab back); Enter or Space presses a button
+        if dlg::on() {
+            let fwd = dlg::focus_step(i).filter(|_| matches!(i, Input::Func(Func::Tab | Func::MarRel)));
+            let leave = match (fwd, self.focus.at) {
+                (Some(true), 0) => self.col == 2,
+                (Some(false), 0) => self.col == 0,
+                (Some(_), _) => true,
+                _ => false,
+            };
+            if leave {
+                self.focus.key(i, 3);
+                if self.focus.at == 0 {
+                    self.col = if fwd == Some(true) { 0 } else { 2 };
+                }
+                return Outcome::Keep;
+            }
+            match (i, self.focus.at) {
+                (Input::Func(Func::Enter) | Input::Char(' '), 2) => return Outcome::Close,
+                (Input::Char(' '), 1) => return self.input(wp, &Input::Func(Func::Exit)),
+                _ => {}
+            }
+        }
         match i {
             Input::Char(c @ '1'..='4') => {
                 self.row = *c as usize - '1' as usize;
                 self.col = 0;
                 self.edit = true;
+                self.focus.at = 0;
             }
             Input::Char(c @ '5'..='7') => self.next_field(*c as usize - '5' as usize),
             Input::Char('c' | 'C') => self.c = Conds::default(),
@@ -759,8 +836,15 @@ impl Screen for CondBox {
         {
             g.text(x + 2, y + 12 + k, l, st);
         }
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
+        let at = self.focus.at;
+        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", at != 2, Input::Func(Func::Exit));
+        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", at == 2, Input::Func(Func::Cancel));
+        if at == 2 {
+            cursor = (b + 3, y + h - 2);
+        } else if at == 0 && !self.edit && dlg::on() {
+            // (the column Tab is on)
+            cursor = (cx(self.col), y + 4 + 2 * self.row);
+        }
         g.cursor = Some(cursor);
     }
 }
@@ -839,14 +923,14 @@ struct Job {
 pub fn start(wp: &mut Wp) -> Next {
     let o = opts();
     if o.output == 3 && o.file.trim().is_empty() {
-        return Some(Prompt::new("Merge Output File:", "", |wp, s| {
+        return Some(crate::fileprompt::FilePrompt::new(Prompt::new("Merge Output File:", "", |wp, s| {
             let s = s?;
             if s.trim().is_empty() {
                 return None;
             }
             set_opts(|o| o.file = s.trim().to_string());
             start(wp)
-        }));
+        }), "merge_out"));
     }
     run(wp, &o)
 }
@@ -1792,6 +1876,89 @@ mod tests {
         assert_eq!(wp.settings.merge_display, 1);
         keys(&mut wp, "52");
         assert_eq!(wp.settings.merge_display, 0);
+        f(&mut wp, Func::Cancel);
+        done();
+    }
+
+    /// The background colour of the cell where `s` begins on the screen.
+    fn bg(wp: &Wp, s: &str) -> crate::grid::Rgb {
+        let mut g = crate::grid::Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        let t = screen(wp);
+        let (y, line) = t.lines().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{t}"));
+        g.cells[y * g.cols + line[..line.find(s).unwrap()].chars().count()].bg
+    }
+
+    /// The focus (forum): Field Names, Mark Data Records and Define
+    /// Conditions: Tab reaches the choices and the buttons, Enter presses
+    /// them; Up and Down stay the keys of the lists.
+    #[test]
+    fn tab_moves_the_focus_in_the_merge_boxes() {
+        // Field Names: a name, Tab Tab is Cancel: nothing written
+        let mut wp = new_wp(true, true);
+        f(&mut wp, Func::MergeCodes);
+        keys(&mut wp, "23");
+        keys(&mut wp, "name\n");
+        f(&mut wp, Func::Tab);
+        f(&mut wp, Func::Tab);
+        assert_eq!(bg(&wp, " Cancel "), dlg::SEL.bg, "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
+        assert!(!wp.has_screens() && wp.ed_ref().doc.els.is_empty());
+        // Shift-Tab back to the name, typing goes on; Tab: OK writes them
+        // (the document is a text data file now: 3 Field Names)
+        f(&mut wp, Func::MergeCodes);
+        keys(&mut wp, "3");
+        keys(&mut wp, "name\n");
+        f(&mut wp, Func::Tab);
+        f(&mut wp, Func::MarRel);
+        keys(&mut wp, "city\n");
+        f(&mut wp, Func::Tab);
+        f(&mut wp, Func::Enter);
+        assert_eq!(text62(&wp.ed_ref().doc.els), "FIELDNAMES(name;city)ENDRECORD\u{c}");
+        // Mark Data Records
+        let dir = folder("focus", &[("form.bsw", typed("FIELD(name).")), ("data.bsw", typed(DATA))]);
+        let mut wp = new_wp(true, true);
+        wp.cwd = dir;
+        f(&mut wp, Func::MergeSort);
+        keys(&mut wp, "1");
+        keys(&mut wp, "1form.bsw\n2data.bsw\n");
+        keys(&mut wp, "82");
+        // Down moves in the list; Tab four times: 4 Mark All Records, Enter marks them
+        f(&mut wp, Func::Down);
+        for _ in 0..4 {
+            f(&mut wp, Func::Tab);
+        }
+        assert_eq!(bg(&wp, "Mark All Records"), dlg::SEL.bg, "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
+        assert!(screen(&wp).contains("3 of 3 marked"), "{}", screen(&wp));
+        // Shift-Tab to the list: Space unmarks the second; Shift-Tab: Cancel... Tab Tab: OK
+        for _ in 0..4 {
+            f(&mut wp, Func::MarRel);
+        }
+        keys(&mut wp, " ");
+        assert!(screen(&wp).contains("2 of 3 marked"), "{}", screen(&wp));
+        for _ in 0..6 {
+            f(&mut wp, Func::Tab);
+        }
+        assert_eq!(bg(&wp, " OK "), dlg::SEL.bg, "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
+        assert_eq!(opts().select, Select::Marked(vec![true, false, true]));
+        // Define Conditions: Tab goes through the columns, then to OK and Cancel
+        keys(&mut wp, "84");
+        keys(&mut wp, "1j*\n");
+        for _ in 0..4 {
+            f(&mut wp, Func::Tab);
+        }
+        assert_eq!(bg(&wp, " Cancel "), dlg::SEL.bg, "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
+        assert!(opts().conds.is_empty(), "Cancel keeps no condition");
+        keys(&mut wp, "84");
+        keys(&mut wp, "1j*\n");
+        for _ in 0..3 {
+            f(&mut wp, Func::Tab);
+        }
+        f(&mut wp, Func::Enter);
+        assert_eq!(opts().conds.rows[0][0], "j*");
         f(&mut wp, Func::Cancel);
         done();
     }

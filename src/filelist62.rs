@@ -7,12 +7,16 @@
 
 use super::*;
 use crate::dlg;
+use crate::fileprompt::{key_button_focus, text_keys};
 use crate::ui::HitAction;
 
 /// Width of the column of commands.
 const SIDE: usize = 31;
 
 /// The commands: key, label, what choosing it feeds (`None`: a free line).
+/// As in 6.2 (a blank line below 8 Print List and below N Name Search);
+/// Q QuickList is ours, after the real ones, where 6.2 has its second
+/// blank line.
 const COMMANDS: [(&str, &str, Option<Input>); 19] = [
     ("1.", "~Open into New Document", Some(Input::Char('1'))),
     ("2.", "~Retrieve into Current Doc", Some(Input::Char('2'))),
@@ -22,15 +26,15 @@ const COMMANDS: [(&str, &str, Option<Input>); 19] = [
     ("6.", "~Delete", Some(Input::Char('6'))),
     ("7.", "~Print...", Some(Input::Char('7'))),
     ("8.", "Prin~t List", Some(Input::Char('8'))),
+    ("", "", None),
     ("9.", "Create D~ir...", Some(Input::Char('9'))),
     ("H.", "C~hange Default Dir...", Some(Input::Char('h'))),
     ("U.", "C~urrent Dir... F5", Some(Input::Char('u'))),
-    ("F.", "Quick~Finder... F4", Some(Input::Char('f'))),
-    ("E.", "S~earch for Word...", Some(Input::Char('e'))),
-    ("N.", "~Name Search  F2", Some(Input::Char('n'))),
+    ("F.", "Quick~Finder...", Some(Input::Char('f'))),
+    ("E.", "S~earch... F2", Some(Input::Char('e'))),
+    ("N.", "~Name Search", Some(Input::Char('n'))),
     ("Q.", "~QuickList... F6", Some(Input::Char('q'))),
     ("S.", "", Some(Input::Char('s'))),
-    ("", "", None),
     ("*", " (Un)mark", Some(Input::Char('*'))),
     ("Home,*", " (Un)mark All", Some(Input::Func(Func::MarkText))),
 ];
@@ -65,7 +69,7 @@ fn short_size(n: u64) -> String {
     s
 }
 
-fn fit(s: &str, w: usize) -> String {
+pub(super) fn fit(s: &str, w: usize) -> String {
     let mut t: String = s.chars().take(w).collect();
     if s.chars().count() > w && w > 0 {
         t.pop();
@@ -74,32 +78,76 @@ fn fit(s: &str, w: usize) -> String {
     t
 }
 
+/// The places of the box Specify File Manager List after its field:
+/// QuickList, QuickFinder, Directory Tree, Redo, OK, Cancel; what Enter
+/// (or Space) on each does.
+const DIR_KEYS: [Func; 6] = [Func::Bold, Func::Indent, Func::Underline, Func::List, Func::Enter, Func::Cancel];
+const DIR_PLACES: usize = DIR_KEYS.len() + 1;
+/// A click on OK (never typed: private use area): OK wherever the focus is.
+const DIR_OK: char = '\u{E6F1}';
+
 impl DirPrompt {
+    /// Can the focus stand on place `k` now?
+    fn place62(&self, wp: &Wp, k: usize) -> bool {
+        match k {
+            1 | 2 => !self.change_default,
+            4 => !self.change_default && wp.last_list.as_ref().is_some_and(|l| l.0.is_dir()),
+            _ => true,
+        }
+    }
+
+    /// The focus of the box (6.x): Tab and Shift-Tab (the arrows too away
+    /// from the field) go round the field and the buttons, past those not
+    /// available; Enter or Space on a button presses it.  None: not a key
+    /// of the focus.
+    pub(super) fn focus_key62(&mut self, wp: &mut Wp, i: &Input) -> Option<Outcome> {
+        if *i == Input::Char(DIR_OK) {
+            self.focus62.at = 0;
+            return Some(self.input(wp, &Input::Func(Func::Enter)));
+        }
+        let at = self.focus62.at;
+        if matches!(i, Input::Func(Func::Tab | Func::MarRel)) || at != 0 && dlg::focus_step(i).is_some() {
+            self.focus62.key(i, DIR_PLACES);
+            while !self.place62(wp, self.focus62.at) {
+                self.focus62.key(i, DIR_PLACES);
+            }
+            return Some(Outcome::Keep);
+        }
+        if at != 0 && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+            self.focus62.at = 0;
+            let k = DIR_KEYS[(at - 1).min(DIR_KEYS.len() - 1)];
+            return Some(self.input(wp, &Input::Func(k)));
+        }
+        None
+    }
+
     /// The prompt as the box Specify File Manager List.
     pub(super) fn draw62(&self, wp: &Wp, g: &mut Grid) {
         let home = wp.home_dir().is_some();
         let (title, label) = match (self.change_default, home) {
-            (true, true) => ("Change Home Directory", "New Directory: "),
-            (true, false) => ("Change Default Directory", "New Directory: "),
-            _ => ("Specify File Manager List", "Directory: "),
+            (true, true) => ("Change Home Directory", "New Directory:"),
+            (true, false) => ("Change Default Directory", "New Directory:"),
+            _ => ("Specify File Manager List", "Directory:"),
         };
-        let (w, h) = (64.min(g.cols), 8);
+        let (w, h) = (68.min(g.cols), 8);
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, title);
-        let c = g.text(x + 3, y + 2, label, dlg::BOX);
-        let end = x + w - 3;
-        g.fill_row(y + 2, c, end, ' ', dlg::BTN);
-        let avail = end.saturating_sub(c + 1);
+        // the field in its box; its arrow opens the directories listed before
+        let fx = x + 4 + label.len();
+        let fw = (x + w).saturating_sub(fx + 2);
+        dlg::inner(g, fx, y + 1, fw, 3, "");
+        g.text_mn(x + 3, y + 2, &format!("~{label}"), dlg::BOX, dlg::MN);
+        let avail = fw.saturating_sub(5).max(1);
         let n = self.text.len();
         let shown: String = self.text[n.saturating_sub(avail)..].iter().collect();
-        let e = g.text(c, y + 2, &shown, dlg::BTN);
+        let e = g.text(fx + 2, y + 2, &shown, dlg::BOX);
+        let dirs = crate::fileprompt::history(wp, DIRS_KIND);
         if !self.change_default {
-            let mut c = x + 3;
-            for (label, key) in [("QuickList... F6", Func::Bold), ("QuickFinder... F4", Func::Indent)] {
-                let e = g.text(c, y + 4, label, dlg::BOX);
-                wp.hit(y + 4, c, e, HitAction::Input(Input::Func(key)));
-                c = e + 4;
-            }
+            g.put(fx + fw - 2, y + 2, '↓', if dirs.is_empty() { dlg::dim() } else { dlg::BOX });
+            wp.hit(y + 2, fx + fw - 3, fx + fw - 1, HitAction::Input(Input::Func(Func::Down)));
+            let f = self.focus62;
+            let e = key_button_focus(wp, g, x + 2, y + 4, "QuickList... F6", Some(Input::Func(Func::Bold)), f.is(1));
+            key_button_focus(wp, g, e + 1, y + 4, "QuickFinder... F4", Some(Input::Func(Func::Indent)), f.is(2));
             if self.first {
                 let c = x + 3;
                 let e = g.text(c, y + 5, "= ", dlg::MN);
@@ -108,23 +156,55 @@ impl DirPrompt {
             }
         }
         let by = y + h - 2;
-        let te = g.text(x + 3, by, "Directory Tree... F8", dlg::BOX);
-        wp.hit(by, x + 3, te, HitAction::Input(Input::Func(Func::Underline)));
-        if self.first && !self.change_default && wp.last_list.is_some() {
-            let c = x + w - 36;
-            let e = g.text(c, by, "Redo F5", dlg::BOX);
-            wp.hit(by, c, e, HitAction::Input(Input::Func(Func::List)));
+        let f = self.focus62;
+        let te = key_button_focus(wp, g, x + 2, by, "Directory Tree... F8", Some(Input::Func(Func::Underline)), f.is(3));
+        if !self.change_default {
+            // Redo: always there, dim while there is no list to bring back
+            let redo = wp.last_list.as_ref().is_some_and(|l| l.0.is_dir());
+            key_button_focus(wp, g, te + 4, by, "Redo F5", redo.then_some(Input::Func(Func::List)), f.is(4));
         }
-        let e2 = dlg::button(wp, g, x + w - 22, by, "OK", true, Input::Func(Func::Enter));
-        dlg::button(wp, g, e2 + 4, by, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = Some((e.min(end - 1), y + 2));
+        // (OK is what Enter does in the field)
+        let e2 = dlg::button(wp, g, x + w - 21, by, "OK", f.is(0) || f.is(5), Input::Char(DIR_OK));
+        dlg::button(wp, g, e2 + 4, by, "Cancel", f.is(6), Input::Func(Func::Cancel));
+        g.cursor = Some(match f.at {
+            1 => (x + 3, y + 4),
+            3 => (x + 3, by),
+            4 => (te + 5, by),
+            5 => (x + w - 20, by),
+            6 => (e2 + 5, by),
+            _ => (e.min(fx + fw - 3), y + 2),
+        });
+        if let Some(sel) = self.drop {
+            crate::open62::drop_list(wp, g, fx, y + 3, fw, &dirs, sel, 0);
+        }
     }
 }
 
 impl FileList {
+    /// Enter (or 1 Open) on a directory: its list at once, as in 6.2; going
+    /// up, the bar stands on the directory just left.
+    pub(super) fn enter_dir(&self, wp: &mut Wp) -> Outcome {
+        let e = self.cur();
+        let to = self.cur_path();
+        let mut f = FileList::open(to, self.pattern.clone());
+        if e.special && e.name == ".." {
+            if let Some(left) = self.dir.file_name().map(|n| n.to_string_lossy().into_owned()) {
+                if let Some(k) = f.entries.iter().position(|x| !x.special && x.is_dir && x.name == left) {
+                    f.sel = k;
+                }
+            }
+        } else if e.special {
+            // (. Current: the same list, read again)
+            f.sel = self.sel.min(f.entries.len().saturating_sub(1));
+        }
+        f.top = (f.sel + 1).saturating_sub(f.list_rows(wp.rows).max(1));
+        f.remember(wp);
+        Outcome::Replace(Box::new(f))
+    }
+
     fn open_cur(&mut self, wp: &mut Wp) -> Outcome {
         if self.cur().is_dir {
-            return Outcome::Keep;
+            return self.enter_dir(wp);
         }
         let p = self.cur_path();
         open_new(wp, &p);
@@ -151,8 +231,10 @@ impl FileList {
             }
             Input::Func(Func::Underline) => Err(self.tree()),
             Input::Func(Func::List) => Err(self.current_dir()),
-            // Enter does what the arrow marks: 1
-            Input::Func(Func::Enter) if !self.cur().is_dir => Err(self.open_cur(wp)),
+            // E Search (F2, Shift-F2): the box Search for Filename
+            Input::Func(Func::SearchFwd | Func::SearchBack) => Err(self.find_name(*i == Input::Func(Func::SearchBack))),
+            // Enter does what the arrow marks: 1 (on a directory: its list)
+            Input::Func(Func::Enter) => Err(self.open_cur(wp)),
             Input::Char(c) => match c.to_ascii_lowercase() {
                 '1' | 'o' => Err(self.open_cur(wp)),
                 '2' | 'r' => ch('1'),
@@ -169,7 +251,7 @@ impl FileList {
                 'h' => ch('7'),
                 'u' => Err(self.current_dir()),
                 'f' => ch('k'),
-                'e' => ch('9'),
+                'e' => Err(self.find_name(false)),
                 's' => ch('5'),
                 'n' | 'q' | '*' | ' ' | '0' => Ok(i.clone()),
                 _ => Err(Outcome::Keep),
@@ -178,9 +260,25 @@ impl FileList {
         }
     }
 
+    /// Can the choice `key` ("4." …) do something on what the bar stands on
+    /// (as 6.2 shows: on `.` and `..` Copy, Move/Rename, Delete and Print are
+    /// dim; marked files are copied, moved, deleted wherever the bar is)?
+    pub(super) fn avail62(&self, key: &str) -> bool {
+        let Some(e) = self.entries.get(self.sel) else {
+            return !matches!(key, "1." | "2." | "3." | "4." | "5." | "6." | "7.");
+        };
+        let marked = !self.marked_paths().is_empty();
+        match key {
+            "4." => marked || !e.is_dir,
+            "5." | "6." => marked || !e.special,
+            "7." => !e.is_dir,
+            _ => true,
+        }
+    }
+
     /// U Current Dir: the box Specify File Manager List, for another list.
     fn current_dir(&self) -> Outcome {
-        Outcome::Replace(Box::new(DirPrompt { text: format!("{}", self.dir.join(&self.pattern).display()).chars().collect(), first: true, change_default: false, back: Some(Box::new(self.clone())) }))
+        Outcome::Replace(Box::new(DirPrompt { text: format!("{}", self.dir.join(&self.pattern).display()).chars().collect(), first: true, change_default: false, back: Some(Box::new(self.clone())), drop: None, focus62: crate::dlg::Focus::new(0) }))
     }
 
     /// 9 Create Dir.
@@ -299,11 +397,16 @@ impl FileList {
                 ("S.", None) => continue,
                 _ => label,
             };
-            let c = g.text(cx, y, key, dlg::MN);
+            // a choice that can do nothing on what the bar stands on: dim
+            let on = self.avail62(key);
+            let (st, mn) = if on { (dlg::BOX, dlg::MN) } else { (dlg::dim(), dlg::dim()) };
+            let c = g.text(cx, y, key, mn);
             // (the arrow: what Enter does)
-            let c = if r == 0 { g.text(c, y, "→", dlg::BOX) } else if key.ends_with('.') { c + 1 } else { c };
-            let end = g.text_mn(c, y, label, dlg::BOX, dlg::MN);
-            wp.hit(y, cx, end, HitAction::Input(input.clone()));
+            let c = if r == 0 { g.text(c, y, "→", st) } else if key.ends_with('.') { c + 1 } else { c };
+            let end = text_keys(g, c, y, label, st, mn);
+            if on {
+                wp.hit(y, cx, end, HitAction::Input(input.clone()));
+            }
         }
         // the last line: name search, or the room on the disk
         let by = g.rows - 2;
@@ -316,11 +419,122 @@ impl FileList {
             let e = g.text(x0 + 3, by, &fit(&format!("Free: {:>14}  Used: {:>12}", fmt_thousands(free), fmt_thousands(used)), g.cols - 18), dlg::BOX);
             let c = (e + 2).max(g.cols.saturating_sub(36));
             if self.found.is_none() && c + 22 <= g.cols - 10 {
-                let e = g.text_mn(c, by, "~Sort/Setup... Shft+F1", dlg::BOX, dlg::MN);
+                let e = text_keys(g, c, by, "~Sort/Setup... Shft+F1", dlg::BOX, dlg::MN);
                 wp.hit(by, c, e, HitAction::Input(Input::Func(Func::Setup)));
             }
         }
         dlg::button(wp, g, g.cols - 10, by, "Close", false, Input::Func(Func::Exit));
+    }
+
+    /// E Search (F2): the box Search for Filename over the list.
+    fn find_name(&self, backward: bool) -> Outcome {
+        Outcome::Replace(Box::new(NameFind { back: self.clone(), text: String::new(), backward, focus: 0 }))
+    }
+}
+
+/// The box Search for Filename of the File Manager (E, F2), as in 6.2:
+/// Text, Backward Search, Search F2 and Cancel.  Search moves the bar to
+/// the next name (or the one before) that contains the text.
+struct NameFind {
+    back: FileList,
+    text: String,
+    backward: bool,
+    /// 0 Text, 1 Backward Search, 2 Search, 3 Cancel
+    focus: usize,
+}
+
+impl NameFind {
+    /// Search: the list with the bar on the name found (or where it was,
+    /// with a message).
+    fn go(&mut self, wp: &mut Wp) -> Outcome {
+        let mut f = self.back.clone();
+        let t = self.text.trim().to_lowercase();
+        if !t.is_empty() {
+            let n = f.entries.len();
+            let hit = |k: usize| !f.entries[k].special && f.entries[k].name.to_lowercase().contains(&t);
+            // (round past the end, or the top going backward)
+            let found = if self.backward { (0..f.sel).rev().chain((f.sel..n).rev()).find(|&k| hit(k)) } else { (f.sel + 1..n).chain(0..=f.sel.min(n.saturating_sub(1))).find(|&k| hit(k)) };
+            match found {
+                Some(k) => {
+                    f.sel = k;
+                    let vis = f.list_rows(wp.rows).max(1);
+                    let row = f.sel / f.cols().max(1);
+                    if row < f.top {
+                        f.top = row;
+                    } else if row >= f.top + vis {
+                        f.top = row + 1 - vis;
+                    }
+                }
+                None => wp.flash("* Not found *"),
+            }
+        }
+        Outcome::Replace(Box::new(f))
+    }
+}
+
+impl Screen for NameFind {
+    fn kind(&self) -> crate::ui::ScreenKind {
+        crate::ui::ScreenKind::List
+    }
+    fn full_screen(&self) -> bool {
+        true
+    }
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        match i {
+            Input::Func(Func::Cancel | Func::Esc) => return Outcome::Replace(Box::new(self.back.clone())),
+            Input::Func(Func::SearchFwd | Func::SearchBack) => return self.go(wp),
+            Input::Func(Func::AltLetter(c)) if c.eq_ignore_ascii_case(&'b') => self.backward = !self.backward,
+            Input::Func(Func::AltLetter(c)) if c.eq_ignore_ascii_case(&'t') => self.focus = 0,
+            _ => {
+                if let Some(fwd) = dlg::focus_step(i).filter(|_| self.focus != 0 || matches!(i, Input::Func(Func::Tab | Func::MarRel))) {
+                    self.focus = dlg::step(self.focus, 4, fwd);
+                    return Outcome::Keep;
+                }
+                match (self.focus, i) {
+                    (0, Input::Char(c)) => self.text.push(*c),
+                    (0, Input::Func(Func::Backspace)) => {
+                        self.text.pop();
+                    }
+                    (1, Input::Char(' ')) => self.backward = !self.backward,
+                    (_, Input::Char('b' | 'B')) => self.backward = !self.backward,
+                    (_, Input::Char('t' | 'T')) => self.focus = 0,
+                    (3, Input::Func(Func::Enter) | Input::Char(' ')) => return Outcome::Replace(Box::new(self.back.clone())),
+                    (_, Input::Func(Func::Enter)) | (2, Input::Char(' ')) => return self.go(wp),
+                    _ => {}
+                }
+            }
+        }
+        Outcome::Keep
+    }
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        let before = g.cells.clone();
+        self.back.draw62(wp, g);
+        dlg::make_inactive(g, &before);
+        let (w, h) = (37.min(g.cols), 8);
+        let (x, y) = dlg::place(g, w, h);
+        dlg::frame(g, x, y, w, h, "Search for Filename");
+        let fx = x + 8;
+        let fw = (x + w).saturating_sub(fx + 1);
+        dlg::inner(g, fx, y + 1, fw, 3, "");
+        let e = g.text_mn(x + 2, y + 2, "~Text:", dlg::BOX, dlg::MN);
+        wp.hit(y + 2, x + 2, e, HitAction::Input(Input::Func(Func::AltLetter('t'))));
+        let room = fw.saturating_sub(3);
+        let n = self.text.chars().count();
+        let shown: String = self.text.chars().skip(n.saturating_sub(room)).collect();
+        let ce = g.text(fx + 2, y + 2, &shown, dlg::BOX);
+        let cy = y + 4;
+        let c = g.text(x + 2, cy, if self.backward { "[X] " } else { "[ ] " }, if self.focus == 1 { dlg::SEL } else { dlg::BOX });
+        let e = dlg::label(g, c, cy, "~Backward Search", self.focus == 1);
+        wp.hit(cy, x + 2, e, HitAction::Input(Input::Func(Func::AltLetter('b'))));
+        let by = y + h - 2;
+        dlg::key_button(wp, g, x + 2, by, "Search", "F2", self.focus == 2, Some(HitAction::Input(Input::Func(Func::SearchFwd))));
+        dlg::button_hit(wp, g, x + w - 11, by, "Cancel", self.focus == 3, Some(HitAction::Input(Input::Func(Func::Cancel))));
+        g.cursor = Some(match self.focus {
+            0 => (ce.min(fx + fw - 2), y + 2),
+            1 => (x + 3, cy),
+            2 => (x + 3, by),
+            _ => (x + w - 10, by),
+        });
     }
 }
 
@@ -402,14 +616,14 @@ mod tests {
             "6. Delete",
             "7. Print...",
             "8. Print List",
+            "",
             "9. Create Dir...",
             "H. Change Default Dir...",
             "U. Current Dir... F5",
-            "F. QuickFinder... F4",
-            "E. Search for Word...",
-            "N. Name Search  F2",
+            "F. QuickFinder...",
+            "E. Search... F2",
+            "N. Name Search",
             "Q. QuickList... F6",
-            "",
             "",
             "* (Un)mark",
             "Home,* (Un)mark All",
@@ -505,14 +719,47 @@ mod tests {
             wp.input(key);
             assert!(screen(&wp).contains("═ Specify File Manager List ═") && screen(&wp).contains("*.*"), "{}", screen(&wp));
         }
-        // E: the files that have a word
+        // E (and F2): the box Search for Filename; the bar goes to the next
+        // name with the text, round past the end; Backward Search goes up
         let mut wp = manager(&dir, "alpha");
         keys(&mut wp, "e");
-        assert!(screen(&wp).contains("Word pattern"), "{}", screen(&wp));
-        keys(&mut wp, "words");
-        f(&mut wp, Func::Enter);
         let s = screen(&wp);
-        assert!(s.contains("alpha.txt") && s.contains("gamma.txt") && !s.contains("beta.txt"), "{s}");
+        for w in ["═ Search for Filename ═", "Text:", "[ ] Backward Search", "Search F2", "Cancel"] {
+            assert!(s.contains(w), "no {w} in\n{s}");
+        }
+        keys(&mut wp, "MMA");
+        f(&mut wp, Func::Enter);
+        keys(&mut wp, "3");
+        assert!(screen(&wp).contains("third words"), "{}", screen(&wp));
+        let mut wp = manager(&dir, "gamma");
+        f(&mut wp, Func::SearchFwd);
+        keys(&mut wp, "a.txt");
+        f(&mut wp, Func::SearchFwd);
+        keys(&mut wp, "3");
+        assert!(screen(&wp).contains("first words"), "round to alpha: {}", screen(&wp));
+        let mut wp = manager(&dir, "gamma");
+        keys(&mut wp, "e.txt");
+        f(&mut wp, Func::Tab);
+        keys(&mut wp, " ");
+        assert!(screen(&wp).contains("[X] Backward Search"), "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
+        keys(&mut wp, "3");
+        assert!(screen(&wp).contains("second pear"), "backward to beta: {}", screen(&wp));
+        // Cancel: the list as it was; nothing found: the bar stays
+        let mut wp = manager(&dir, "beta");
+        keys(&mut wp, "ezzz");
+        f(&mut wp, Func::Cancel);
+        assert!(screen(&wp).contains("═ File Manager ═") && !screen(&wp).contains("Search for Filename"), "{}", screen(&wp));
+        keys(&mut wp, "ezzz");
+        f(&mut wp, Func::Enter);
+        keys(&mut wp, "3");
+        assert!(screen(&wp).contains("second pear"), "{}", screen(&wp));
+        // N: the name search of 5.1 (typing the start of a name)
+        let mut wp = manager(&dir, "alpha");
+        keys(&mut wp, "ng");
+        f(&mut wp, Func::Enter);
+        keys(&mut wp, "3");
+        assert!(screen(&wp).contains("third words"), "{}", screen(&wp));
         // F QuickFinder, Q QuickList
         for (k, want) in [("f", "QuickFinder"), ("q", "QuickList")] {
             let mut wp = manager(&dir, "alpha");
@@ -598,6 +845,113 @@ mod tests {
         click(&mut wp, "beta.txt", false);
         click(&mut wp, "beta.txt", true);
         assert!(!wp.has_screens() && text(&wp) == "second pear");
+        crate::dlg::set(false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Forum #58: Enter on `..` goes up at once (the bar on the directory
+    /// left), Enter on a directory lists it; no Specify File Manager List.
+    #[test]
+    fn enter_on_a_directory_lists_it_at_once() {
+        let dir = folder("enter");
+        std::fs::write(dir.join("sub").join("inner.txt"), "in").unwrap();
+        let mut wp = manager(&dir, "sub");
+        f(&mut wp, Func::Enter);
+        let s = screen(&wp);
+        assert!(s.contains("inner.txt") && !s.contains("Specify") && !s.contains("alpha.txt"), "{s}");
+        // up: .. is the second entry
+        f(&mut wp, Func::GoTo);
+        f(&mut wp, Func::Down);
+        f(&mut wp, Func::Enter);
+        let s = screen(&wp);
+        assert!(s.contains("alpha.txt") && !s.contains("Specify"), "{s}");
+        assert_eq!(wp.last_list.as_ref().map(|l| l.2.as_str()), Some("sub"));
+        // 1 Open on a directory does the same
+        keys(&mut wp, "1");
+        assert!(screen(&wp).contains("inner.txt"), "{}", screen(&wp));
+        // 5.1 keeps its Dir prompt
+        crate::dlg::set(false);
+        f(&mut wp, Func::GoTo);
+        f(&mut wp, Func::Right);
+        f(&mut wp, Func::Enter);
+        let s = screen(&wp);
+        assert!(s.lines().last().unwrap_or("").starts_with("Dir "), "{s}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue #12: the choices that can do nothing on what the bar stands on are dim.
+    #[test]
+    fn choices_that_cannot_be_used_are_dim() {
+        let dir = folder("dim");
+        let bright = |wp: &Wp, label: &str| -> bool {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            let rows: Vec<String> = g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect()).collect();
+            let (y, line) = rows.iter().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label}"));
+            let x = line[..line.find(label).unwrap()].chars().count();
+            g.cells[y * g.cols + x].fg == crate::dlg::MN.fg
+        };
+        let mut wp = manager(&dir, "alpha");
+        for k in ["1.", "3. Look", "4. Copy", "5. Move", "6. Delete", "7. Print", "8. Print List"] {
+            assert!(bright(&wp, k), "{k} on a file");
+        }
+        f(&mut wp, Func::GoTo);
+        for (k, on) in [("1.", true), ("2. Retrieve", true), ("3. Look", true), ("4. Copy", false), ("5. Move", false), ("6. Delete", false), ("7. Print", false), ("8. Print List", true), ("9. Create", true), ("H. Change", true)] {
+            assert_eq!(bright(&wp, k), on, "{k} on .");
+        }
+        // a directory can be renamed and deleted, not copied or printed
+        f(&mut wp, Func::SearchFwd);
+        keys(&mut wp, "sub");
+        f(&mut wp, Func::Enter);
+        for (k, on) in [("4. Copy", false), ("5. Move", true), ("6. Delete", true), ("7. Print", false)] {
+            assert_eq!(bright(&wp, k), on, "{k} on sub");
+        }
+        // with marked files Copy and Delete work wherever the bar is
+        f(&mut wp, Func::Home);
+        keys(&mut wp, "*");
+        f(&mut wp, Func::GoTo);
+        assert!(bright(&wp, "4. Copy") && bright(&wp, "6. Delete"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue #21: Specify File Manager List in Black & White: buttons in
+    /// parentheses, Redo F5 always there (plain while there is nothing to
+    /// redo), and the arrow with the directories listed before.
+    #[test]
+    fn specify_file_manager_list_as_6_2_has_it() {
+        let dir = folder("specify");
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        crate::dlg::set(true);
+        crate::dlg::set_boxes(crate::mono::BOXES);
+        let mut wp = Wp::new(80, 25);
+        wp.settings.default_dir = None;
+        wp.cwd = dir.clone();
+        f(&mut wp, Func::List);
+        let s = screen(&wp);
+        for w in ["(QuickList... F6)", "(QuickFinder... F4)", "(Directory Tree... F8)", " Redo F5 ", "Directory:", "↓"] {
+            assert!(s.contains(w), "no {w} in\n{s}");
+        }
+        assert!(!s.contains("(Redo F5)"), "{s}");
+        // a list, marked, closed: Redo brings it back with its marks
+        f(&mut wp, Func::Enter);
+        f(&mut wp, Func::SearchFwd);
+        keys(&mut wp, "beta");
+        f(&mut wp, Func::Enter);
+        keys(&mut wp, "*");
+        f(&mut wp, Func::Exit);
+        assert!(!wp.has_screens());
+        f(&mut wp, Func::List);
+        let s = screen(&wp);
+        assert!(s.contains("(Redo F5)"), "{s}");
+        // the arrow: the directory listed before
+        f(&mut wp, Func::Down);
+        let s = screen(&wp);
+        assert!(s.matches("*.*").count() >= 2, "{s}");
+        f(&mut wp, Func::Esc);
+        f(&mut wp, Func::List);
+        let s = screen(&wp);
+        assert!(s.contains("═ File Manager ═") && s.contains("*beta.txt") && s.contains("Marked:      1"), "{s}");
+        crate::dlg::set_boxes(crate::dlg::STANDARD);
         crate::dlg::set(false);
         let _ = std::fs::remove_dir_all(&dir);
     }

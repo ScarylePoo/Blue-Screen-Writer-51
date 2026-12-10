@@ -155,7 +155,7 @@ pub fn code_to_str(c: &Code) -> String {
                 TblPos::Full => ('F', 0),
                 TblPos::Set(x) => ('S', x),
             };
-            format!("TblOpt|{}|{}|{}|{}|{}|{}|{pos}|{x}|{}", o.header_rows, o.pad[0], o.pad[1], o.pad[2], o.pad[3], o.neg_paren as u8, o.gray)
+            format!("TblOpt|{}|{}|{}|{}|{}|{}|{pos}|{x}|{}|{}", o.header_rows, o.pad[0], o.pad[1], o.pad[2], o.pad[3], o.neg_paren as u8, o.gray, o.no_auto_row as u8)
         }
         // CellFmt|left|right|top|bottom|shade — a line is `-` (not set)
         // or 0 None … 6 Extra Thick
@@ -307,6 +307,7 @@ pub fn str_to_code(s: &str) -> Option<Code> {
                     _ => TblPos::Left,
                 },
                 gray: p(9).parse::<u8>().map(|g| g.min(100)).unwrap_or(d.gray),
+                no_auto_row: p(10) == "1",
             })
         }
         "CellFmt" => {
@@ -660,7 +661,7 @@ mod tests {
     fn table_settings_roundtrip() {
         let mut d = Document::new();
         d.els = crate::tables::new_table(2, 2, 4800);
-        let opt = TblOpt { header_rows: 1, pad: [100, 0, 60, 30], neg_paren: true, pos: TblPos::Set(2040), gray: 45 };
+        let opt = TblOpt { header_rows: 1, pad: [100, 0, 60, 30], neg_paren: true, pos: TblPos::Set(2040), gray: 45, no_auto_row: true };
         d.els.insert(1, El::Code(Code::TblOpt(opt)));
         for (k, style) in LineStyle::ALL.iter().enumerate() {
             let mut f = CellFmt { shade: k % 2 == 0, ..Default::default() };

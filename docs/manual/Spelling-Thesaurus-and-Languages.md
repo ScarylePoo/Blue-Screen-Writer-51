@@ -209,7 +209,7 @@ The thesaurus shows the word's meanings with synonyms (and antonyms where availa
 
 **F7**, **Esc**, **Enter** or **0** leave the thesaurus.
 
-*6.2 interface:* **Alt-F1** opens the box **Writing Tools** (1 Speller, 2 Thesaurus, 3 Grammar, 4 Document Information); **2** opens the thesaurus. **Tools**, **Writing Tools** on the menu bar opens the same box. The thesaurus is the box **Thesaurus** under the text, as in 6.2: three columns with the headword on top of each, the field **Word**, and the buttons **Replace**, **View**, **Look Up**, **History...**, **Clear Column** and **Close**. The words carry no letters here: **Up** and **Down** choose a word in the column, **Left** and **Right** go to another column, **Enter** looks the chosen word up in a new column (so does a double click). `<--` and `-->` above the columns say that there are more columns to that side. The buttons have the keys **R** (replace the word of the text with the chosen word), **V**, **L** (type the word in the field Word, then Enter), **H**, **C**, and F7 or Esc for Close. **H** History opens the box **Thesaurus History List**: choose a word with Up and Down (or the mouse) and press Enter or **S** Select to look it up again. The numbers 1 to 5 of the 5.1 screen work too.
+*6.2 interface:* **Alt-F1** opens the box **Writing Tools** (1 Speller, 2 Thesaurus, 3 Grammar, 4 Document Information, 5 Disable Speller/Grammar, 6 QuickCorrect); **2** opens the thesaurus. **Tools**, **Writing Tools** on the menu bar opens the same box. The thesaurus is the box **Thesaurus** under the text, as in 6.2: three columns with the headword on top of each, the field **Word**, and the buttons **Replace**, **View**, **Look Up**, **History...**, **Clear Column** and **Close**. The words carry no letters here: **Up** and **Down** choose a word in the column, **Left** and **Right** go to another column, **Enter** looks the chosen word up in a new column (so does a double click). `<--` and `-->` above the columns say that there are more columns to that side. The buttons have the keys **R** (replace the word of the text with the chosen word), **V**, **L** (type the word in the field Word, then Enter), **H**, **C**, and F7 or Esc for Close. **H** History opens the box **Thesaurus History List**: choose a word with Up and Down (or the mouse) and press Enter or **S** Select to look it up again. The numbers 1 to 5 of the 5.1 screen work too.
 
 The thesaurus is available in German, English, French, Italian, Spanish, Russian and Arabic (UK English uses the English thesaurus). It uses the language of the paragraph. The files are LibreOffice "MyThes" files (`th_xx_YY_v2.dat`) in the `thes` folder.
 
@@ -351,7 +351,28 @@ Hyphenation patterns are included for German, English, French, Italian, Spanish 
 
 Your own list is kept in the settings folder (on Windows `%APPDATA%\Blue Screen Writer 51\autocorrect.txt`), one entry per line in the form `wrong=right`, or `XX:wrong=right` for one language only (for example `DE:dsa=das`). You can edit it with Notepad.
 
-Smart quotes and autocorrect are not applied in Typeover mode or while a Block is on. Autocorrect is also not applied while Track Changes is on.
+Smart quotes and autocorrect are not applied in Typeover mode or while a Block is on. Autocorrect is also not applied while Track Changes is on or while a macro plays (what a macro types stays as it is). A correction can be taken back with Undo (Ctrl-Z): the first Undo takes back the space typed after the word, the second the correction.
+
+### QuickCorrect
+
+*6.2 interface:* **Alt-F1**, **6** QuickCorrect (also **Tools**, **Writing Tools**, **6**) opens the box **QuickCorrect** with the corrections made while you type. A number or the letter switches a choice on or off; **OK** (Enter, F7) keeps the choices, **Cancel** (Esc) leaves them as they were.
+
+| Choice | What it does | Standard |
+|---|---|---|
+| **1 Capitalize First Letter** | The first word of a sentence (after `.`, `!` or `?` and a space, or at the start of a paragraph) gets a capital letter when you finish it. | Off |
+| **2 Correct TWo IRregular CApitals** | `THe` becomes `The` (a word of three letters or more with two capitals and then small letters). | On (as before: with Replace Words) |
+| **3 Double Space to Single Space** | A second space between two words of a sentence is left out. | Off |
+| **4 None**, **5 Single Space to Two Spaces**, **6 Two Spaces to Single Space** | The spaces after the end of a sentence: as typed; one space becomes two when the next sentence begins; a second space is left out. | None |
+| **7 Turn on Smart Quotes** | The same setting as 1 Smart Quotes of Typing Aids. | On |
+| **8 Use Regular Quotes with Numbers** | After a digit `'` and `"` stay straight (5' 10"). | Off |
+| **9 Replace Words as You Type** | The list below. The same setting as 4 Autocorrect Typing Errors of Typing Aids. | On |
+| **L Replacement Word List...** | The list: the built-in slips of the spelling language and your own entries, the word and its replacement. **A** Add Entry asks for the word and the replacement, **E** Edit Entry (or Enter) changes the entry with the bar, **D** Delete Entry (or Del) takes it off. A built-in entry you delete or change stays so (the file gets a line `!word`). | |
+
+The list is the file `autocorrect.txt` described above; the options are kept in `settings.txt` (`qc_capitalize`, `qc_two_caps`, `qc_double_space`, `qc_sentence_spaces`, `qc_regular_quotes_numbers`). In the 5.1 interface the same list is set with Typing Aids.
+
+### Disable Speller/Grammar
+
+*6.2 interface:* **Alt-F1**, **5** Disable Speller/Grammar (in this part of the document) puts the code `[Speller/Grammatik:Off]` at the cursor. The text after it is not checked: the Speller skips its words, it has no red underline, and the grammar check leaves it out. Where the checking is off, the Writing Tools box shows `5. [X] Disable Speller/Grammar`; choosing **5** there puts `[Speller/Grammatik:On]`, and the text after that is checked again. With a Block on, **5** puts the two codes around the Block. The codes are kept in the program's own format; in a Word file the text between them is marked "Do not check spelling or grammar" (`w:noProof`), and such text in a Word file gets the codes when it is opened. Other formats leave them out. Delete a code in Reveal Codes to undo it.
 
 ## Typing accents and other alphabets
 

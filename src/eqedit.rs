@@ -27,6 +27,12 @@ const SETLIST_HIT: usize = 910_000;
 const KW_HIT: usize = 920_000;
 const SYM_HIT: usize = 920_001;
 
+/// The places Tab goes to in 6.2: the text (0), then these of the palette.
+const PLACE_SET: usize = 1;
+const PLACE_LIST: usize = 2;
+const PLACE_KW: usize = 3;
+const PLACE_SYM: usize = 4;
+
 /// Length at which a line of the text breaks.
 const WRAP: usize = 56;
 
@@ -44,6 +50,9 @@ pub struct EqEdit {
     sel: usize,
     /// 6.2: the Set list is open, this entry highlighted
     set_list: Option<usize>,
+    /// 6.2, in the palette: what has the focus (`PLACE_LIST`, `PLACE_SET`,
+    /// `PLACE_KW`, `PLACE_SYM`), which Tab and Shift-Tab move
+    place: usize,
     zoom: i32,
     pan: (i32, i32),
     asking: bool,
@@ -70,7 +79,7 @@ pub fn editor(src: &str, done: impl FnOnce(&mut Wp, Option<String>) -> Next + 's
     }
     let cy = lines.len() - 1;
     let cx = lines[cy].len();
-    Box::new(EqEdit { lines, cy, cx, orig: src.to_string(), shown: src.to_string(), focus: Focus::Edit, set: 0, sel: 0, set_list: None, zoom: 100, pan: (0, 0), asking: false, msg: String::new(), done: Some(Box::new(done)) })
+    Box::new(EqEdit { lines, cy, cx, orig: src.to_string(), shown: src.to_string(), focus: Focus::Edit, set: 0, sel: 0, set_list: None, place: PLACE_LIST, zoom: 100, pan: (0, 0), asking: false, msg: String::new(), done: Some(Box::new(done)) })
 }
 
 /// Places on the screen (cells): the inside of the drawing, of the text
@@ -354,6 +363,39 @@ impl Screen for EqEdit {
             }
             return Outcome::Keep;
         }
+        if boxed {
+            // Tab and Shift-Tab: the text, Set, the list, Keyword, Symbol
+            // (not while it is dim); on Set and the buttons the arrows
+            // move on too, Enter or Space presses them
+            let at = if self.focus == Focus::Palette { self.place } else { 0 };
+            let ring = matches!(i, Input::Func(Func::Tab | Func::MarRel)) || (at != 0 && at != PLACE_LIST && dlg::focus_step(i).is_some());
+            if ring {
+                let fwd = dlg::focus_step(i) == Some(true);
+                let mut a = dlg::step(at, 5, fwd);
+                if a == PLACE_SYM && self.item().sym.is_empty() {
+                    a = dlg::step(a, 5, fwd);
+                }
+                if a == 0 {
+                    self.focus = Focus::Edit;
+                } else {
+                    self.focus = Focus::Palette;
+                }
+                self.place = if a == 0 { PLACE_LIST } else { a };
+                return Outcome::Keep;
+            }
+            if self.focus == Focus::Palette && at != PLACE_LIST && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+                match at {
+                    PLACE_SET => self.set_list = Some(self.set),
+                    PLACE_KW => {
+                        self.put(false);
+                    }
+                    _ => {
+                        self.put(true);
+                    }
+                }
+                return Outcome::Keep;
+            }
+        }
         match i {
             Input::Func(Func::Exit) => return self.finish(wp, true),
             Input::Func(Func::Screen) => self.redisplay(),
@@ -364,7 +406,10 @@ impl Screen for EqEdit {
             Input::Func(Func::List) => match self.focus {
                 Focus::Palette if boxed => self.set_list = Some(self.set),
                 Focus::Palette => self.focus = Focus::Edit,
-                _ => self.focus = Focus::Palette,
+                _ => {
+                    self.focus = Focus::Palette;
+                    self.place = PLACE_LIST;
+                }
             },
             Input::Func(Func::Cancel | Func::Esc) => match self.focus {
                 Focus::Edit => return self.cancel(wp),
@@ -391,6 +436,7 @@ impl Screen for EqEdit {
     }
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
         self.asking = false;
+        self.place = PLACE_LIST;
         if n >= EDIT_HIT {
             let (y, x) = ((n - EDIT_HIT) / 1000, (n - EDIT_HIT) % 1000);
             self.cy = y.min(self.lines.len() - 1);
@@ -486,17 +532,19 @@ impl Screen for EqEdit {
         }
         if boxed {
             // the Set list and the two buttons
-            let lab = g.text_mn(px, py - 2, "~Set ", st, title);
+            let on = self.focus == Focus::Palette;
+            let lab = if on && self.place == PLACE_SET { dlg::label(g, px, py - 2, "~Set", true) + 1 } else { g.text_mn(px, py - 2, "~Set ", st, title) };
             let field = format!("[{:<9}↕]", set.name);
             g.text(lab, py - 2, &field, if self.focus == Focus::Palette && self.set_list.is_none() { st } else { st });
             wp.hit(py - 2, px, lab + field.chars().count(), HitAction::Select(SET_HIT));
             // (one above the other: the palette is narrow)
             let (by, bx) = (py + vis, px + pw.saturating_sub(9) / 2);
-            let kw_on = self.focus == Focus::Palette;
+            // (Keyword is what Enter in the list does)
+            let kw_on = on && matches!(self.place, PLACE_LIST | PLACE_KW);
             dlg::button_hit(wp, g, bx, by, "Keyword", kw_on, Some(HitAction::Select(KW_HIT)));
             // (dim while the item has no character of its own)
             let has_sym = !self.item().sym.is_empty();
-            dlg::button_hit(wp, g, bx, by + 1, "Symbol ", false, has_sym.then_some(HitAction::Select(SYM_HIT)));
+            dlg::button_hit(wp, g, bx, by + 1, "Symbol ", on && self.place == PLACE_SYM, has_sym.then_some(HitAction::Select(SYM_HIT)));
         }
 
         // ---- the highlighted item, the keys
@@ -537,7 +585,11 @@ impl Screen for EqEdit {
             g.cursor = Some((lx + 2, ly + 1 + k));
             return;
         }
+        let (by, bx) = (py + vis, px + pw.saturating_sub(9) / 2);
         g.cursor = Some(match self.focus {
+            Focus::Palette if boxed && self.place == PLACE_SET => (px, py - 2),
+            Focus::Palette if boxed && self.place == PLACE_KW => (bx + 1, by),
+            Focus::Palette if boxed && self.place == PLACE_SYM => (bx + 1, by + 1),
             Focus::Edit => (ex + self.cx - left, ey + self.cy - first),
             Focus::Palette => (px + (self.sel % pr) * cw, py + self.sel / pr - page),
             Focus::Display => (dx, dy),

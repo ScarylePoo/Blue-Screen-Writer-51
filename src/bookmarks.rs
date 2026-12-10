@@ -218,11 +218,21 @@ pub struct BookmarkBox {
     sel: usize,
     /// Name Search: what was typed
     search: Option<String>,
+    /// the focus: 0 the list (Up and Down are its own), 1 to 7 the
+    /// choices, 8 the check box, then the buttons of `BUTTONS`
+    focus: dlg::Focus,
 }
 
 pub fn screen() -> Box<dyn Screen> {
-    Box::new(BookmarkBox { sel: 0, search: None })
+    Box::new(BookmarkBox { sel: 0, search: None, focus: dlg::Focus::new(0) })
 }
+
+/// The choices beside the list: key and label.
+const CHOICES: [(char, &str); 7] = [('1', "~Find"), ('2', "Find and ~Block"), ('3', "~Create..."), ('4', "~Rename..."), ('5', "~Delete"), ('6', "~Move"), ('N', "~Name Search")];
+/// The buttons, in the order of Tab, and their keys.
+const BUTTONS: [(&str, Func); 4] = [("Set QuickMark Ctrl+Q", Func::CtrlLetter('Q')), ("Find QuickMark Ctrl+F", Func::CtrlLetter('F')), ("OK", Func::Enter), ("Cancel", Func::Cancel)];
+/// The place of the check box (the buttons follow it).
+const CHECK: usize = CHOICES.len() + 1;
 
 const VIS: usize = 11;
 
@@ -251,6 +261,23 @@ impl Screen for BookmarkBox {
                 _ => self.search = None,
             }
             return Outcome::Keep;
+        }
+        // Tab and the arrows move the focus (Up and Down stay the list's
+        // while it has it); Enter or Space acts on the place with it
+        // (the 6.2 interface: the 5.1 one has this box as an extra, as it was)
+        let list = self.focus.at == 0;
+        if dlg::on() && !(list && matches!(i, Input::Func(Func::Up | Func::Down))) && self.focus.key(i, CHECK + 1 + BUTTONS.len()) {
+            return Outcome::Keep;
+        }
+        if !list && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+            let k = match self.focus.at {
+                k if k < CHECK => Input::Char(CHOICES[k - 1].0.to_ascii_lowercase()),
+                CHECK => Input::Char('s'),
+                k => Input::Func(BUTTONS[k - CHECK - 1].1),
+            };
+            if k != *i {
+                return self.input(wp, &k);
+            }
         }
         let none = |wp: &mut Wp| {
             wp.flash("No bookmark in this document: 3 creates one");
@@ -285,7 +312,7 @@ impl Screen for BookmarkBox {
                         if let Some(s) = s {
                             rename(wp, &n, &s);
                         }
-                        Some(Box::new(BookmarkBox { sel, search: None }) as Box<dyn Screen>)
+                        Some(Box::new(BookmarkBox { sel, search: None, focus: dlg::Focus::new(0) }) as Box<dyn Screen>)
                     })
                     .keep_text())
                 }
@@ -385,24 +412,42 @@ impl Screen for BookmarkBox {
             }
         }
         let dflt = if marks.is_empty() { '3' } else { '1' };
-        for (k, (key, label)) in [('1', "~Find"), ('2', "Find and ~Block"), ('3', "~Create..."), ('4', "~Rename..."), ('5', "~Delete"), ('6', "~Move"), ('N', "~Name Search")].into_iter().enumerate() {
+        let at = self.focus.at;
+        for (k, (key, label)) in CHOICES.into_iter().enumerate() {
             // with no bookmark, what works on the highlighted one is dim
             if marks.is_empty() && "12456".contains(key) {
                 dlg::choice_off(g, x + 56, y + 2 + k, key, label);
             } else {
                 dlg::choice(wp, g, x + 56, y + 2 + k, key, label, key == dflt);
+                if at == k + 1 {
+                    dlg::label(g, x + 59, y + 2 + k, label, true);
+                }
+            }
+            if at == k + 1 {
+                cursor = (x + 59, y + 2 + k);
             }
         }
         if let Some(s) = &self.search {
             let c = g.text(x + 56, y + 10, &s.chars().take(14).collect::<String>(), dlg::SEL);
             cursor = (c, y + 10);
         }
-        dlg::choice(wp, g, x + 4, y + VIS + 3, 'S', &format!("{} ~Set QuickMark in Document on Save", if wp.settings.quickmark_on_save { "[X]" } else { "[ ]" }), false);
+        let check = format!("{} ~Set QuickMark in Document on Save", if wp.settings.quickmark_on_save { "[X]" } else { "[ ]" });
+        dlg::choice(wp, g, x + 4, y + VIS + 3, 'S', &check, false);
+        if at == CHECK {
+            dlg::label(g, x + 7, y + VIS + 3, &check, true);
+            cursor = (x + 7, y + VIS + 3);
+        }
         let by = y + h - 2;
-        let c = dlg::button(wp, g, x + 3, by, "Set QuickMark Ctrl+Q", false, Input::Func(Func::CtrlLetter('Q')));
-        let c = dlg::button(wp, g, c + 2, by, "Find QuickMark Ctrl+F", false, Input::Func(Func::CtrlLetter('F')));
-        let c = dlg::button(wp, g, c + 3, by, "OK", true, Input::Func(Func::Enter));
-        dlg::button(wp, g, c + 2, by, "Cancel", false, Input::Func(Func::Cancel));
+        let mut c = x + 3;
+        for (k, (label, f)) in BUTTONS.iter().enumerate() {
+            let place = CHECK + 1 + k;
+            // (OK is the default while the list or a choice has the focus)
+            let sel = at == place || (k == 2 && at < CHECK);
+            if at == place {
+                cursor = (c + 1, by);
+            }
+            c = dlg::button(wp, g, c, by, label, sel, Input::Func(*f)) + if k == 1 { 3 } else { 2 };
+        }
         g.cursor = Some(cursor);
     }
 }
@@ -497,6 +542,47 @@ mod tests {
         assert!(wp.has_screens() && wp.message.as_deref().unwrap_or("").contains("No bookmark"));
         wp.input(Input::Func(F::Cancel));
         assert!(!wp.has_screens());
+        crate::dlg::set(false);
+    }
+
+    /// The focus (forum): the list has it, Up and Down stay its own; Tab
+    /// goes on to the choices, the check box and the buttons, Enter acts.
+    #[test]
+    fn tab_moves_the_focus_in_the_bookmark_box() {
+        let mut wp = sample();
+        let bg = |wp: &Wp, s: &str| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            let t = screen(wp);
+            let (y, line) = t.lines().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{t}"));
+            g.cells[y * g.cols + line[..line.find(s).unwrap()].chars().count()].bg
+        };
+        // Down: pair; Tab: 1 Find, Tab: 2 Find and Block, Enter blocks it
+        wp.input(Input::Func(F::Down));
+        wp.input(Input::Func(F::Tab));
+        wp.input(Input::Func(F::Tab));
+        assert_eq!(bg(&wp, "Find and Block"), crate::dlg::SEL.bg, "{}", screen(&wp));
+        wp.input(Input::Func(F::Enter));
+        assert!(!wp.has_screens());
+        assert!(wp.ed_ref().block_anchor.is_some());
+        wp.ed().block_anchor = None;
+        // Shift-Tab from the list: Cancel; Shift-Tab: OK, Enter finds the first
+        wp.push(super::screen());
+        wp.input(Input::Func(F::MarRel));
+        assert_eq!(bg(&wp, " Cancel "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        wp.input(Input::Func(F::MarRel));
+        assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
+        // back three: the check box, Space ticks it
+        for _ in 0..3 {
+            wp.input(Input::Func(F::Left));
+        }
+        keys(&mut wp, " ");
+        assert!(wp.settings.quickmark_on_save, "{}", screen(&wp));
+        keys(&mut wp, "s");
+        // the numbers still work
+        keys(&mut wp, "1");
+        assert!(!wp.has_screens());
+        assert_eq!(wp.ed_ref().cursor, 5);
         crate::dlg::set(false);
     }
 

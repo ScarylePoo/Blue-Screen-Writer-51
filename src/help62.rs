@@ -10,6 +10,11 @@ use crate::ui::HitAction;
 /// Rows of text in the box.
 const ROWS: usize = 15;
 
+/// The buttons, in the order Tab takes them (the arrows are the list's,
+/// as in 6.2); the focus starts on Look, what Enter does.
+const BUTTONS: [&str; 5] = ["~Name Search", "~Contents", "~Look", "~Previous", "Cancel"];
+pub(super) const LOOK: usize = 2;
+
 /// What a topic of Contents opens.
 #[derive(Clone, Copy)]
 enum Go {
@@ -41,6 +46,79 @@ fn key_lines(f: Func) -> Vec<String> {
     }
     v.extend(key_help(f).1.iter().map(|s| s.to_string()));
     v
+}
+
+/// The function keys of 6.2 (Help, the template of 6.2): key, Ctrl,
+/// Shift, Alt, plain.  Plain F1 and F3 are those of 6.2's own keyboard
+/// (the Alternate keyboard of Setup); `template62` puts the original
+/// keyboard's in when it is in use.
+const TEMPLATE62: [(&str, &str, &str, &str, &str); 12] = [
+    ("F1", "Shell", "Setup", "Writing Tools", "Help"),
+    ("F2", "Speller", "<-Search", "Replace", "->Search"),
+    ("F3", "Screen", "Switch", "Reveal Codes", "Switch To"),
+    ("F4", "Move", "->Indent<-", "Block", "->Indent"),
+    ("F5", "Outline", "Date", "Mark", "File Manager"),
+    ("F6", "Decimal Tab", "Center", "Flush Right", "Bold"),
+    ("F7", "Notes", "Print", "Columns/Tables", "Exit"),
+    ("F8", "Font", "Format", "Styles", "Underline"),
+    ("F9", "Merge/Sort", "Merge Codes", "Graphics", "End Field"),
+    ("F10", "Record Macro", "Open/Retrieve", "Play Macro", "Save As"),
+    ("F11", "Tab Set", "WP Characters", "Table Edit", "Reveal Codes"),
+    ("F12", "Save", "Bookmark", "Envelope", "Block"),
+];
+
+/// Are F1, F3 and Esc those of 6.2's own keyboard (F1 Help, F3 Switch
+/// To, Esc Cancel)?  Setup's Alternate keyboard, also under a keyboard
+/// file of 6.x; the original keyboard and a keyboard file of 5.1 have
+/// 5.1's (F1 Cancel, F3 Help, Esc Repeat).
+fn keys_of_62(wp: &Wp) -> bool {
+    wp.alternate_keys && wp.keyboard.as_ref().is_none_or(|k| k.v6)
+}
+
+/// The lines of the template of 6.2 for the keyboard in use.
+fn template62(wp: &Wp) -> Vec<String> {
+    let own = keys_of_62(wp);
+    TEMPLATE62
+        .iter()
+        .map(|(k, c, s, a, p)| {
+            let p = match (own, *k) {
+                (false, "F1") => "Cancel",
+                (false, "F3") => "Help",
+                _ => p,
+            };
+            format!("{k:<6}{c:<16}{s:<16}{a:<16}{p}")
+        })
+        .collect()
+}
+
+/// The line under the template: what F1, F3 and Esc are, and a
+/// keyboard file that changes keys.
+fn template62_note(wp: &Wp) -> String {
+    let keys = if keys_of_62(wp) { "F1 = Help, Esc = Cancel, F3 = Switch To, Ctrl-R = Repeat" } else { "F1 = Cancel, F3 = Help, Esc = Repeat" };
+    match &wp.keyboard {
+        Some(k) => format!("Keyboard {} (its keys may differ): {keys}.", k.name),
+        None if wp.alternate_keys => format!("Keyboard of 6.2: {keys}."),
+        None => format!("Original keyboard: {keys}."),
+    }
+}
+
+/// The key that makes `f` on the keyboard in use (the title of its page).
+fn key_label62(wp: &Wp, f: Func) -> String {
+    let mods = [(false, false, false), (true, false, false), (false, true, false), (false, false, true)];
+    let mut keys: Vec<KeyIn> = (1..=12).flat_map(|n| mods.map(|(shift, ctrl, alt)| KeyIn { k: K::F(n), m: Mods { shift, ctrl, alt } })).collect();
+    keys.push(KeyIn { k: K::Esc, m: Mods::default() });
+    let input = |k: KeyIn| match &wp.keyboard {
+        Some(kb) => match kb.input(wp.alternate_keys, k) {
+            Some(Ok(i)) => Some(i),
+            _ => None,
+        },
+        None if wp.alternate_keys => crate::keys::alternate_map(k),
+        None => crate::keys::default_map(k),
+    };
+    match keys.into_iter().find(|k| input(*k) == Some(Input::Func(f))) {
+        Some(k) => crate::wpk::key_label(&k),
+        None => key_label(wp, f),
+    }
 }
 
 /// The function key with the name the index gives (Format, Font…).
@@ -99,6 +177,29 @@ impl Help {
             self.search = Some(s);
             return Some(Outcome::Keep);
         }
+        // Tab and Shift-Tab: the buttons (Previous only when there is a
+        // page to go back to); Enter or Space presses the one with the focus
+        if let Some(fwd) = match i {
+            Input::Func(Func::Tab) => Some(true),
+            Input::Func(Func::MarRel) => Some(false),
+            _ => None,
+        } {
+            self.btn.at = dlg::step(self.btn.at, BUTTONS.len(), fwd);
+            if self.btn.at == 3 && self.prev.is_empty() {
+                self.btn.at = dlg::step(self.btn.at, BUTTONS.len(), fwd);
+            }
+            return Some(Outcome::Keep);
+        }
+        if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && !self.btn.is(LOOK) {
+            if self.btn.is(4) {
+                return Some(Outcome::Close);
+            }
+            let k = dlg::mnemonic(BUTTONS[self.btn.at]).unwrap_or('l');
+            if k == 'p' && self.prev.is_empty() {
+                self.btn.at = LOOK;
+            }
+            return self.key62(wp, &Input::Char(k));
+        }
         let n = self.len62(wp);
         let topic = matches!(self.page, Page::Topic(t) if t.searchable());
         let page = if matches!(self.page, Page::Key(_)) { 1 } else { ROWS - 2 };
@@ -121,7 +222,8 @@ impl Help {
                         (self.page, self.sel) = (p, s);
                     }
                 }
-                'l' => return self.look(wp),
+                // (Space presses the button with the focus: Look)
+                'l' | ' ' => return self.look(wp),
                 l if l.is_ascii_alphabetic() => {
                     if !matches!(self.page, Page::Index(..)) && !topic {
                         self.go(Page::Index('A', 0));
@@ -179,7 +281,7 @@ impl Help {
             Page::Template => "Keyboard Template".into(),
             Page::Topic(t) => t.name().into(),
             Page::Key(f) => {
-                let (title, key) = (key_help(f).0, key_label(wp, f));
+                let (title, key) = (key_help(f).0, key_label62(wp, f));
                 if key.is_empty() { title.to_string() } else { format!("{title} ({key})") }
             }
         };
@@ -218,11 +320,10 @@ impl Help {
             }
             Page::Template => {
                 g.text(tx, ty, "Key   Ctrl            Shift           Alt             Plain", dlg::BOX.flags(F_UNDER));
-                for (r, l) in template_lines(wp).iter().enumerate() {
+                for (r, l) in template62(wp).iter().enumerate() {
                     g.text(tx, ty + 1 + r, l, dlg::BOX);
                 }
-                let alt = wp.keyboard.is_none() && wp.alternate_keys;
-                g.text(tx, ty + 14, if alt { "Alternate keyboard: F1 = Help, Esc = Cancel, F3 = Repeat." } else { "Original keyboard: F1 = Cancel, F3 = Help, Esc = Repeat." }, dlg::BOX);
+                g.text(tx, ty + 14, &template62_note(wp).chars().take(w - 4).collect::<String>(), dlg::BOX);
             }
             Page::Topic(t) => {
                 let lines = t.lines(wp);
@@ -256,15 +357,15 @@ impl Help {
             g.cursor = Some((g.text(c, by, s, dlg::BOX), by));
         } else {
             let mut c = tx;
-            for label in ["~Name Search", "~Contents", "~Look", "~Previous"] {
-                let e = g.text_mn(c, by, label, dlg::BOX, dlg::MN);
+            for (k, label) in BUTTONS[..4].iter().enumerate() {
+                let e = dlg::label(g, c, by, label, self.btn.is(k));
                 if let Some(m) = dlg::mnemonic(label) {
                     wp.hit(by, c, e, HitAction::Input(Input::Char(m)));
                 }
                 c = e + 3;
             }
         }
-        dlg::button(wp, g, x + w - 11, by, "Cancel", false, Input::Func(Func::Cancel));
+        dlg::button(wp, g, x + w - 11, by, "Cancel", self.btn.is(4), Input::Func(Func::Cancel));
     }
 }
 
@@ -290,6 +391,42 @@ mod tests {
         let s = screen(wp);
         let (row, line) = s.lines().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label} in\n{s}"));
         wp.mouse(crate::ui::MouseKind::Down, line[..line.find(label).unwrap()].chars().count() + 1, row);
+    }
+
+    #[test]
+    fn the_help_box_of_6_2_has_a_focus_on_its_buttons() {
+        let mut wp = help();
+        let bg = |wp: &Wp, w: &str| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            let s = screen(wp);
+            let (row, l) = s.lines().enumerate().filter(|(_, l)| l.contains(w)).last().unwrap_or_else(|| panic!("no {w} in\n{s}"));
+            g.cells[row * g.cols + l[..l.find(w).unwrap()].chars().count() + 1].bg
+        };
+        // the focus starts on Look; the arrows stay the list's
+        assert_eq!(bg(&wp, "Look"), dlg::SEL.bg);
+        wp.input(Input::Func(Func::Down));
+        assert_eq!(bg(&wp, "Look"), dlg::SEL.bg);
+        // Tab: Cancel (Previous has nothing to go back to), then Name Search
+        wp.input(Input::Func(Func::Tab));
+        assert!(bg(&wp, " Cancel ") == dlg::SEL.bg && bg(&wp, "Look") != dlg::SEL.bg);
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg(&wp, "Name Search"), dlg::SEL.bg);
+        // Shift-Tab back to Cancel, Enter leaves Help
+        wp.input(Input::Func(Func::MarRel));
+        wp.input(Input::Func(Func::Enter));
+        assert!(!wp.has_screens());
+        // Enter on Look: the topic of the bar (the second, What's New)
+        let mut wp = help();
+        wp.input(Input::Func(Func::Down));
+        wp.input(Input::Func(Func::Enter));
+        assert!(!screen(&wp).contains("Press a function key"), "{}", screen(&wp));
+        // Tab: now Previous, Enter goes back
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg(&wp, "Previous"), dlg::SEL.bg);
+        wp.input(Input::Func(Func::Enter));
+        assert!(screen(&wp).contains("Press a function key"), "{}", screen(&wp));
+        crate::dlg::set(false);
     }
 
     #[test]
@@ -379,5 +516,47 @@ mod tests {
         wp.input(Input::Func(Func::Enter));
         assert!(screen(&wp).contains("Blue Screen Writer 51, version"), "{}", screen(&wp));
         crate::dlg::set(false);
+    }
+
+    /// The Keyboard Template of 6.2: one row a key, Ctrl / Shift / Alt /
+    /// plain, the names of 6.2 and all of F11 and F12; F1 and F3 and the
+    /// line under it as the keyboard in use has them.
+    #[test]
+    fn the_keyboard_template_of_6_2() {
+        let mut wp = help();
+        wp.input(Input::Func(Func::Help));
+        let s = screen(&wp);
+        let row = |s: &str, k: &str| s.lines().find(|l| l.trim_start().trim_start_matches('║').trim_start().starts_with(&format!("{k:<6}"))).unwrap_or("").to_string();
+        for (k, want) in [
+            ("F1", "Shell           Setup           Writing Tools   Help"),
+            ("F2", "Speller         <-Search        Replace         ->Search"),
+            ("F3", "Screen          Switch          Reveal Codes    Switch To"),
+            ("F5", "Outline         Date            Mark            File Manager"),
+            ("F6", "Decimal Tab     Center          Flush Right     Bold"),
+            ("F7", "Notes           Print           Columns/Tables  Exit"),
+            ("F8", "Font            Format          Styles          Underline"),
+            ("F10", "Record Macro    Open/Retrieve   Play Macro      Save As"),
+            ("F11", "Tab Set         WP Characters   Table Edit      Reveal Codes"),
+            ("F12", "Save            Bookmark        Envelope        Block"),
+        ] {
+            assert!(row(&s, k).contains(want), "{k}: {}\n{s}", row(&s, k));
+        }
+        assert!(s.contains("Keyboard of 6.2: F1 = Help, Esc = Cancel, F3 = Switch To, Ctrl-R = Repeat."), "{s}");
+        // the original keyboard: F1 Cancel, F3 Help
+        wp.alternate_keys = false;
+        let s = screen(&wp);
+        assert!(row(&s, "F1").contains("Writing Tools   Cancel") && row(&s, "F3").contains("Reveal Codes    Help"), "{s}");
+        assert!(s.contains("Original keyboard: F1 = Cancel, F3 = Help, Esc = Repeat."), "{s}");
+        // a keyboard file in use is named
+        wp.keyboard = Some(crate::wpk::Keyboard { name: "MINE.WPK".into(), v6: true, ..Default::default() });
+        wp.alternate_keys = true;
+        let s = screen(&wp);
+        assert!(s.contains("Keyboard MINE.WPK (its keys may differ): F1 = Help") && row(&s, "F3").contains("Switch To"), "{s}");
+        crate::dlg::set(false);
+        // the 5.1 template is what it was
+        let mut wp = Wp::new(80, 25);
+        wp.alternate_keys = true;
+        assert!(template_lines(&wp)[9].ends_with("Macro Define    Retrieve        Macro           Save"), "{:?}", template_lines(&wp));
+        assert!(template_lines(&wp)[10].trim_end().ends_with("Reveal Codes") && template_lines(&wp)[10].starts_with("F11                                                   "), "{:?}", template_lines(&wp)[10]);
     }
 }

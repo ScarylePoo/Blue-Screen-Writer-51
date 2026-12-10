@@ -208,9 +208,18 @@ fn paren_button(wp: &Wp, g: &mut Grid, x: usize, y: usize, label: &str, selected
         g.text(x + 1, y, plain.trim_end(), BOX);
         return e;
     };
+    // (the other buttons: the parentheses close round the label, `(Cancel)`)
+    if !selected {
+        g.fill_row(y, x, e, ' ', BOX);
+        g.put(x, y, '(', BOX);
+        let c = g.text_mn(x + 1, y, label.trim_end(), BOX, MN);
+        g.put(c, y, ')', BOX);
+        wp.hit(y, x, e, hit);
+        return e;
+    }
     g.put(l, y, '(', BOX);
     g.put(r, y, ')', BOX);
-    let (st, mn) = if selected { (SEL, SEL) } else { (BOX, MN) };
+    let (st, mn) = (SEL, SEL);
     if outside {
         g.text_mn(x, y, &format!(" {label} "), st, mn);
     } else {
@@ -268,12 +277,383 @@ pub fn inner(g: &mut Grid, x: usize, y: usize, w: usize, h: usize, title: &str) 
     }
 }
 
+/// A titled frame around a group of choices, as 6.2 draws them inside its
+/// boxes (`┌─3. Appearance────┐`): single lines, the title at the top
+/// left, a number before it (`3. `) in the colour of the numbers and the
+/// letter after `~` marked.  Only the lines and the title are drawn: what
+/// stands inside stays.  On the black-and-white screen the lines are plain
+/// white lines like the frame of the box.
+pub fn group(g: &mut Grid, x: usize, y: usize, w: usize, h: usize, title: &str) {
+    if w < 2 || h < 2 || x + w > g.cols || y + h > g.rows {
+        return;
+    }
+    let (x1, y1) = (x + w - 1, y + h - 1);
+    for c in x + 1..x1 {
+        g.put(c, y, '─', BOX);
+        g.put(c, y1, '─', BOX);
+    }
+    for r in y + 1..y1 {
+        g.put(x, r, '│', BOX);
+        g.put(x1, r, '│', BOX);
+    }
+    g.put(x, y, '┌', BOX);
+    g.put(x1, y, '┐', BOX);
+    g.put(x, y1, '└', BOX);
+    g.put(x1, y1, '┘', BOX);
+    if title.is_empty() || w < 5 {
+        return;
+    }
+    // (a title too long for the frame loses its end)
+    let room = w - 3;
+    let (num, name) = match title.split_once(". ") {
+        Some((n, rest)) if !n.is_empty() && n.chars().count() <= 2 && n.chars().all(|c| c.is_ascii_alphanumeric()) => (Some(n), rest),
+        _ => (None, title),
+    };
+    let mut c = x + 2;
+    if let Some(n) = num {
+        let n = format!("{n}. ");
+        if n.chars().count() <= room {
+            c = g.text(c, y, &n, MN);
+        }
+    }
+    let left = (x + 2 + room).saturating_sub(c);
+    let mut shown = String::new();
+    let mut n = 0;
+    for ch in name.chars() {
+        if ch != '~' {
+            if n == left {
+                break;
+            }
+            n += 1;
+        }
+        shown.push(ch);
+    }
+    g.text_mn(c, y, &shown, BOX, MN);
+}
+
+/// The boxes of Format whose items 6.2 sets in titled frames (`group`):
+/// box title; each frame as (key of its first item, key of its last item,
+/// title); the keys of the items a blank line follows.  A `Form` with
+/// frames draws them itself (`Spacing::framed`, `frames`).
+const FRAMES: [(&str, &[(char, char, &str)], &str); 3] = [
+    ("Line Format", &[('6', '7', "Hyphenation")], "123458"),
+    ("Margin Format", &[('1', '4', "Document Margins"), ('5', '8', "Paragraph Margins")], "26"),
+    ("Page Format", &[('2', '3', "Center Page (Top to Bottom)"), ('4', '7', "Paper Sizes")], "1"),
+];
+
+/// A part of a box that 6.2 lays out in bands (`bands`), groups side by
+/// side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    /// The item of this key (as many lines as it has labels).
+    Item(char),
+    /// A blank line.
+    Gap,
+    /// A line across the column (the groups of 6.2's Window box).
+    Rule,
+    /// A titled frame around these parts.
+    Frame(&'static str, &'static [Part]),
+    /// A frame whose title is the item of this key itself (`2.
+    /// Justification`), its choices inside as radio buttons, `(•) Full`.
+    Radio(char, &'static str),
+    /// A frame whose title is the item of this key (`2. Tables`), with
+    /// what the item opens listed inside, as 6.2 lists it in place.
+    Group(char, &'static str, &'static [&'static str]),
+    /// The item of this key with what it opens listed under it, indented,
+    /// without a frame (6.2's Graphics box).
+    List(char, &'static [&'static str]),
+}
+
+/// The boxes whose two columns 6.2 parts with a line (`│`).
+const PARTED: [&str; 1] = ["Graphics"];
+
+/// Does a line part the two columns of the box `title` (`bands`)?
+pub fn parted(title: &str) -> bool {
+    PARTED.contains(&title.replace('~', "").trim())
+}
+
+/// A band of such a box: the parts of its left column and of its right
+/// one; a band without a right column takes the whole width.
+pub type Band = (&'static [Part], &'static [Part]);
+
+use Part::{Frame as Fr, Gap, Group as Gr, Item as It, List as Li, Radio as Ra, Rule};
+
+/// The boxes whose groups 6.2 sets side by side, in bands (box title,
+/// bands).  A box on a screen too small for it falls back to its single
+/// column.
+const BANDS: [(&str, &[Band]); 8] = [
+    (
+        "Line Format",
+        &[
+            (&[It('1')], &[]),
+            (&[Gap], &[]),
+            (&[Ra('2', "Justification"), It('3'), Gap, It('4'), Gap], &[Fr("Hyphenation", &[It('6'), Gap, It('7')]), Ra('8', "Line Height")]),
+            (&[It('5'), It('M')], &[]),
+        ],
+    ),
+    (
+        "Page Format",
+        &[
+            (&[It('1')], &[]),
+            (&[Gap], &[]),
+            (&[Fr("Center Page (Top to Bottom)", &[It('2'), It('3')])], &[Ra('F', "Force Page")]),
+            (&[Fr("Paper Sizes", &[It('4'), It('5'), It('6'), It('7')])], &[]),
+            (&[It('8'), It('9'), It('B'), It('D')], &[]),
+        ],
+    ),
+    (
+        "Screen Setup",
+        &[
+            (
+                &[
+                    Gr('1', "Screen Options", &["Pull-Down Menus", "Alt Key Activates Menus", "Ribbon", "Outline Bar", "Button Bar", "Select Button Bar...", "Button Bar Options...", "5.1 Menu Options..."]),
+                    Gr('2', "Display Characters", &["Hard Return Character", "Space Character"]),
+                ],
+                &[
+                    Gr('4', "Window Options", &["Framed Window", "Hor. Scroll Bar", "Vert. Scroll Bar", "Ruler", "Display Comments", "Status Line Filename"]),
+                    Fr("Reveal Codes", &[It('5')]),
+                    Fr("Zoom", &[It('6')]),
+                ],
+            ),
+            (&[It('7')], &[]),
+        ],
+    ),
+    (
+        "Columns/Tables",
+        &[
+            (&[It('1')], &[]),
+            (&[Gap], &[]),
+            (&[Gr('2', "Tables", &["Create...", "Edit..."])], &[Gr('4', "Floating Cell", &["Create/Edit..."])]),
+            (&[Gr('3', "Math", &["On", "Off", "Define...", "Calculate"])], &[Gr('5', "Spreadsheet", &["Import...", "Create Link...", "Edit Link...", "Link Options..."])]),
+        ],
+    ),
+    (
+        "Notes",
+        &[
+            (&[Gr('1', "Footnote", &["Create", "Edit", "New Number...", "Options..."])], &[Gr('3', "Endnote", &["Create", "Edit", "New Number...", "Options..."])]),
+            (&[Gr('2', "Comment", &["Create", "Edit", "Convert to Text"])], &[It('4')]),
+        ],
+    ),
+    (
+        "Mark",
+        &[
+            (&[Gr('1', "Mark Text", &["Index...", "ToA Short Form...", "Cross-Reference..."])], &[]),
+            (&[Gr('2', "Define", &["Table of Contents...", "List...", "Table of Authorities...", "Index..."])], &[Gr('3', "Master Document", &["Expand...", "Condense...", "Subdocument..."])]),
+            (&[It('4'), Gap], &[]),
+            (&[It('5'), It('6'), It('7')], &[Fr("Compare Documents", &[It('8'), It('9')])]),
+            (&[It('C')], &[]),
+        ],
+    ),
+    (
+        "Graphics",
+        &[(
+            &[Li('1', &["Create...", "Edit...", "Numbering...", "Styles...", "Options..."]), Gap, Li('2', &["Create...", "Edit..."])],
+            &[Li('3', &["Paragraph...", "Page...", "Column..."])],
+        )],
+    ),
+    ("Window", &[(&[It('1'), It('2'), It('3'), Rule, It('4'), It('5'), Rule, It('6'), It('7'), It('8'), Rule, It('9'), It('S'), It('L')], &[])]),
+];
+
+/// The bands of the box `title` (none for most boxes).
+pub fn bands(title: &str) -> &'static [Band] {
+    let t: String = title.chars().filter(|&c| c != '~').collect();
+    BANDS.iter().find(|b| b.0 == t.trim()).map_or(&[], |b| b.1)
+}
+
+/// A part placed by `lay_bands`: column and line from the top left of
+/// the first band (the column of the box's left frame line is 0, so
+/// the parts of the left column start at 2), its width and lines.
+#[derive(Clone, Copy, Debug)]
+pub struct Placed {
+    pub part: Part,
+    pub x: usize,
+    pub y: usize,
+    pub w: usize,
+    pub h: usize,
+}
+
+/// Lay out `bands`: `size` gives the lines and the width of the text of
+/// an item (`Item`, its number included), of the choices of a `Radio`
+/// (lines, widest choice) and of a `Group` or a `List` (entries, widest
+/// entry); for the other parts it is not asked.  Returns the parts placed (a frame
+/// before the parts inside it), the width of the box and the lines of
+/// the bands.  Parts whose item the box does not have take no room.
+pub fn lay_bands(bands: &[Band], size: &dyn Fn(&Part) -> (usize, usize)) -> (Vec<Placed>, usize, usize) {
+    // (width and lines of a part; frame lines take two of each, the
+    // text inside stands two columns in)
+    fn measure(p: &Part, size: &dyn Fn(&Part) -> (usize, usize)) -> (usize, usize) {
+        match p {
+            Part::Item(_) => {
+                let (h, w) = size(p);
+                (if h == 0 { 0 } else { w + 3 }, h)
+            }
+            Part::Gap => (0, 1),
+            Part::Rule => (3, 1),
+            Part::Frame(t, inner) => {
+                let (w, h) = inner.iter().map(|q| measure(q, size)).fold((0, 0), |a, b| (a.0.max(b.0), a.1 + b.1));
+                ((w + 1).max(width(t) + 5), h + 2)
+            }
+            Part::Radio(_, t) => {
+                let (h, w) = size(p);
+                if h == 0 {
+                    return (0, 0);
+                }
+                // `│     ( ) Left   │`; the title `┌─2. Justification─┐`
+                ((w + 12).max(width(t) + 8), h + 2)
+            }
+            Part::Group(_, t, _) => {
+                let (h, w) = size(p);
+                if h == 0 {
+                    return (0, 0);
+                }
+                ((w + 7).max(width(t) + 8), h + 2)
+            }
+            Part::List(c, _) => {
+                let (h, w) = size(p);
+                let (_, iw) = size(&Part::Item(*c));
+                if h == 0 && iw == 0 {
+                    return (0, 0);
+                }
+                ((w + 8).max(iw + 3), h + 1)
+            }
+        }
+    }
+    fn place(p: &Part, x: usize, y: usize, w: usize, size: &dyn Fn(&Part) -> (usize, usize), out: &mut Vec<Placed>) -> usize {
+        let (_, h) = measure(p, size);
+        out.push(Placed { part: *p, x, y, w, h });
+        if let Part::Frame(_, inner) = p {
+            let mut r = y + 1;
+            for q in inner.iter() {
+                r += place(q, x, r, w, size, out);
+            }
+        }
+        h
+    }
+    let col = |ps: &[Part]| ps.iter().map(|p| measure(p, size)).fold((0, 0), |a, b| (a.0.max(b.0), a.1 + b.1));
+    // the widths of the two columns: the same in every band
+    let (mut w0, mut w1, mut full) = (0, 0, 0);
+    for (l, r) in bands {
+        if r.is_empty() {
+            full = full.max(col(l).0);
+        } else {
+            w0 = w0.max(col(l).0);
+            w1 = w1.max(col(r).0);
+        }
+    }
+    if w0 + w1 > 0 {
+        w1 = w1.max(full.saturating_sub(w0 + 1));
+        full = full.max(w0 + 1 + w1);
+    }
+    let mut out: Vec<Placed> = Vec::new();
+    let mut y = 0;
+    for (l, r) in bands {
+        let (lw, rw, rx) = if r.is_empty() { (full, 0, 0) } else { (w0, w1, 2 + w0 + 1) };
+        // (each column: where it ends, and its last part)
+        let mut ends = [(y, None), (y, None)];
+        for (c, (ps, x, w)) in [(l, 2, lw), (r, rx, rw)].into_iter().enumerate() {
+            for p in ps.iter() {
+                ends[c].1 = Some(out.len());
+                ends[c].0 += place(p, x, ends[c].0, w, size, &mut out);
+            }
+        }
+        let bottom = ends[0].0.max(ends[1].0);
+        // (6.2: a frame alone in a column shorter than the other reaches
+        // as far down as the other)
+        if !r.is_empty() {
+            for ((end, last), ps) in ends.into_iter().zip([l, r]) {
+                if let Some(i) = last.filter(|&i| ps.len() == 1 && matches!(out[i].part, Part::Frame(..) | Part::Radio(..) | Part::Group(..)) && out[i].h > 0) {
+                    out[i].h += bottom - end;
+                }
+            }
+        }
+        y = bottom;
+    }
+    (out, full + 4, y)
+}
+
+/// The frames of the box `title` (none for most boxes).
+pub fn frames(title: &str) -> &'static [(char, char, &'static str)] {
+    let t: String = title.chars().filter(|&c| c != '~').collect();
+    FRAMES.iter().find(|f| f.0 == t.trim()).map_or(&[], |f| f.1)
+}
+
+/// The lines of the items of a box with frames (`framed`): `at` and `body`
+/// as in `Spacing`, with or without the blank lines between the items.
+fn framed_at(title: &str, items: &[(char, usize)], gaps: bool) -> (Vec<usize>, usize) {
+    let fr = frames(title);
+    let t: String = title.chars().filter(|&c| c != '~').collect();
+    let breaks = FRAMES.iter().find(|f| f.0 == t.trim()).map_or("", |f| f.2);
+    let mut at = Vec::with_capacity(items.len());
+    let mut r = 0;
+    for (k, it) in items.iter().enumerate() {
+        r += usize::from(fr.iter().any(|f| f.0 == it.0));
+        at.push(r);
+        r += it.1;
+        if fr.iter().any(|f| f.1 == it.0) {
+            r += 1;
+        } else if gaps && k + 1 < items.len() && breaks.contains(it.0) {
+            r += 1;
+        }
+    }
+    // (the bottom of a last frame stands where the blank line would)
+    if items.last().is_some_and(|l| fr.iter().any(|f| f.1 == l.0)) {
+        r -= 1;
+    }
+    (at, r)
+}
+
+impl Spacing {
+    /// As `new`, for a box whose items stand in titled frames (`frames`):
+    /// a line for the top of a frame above its first item and one for
+    /// its bottom below its last; a frame that closes the box takes the
+    /// place of the blank line above the buttons.  A box without frames,
+    /// or one that has no room for them, is laid out by `new`.
+    pub fn framed(title: &str, items: &[(char, usize)], rows: usize) -> Spacing {
+        if frames(title).is_empty() {
+            return Spacing::new(title, items, rows);
+        }
+        let room = rows.saturating_sub(2);
+        for gaps in [true, false] {
+            let (at, body) = framed_at(title, items, gaps);
+            if body + 5 <= room {
+                return Spacing { top: 1, at, body };
+            }
+            if body + 4 <= room {
+                return Spacing { top: 0, at, body };
+            }
+        }
+        Spacing::new(title, items, rows)
+    }
+
+    /// The frames of a box laid out by `framed`: for each, the line of its
+    /// top below the first item's line (as `at`), the lines it spans, its
+    /// title.  None when the box had no room for them.
+    pub fn frame_lines(&self, title: &str, items: &[(char, usize)]) -> Vec<(usize, usize, &'static str)> {
+        if ![true, false].iter().any(|&gaps| framed_at(title, items, gaps).0 == self.at) {
+            return vec![];
+        }
+        let mut out = vec![];
+        for &(a, b, t) in frames(title) {
+            let (Some(i), Some(j)) = (items.iter().position(|it| it.0 == a), items.iter().position(|it| it.0 == b)) else { continue };
+            let top = self.at[i].saturating_sub(1);
+            out.push((top, self.at[j] + items[j].1 + 1 - top, t));
+        }
+        out
+    }
+}
+
 /// A choice of a dialog, `1. Label` (`→` marks the one Enter chooses); the
 /// mouse presses its key.  Returns the column behind it.
 pub fn choice(wp: &Wp, g: &mut Grid, x: usize, y: usize, key: char, label: &str, dflt: bool) -> usize {
+    choice_focus(wp, g, x, y, key, label, dflt, false)
+}
+
+/// As `choice`; `focused`: the choice has the focus (its label in reverse).
+#[allow(clippy::too_many_arguments)]
+pub fn choice_focus(wp: &Wp, g: &mut Grid, x: usize, y: usize, key: char, label: &str, dflt: bool, focused: bool) -> usize {
     let c = g.text(x, y, &format!("{key}."), MN);
     let c = g.text(c, y, if dflt { "→" } else { " " }, BOX);
-    let e = g.text_mn(c, y, label, BOX, MN);
+    let e = self::label(g, c, y, label, focused);
     wp.hit(y, x, e, HitAction::Input(Input::Char(key.to_ascii_lowercase())));
     e
 }
@@ -344,4 +724,476 @@ impl Spacing {
 /// The letter after `~` in a label, in lower case.
 pub fn mnemonic(label: &str) -> Option<char> {
     label.split_once('~').and_then(|(_, r)| r.chars().next()).map(|m| m.to_ascii_lowercase())
+}
+
+// ------------------------------------------------------------ the focus
+
+/// A key that moves the focus of a box from item to item, as in 6.2:
+/// `Some(true)` the next one (Tab, Down, Right), `Some(false)` the one
+/// before (Shift-Tab, Up, Left).
+pub fn focus_step(i: &Input) -> Option<bool> {
+    use crate::keys::Func;
+    match i {
+        Input::Func(Func::Tab | Func::Down | Func::Right) => Some(true),
+        Input::Func(Func::MarRel | Func::Up | Func::Left) => Some(false),
+        _ => None,
+    }
+}
+
+/// The focus `at` of `n` places moved one on (`fwd`) or back, round.
+pub fn step(at: usize, n: usize, fwd: bool) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    if fwd { (at + 1) % n } else { (at + n - 1) % n }
+}
+
+/// The focus of a box that draws itself: which of its places (its items
+/// in their order, then its buttons) has it.  In `input`: `if
+/// self.focus.key(i, n) { return Outcome::Keep }` moves it with Tab,
+/// Shift-Tab and the arrows; Enter then acts on `self.focus.at`.  In
+/// `draw`: `dlg::label(.., self.focus.is(k))` for an item,
+/// `dlg::button(.., self.focus.is(k), ..)` for a button.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Focus {
+    pub at: usize,
+}
+
+impl Focus {
+    /// Starting on place `at` (6.2 starts on the default button).
+    pub fn new(at: usize) -> Focus {
+        Focus { at }
+    }
+    /// A key that moves the focus among `n` places: moved, true.
+    pub fn key(&mut self, i: &Input, n: usize) -> bool {
+        match focus_step(i) {
+            Some(fwd) if n > 0 => {
+                self.at = step(self.at.min(n - 1), n, fwd);
+                true
+            }
+            _ => false,
+        }
+    }
+    pub fn is(&self, k: usize) -> bool {
+        self.at == k
+    }
+}
+
+/// The label of an item, `~` before its letter; the item with the focus
+/// in reverse (as 6.2 marks it: the label only, not its number).
+/// Returns the column behind it.
+pub fn label(g: &mut Grid, x: usize, y: usize, label: &str, focused: bool) -> usize {
+    if focused {
+        g.text_mn(x, y, label, SEL, SEL)
+    } else {
+        g.text_mn(x, y, label, BOX, MN)
+    }
+}
+
+/// A button that names its key, `Search F2` (`~` before its letter): the
+/// key name bright while the button is available, as 6.2 shows it.  On
+/// the black-and-white screen between parentheses, `(Search F2)`, the
+/// one with the focus in reverse between them; a button that is not
+/// available (`hit` None) dim, without parentheses.  It takes as many
+/// columns as `button` (the label and key, a blank or parenthesis on
+/// either side); returns the column behind it.
+pub fn key_button(wp: &Wp, g: &mut Grid, x: usize, y: usize, label: &str, key: &str, selected: bool, hit: Option<HitAction>) -> usize {
+    let n = width(label) + 1 + key.chars().count();
+    let e = x + n + 2;
+    let Some(hit) = hit else {
+        let st = if parens() { BOX } else { dim_on(BTN) };
+        g.fill_row(y, x, e, ' ', st);
+        let c = g.text_mn(x + 1, y, label, st, st);
+        g.text(c + 1, y, key, st);
+        return e;
+    };
+    // (bright: the colour of the letters on the black-and-white screen,
+    // white on the ground of the button in colour)
+    let (st, bright) = if parens() {
+        g.put(x, y, '(', BOX);
+        g.put(e - 1, y, ')', BOX);
+        if selected { (SEL, SEL) } else { (BOX, MN) }
+    } else {
+        g.put(x, y, ' ', if selected { SEL } else { BTN });
+        g.put(e - 1, y, ' ', if selected { SEL } else { BTN });
+        if selected { (SEL, SEL) } else { (BTN, Style { fg: pal::WHITE, bg: BTN.bg, flags: 0 }) }
+    };
+    let c = g.text_mn(x + 1, y, label, st, bright);
+    g.put(c, y, ' ', st);
+    g.text(c + 1, y, key, bright);
+    wp.hit(y, x, e, hit);
+    e
+}
+
+// ------------------------------------------- a box under another one
+
+/// Draw the screens of the stack, the last on top.  In the 6.2 interface
+/// a box that has another one over it is drawn inactive, as 6.2 draws
+/// it (`inactive`); the top one is the last screen that drew anything.
+/// The boxes under it are drawn first and made inactive, then the top one
+/// is drawn over them: it is always drawn whole and active, also where it
+/// draws a cell exactly as a box under it had it (the same frame line
+/// over the frame line of the box under it).  The boxes under it do not
+/// take the mouse.
+pub fn draw_stack(wp: &Wp, screens: &[Box<dyn crate::ui::Screen>], g: &mut Grid) {
+    if !on() || screens.len() < 2 {
+        for s in screens {
+            s.draw(wp, g);
+        }
+        return;
+    }
+    let base = g.cells.clone();
+    let hits = wp.hits.borrow().len();
+    // each screen over those under it, to find the top one and what lies under it
+    let mut top = None;
+    for (k, s) in screens.iter().enumerate() {
+        let before = g.cells.clone();
+        let hits_before = wp.hits.borrow().len();
+        s.draw(wp, g);
+        if g.cells != before {
+            top = Some((k, before, hits_before));
+        }
+    }
+    let Some((t, mut under, hits_under)) = top else { return };
+    if under == base {
+        // (nothing under the top one but the document)
+        return;
+    }
+    // the boxes under the top one: inactive, and deaf to the mouse
+    for (c, b) in under.iter_mut().zip(&base) {
+        if c != b {
+            inactive(c);
+        }
+    }
+    g.cells.copy_from_slice(&under);
+    {
+        let mut h = wp.hits.borrow_mut();
+        let keep = hits.min(hits_under);
+        h.truncate(keep);
+    }
+    for s in &screens[t..] {
+        s.draw(wp, g);
+    }
+}
+
+/// The cells that changed since `before` (a box with a smaller box of its
+/// own drawn over it next): drawn inactive.
+pub fn make_inactive(g: &mut Grid, before: &[crate::grid::Cell]) {
+    if !on() {
+        return;
+    }
+    for (c, b) in g.cells.iter_mut().zip(before) {
+        if c != b {
+            inactive(c);
+        }
+    }
+}
+
+/// A cell of a box as 6.2 draws a box that has opened another one: the
+/// frame single, the text dim, no coloured letters, no chosen button; on
+/// the black-and-white screen plain text, no bright letters and no
+/// reverse bar.
+pub fn inactive(c: &mut crate::grid::Cell) {
+    c.ch = match c.ch {
+        '═' => '─',
+        '║' => '│',
+        '╔' => '┌',
+        '╗' => '┐',
+        '╚' => '└',
+        '╝' => '┘',
+        '╟' => '├',
+        '╢' => '┤',
+        '╤' => '┬',
+        '╧' => '┴',
+        ch => ch,
+    };
+    let st = Style { fg: c.fg, bg: c.bg, flags: c.flags };
+    let new = if st.bg == SEL.bg && st.fg == SEL.fg {
+        // the chosen button or the item with the focus
+        if parens() { BOX } else { BTN }
+    } else if (st.bg == BOX.bg || st.bg == MN.bg) && (st.fg == BOX.fg || st.fg == MN.fg) {
+        if parens() { BOX } else { dim() }
+    } else if st.bg == BTN.bg && st.fg == pal::WHITE {
+        // (a bright key name or letter on a button)
+        BTN
+    } else {
+        return;
+    };
+    c.fg = new.fg;
+    c.bg = new.bg;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::Func as F;
+    use std::cell::Cell as C;
+    use std::rc::Rc;
+
+    fn wp62() -> Wp {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        let mut wp = Wp::new(80, 25);
+        set(true);
+        wp.settings.interface = "62".into();
+        for c in "some text".chars() {
+            wp.input(Input::Char(c));
+        }
+        wp
+    }
+
+    fn draw(wp: &Wp) -> Grid {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        g
+    }
+
+    fn text(g: &Grid) -> String {
+        g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The cell where `s` begins on the screen.
+    fn at(g: &Grid, s: &str) -> crate::grid::Cell {
+        let t = text(g);
+        let (r, line) = t.lines().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{t}"));
+        let c = line[..line.find(s).unwrap()].chars().count();
+        g.cells[r * g.cols + c]
+    }
+
+    fn key(wp: &mut Wp, f: F) {
+        wp.input(Input::Func(f));
+    }
+
+    /// Forum #58: Tab and the arrows move a focus in the boxes, Enter acts
+    /// on it; the focus starts on Close as in 6.2 (Shift-F8: Down, Down, Enter).
+    #[test]
+    fn the_focus_moves_in_a_box_and_enter_acts_on_it() {
+        let mut wp = wp62();
+        key(&mut wp, F::Format);
+        let g = draw(&wp);
+        assert_eq!(at(&g, "Close").bg, SEL.bg, "{}", text(&g));
+        assert_eq!(at(&g, "ine...").bg, BOX.bg);
+        key(&mut wp, F::Down);
+        let g = draw(&wp);
+        assert_eq!(at(&g, "Line...").bg, SEL.bg, "{}", text(&g));
+        assert_eq!(at(&g, "Close").bg, BTN.bg);
+        // Shift-Tab back to Close, Tab to Line, Tab to Margins, Enter opens it
+        key(&mut wp, F::MarRel);
+        assert_eq!(at(&draw(&wp), "Close").bg, SEL.bg);
+        key(&mut wp, F::Tab);
+        key(&mut wp, F::Down);
+        key(&mut wp, F::Enter);
+        assert!(text(&draw(&wp)).contains("Margin Format"), "{}", text(&draw(&wp)));
+        // Enter on Close closes, as before
+        let mut wp = wp62();
+        key(&mut wp, F::Format);
+        key(&mut wp, F::Enter);
+        assert!(!wp.has_screens());
+        // the box of one-line menus: Shift-F5, Date: Down, Enter = 1 Insert Date Text
+        let mut wp = wp62();
+        let n = wp.ed_ref().doc.els.len();
+        key(&mut wp, F::DateOutline);
+        assert_eq!(at(&draw(&wp), "Cancel").bg, SEL.bg);
+        key(&mut wp, F::Down);
+        assert_eq!(at(&draw(&wp), "Insert Date Text").bg, SEL.bg, "{}", text(&draw(&wp)));
+        key(&mut wp, F::Enter);
+        assert!(!wp.has_screens() && wp.ed_ref().doc.els.len() > n);
+        set(false);
+    }
+
+    #[test]
+    fn yes_and_no_take_the_focus_and_an_arrow_chooses_nothing() {
+        for boxes in [true, false] {
+            let mut wp = wp62();
+            set(boxes);
+            let got = Rc::new(C::new(None));
+            let g2 = got.clone();
+            wp.push(crate::screens::YesNo::new("Save the text?", true, move |_, y| {
+                g2.set(Some(y));
+                None
+            }));
+            key(&mut wp, F::Right);
+            if !boxes {
+                // (5.1: any other key is the default, as before)
+                assert_eq!(got.get(), Some(true));
+                continue;
+            }
+            assert_eq!(got.get(), None);
+            let g = draw(&wp);
+            assert!(at(&g, " No ").bg == SEL.bg && at(&g, " Yes ").bg == BTN.bg, "{}", text(&g));
+            key(&mut wp, F::Tab);
+            key(&mut wp, F::Tab);
+            assert_eq!(got.get(), None);
+            key(&mut wp, F::Enter);
+            assert_eq!(got.get(), Some(false));
+        }
+        set(false);
+    }
+
+    #[test]
+    fn a_prompt_box_has_ok_and_cancel() {
+        let mut wp = wp62();
+        let before = wp.date_format();
+        key(&mut wp, F::DateOutline);
+        wp.input(Input::Char('3'));
+        let g = draw(&wp);
+        assert!(text(&g).contains(" OK ") && text(&g).contains(" Cancel "), "{}", text(&g));
+        wp.input(Input::Char('9'));
+        key(&mut wp, F::Tab);
+        assert_eq!(at(&draw(&wp), " OK ").bg, SEL.bg);
+        key(&mut wp, F::Tab);
+        assert_eq!(at(&draw(&wp), " Cancel ").bg, SEL.bg);
+        key(&mut wp, F::Enter);
+        assert!(!wp.has_screens());
+        assert_eq!(wp.date_format(), before, "Cancel keeps the format");
+        // OK takes it
+        key(&mut wp, F::DateOutline);
+        wp.input(Input::Char('3'));
+        wp.input(Input::Char('4'));
+        key(&mut wp, F::Tab);
+        key(&mut wp, F::Enter);
+        assert_eq!(wp.date_format(), format!("{before}4"));
+        set(false);
+    }
+
+    /// Issue #21: a box that has opened another one is drawn inactive:
+    /// single frame, dim text, no coloured letters (black and white: no
+    /// bright letters).
+    #[test]
+    fn a_box_under_another_is_inactive() {
+        for mono in [false, true] {
+            let mut wp = wp62();
+            if mono {
+                wp.settings.colors = "mono".into();
+                wp.apply_doc_theme();
+            }
+            key(&mut wp, F::Setup);
+            let g = draw(&wp);
+            let (one, label) = (at(&g, "1. Mouse"), at(&g, "ouse..."));
+            assert!(text(&g).contains('╔') && !text(&g).contains('┌'), "{}", text(&g));
+            if mono {
+                assert_eq!(one.fg, pal::WHITE, "the number bright while the box is on top");
+            } else {
+                assert_eq!(one.fg, MN.fg);
+            }
+            // 2 Display: a box over it
+            wp.input(Input::Char('2'));
+            let g = draw(&wp);
+            let t = text(&g);
+            let (one, label2) = (at(&g, "1. Mouse"), at(&g, "ouse..."));
+            if mono {
+                assert!(one.fg == pal::LGRAY && one.flags & crate::grid::F_BOLD == 0 && label2 == label, "{one:?}\n{t}");
+            } else {
+                assert!(one.fg == dim().fg && label2.fg == dim().fg, "{one:?}\n{t}");
+            }
+            // its frame single, the frame of the box on top double, and
+            // no double line left of the box under it
+            let top = t.lines().find(|l| l.contains(" Setup ")).unwrap_or_else(|| panic!("{t}"));
+            assert!(top.contains('┌') && !top.contains('╔') && !top.contains('═'), "{t}");
+            assert!(t.lines().any(|l| l.contains(" Display ") && l.contains('╔')), "{t}");
+            let bottom = t.lines().rev().find(|l| l.contains('└')).unwrap_or_else(|| panic!("{t}"));
+            assert!(!bottom.contains('═') && !bottom.contains('╝'), "{t}");
+            // back on top: active again
+            key(&mut wp, F::Cancel);
+            let g = draw(&wp);
+            assert!(text(&g).contains('╔') && !text(&g).contains('┌'), "{}", text(&g));
+            assert_eq!(at(&g, "1. Mouse").fg, if mono { pal::WHITE } else { MN.fg });
+        }
+        set(false);
+    }
+
+    /// A box with a button at a place of its own.
+    struct At(usize, usize, usize, usize, &'static str);
+    impl crate::ui::Screen for At {
+        fn input(&mut self, _wp: &mut Wp, _i: &Input) -> crate::ui::Outcome {
+            crate::ui::Outcome::Keep
+        }
+        fn draw(&self, wp: &Wp, g: &mut Grid) {
+            frame(g, self.0, self.1, self.2, self.3, self.4);
+            button(wp, g, self.0 + 2, self.1 + self.3 - 2, "Close", true, Input::Func(F::Exit));
+        }
+    }
+
+    /// Round 2.0.6: a box over another one is drawn whole and active, also
+    /// where it draws a cell just as the box under it has it (its top line
+    /// over the top line of the box under it); the box under it is inactive
+    /// and does not take the mouse.
+    #[test]
+    fn the_top_box_is_drawn_whole_whatever_is_under_it() {
+        for mono in [false, true] {
+            let mut wp = wp62();
+            if mono {
+                wp.settings.colors = "mono".into();
+                wp.apply_doc_theme();
+            }
+            // the same top line: a wider box over a narrower one, and a narrower over a wider
+            for (lower, upper) in [(At(20, 3, 30, 10, "Format"), At(10, 3, 50, 14, "Margin Format")), (At(10, 3, 50, 14, "Format"), At(20, 3, 30, 10, "Margin Format"))] {
+                wp.close_menus();
+                wp.push(Box::new(lower));
+                wp.push(Box::new(upper));
+                top_as_alone(&wp).unwrap_or_else(|e| panic!("{e}\n{}", text(&draw(&wp))));
+                let t = text(&draw(&wp));
+                let line = t.lines().nth(3).unwrap();
+                let (a, b) = (line.find('╔').unwrap_or_else(|| panic!("{t}")), line.find('╗').unwrap_or_else(|| panic!("{t}")));
+                assert!(!line[a..b].contains('─'), "{t}");
+            }
+            // the boxes of the program: Format and its boxes, Setup and its boxes
+            for (c, r) in [(80, 25), (80, 50), (132, 60)] {
+                for (f, k) in [(F::Format, '1'), (F::Format, '2'), (F::Format, '3'), (F::Format, '4'), (F::Setup, '1'), (F::Setup, '2'), (F::Setup, '3')] {
+                    let mut wp = wp62();
+                    if mono {
+                        wp.settings.colors = "mono".into();
+                        wp.apply_doc_theme();
+                    }
+                    wp.resize(c, r);
+                    key(&mut wp, f);
+                    wp.input(Input::Char(k));
+                    assert!(wp.screens.len() >= 2, "{f:?} {k}");
+                    top_as_alone(&wp).unwrap_or_else(|e| panic!("{c}x{r} {f:?} {k}: {e}"));
+                }
+            }
+            // a click on the box under the top one does nothing
+            let mut wp = wp62();
+            wp.push(Box::new(At(2, 3, 30, 12, "Under")));
+            wp.push(Box::new(At(40, 3, 30, 12, "Over")));
+            let g = draw(&wp);
+            let row = text(&g).lines().position(|l| l.contains("Close")).unwrap();
+            assert!(wp.hits.borrow().iter().all(|h| !(h.row == row && h.c0 < 30)), "the box under it takes no clicks");
+            assert!(wp.hits.borrow().iter().any(|h| h.row == row && h.c0 >= 40));
+        }
+        set(false);
+    }
+
+    /// The cells the top screen draws are the same in the whole screen as
+    /// when it is drawn alone (whatever stands under it).
+    fn top_as_alone(wp: &Wp) -> Result<(), String> {
+        let full = draw(wp);
+        let n = wp.screens.len();
+        if n == 0 {
+            return Ok(());
+        }
+        let alone = |ch: char| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            for c in g.cells.iter_mut() {
+                c.ch = ch;
+            }
+            draw_stack(wp, &wp.screens[n - 1..], &mut g);
+            if crate::mono::on(wp) {
+                crate::mono::apply(&mut g);
+            }
+            g
+        };
+        let (a, b) = (alone(' '), alone('\u{1}'));
+        let mut bad = vec![];
+        for i in 0..full.cells.len() {
+            if a.cells[i] == b.cells[i] && full.cells[i] != a.cells[i] {
+                bad.push(i);
+            }
+        }
+        if bad.is_empty() {
+            return Ok(());
+        }
+        let r = bad[0] / full.cols;
+        let line: String = full.cells[r * full.cols..(r + 1) * full.cols].iter().map(|c| c.ch).collect();
+        Err(format!("{} cells differ, first at row {r} col {}: {line}", bad.len(), bad[0] % full.cols))
+    }
 }

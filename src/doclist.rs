@@ -561,9 +561,11 @@ mod tests {
             for key in [c('k'), c('q'), f(Func::Indent), f(Func::Bold)] {
                 let mut wp = Wp::new(80, 25);
                 wp.push(Box::new(crate::filelist::FileList::open(dir.clone(), "*.*".into())));
-                let before = text_of(&wp);
+                // (without the line of the free space: other tests write files meanwhile)
+                let list = |wp: &Wp| text_of(wp).lines().filter(|l| !l.contains("Free:")).collect::<Vec<_>>().join("\n");
+                let before = list(&wp);
                 wp.input(key.clone());
-                assert_eq!(text_of(&wp) != before, opens, "{key:?} in List Files: {}", text_of(&wp));
+                assert_eq!(list(&wp) != before, opens, "{key:?} in List Files: {}", text_of(&wp));
             }
             let _ = std::fs::remove_dir_all(&dir);
             let mut wp = Wp::new(80, 25);

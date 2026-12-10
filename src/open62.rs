@@ -138,7 +138,9 @@ struct OpenBox {
 
 /// Shift-F10 in the 6.x interface.
 pub fn open(wp: &mut Wp) {
-    let recent = crate::recent::recent_files(wp).into_iter().take(LAST).collect();
+    let mut recent: Vec<PathBuf> = crate::recent::recent_files(wp).into_iter().take(LAST).collect();
+    // (and the patterns and directories typed here before: they bring their File List)
+    recent.extend(crate::fileprompt::history(wp, KIND).into_iter().filter(|s| s.contains(['*', '?'])).take(LAST).map(PathBuf::from));
     wp.push(Box::new(OpenBox { name: Field::new(""), method: 0, recent, list: None }));
 }
 
@@ -186,9 +188,29 @@ pub fn open_file(wp: &mut Wp, p: &Path, method: usize) {
     }
 }
 
+/// (the names typed in the box, for its list with the files opened last)
+const KIND: &str = "open";
+
 impl Screen for OpenBox {
     fn kind(&self) -> ScreenKind {
         ScreenKind::Prompt
+    }
+    fn takes_file(&self) -> bool {
+        true
+    }
+    fn take_file(&mut self, wp: &mut Wp, path: &str, select: bool) -> Outcome {
+        self.list = None;
+        self.name.set(path);
+        let p = wp.resolve_path(path);
+        if !select {
+            return Outcome::Keep;
+        }
+        if path.contains(['*', '?']) || p.is_dir() {
+            let spec = crate::fileprompt::list_spec(wp, path, None, "*.*");
+            return Outcome::Push(crate::fileprompt::FileListBox::open(wp, &spec));
+        }
+        open_file(wp, &p, self.method);
+        Outcome::Close
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         if let Some(sel) = &mut self.list {
@@ -222,11 +244,18 @@ impl Screen for OpenBox {
                 crate::filelist::open_dir_prompt(wp);
                 return Outcome::Close;
             }
-            Input::Func(Func::Bold) => return Outcome::Replace(crate::quickfinder::quicklist(None, wp.cwd.clone())),
+            // QuickList: Select opens what it names, Use as Pattern puts it into the field
+            Input::Func(Func::Bold) => return Outcome::Push(crate::quickfinder::quicklist(None, wp.cwd.clone())),
             Input::Func(Func::Enter | Func::Exit) => {
                 let s = self.name.string();
                 if !s.trim().is_empty() {
+                    crate::fileprompt::remember(wp, KIND, &s);
                     let p = wp.resolve_path(&s);
+                    // a pattern or a directory: its files, to choose from
+                    if s.contains(['*', '?']) || p.is_dir() {
+                        let spec = crate::fileprompt::list_spec(wp, &s, None, "*.*");
+                        return Outcome::Push(crate::fileprompt::FileListBox::open(wp, &spec));
+                    }
                     open_file(wp, &p, self.method);
                 }
                 return Outcome::Close;

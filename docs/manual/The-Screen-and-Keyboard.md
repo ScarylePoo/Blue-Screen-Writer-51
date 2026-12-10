@@ -96,7 +96,7 @@ When a document contains Chinese, Japanese or Korean text, the screen uses a few
 
 *6.2 interface: **Shift-F1**, **2**, **2**, **2** Color Schemes.* All of this is described in [Setup](Setup).
 
-**Shift-F1**, **2**, **2** Screen Font Attributes (*6.2 interface: **Shift-F1**, **2**, **2**, **F***) decides whether bold, italics and underline are shown with real bold, slanted and underlined letters on top of the colours ("Real bold/italic/underline", the standard), or with colours only, as on a DOS screen.
+**Shift-F1**, **2**, **2** Screen Font Attributes (*6.2 interface: **Shift-F1**, **2**, **2**, **F***) decides whether bold, italics and underline are shown with real bold, slanted and underlined letters on top of the colours ("Real bold/italic/underline", the standard), or with colours only, as on a DOS screen. With real letters, **Shift-F1**, **2**, **D** Bold on Screen (*6.2 interface: **Shift-F1**, **2**, **2**, **B***) decides whether bold shows by its colour only (the standard, as on the DOS screen) or also in heavy letters.
 
 ## The keyboard
 

@@ -55,7 +55,7 @@ const UNIT_CH: [char; 5] = ['"', 'c', 'p', 'w', 'u'];
 
 pub fn setup_menu(wp: &mut Wp) {
     let items = vec![
-        item('1', "~Mouse", |_| vec![], Edit::Sub(Rc::new(|_| crate::envx::mouse()))),
+        item('1', "~Mouse", |_| vec![], Edit::Sub(Rc::new(|wp| crate::envx::mouse_box(wp)))),
         item('2', "~Display", |_| vec![], Edit::Sub(Rc::new(|_| display()))),
         item('3', "~Environment", |_| vec![], Edit::Sub(Rc::new(|_| environment()))),
         item('4', "~Initial Settings", |_| vec![], Edit::Sub(Rc::new(|_| initial_settings()))),
@@ -154,24 +154,31 @@ fn sub(key: char, label: &'static str, f: fn() -> Box<dyn Screen>) -> Item {
 }
 
 pub(crate) fn display() -> Box<dyn Screen> {
-    // 6.x: Display holds the screen type and the colours; what else 5.1
-    // has here is in its Screen Setup (View menu; Ctrl-F3, Shift-F1)
+    // 6.x: Display holds 1 the Graphics Mode and 2 the Text Mode screen
+    // type and colours; what else 5.1 has here is in its Screen Setup
+    // (View menu; Ctrl-F3, Shift-F1).  Our own choices follow with numbers
+    // of their own (issue 21): 3 Screen Setup, 4 Zoom, 5 Interface, 6
+    // Window at Start.
     if crate::dlg::on() {
-        let mut items = vec![sub('2', "~Text Mode Screen Type/Colors...", text_mode62), sub('S', "~Screen Setup...", screen_setup62)];
-        items.extend(pick(display_items(), &[('I', 'I', "")]));
+        // (the pages of Page and Graphics Mode have no colours to set: dim)
+        let graphics = item('1', "~Graphics Mode Screen Type/Colors...", |_| vec![], Edit::None);
+        let mut items = vec![graphics, sub('2', "~Text Mode Screen Type/Colors...", text_mode62), sub('3', "~Screen Setup...", screen_setup62)];
+        items.extend(pick(display_items(), &[('5', '4', "~Zoom (Screen Size)"), ('I', '5', ""), ('A', '6', "")]));
         return Form::new("Display", items);
     }
     Form::new("Setup: Display", in_order(display_items()))
 }
 
 pub(crate) fn text_mode62() -> Box<dyn Screen> {
-    let mut items = pick(display_items(), &[('3', '1', "Screen ~Type"), ('2', 'F', "Screen ~Font Attributes")]);
+    let mut items = pick(display_items(), &[('3', '1', "Screen ~Type"), ('2', 'F', "Screen ~Font Attributes"), ('D', 'B', "~Bold on Screen")]);
     items.insert(1, item('2', "~Color Schemes...", |wp| vec![crate::schemes::name_in_use(&wp.settings)], Edit::Sub(Rc::new(|_| crate::schemes::open_list()))));
     Form::new("Text Mode Screen Type/Colors", items)
 }
 
-/// 6.x's Screen Setup: 1 Screen Options, 4 Window Options, 5 Reveal
-/// Codes, 6 Zoom (2 and 3 are things this program does not have).
+/// 6.x's Screen Setup: 1 Screen Options, 2 Display Characters, 4 Window
+/// Options, 5 Reveal Codes, 6 Zoom (3, Display of Merge Codes, is not
+/// here), then 7 Window Margin of our own.  Inside, the numbers 6.2 gives
+/// the items of the group; what 6.2 has and we do not keeps its number free.
 pub(crate) fn screen_setup62() -> Box<dyn Screen> {
     let mut items = vec![
         sub('1', "~Screen Options...", || {
@@ -180,7 +187,8 @@ pub(crate) fn screen_setup62() -> Box<dyn Screen> {
                 item('1', "~Pull-Down Menus", |wp| vec![yn(wp.settings.pull_down62)], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.pull_down62 = y)))),
                 alt_menu_item('2', "~Alt Key Activates Menus"),
             ];
-            items.extend(pick(display_items(), &[('N', 'R', "~Ribbon"), ('O', 'O', "~Outline Bar"), ('B', 'B', "~Button Bar")]));
+            // (6.2: 3 and 6 are the Ribbon and the Button Bar of Graphics Mode)
+            items.extend(pick(display_items(), &[('N', '4', "~Ribbon"), ('O', '5', "~Outline Bar"), ('B', '7', "~Button Bar")]));
             items.push(item('8', "Select Button Bar...", |wp| vec![crate::bbar::name_shown(wp)], Edit::Sub(Rc::new(|_| crate::bbar::select_screen()))));
             items.push(item('9', "Button Bar Options...", |_| vec![], Edit::Sub(Rc::new(|wp| crate::bbar::options_screen(wp)))));
             // (for the 5.1 menus: the 6.x boxes do not use them)
@@ -188,12 +196,13 @@ pub(crate) fn screen_setup62() -> Box<dyn Screen> {
             Form::new("Screen Options", items)
         }),
         sub('4', "~Window Options...", || {
-            let keys = [('W', '1', "Framed ~Window"), ('H', '3', "~Hor. Scroll Bar"), ('V', 'V', "~Vert. Scroll Bar"), ('U', 'R', "~Ruler"), ('8', 'C', "Display ~Comments"), ('7', 'F', "Status Line ~Filename")];
+            // (6.2: 2 and 4 are the scroll bars of Graphics Mode, 9 Quick Table Lines)
+            let keys = [('W', '1', "Framed ~Window"), ('H', '3', "~Hor. Scroll Bar"), ('V', '5', "~Vert. Scroll Bar"), ('U', '6', "~Ruler"), ('8', '7', "Display ~Comments"), ('7', '8', "Status Line ~Filename")];
             Form::new("Window Options", pick(display_items(), &keys))
         }),
     ];
     items.insert(1, sub('2', "~Display Characters...", crate::envx::display_characters));
-    items.extend(pick(display_items(), &[('6', '5', "~Reveal Codes Window Size"), ('5', '6', "~Zoom"), ('M', 'M', ""), ('A', 'A', "")]));
+    items.extend(pick(display_items(), &[('6', '5', "~Reveal Codes Window Size"), ('5', '6', "~Zoom"), ('M', '7', "")]));
     Form::new("Screen Setup", items)
 }
 
@@ -231,6 +240,13 @@ fn display_items() -> Vec<Item> {
             "~Screen Font Attributes",
             |wp| vec![if wp.settings.typographic { "Real bold/italic/underline".into() } else { "Colours only (DOS)".into() }],
             Edit::Choice(vec!["Real bold/italic/underline", "Colours only"], Rc::new(|wp, k| set(wp, |s| s.typographic = k == 0))),
+        ),
+        // not in 5.1 or 6.2: bold by its colour (as on the DOS screen) or also in heavy letters
+        item(
+            'D',
+            "Bol~d on Screen",
+            |wp| vec![(if wp.settings.bold_heavy { "Colour and heavy letters" } else { "Colour only" }).into()],
+            Edit::Choice(vec!["Colour only", "Colour and heavy letters"], Rc::new(|wp, k| set(wp, |s| s.bold_heavy = k == 1))),
         ),
         item(
             '3',
@@ -291,8 +307,10 @@ fn display_items() -> Vec<Item> {
                 }]
             },
             Edit::Choice(
-                vec!["Automatic (large letters)", "Whole page", "Classic 80 columns", "Larger text", "Smaller text"],
+                vec!["Automatic (large letters)", "Whole page", "Classic 80 columns", "Larger text", "Smaller text", "Smallest text"],
                 Rc::new(|wp, k| {
+                    // (from the letters as they are now on the screen)
+                    let now = |s: &crate::settings::Settings| if s.zoom_px > 0 { s.zoom_px } else { crate::help_topics::cell_height().map_or(18, |h| h as u32) };
                     set(wp, |s| match k {
                         0 => {
                             s.screen_mode = "fit".into();
@@ -304,12 +322,18 @@ fn display_items() -> Vec<Item> {
                         }
                         2 => s.screen_mode = "classic".into(),
                         3 => {
+                            s.zoom_px = (now(s) + 4).clamp(MIN_ZOOM_PX, MAX_ZOOM_PX);
                             s.screen_mode = "fit".into();
-                            s.zoom_px = (if s.zoom_px == 0 { 18 } else { s.zoom_px } + 4).min(80);
                         }
-                        _ => {
+                        4 => {
+                            s.zoom_px = now(s).saturating_sub(4).clamp(MIN_ZOOM_PX, MAX_ZOOM_PX);
                             s.screen_mode = "fit".into();
-                            s.zoom_px = (if s.zoom_px == 0 { 18 } else { s.zoom_px }).saturating_sub(4).max(10);
+                        }
+                        // as small as the screen draws letters (and as a
+                        // window made small with the mouse shows them)
+                        _ => {
+                            s.zoom_px = MIN_ZOOM_PX;
+                            s.screen_mode = "fit".into();
                         }
                     })
                 }),
@@ -353,6 +377,12 @@ fn display_items() -> Vec<Item> {
         ),
     ]
 }
+
+/// The smallest and the largest letters of Zoom (cell height in pixels):
+/// the smallest is the smallest the screen draws (`Renderer::fit`), the
+/// size a window made small with the mouse comes down to.
+pub const MIN_ZOOM_PX: u32 = 8;
+pub const MAX_ZOOM_PX: u32 = 80;
 
 /// Window at Start: the names and the values in the settings file.
 const WINDOW_START: [(&str, &str); 3] = [("Normal", "normal"), ("Maximized", "maximized"), ("Full Screen", "full")];

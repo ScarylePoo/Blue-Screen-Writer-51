@@ -45,6 +45,55 @@ pub struct KeyIn {
 /// Left, Word Right, End, PgUp, PgDn) block while moving.
 pub const SEL_KEYS: u16 = 0xC110;
 
+/// Keys of the 6.2 interface that have no function of 5.1: F3 Switch To
+/// (the list of documents; with the original keyboard F3 stays Help) and
+/// Ctrl-F5 Outline (the Outline box; 5.1 has Text In/Out there).
+pub const K62_SWITCH_TO: u16 = 0xC180;
+pub const K62_OUTLINE: u16 = 0xC181;
+
+/// The other new keys of 6.2 keep the words 5.1 has for them in a macro:
+/// Ctrl-F11 Tab Set, Alt-F11 Table Edit, Shift-F12 Bookmark, Ctrl-F12
+/// Save, Alt-F12 Envelope (Shift-F11, WP Characters, is Compose).
+pub const K62_TAB_SET: u16 = 0x804E;
+pub const K62_TABLE_EDIT: u16 = 0x8042;
+pub const K62_BOOKMARK: u16 = 0x8037;
+pub const K62_SAVE: u16 = 0x804F;
+pub const K62_ENVELOPE: u16 = 0x8043;
+
+/// The function keys that differ in the 6.2 interface (a loaded keyboard
+/// layout still decides first).  F1, F3 and Esc follow the keyboard
+/// setting: `alternate_map`.
+fn map62(k: KeyIn) -> Option<Input> {
+    let K::F(n) = k.k else { return None };
+    let m = k.m;
+    let f = |x: Func| Some(Input::Func(x));
+    match (n, m.shift, m.ctrl, m.alt) {
+        (5, false, true, false) => f(Func::Other(K62_OUTLINE)),
+        (11, true, false, false) => f(Func::Compose),
+        (11, false, true, false) => f(Func::Other(K62_TAB_SET)),
+        (11, false, false, true) => f(Func::Other(K62_TABLE_EDIT)),
+        (12, true, false, false) => f(Func::Other(K62_BOOKMARK)),
+        (12, false, true, false) => f(Func::Other(K62_SAVE)),
+        (12, false, false, true) => f(Func::Other(K62_ENVELOPE)),
+        _ => None,
+    }
+}
+
+/// The name of a key word of the 6.2 interface (`{Tab Set}` …), for the
+/// help and the macro editor.
+pub fn name62(code: u16) -> Option<&'static str> {
+    Some(match code {
+        K62_SWITCH_TO => "Switch To",
+        K62_OUTLINE => "Outline",
+        K62_TAB_SET => "Tab Set",
+        K62_TABLE_EDIT => "Table Edit",
+        K62_BOOKMARK => "Bookmark",
+        K62_SAVE => "Save",
+        K62_ENVELOPE => "Envelope",
+        _ => return None,
+    })
+}
+
 /// Every WordPerfect 5.1 editing function.  Names follow the WP 5.1
 /// macro editor (`{Bold}`, `{Exit}` …).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -148,9 +197,15 @@ pub enum Input {
     Func(Func),
 }
 
-/// The original WP 5.1 keyboard (no .WPK loaded).
+/// The original WP 5.1 keyboard (no .WPK loaded); in the 6.2 interface
+/// the function keys of 6.2.
 pub fn default_map(k: KeyIn) -> Option<Input> {
     use Func::*;
+    if crate::dlg::on() {
+        if let Some(i) = map62(k) {
+            return Some(i);
+        }
+    }
     let m = k.m;
     let f = |x: Func| Some(Input::Func(x));
     match k.k {
@@ -355,6 +410,7 @@ impl Func {
             ItemDown => "Item Down",
             AltHome => "Alt Home",
             Keyboard => "Keyboard",
+            Other(c) if crate::dlg::on() && name62(c).is_some() => name62(c).unwrap_or_default(),
             Other(c) => return format!("{{KEY {c:#06x}}}"),
         };
         format!("{{{s}}}")
@@ -362,11 +418,14 @@ impl Func {
 }
 
 /// Her keyboard: ALTRNAT.WPK — F1 Help, Esc Cancel, F3 Repeat (Esc).
+/// In the 6.2 interface the keyboard of 6.2: F3 is Switch To there
+/// (Repeat is Ctrl-R).
 pub fn alternate_map(k: KeyIn) -> Option<Input> {
     let plain = !k.m.shift && !k.m.ctrl && !k.m.alt;
     match k.k {
         K::F(1) if plain => Some(Input::Func(Func::Help)),
         K::Esc if plain => Some(Input::Func(Func::Cancel)),
+        K::F(3) if plain && crate::dlg::on() => Some(Input::Func(Func::Other(K62_SWITCH_TO))),
         K::F(3) if plain => Some(Input::Func(Func::Esc)),
         _ => default_map(k),
     }
