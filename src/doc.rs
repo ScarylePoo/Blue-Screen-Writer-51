@@ -232,7 +232,9 @@ pub struct TblOpt {
     /// The first rows are repeated at the top of every page the table
     /// continues on.
     pub header_rows: u16,
-    /// Spacing between text and lines: left, right, top, bottom (WPU).
+    /// Spacing between text and lines: left, right, top, bottom (WPU);
+    /// 5.1's defaults 0.083", 0.083", 0.1", 0" (`PAD_51`).  The layout
+    /// adds the width of the lines (`layout::line_w`), as 5.1 does.
     pub pad: [i32; 4],
     /// Negative results of table math in parentheses instead of with a
     /// minus sign.
@@ -247,9 +249,18 @@ pub struct TblOpt {
 
 impl Default for TblOpt {
     fn default() -> Self {
-        TblOpt { header_rows: 0, pad: [120, 120, 0, 0], neg_paren: false, pos: TblPos::Left, gray: 10, no_auto_row: false }
+        TblOpt { header_rows: 0, pad: PAD_51, neg_paren: false, pos: TblPos::Left, gray: 10, no_auto_row: false }
     }
 }
+
+/// The spacing between text and lines of a new table, as 5.1 (and 6.2)
+/// set it: left 0.083", right 0.083", top 0.1", bottom 0".
+pub const PAD_51: [i32; 4] = [100, 100, 120, 0];
+
+/// The spacing of a default table in the versions of this program before
+/// 2.0.9 (their layout had no top spacing and counted the lines 0.05"
+/// high): a file of theirs holding it means the default table.
+pub const PAD_OLD: [i32; 4] = [120, 120, 0, 0];
 
 impl TblOpt {
     pub fn is_default(&self) -> bool {
@@ -1100,6 +1111,19 @@ fn fmt_dec(v: f64, places: usize) -> String {
 /// follows Setup: Units of Measure).
 pub fn fmt_inches(wpu: i32) -> String {
     fmt_unit(wpu, UNIT_ENTRY.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// `fmt_inches`, but in inches a value between two hundredths to the
+/// thousandth, as 5.1 shows the spacing of table cells (`0.083"`): typed
+/// again as it stands it gives the same value.
+pub fn fmt_inches_fine(wpu: i32) -> String {
+    let s = fmt_inches(wpu);
+    if !s.ends_with('"') || (wpu as i64 * 100) % WPU_PER_INCH as i64 == 0 {
+        return s;
+    }
+    let th = ((wpu as i64 * 1000) as f64 / WPU_PER_INCH as f64).round() as i64;
+    let t = format!("{}.{:03}", th.abs() / 1000, th.abs() % 1000);
+    format!("{}{}\"", if th < 0 { "-" } else { "" }, t.trim_end_matches('0').trim_end_matches('.'))
 }
 
 /// For the status line (Ln / Pos).

@@ -110,7 +110,7 @@ Press **Ctrl-F5**, **8** (Link/Bookmark):
 | Bookmark List (the Bookmark box) | **Ctrl-F5**, **8**, **5** or **Alt-F5**, **8**, **5** | **Alt-F5**, **5** Bookmark |
 | Hypertext (all choices) | **Ctrl-F5**, **8**, **6** or **Alt-F5**, **8**, **6** | **Alt-F5**, **6** |
 
-In the 6.2 interface **Ctrl-F5**, **8** works too: it opens the box *Link/Bookmark* with the same six numbers. The menu bar has **Edit**, **Bookmark...** and **Tools**, **Hypertext...** (also **Tools**, **Mark Text**, **Bookmark...** and **Hypertext...**).
+In the 6.2 interface **Ctrl-F5**, **8** works too: it opens the box *Link/Bookmark* with the same six numbers. The menu bar has **Edit**, **Bookmark...** and **Tools**, **Hypertext...**.
 
 ### 1 Hyperlink
 
@@ -202,7 +202,8 @@ In the 6.2 interface the choices are the box **Hypertext**; in the 5.1 interface
 | **4** Jump/Run | Follows the link at the cursor: jumps to the bookmark or the other document, runs the macro, or opens the address. |
 | **5** Return from Jump | Goes back to where the last jump started, also into the other document. Several jumps are gone back one by one. |
 | **6** Go to Next Link, **7** Go to Previous Link | The cursor goes into the next or the previous link. |
-| **9** Hypertext is Active | While it is checked, **Enter** in the text of a link and a plain click on it follow the link (instead of starting a new line). It is on until you switch it off or leave the program. |
+| **8** Edit Hypertext Style | In the 6.2 box only, dim: there is no hypertext style to edit. |
+| **9** Hypertext is Active | While it is checked, **Enter** in the text of a link and a plain click on it follow the link (instead of starting a new line). It is on until you switch it off or leave the program. In the 6.2 box **Cancel** puts it back as it was. |
 
 **Create Hypertext Link** has two groups:
 

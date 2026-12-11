@@ -667,8 +667,10 @@ fn text_columns_box(wp: &mut Wp) -> Box<dyn Screen> {
             value: Rc::new(move |_| vec![TYPES[KINDS.iter().position(|k| *k == t1.borrow().kind).unwrap_or(0)].replace('~', "")]),
             edit: Edit::Choice(TYPES.to_vec(), Rc::new(move |_, k| t2.borrow_mut().kind = KINDS[k.min(3)])),
         },
-        field('2', "~Number of Columns", Field::Num),
-        field('3', "~Distance Between Columns", Field::Gap),
+        field('2', "~Number of Columns:", Field::Num),
+        field('3', "~Distance Between Columns:", Field::Gap),
+        // (6.2's spacing between the rows of parallel columns: not in this program)
+        Item { key: '4', labels: vec!["Line ~Spacing Between Rows:"], value: Rc::new(|_| vec!["1.0".into()]), edit: Edit::None },
         Item { key: '5', labels: vec!["Column ~Borders..."], value: Rc::new(|_| vec![]), edit: Edit::Sub(Rc::new(|wp| crate::borders::col_form_in(wp, true))) },
         Item {
             key: 'F',
@@ -682,24 +684,41 @@ fn text_columns_box(wp: &mut Wp) -> Box<dyn Screen> {
         },
         Item {
             key: 'W',
-            labels: vec!["Custom ~Widths"],
+            labels: vec!["Custom ~Widths..."],
             value: Rc::new(move |_| vec![widths_text(&w1.borrow().cols)]),
-            edit: Edit::Fields(Rc::new(move |wp, v| {
-                let mut s = w2.borrow_mut();
-                let left = s.cols.first().map_or(s.left, |c| c.0);
-                match widths_parse(v.first().map_or("", |x| x.as_str()), left) {
-                    Some(c) => {
-                        if c.len() > 1 {
-                            s.gap = c[1].0 - c[0].1;
+            // (a small box of its own, as the button of 6.2 opens one)
+            edit: Edit::Sub(Rc::new(move |_| {
+                let (w1, w2) = (w2.clone(), w2.clone());
+                let it = Item {
+                    key: '1',
+                    labels: vec!["~Widths:"],
+                    value: Rc::new(move |_| vec![widths_text(&w1.borrow().cols)]),
+                    edit: Edit::Fields(Rc::new(move |wp, v| {
+                        let mut s = w2.borrow_mut();
+                        let left = s.cols.first().map_or(s.left, |c| c.0);
+                        match widths_parse(v.first().map_or("", |x| x.as_str()), left) {
+                            Some(c) => {
+                                if c.len() > 1 {
+                                    s.gap = c[1].0 - c[0].1;
+                                }
+                                s.cols = c;
+                            }
+                            None => wp.flash("ERROR: Column, space, column ... (for example 3\", 0.5\", 3\")"),
                         }
-                        s.cols = c;
-                    }
-                    None => wp.flash("ERROR: Column, space, column ... (for example 3\", 0.5\", 3\")"),
-                }
+                    })),
+                };
+                Form::new("Custom Widths", vec![it]) as Box<dyn Screen>
             })),
         },
     ];
-    Box::new(ColBox { form: Form::new("Text Columns", items), st, off })
+    let mut form = Form::new("Text Columns", items);
+    // (6.2: Off and Custom Widths... at the left of the bottom row, OK
+    // and Cancel; Cancel takes back what the box and those it opened changed)
+    form.buttons = vec![('F', "O~ff"), ('W', "Custom ~Widths...")];
+    let cancelled = Rc::new(std::cell::Cell::new(false));
+    let c = cancelled.clone();
+    form.cancel = Some(Rc::new(move |_| c.set(true)));
+    crate::fmtbox62::guard(Box::new(ColBox { form, st, off }), cancelled)
 }
 
 impl ColBox {
@@ -746,13 +765,34 @@ impl Screen for ColBox {
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let out = self.form.input(wp, i);
-        if matches!(out, Outcome::Close | Outcome::CloseAll) && !matches!(i, Input::Func(Func::Cancel | Func::Esc)) && !self.off.get() {
-            self.apply(wp);
-        }
-        out
+        let cancel = matches!(i, Input::Func(Func::Cancel | Func::Esc));
+        self.after(wp, out, cancel)
+    }
+    /// (the radio buttons, check boxes and buttons of the box)
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        let out = self.form.mouse_select(wp, n, double);
+        self.after(wp, out, false)
+    }
+    fn ok_parent(&self) -> bool {
+        true
+    }
+    fn closing(&mut self, wp: &mut Wp) {
+        self.after(wp, Outcome::Close, false);
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         self.form.draw(wp, g)
+    }
+}
+
+impl ColBox {
+    /// The box closed (`out`) other than by Cancel or Off: the columns in.
+    fn after(&mut self, wp: &mut Wp, out: Outcome, cancel: bool) -> Outcome {
+        if matches!(out, Outcome::Close | Outcome::CloseAll) && !cancel && !self.form.cancelled() && !self.off.get() {
+            // (once)
+            self.off.set(true);
+            self.apply(wp);
+        }
+        out
     }
 }
 

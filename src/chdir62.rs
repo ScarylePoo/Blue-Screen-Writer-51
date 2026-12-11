@@ -187,8 +187,7 @@ impl Screen for ChDir {
         let fo = self.focus;
         let e = key_button_focus(wp, g, x + 2, by, "Directory Tree... F8", Some(Input::Func(Func::Underline)), fo.is(1));
         key_button_focus(wp, g, e + 2, by, "QuickList... F6", Some(Input::Func(Func::Bold)), fo.is(2));
-        let e2 = dlg::button(wp, g, x + w - 19, by, "OK", fo.is(0) || fo.is(3), Input::Char(OK));
-        dlg::button(wp, g, e2 + 4, by, "Cancel", fo.is(4), Input::Func(Func::Cancel));
+        let e2 = dlg::ok_cancel(wp, g, x, w, by, fo.is(0) || fo.is(3), fo.is(4), Input::Char(OK)) + 8;
         g.cursor = Some(match fo.at {
             1 => (x + 3, by),
             2 => (e + 3, by),

@@ -16,9 +16,11 @@
 //! * the mouse as hardware (`?Mouse…`), the shell, the network (`?Initials`, `?NetworkType`, `?ShellVersion…`);
 //! * the print queue of 6.2 (`?Print…`): jobs go to the system at once;
 //! * the document summary fields a document here does not have;
-//! * `?PathPrinterPersonal`, `?PathGraphicsPersonal`, `?PathMacroShared`,
-//!   `?TempDocName`: no such places;
-//! * `?KeyPressed`, `?NotFound` are the interpreter's own (`mac6_vm.rs`).
+//! * `?PathPrinterPersonal`, `?PathGraphicsPersonal`, `?TempDocName`: no
+//!   such places;
+//! * `?KeyPressed`, `?OriginalKey`, `?NotFound`, `?Initials`, `?Dialog`,
+//!   `?DialogControl`, `?Entry`, `?List` are the interpreter's own
+//!   (`mac6_vm.rs`, `vm_sysvar`).
 
 use crate::doc::{Attr, Code, Document, El, Justify, NoteKind, TabKind, VAlign};
 use crate::editor::Editor;
@@ -527,6 +529,13 @@ pub const VARS: &[(&str, SV)] = &[
     ("DocSummaryTypist", |wp| s(&wp.ed_ref().doc.summary.typist)),
     ("DocSummaryAbstract", |wp| s(&wp.ed_ref().doc.summary.comments)),
     ("DocSummaryComments", |wp| s(&wp.ed_ref().doc.summary.comments)),
+    ("DocSummaryDescriptiveType", |wp| s(&wp.ed_ref().doc.summary.doc_type)),
+    ("DocSummaryAccount", |wp| s(&wp.ed_ref().doc.summary.account)),
+    ("DocSummaryKeywords", |wp| s(&wp.ed_ref().doc.summary.keywords)),
+    // (the ways this program works in one way only: the cursor moves as in
+    // 5.1, Enter on a link follows it)
+    ("WP51CursorMovement", |_| n(1)),
+    ("HypertextActive", |_| n(1)),
     // ---- the program
     ("EditScreen", |wp| n(!crate::mac6c::in_dialog(wp))),
     ("Substructure", |wp| n(substructure(wp) as f64)),
@@ -566,6 +575,7 @@ pub const VARS: &[(&str, SV)] = &[
     // (not in the manual: the template folder of Setup; no shared one here)
     ("PathTemplatePersonal", |wp| dir(&crate::templates::dir(wp))),
     ("PathTemplateShared", |_| s("")),
+    ("PathMacroShared", |wp| wp.macro_dirs.get(1).map_or(s(""), |p| dir(p))),
     ("PathShared", |_| std::env::current_exe().ok().and_then(|p| p.parent().map(dir)).unwrap_or(s(""))),
     ("PathUnshared", |_| dir(&std::env::temp_dir())),
     ("PathWritingToolsPersonal", |_| dir(&crate::settings::config_dir())),

@@ -67,15 +67,33 @@ pub(super) fn row_height51(from: Option<(usize, usize)>) -> Box<dyn Screen> {
             change_rows(wp, from, |x| (x.single, x.height) = (single, None));
             return None;
         }
-        let h = cur(wp).height.unwrap_or(400);
-        Some(Prompt::new("Row Height:", &fmt_inches(h), move |wp, s| {
-            let h = parse_measure(&s?)?.clamp(60, 24000);
+        // (the row's height as it stands, as 5.1 offers it; 5.1 takes any
+        // height above 0, even one lower than the line and spacing of the
+        // row, and ignores 0: measured)
+        let h = cur(wp).height.or_else(|| laid_out_height(wp)).unwrap_or(368);
+        Some(Prompt::new("Enter fixed height for row:", &crate::doc::fmt_inches_fine(h), move |wp, s| {
+            let h = parse_measure(&s?)?;
+            if h <= 0 {
+                return None;
+            }
+            let h = h.min(24000);
             change_rows(wp, from, |x| (x.single, x.height) = (single, Some(h)));
             None
         }) as Box<dyn Screen>)
     })
     .prefix("Row: ")
     .title62("Row Height")
+}
+
+/// The height of the cursor's row as laid out (`Layout::row_height`).
+fn laid_out_height(wp: &Wp) -> Option<i32> {
+    let e = wp.ed_ref();
+    let t = table_at(&e.doc.els, e.cursor)?;
+    let (r, _) = t.locate(e.cursor)?;
+    // (which of the document's tables this is)
+    let ti = e.doc.els[..t.def.min(e.doc.els.len())].iter().filter(|el| matches!(el, El::Code(Code::TblDef { .. }))).count();
+    e.layout.tables.get(ti).filter(|g| g.x.len() == t.cols.len() + 1)?;
+    e.layout.row_height(ti, r)
 }
 
 /// 5.1: Table Edit, 2 Format, 2 Column, Decimal Position.
@@ -304,8 +322,7 @@ impl Screen for RowBox {
             dlg::label(g, x + 7, y + rows[at], &labels[at], true);
             cur = Some((x + 7, y + rows[at]));
         }
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", at != ROW_OK + 1, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", at == ROW_OK + 1, Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, at != ROW_OK + 1, at == ROW_OK + 1, Input::Func(Func::Exit)) + 8;
         g.cursor = cur.or(Some(if at > ROW_OK { (b + 3, y + h - 2) } else { (x + w - 19, y + h - 2) }));
     }
 }

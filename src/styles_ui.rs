@@ -369,6 +369,12 @@ fn rows(wp: &Wp) -> Vec<Listed> {
     })
 }
 
+/// The names of the rows of the list (tests).
+#[cfg(test)]
+pub(crate) fn rows_for_tests(wp: &Wp) -> Vec<String> {
+    rows(wp).into_iter().map(|l| l.style.name).collect()
+}
+
 /// The list with the bar on the style `name`.
 fn list_at(wp: &Wp, name: &str) -> Box<dyn Screen> {
     styles_list(rows(wp).iter().position(|l| l.style.name == name).unwrap_or(0))
@@ -401,7 +407,7 @@ fn into_source(wp: &mut Wp, l: &Listed) -> usize {
 fn initial_codes(wp: &mut Wp) -> Outcome {
     // (not from a footnote or header: its text is not the document)
     if wp.in_sub_editor() {
-        wp.flash(crate::ui::SUB_EDITOR_OPEN);
+        wp.flash(crate::subedit::open_msg(wp));
         return Outcome::Keep;
     }
     wp.close_menus();
@@ -467,8 +473,13 @@ impl StylesList {
                 style_off(wp);
                 Outcome::CloseAll
             }
-            // 5.1: in a footnote, header … Create and Edit do nothing (measured)
-            2 | 3 if !crate::dlg::on() && wp.in_sub_editor() => Outcome::Keep,
+            // in a style's codes or Initial Codes the list stays as it is
+            // (5.1 ignores Style in both, measured): the codes go back into
+            // the style or the initial codes on Exit
+            2..=7 | styles62::COPY if crate::subedit::style_list_fixed(wp) => Outcome::Keep,
+            // in a footnote, header … Create and Edit do nothing (5.1 and
+            // 6.2, measured; the list is the document's, `subedit::share`)
+            2 | 3 if wp.in_sub_editor() => Outcome::Keep,
             2 if crate::dlg::on() => Outcome::Replace(styles62::create_box()),
             2 => {
                 let idx = change(wp, |v| {
@@ -916,12 +927,26 @@ impl StyleEdit {
     }
 
     fn edit_codes(&self, wp: &mut Wp) {
-        let idx = self.idx;
         let Some(st) = self.style(wp) else { return };
+        let from = src();
         // (the menus go; a footnote's or header's screen, which holds the
         // document, stays under the style's codes)
         wp.close_menus();
         crate::subedit::open(wp, "Style", style_edit_els(&st), true, move |wp, els| {
+            // the style by its name (its place in the list may differ now),
+            // in the list it came from (a list opened in the codes starts
+            // with the document's)
+            if src() != from {
+                view(|v| {
+                    v.src = from;
+                    v.marked.clear();
+                });
+                reload(wp);
+            }
+            let Some(idx) = source(wp).iter().position(|s| s.name == st.name) else {
+                wp.push(styles_list(0));
+                return;
+            };
             Self::set(wp, idx, |s| set_style_els(s, els));
             wp.push(list_at(wp, &st.name));
             wp.push(StyleEdit::new(idx));

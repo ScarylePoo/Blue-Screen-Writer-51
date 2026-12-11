@@ -55,9 +55,9 @@ const UNIT_CH: [char; 5] = ['"', 'c', 'p', 'w', 'u'];
 
 pub fn setup_menu(wp: &mut Wp) {
     let items = vec![
-        item('1', "~Mouse", |_| vec![], Edit::Sub(Rc::new(|wp| crate::envx::mouse_box(wp)))),
+        item('1', "~Mouse", |_| vec![], Edit::Sub(Rc::new(|wp| if crate::dlg::on() { crate::setup62::mouse(wp) } else { crate::envx::mouse_box(wp) }))),
         item('2', "~Display", |_| vec![], Edit::Sub(Rc::new(|_| display()))),
-        item('3', "~Environment", |_| vec![], Edit::Sub(Rc::new(|_| environment()))),
+        item('3', "~Environment", |_| vec![], Edit::Sub(Rc::new(|wp| if crate::dlg::on() { crate::setup62::environment(wp) } else { environment() }))),
         item('4', "~Initial Settings", |_| vec![], Edit::Sub(Rc::new(|_| initial_settings()))),
         item('5', "~Keyboard Layout", |wp| vec![keyboard_name(wp)], Edit::Sub(Rc::new(|wp| Box::new(crate::kbedit::KeyboardList::new(wp))))),
         item('6', "~Location of Files", |_| vec![], Edit::Sub(Rc::new(|_| locations()))),
@@ -196,9 +196,10 @@ pub(crate) fn screen_setup62() -> Box<dyn Screen> {
     items.push(item(
         '6',
         "~Zoom",
-        |wp| vec![(if wp.settings.page_zoom == 0 { "Page Width" } else { "Percentage" }).into()],
+        // (6.2: `( ) Percentage:    0    ▲▼`, the percentage after the choice)
+        |wp| vec![(if wp.settings.page_zoom == 0 { "Page Width" } else { "Percentage:" }).into(), wp.settings.page_zoom.to_string()],
         Edit::Choice(
-            vec!["~Percentage", "~Margin Width", "Page ~Width", "~Full Page"],
+            vec!["~Percentage:", "~Margin Width", "Page ~Width", "~Full Page"],
             Rc::new(|wp, k| match k {
                 0 => {
                     let cur = if wp.settings.page_zoom == 0 { 100 } else { wp.settings.page_zoom };
@@ -546,7 +547,35 @@ fn margin_name(px: u32) -> String {
 }
 
 pub(crate) fn environment() -> Box<dyn Screen> {
-    let items = vec![
+    let items = environment_items();
+    // 6.x: 1 Backup Options, 2 Beep Options, 3 Units of Measure, 7 Prompt
+    // for Hyphenation, K the keyboard, V and Y the two Block options; its
+    // T and F are other things, so Typing Aids and the save format move
+    if crate::dlg::on() {
+        let keys = [
+            ('1', '1', "~Backup Options..."),
+            ('2', '2', "B~eep Options..."),
+            ('8', '3', "~Units of Measure..."),
+            ('G', '4', "~Language..."),
+            ('D', '5', "~Delimited Text Options..."),
+            ('3', '6', "~Cursor Speed"),
+            ('7', '7', ""),
+            ('9', 'K', "Alternate ~Keyboard"),
+            ('A', 'T', "Au~to Code Placement"),
+            ('L', 'V', "Lea~ve Block On After Block Operation"),
+            ('R', 'Y', "T~yping Replaces Blocked Text"),
+            ('T', 'Q', "Typing Aids (~quotes, spelling, autocorrect)..."),
+            ('F', 'S', "Default ~Save Format"),
+            ('O', 'O', ""),
+        ];
+        return Form::new("Environment", pick(items, &keys));
+    }
+    let items = items.into_iter().filter(|it| it.key != 'A').collect();
+    Form::new("Setup: Environment", in_order(items))
+}
+
+fn environment_items() -> Vec<Item> {
+    vec![
         item('1', "~Backup Options", |_| vec![], Edit::Sub(Rc::new(|_| backup()))),
         item('2', "B~eep Options", |_| vec![], Edit::Sub(Rc::new(|_| beep_options()))),
         item('T', "~Typing Aids (quotes, spelling, autocorrect)", |_| vec![], Edit::Sub(Rc::new(|_| crate::aids::setup_screen()))),
@@ -599,31 +628,15 @@ pub(crate) fn environment() -> Box<dyn Screen> {
             value: Rc::new(|wp| vec![yn(wp.settings.alternate_keys)]),
             edit: Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.alternate_keys = y))),
         },
-    ];
-    // 6.x: 1 Backup Options, 2 Beep Options, 3 Units of Measure, 7 Prompt
-    // for Hyphenation, K the keyboard, V and Y the two Block options; its
-    // T and F are other things, so Typing Aids and the save format move
-    if crate::dlg::on() {
-        let keys = [
-            ('1', '1', "~Backup Options..."),
-            ('2', '2', "B~eep Options..."),
-            ('8', '3', "~Units of Measure..."),
-            ('G', '4', "~Language..."),
-            ('D', '5', "~Delimited Text Options..."),
-            ('3', '6', "~Cursor Speed"),
-            ('7', '7', ""),
-            ('9', 'K', "Alternate ~Keyboard"),
-            ('A', 'T', "Au~to Code Placement"),
-            ('L', 'V', "Lea~ve Block On After Block Operation"),
-            ('R', 'Y', "T~yping Replaces Blocked Text"),
-            ('T', 'Q', "Typing Aids (~quotes, spelling, autocorrect)..."),
-            ('F', 'S', "Default ~Save Format"),
-            ('O', 'O', ""),
-        ];
-        return Form::new("Environment", pick(items, &keys));
-    }
-    let items = items.into_iter().filter(|it| it.key != 'A').collect();
-    Form::new("Setup: Environment", in_order(items))
+    ]
+}
+
+/// Environment, X (the 6.2 interface): what this program adds to 6.2's
+/// Environment box (Typing Aids, the format of names typed without an
+/// extension, the order of a formula in a table).
+pub(crate) fn environment_extras() -> Box<dyn Screen> {
+    let items = pick(environment_items(), &[('T', '1', "~Typing Aids (quotes, spelling, autocorrect)..."), ('F', '2', "Default ~Save Format"), ('O', '3', "Formula ~Order in Tables")]);
+    Form::new("Environment Extras", items)
 }
 
 /// Beep Options: the system's sound on an error message, when the
@@ -708,7 +721,7 @@ fn backup_items() -> Vec<Item> {
     ]
 }
 
-fn units() -> Box<dyn Screen> {
+pub(crate) fn units() -> Box<dyn Screen> {
     let items = vec![
         Item {
             key: '1',
@@ -788,6 +801,30 @@ pub fn edit_initial_codes(wp: &mut Wp) {
 }
 
 pub(crate) fn locations() -> Box<dyn Screen> {
+    let items = locations_items();
+    // 6.x: the numbers and labels of 6.2's box; what opens a box there
+    // opens one here (Macros, Writing Tools, Style Files), what 6.2 has and
+    // this program not is dim; Cancel puts every path back
+    if crate::dlg::on() {
+        let mut items = pick(items, &[('1', '1', "~Backup Files:"), ('7', '7', "~Documents:"), ('T', 'T', "~Template Files..."), ('8', 'E', "S~ettings Folder (open it)")]);
+        let path_of = |p: Option<&PathBuf>| p.map(|p| p.display().to_string()).unwrap_or_default();
+        let off = |key: char, label: &'static str| item(key, label, |_| vec![], Edit::None);
+        let sub_at = |at: usize, it: Item, items: &mut Vec<Item>| items.insert(at.min(items.len()), it);
+        sub_at(1, item('2', "~Macros/Keyboards/Button Bar...", move |wp| vec![path_of(wp.settings.macro_dirs.first())], Edit::Sub(Rc::new(|_| macro_paths()))), &mut items);
+        sub_at(2, item('3', "~Writing Tools...", move |wp| vec![path_of(wp.settings.grammar.dir.as_ref())], Edit::Sub(Rc::new(|_| writing_tools_paths()))), &mut items);
+        sub_at(3, off('4', "~Printer Files..."), &mut items);
+        sub_at(4, item('5', "St~yle Files...", move |wp| vec![path_of(wp.settings.style_dir.as_ref())], Edit::Sub(Rc::new(|_| style_paths()))), &mut items);
+        sub_at(5, off('6', "~Graphics Files..."), &mut items);
+        sub_at(7, off('8', "Spr~eadsheet Files..."), &mut items);
+        sub_at(8, sub('9', "~QuickFinder Files...", || crate::qfbox::locations_box("QuickFinder Files")), &mut items);
+        sub_at(10, off('R', "WP.D~RS File and *.WFW Files:"), &mut items);
+        sub_at(11, off('F', "Graphics ~Fonts Data Files..."), &mut items);
+        return crate::fmtbox62::ok_cancel_settings(Form::new("Location of Files", items));
+    }
+    Form::new("Setup: Location of Files", items)
+}
+
+fn locations_items() -> Vec<Item> {
     let path_item = |key: char, label: &'static str, get: fn(&Wp) -> String, put: fn(&mut crate::settings::Settings, Option<PathBuf>)| {
         item(
             key,
@@ -806,7 +843,7 @@ pub(crate) fn locations() -> Box<dyn Screen> {
             })),
         )
     };
-    let items = vec![
+    vec![
         path_item(
             '1',
             "~Backup Files",
@@ -915,26 +952,49 @@ pub(crate) fn locations() -> Box<dyn Screen> {
                 }
             })),
         ),
-    ];
-    // 6.x: 1 Backup Files, 2 Macros/Keyboards, 3 Writing Tools, 5 Style
-    // Files, 7 Documents, T Template Files
-    if crate::dlg::on() {
-        let keys = [
-            ('1', '1', ""),
-            ('2', '2', "~Macros/Keyboards"),
-            ('G', '3', "~Writing Tools: Grammar Checker (LanguageTool)"),
-            ('5', '5', ""),
-            ('7', '7', "~Documents"),
-            ('T', 'T', ""),
-            ('8', 'E', ""),
-        ];
-        let mut items = pick(items, &keys);
-        // 9 QuickFinder Files: the Personal and the Shared path of the indexes
-        let at = items.iter().position(|it| it.key == 'T').unwrap_or(items.len());
-        items.insert(at, sub('9', "~QuickFinder Files...", || crate::qfbox::locations_box("QuickFinder Files")));
-        return Form::new("Location of Files", items);
+    ]
+}
+
+/// Location of Files, 2 (6.2): where the macros, keyboards and Button
+/// Bars are looked for: the personal folder, then a shared one.
+fn macro_paths() -> Box<dyn Screen> {
+    let at = |k: usize| move |wp: &Wp| vec![wp.settings.macro_dirs.get(k).map(|p| p.display().to_string()).unwrap_or_default()];
+    let put = |k: usize| {
+        Edit::Fields(Rc::new(move |wp: &mut Wp, v: Vec<String>| {
+            let t = v[0].trim().to_string();
+            if !t.is_empty() && !PathBuf::from(&t).is_dir() {
+                wp.flash(&format!("ERROR: Directory not found — {t}"));
+                return;
+            }
+            set(wp, |s| {
+                let mut d: Vec<Option<PathBuf>> = (0..2).map(|j| s.macro_dirs.get(j).cloned()).collect();
+                d[k] = if t.is_empty() { None } else { Some(PathBuf::from(&t)) };
+                let rest: Vec<PathBuf> = s.macro_dirs.iter().skip(2).cloned().collect();
+                s.macro_dirs = d.into_iter().flatten().chain(rest).collect();
+            })
+        }))
+    };
+    Form::new("Macros/Keyboards/Button Bar", vec![item('1', "~Personal Path:", at(0), put(0)), item('2', "~Shared Path:", at(1), put(1))])
+}
+
+/// Location of Files, 3 (6.2: the folders of the Speller and the
+/// Thesaurus): here the LanguageTool the grammar checking uses, and its port.
+fn writing_tools_paths() -> Box<dyn Screen> {
+    let Some(it) = pick(locations_items(), &[('G', '1', "~Grammar Checker (LanguageTool):")]).pop() else { unreachable!() };
+    Form::new("Writing Tools", vec![it])
+}
+
+/// Location of Files, 5 (6.2): the folder of the styles, the personal
+/// and the shared library.
+fn style_paths() -> Box<dyn Screen> {
+    let mut items = pick(locations_items(), &[('5', '1', "~Directory:")]);
+    if let Some(it) = items.first_mut() {
+        it.labels = vec!["~Directory:", "Personal Library Filename:"];
+        if shared_library_row() {
+            it.labels.push("Shared Library Filename:");
+        }
     }
-    Form::new("Setup: Location of Files", items)
+    Form::new("Style Files", items)
 }
 
 // ------------------------------------------------------ keyboard layouts

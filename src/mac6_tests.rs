@@ -9,6 +9,8 @@ use crate::mac6_vm::*;
 use crate::ui::Wp;
 
 pub fn wp() -> Wp {
+    // (the tests' settings folder, never the user's)
+    let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
     Wp::new(80, 25)
 }
 
@@ -568,6 +570,8 @@ pub fn screen(w: &Wp) -> String {
 fn temp_dir(tag: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("bsw51-mac6-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
+    // (the macro commands of the test work in this folder only)
+    crate::mac6c::sandbox::set(&d);
     d
 }
 
@@ -704,7 +708,8 @@ fn coverage_is_counted() {
             out.push_str(&format!("{mark} {}\n", c.name));
         }
         for v in crate::mac6_table::SYSVARS {
-            out.push_str(&format!("{} ?{v}\n", if crate::mac6c::sysvar(&v.to_lowercase()).is_some() { "+" } else { "-" }));
+            let has = crate::mac6c::sysvar(&v.to_lowercase()).is_some() || crate::mac6_vm::VM_SYSVARS.contains(&v.to_lowercase().as_str());
+            out.push_str(&format!("{} ?{v}\n", if has { "+" } else { "-" }));
         }
         std::fs::write("test-out/mac6/coverage.txt", out).unwrap();
     }
@@ -1312,6 +1317,17 @@ fn shipped_keyboards_play_as_in_6_2() {
         ("MACRO_ED.WPK", "\"hello\"{Alt-c}{Alt-c}", "hello", 0),
         ("MACRO_ED.WPK", "\"hello\"{Alt-c}{Alt-c}{Enter}{Alt-i}{Enter}", "\nCount=Count+1\nhello", 15),
         ("MACROS.WPK", "\"a      b\"{Home}{Home}{Left}{Alt-s}{Enter}", "a[Tab]b", 1),
+        // (round 2.0.9: the grey cursor keys, which CUA redefines; the keys of
+        // the numeric keypad keep 6.2's own actions there)
+        ("CUAWPW52.WPK", "\"abc\"{Home}\"X\"", "Xabc", 1),
+        ("CUAWPW52.WPK", "\"Xabc\"{End}{Home}{Del}", "abc", 0),
+        ("CUAWPW52.WPK", "\"abc\"{Ctrl-Home}\"T\"", "Tabc", 1),
+        ("CUAWPW52.WPK", "\"abc def\"{Left}{Left}{Ctrl-Del}", "abc d", 5),
+        // Shift with a cursor key: the key's macro, which asks for Shift
+        ("CUAWPW52.WPK", "\"one two\"{Left}{Left}{Shift-Home}{Shift-Del}{End}{Shift-Ins}{Shift-Enter}\"n\"", "wo\nnone t", 4),
+        ("CUAWPW52.WPK", "\"ab\"{Left}{Ctrl-Space}", "a[ ]b", 2),
+        ("EQUATION.WPK", "\"x\"{Alt-a}{Alt-b}{Alt-,}{Alt-.}{Ctrl-z}{Ctrl-o}{Ctrl-d}{Ctrl-e}{Alt-Tab}{Ctrl-Tab}\"y\"", "xαβ<=>= SUB  OVER Δε→←y", 23),
+        ("EQUATION.WPK", "\"x\"{Alt--}{Alt-i}{Ctrl-q}{Ctrl-\\}\"y\"", "x CONG  INF  SQRT y", 19),
     ];
     for (file, keys, want, cur) in cases {
         let mut w = with_keyboard(file).unwrap();
@@ -1403,4 +1419,676 @@ fn presskey_numbers_and_key_states() {
     assert_eq!(run("Type(\"abc\") PRESSKEY(-8111) Type(\"X\")"), "abcX");
     assert_eq!(run("Type(\"abcd\") PosCharPrevious PosCharPrevious PosCharPrevious BlockOn PosCharNext PosCharNext DeleteCharNext"), "ad");
     assert_eq!(run("Type(?KeyAlt+?KeyCtrl+?KeyLeftShift+?KeyRightShift+?KeyCapsLock+?KeyNumLock+?KeyScrollLock)"), "0");
+}
+
+/// A keyboard of 6.x (built here): a key macro on Home also runs with
+/// Shift held and asks ?KeyLeftShift; CHAR reads a redefined key as the
+/// key itself, ?KeyPressed is the keyboard's word for it and PRESSKEY of
+/// that word plays the key's macro, then the caller goes on (as the real
+/// 6.2 does: CHAR gave -8111 for Del, ?KeyPressed -482, ?OriginalKey -8111).
+#[test]
+fn keyboard_macros_of_6_x_with_shift_and_keypressed() {
+    use crate::keys::{K, KeyIn, Mods};
+    use crate::wpk::{KeyDef, Six};
+    let key = |k: K, shift: bool| KeyIn { k, m: Mods { shift, ..Default::default() } };
+    let defs = vec![
+        KeyDef { six: Some(Six::Macro(crate::mac6::encode("IF(?KeyLeftShift OR ?KeyRightShift) Type(\"S\") ENDIF Type(\"h\")"))), ..KeyDef::new(key(K::Home, false), vec![], "Home") },
+        KeyDef { six: Some(Six::Macro(crate::mac6::encode("Type(\"<del>\")"))), ..KeyDef::new(key(K::Del, false), vec![], "Del") },
+        KeyDef { six: Some(Six::Macro(crate::mac6::encode("CHAR(k;\"?\") Type(\"[\"+k+\"|\"+(?KeyPressed<>k)+\"|\"+(?OriginalKey=k)+\"]\") PRESSKEY(?KeyPressed) Type(\"#\")"))), ..KeyDef::new(KeyIn { k: K::Char('q'), m: Mods { alt: true, ..Default::default() } }, vec![], "Ask") },
+    ];
+    let kb = crate::wpk::parse(&crate::wpk::encode6(&defs).unwrap(), "T.WPK").unwrap();
+    let mut w = wp();
+    w.keyboard = Some(kb.clone());
+    kb_keys(&mut w, "\"a\"{Home}{Shift-Home}");
+    assert_eq!(text(&w), "ahSh");
+    // (a key with Shift that has no macro of its own: as before)
+    assert!(kb.action(key(K::Tab, true)).is_none() && kb.action(key(K::Home, true)).is_some());
+    let mut w = wp();
+    w.keyboard = Some(kb);
+    kb_keys(&mut w, "{Alt-q}{Del}");
+    assert_eq!(text(&w), "[-8111|1|1]<del>#");
+    assert!(!is_running(&w) && last_error(&w).is_none(), "{:?}", last_error(&w));
+    // a key nobody redefined: the same number in both
+    kb_keys(&mut w, "{Alt-q}\"t\"");
+    assert_eq!(text(&w), "[-8111|1|1]<del>#[116|0|1]t#");
+    crate::dlg::set(false);
+}
+
+/// Offline: the sample macros of 6.2 played here (`BSW_MAC_CASES` =
+/// `FILE.WPM=keys|…`, keys as in --keys, given after the macro started;
+/// `--ignored --nocapture`): where each stops, the document's codes.
+#[test]
+#[ignore]
+fn shipped_macros_probe() {
+    let cases: Vec<(String, String)> = std::env::var("BSW_MAC_CASES").unwrap_or_default().split('|').filter_map(|c| c.split_once('=')).map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    // (documents the real 6.2 saved, as our reader sees them)
+    for f in std::env::var("BSW_REAL_DOCS").unwrap_or_default().split(',').filter(|f| !f.is_empty()) {
+        match std::fs::read(f).map_err(|e| e.to_string()).and_then(|d| crate::fmt_wp6::read(&d).map_err(|e| e.to_string())) {
+            Ok(d) => println!("REAL {f}\n{}", els_text(&d.els)),
+            Err(e) => println!("REAL {f}: {e}"),
+        }
+    }
+    let Some(dir) = shipped_dir() else { return };
+    for (file, keys) in cases {
+        let mut w = with_keyboard("MACROS.WPK").unwrap();
+        w.keyboard = None;
+        // (`PREP@FILE`: the source in PREP plays first)
+        let (prep, file) = file.split_once('@').map_or((None, file.as_str()), |(p, f)| (Some(p), f));
+        if let Some(p) = prep {
+            start(&mut w, &std::fs::read_to_string(p).unwrap());
+        }
+        run_file(&mut w, &if file.contains('/') { std::path::PathBuf::from(file) } else { dir.join(file) });
+        pump(&mut w);
+        kb_keys(&mut w, &keys);
+        println!("MAC {file} {keys} => running {} err {:?} msg {:?} screens {}\n{}", is_running(&w), last_error(&w), w.message, w.screens.len(), els_text(&w.ed_ref().doc.els));
+        if std::env::var("BSW_KB_SCREEN").is_ok() {
+            println!("{}", screen(&w));
+        }
+    }
+    crate::dlg::set(false);
+}
+
+/// A box with DlgExit! closed by one of its buttons: what the macro does
+/// next goes to the document (CALC.WPM of 6.2 types the number and a hard
+/// return after its Ins button, as the real 6.2 does).
+#[test]
+fn a_box_closed_by_its_button_leaves_the_document_to_the_macro() {
+    let mut w = wp();
+    start(&mut w, "DLGCREATE(r;\"Calculator\";DlgNoClear!+DlgExit!+DlgNoOK!+DlgNoCancel!;;;34;14)\nDLGCONTROL(CtrlPushbutton!;;\"~Ins  \";;25;4)\nDLGCONTROL(CtrlLabel!;;\"\";;3;1;28;3)\nDLGEND\nType(\"5.00\") HardReturn Type(\"z\")");
+    assert!(screen(&w).contains("Ins"), "{}", screen(&w));
+    press(&mut w, Input::Char('i'));
+    assert_eq!(text(&w), "5.00\nz");
+    assert!(!is_running(&w) && last_error(&w).is_none(), "{:?}", last_error(&w));
+}
+
+/// Commands of the round 2.0.9 that stopped a macro before: the paper
+/// names of 6.2, the spacing of a box border, a built-in border style
+/// edited for the box being made, the number of a note in its text.
+#[test]
+fn more_commands_of_6_2_are_carried_out() {
+    // the paper names 6.2 lists
+    for p in ["Letter (Portrait)", "Letter (Landscape)", "Legal (Portrait)", "A4 (Portrait)"] {
+        let t = run(&format!("PaperSizeSelect(\"{p}\")\nType(\"x\")"));
+        assert!(t.ends_with('x') && t.contains("Paper"), "{p}: {t}");
+    }
+    // border spacing and a built-in border style changed for one box
+    let t = run("BoxCreate(UserBox!)\nBorderStyleEdit(SpacingOnly!)\nBorderSetSpacing(No!)\nBorderOutsideSpacing(0\";0\";0\";0\")\nBorderStyleEnd(Save!)\nBoxEnd(Save!)\nType(\"y\")");
+    assert!(t.contains("Usr Box") && t.ends_with('y'), "{t}");
+    // the number of a note: only in the text of a note
+    let mut w = wp();
+    start(&mut w, "Type(\"a\")\nFootnoteNumberDisplay\nType(\"b\")");
+    assert_eq!(text(&w), "a");
+    assert_eq!(last_error(&w).as_deref(), Some("Not in the text of a footnote or endnote"));
+    let mut w = wp();
+    start(&mut w, "FootnoteCreate\nType(\"n\")\nFootnoteNumberDisplay\nType(\"t\")");
+    assert!(last_error(&w).is_none(), "{:?}", last_error(&w));
+    assert!(text(&w).contains("n[Note Num]t"), "{}", text(&w));
+}
+
+/// A table block stays on after a command that formats its cells, as in
+/// 6.2 (CALENDAR.WPM sets several attributes of one block); "no border"
+/// of a table leaves single lines at its edge.
+#[test]
+fn a_table_block_stays_after_formatting_its_cells() {
+    let t = run("TableCreate(3;1)\nTableBlockOn\nPosTableRowEnd\nTableCellAttributeOn(Bold!)\nTableCellJustification(Center!)\nBlockOff\nType(\"z\")");
+    // (every cell of the block: the block was still there for the second command)
+    assert_eq!(t.matches("Just:Center").count(), 3, "{t}");
+    assert_eq!(t.matches("Cell Attr:Bold").count(), 3, "{t}");
+}
+
+/// System variables answered from what the program keeps, and one it
+/// cannot answer: the macro stops with a message that names it.
+#[test]
+fn system_variables_of_the_round_and_one_not_available() {
+    assert_eq!(run("Type(?WP51CursorMovement+?HypertextActive)\nType(?DocSummaryKeywords+\"|\")"), "2|");
+    let mut w = wp();
+    start(&mut w, "Type(\"a\")\nx=?TempDocName\nType(\"b\")");
+    assert_eq!(text(&w), "a");
+    assert_eq!(last_error(&w).as_deref(), Some("System variable ?TempDocName is not available"));
+}
+
+
+// ------------------------------------------------- keyboards of 6.x, round 2.0.9 (review)
+
+/// A keyboard of 6.x built here: each key with a macro (source) or a word
+/// of the key table.
+fn kb6(defs: &[(&str, Result<&str, u16>)]) -> crate::wpk::Keyboard {
+    use crate::wpk::{KeyDef, Six};
+    let defs: Vec<KeyDef> = defs
+        .iter()
+        .map(|(k, a)| {
+            let key = crate::script_keys(k)[0];
+            let six = match a {
+                Ok(src) => Six::Macro(crate::mac6::encode(src)),
+                Err(w) => Six::Word(*w),
+            };
+            KeyDef { six: Some(six), ..KeyDef::new(key, vec![], "") }
+        })
+        .collect();
+    crate::wpk::parse(&crate::wpk::encode6(&defs).unwrap(), "T.WPK").unwrap()
+}
+
+/// The keys of CUAWPW52.WPK these tests need, with their macros as 6.2
+/// ships them (shortened where they ask for things the tests do not use).
+fn cua_like() -> crate::wpk::Keyboard {
+    kb6(&[
+        ("{Enter}", Ok("ERROR(Off!) CANCEL(Off!)\nIF(?EditScreen AND ?KeyLeftShift OR ?KeyRightShift)\nHRt\nELSE\nEnterKey\nENDIF")),
+        ("{Esc}", Ok("ERROR(Off!) CANCEL(Off!)\nIF(?EditScreen AND ?KeyCtrl)\nShellDlg\nELSE\nCancelKey\nENDIF")),
+        ("{F3}", Ok("ERROR(Off!) CANCEL(Off!)\nIF(?EditScreen)\nFileSaveDlg\nELSE\nSwitchDlg\nENDIF")),
+        ("{Left}", Ok("ERROR(Off!) CANCEL(Off!)\nLeftArrow")),
+        ("{End}", Ok("ERROR(Off!) CANCEL(Off!)\nPosLineEnd")),
+        ("{Del}", Ok("ERROR(Off!) CANCEL(Off!)\nIF(?EditScreen)\nDeleteCharNext\nELSE\nDeleteCharNext\nENDIF")),
+        ("{Home}", Ok("ERROR(Off!) CANCEL(Off!)\nIF(?EditScreen)\nPosLineBeg\nCHAR(Key)\nIF(Key=-8184)\nPosLineVeryBeg\nELSE\nPRESSKEY(?KeyPressed)\nENDIF\nELSE\nHomeKey\nENDIF")),
+        ("{Ctrl-j}", Ok("Type(\"<j>\")")),
+        ("{Alt-q}", Ok("CHAR(k;\"?\") Type(\"[\"+k+\"|\"+?KeyPressed+\"|\"+?OriginalKey+\"]\")")),
+        // GoToDlg, a command of 6.x on a key
+        ("{Ctrl-g}", Err(0xE579)),
+    ])
+}
+
+/// A session like 6.2 with a keyboard built here.
+fn with_kb(kb: crate::wpk::Keyboard) -> Wp {
+    let mut w = wp();
+    let mut s = w.settings.clone();
+    crate::compat::start_session(&mut s, true);
+    s.apply(&mut w);
+    w.alternate_keys = true;
+    w.keyboard = Some(kb);
+    w
+}
+
+/// Review item 1 (as the real 6.2 does it with CUAWPW52, measured): a key
+/// macro plays at once also while the macro of another key waits for the
+/// box it opened, and works in that box (CUA's Enter confirms the Save As
+/// box CUA's F3 opened, its Esc cancels it, Left and Del edit the name);
+/// nothing is left over for the document when the box is gone.
+#[test]
+fn key_macros_play_at_once_in_the_box_of_another_key_macro() {
+    let dir = temp_dir("g2kb1");
+    let file = dir.join("named.wpd");
+    let mut w = with_kb(cua_like());
+    kb_keys(&mut w, "\"abc def\"{Left}{Left}{Left}{F3}");
+    assert!(w.has_screens() && is_running(&w), "{}", screen(&w));
+    kb_keys(&mut w, &format!("\"{}x\"{{Left}}{{Del}}", file.display()));
+    assert!(screen(&w).contains("named.wpd") && !screen(&w).contains("named.wpdx"), "{}", screen(&w));
+    kb_keys(&mut w, "{Enter}");
+    assert!(!w.has_screens() && !is_running(&w), "{}", screen(&w));
+    assert!(file.is_file(), "{}", screen(&w));
+    assert_eq!((text(&w).as_str(), w.ed_ref().cursor), ("abc def", 4));
+    // Esc (CUA's CancelKey) closes the box; the keys after it work on the text again
+    kb_keys(&mut w, "{F3}\"zz\"{Esc}");
+    assert!(!w.has_screens() && !is_running(&w), "{}", screen(&w));
+    assert_eq!((text(&w).as_str(), w.ed_ref().cursor), ("abc def", 4));
+    kb_keys(&mut w, "{Del}{Left}\"Q\"");
+    assert_eq!(text(&w), "abcQ ef");
+    // a box of the macro's own: Enter is OK there, Esc cancels it (and the macro)
+    let mut w = with_kb(cua_like());
+    start(&mut w, "DLGCREATE(r;\"Box\";;;;30;6)\nDLGEND\nIF(r=0) Type(\"ok\") ENDIF");
+    assert!(w.has_screens() && is_running(&w));
+    kb_keys(&mut w, "{Enter}");
+    assert!(!w.has_screens() && !is_running(&w), "{}", screen(&w));
+    assert_eq!(text(&w), "ok");
+    start(&mut w, "DLGCREATE(r;\"Box\";;;;30;6)\nDLGEND\nIF(r=-1) Type(\"-cancel\") ENDIF");
+    kb_keys(&mut w, "{Esc}");
+    assert!(!w.has_screens() && !is_running(&w), "{}", screen(&w));
+    assert_eq!(text(&w), "ok-cancel");
+    let _ = std::fs::remove_dir_all(&dir);
+    crate::dlg::set(false);
+}
+
+/// PAUSE: the Cancel key ends the macro (measured in the real 6.2 with its
+/// own keyboard: Esc in a PAUSE, then Enter is a hard return, the rest of
+/// the macro never comes), also where a keyboard puts a macro on Esc; the
+/// keyboard's key macros play in the pause (the real 6.2 opened CUA's
+/// Ctrl+S Font box and Ctrl+G Go To there).
+#[test]
+fn cancel_ends_a_pause_and_key_macros_play_in_it() {
+    let mut w = wp();
+    start(&mut w, "Type(\"A\") PAUSE Type(\"B\")");
+    keys(&mut w, "x");
+    press(&mut w, Input::Func(Func::Cancel));
+    assert!(!is_running(&w));
+    keys(&mut w, "\n");
+    assert_eq!(text(&w), "Ax\n");
+    let mut w = with_kb(cua_like());
+    start(&mut w, "Type(\"A\") PAUSE Type(\"B\")");
+    kb_keys(&mut w, "{Ctrl-j}");
+    assert!(is_running(&w));
+    assert_eq!(text(&w), "A<j>");
+    kb_keys(&mut w, "{Esc}");
+    assert!(!is_running(&w), "{}", screen(&w));
+    // (a keyboard with no macro on Enter: Enter ends the pause)
+    let mut w = with_kb(kb6(&[("{Ctrl-j}", Ok("Type(\"<j>\")"))]));
+    start(&mut w, "Type(\"A\") PAUSE Type(\"B\")");
+    kb_keys(&mut w, "{Ctrl-j}{Enter}");
+    assert!(!is_running(&w));
+    assert_eq!(text(&w), "A<j>B");
+}
+
+/// Review item 3: the number CHAR gives for each key, as the real 6.2
+/// gave them (test-out/wp62, run g2char1; its own keyboard).
+#[test]
+fn char_gives_each_key_its_number_of_6_2() {
+    let mut w = wp();
+    start(&mut w, "LABEL(a) CHAR(v;\"k\") Type(\" \"+v) GO(a)");
+    kb_keys(&mut w, "\"a\"{Ctrl-b}{Ctrl-g}{Shift-F8}{Alt-F8}{Alt-f}{Ctrl-F8}{Home}{Del}{Tab}{Shift-Tab}{F3}{F11}{F12}{Ctrl-Enter}{Bksp}{Ins}{PgUp}{Ctrl-Home}{Enter}{Ctrl-d}{Left}{End}");
+    assert_eq!(text(&w), " 97 -8155 -8062 -8141 -8129 -543 -8117 -8184 -8111 -8183 -8098 -7832 -8134 -8133 -8097 -8112 -8099 -8103 -8104 -8182 -8051 -8167 -8107");
+    assert!(is_running(&w));
+    // the Cancel key of the keyboard cancels the macro (as in the real 6.2)
+    w.alternate_keys = true;
+    kb_keys(&mut w, "{Esc}");
+    assert!(!is_running(&w));
+    // what a key typed ahead is known by: its own number, never another key's
+    for (i, v) in [(Func::Format, -8141), (Func::AltLetter('F'), -543), (Func::Bold, -8155)] {
+        assert_eq!(crate::mac6c::key_value(&Input::Func(i)), v, "{i:?}");
+    }
+    assert_eq!(crate::mac6c::key_value(&Input::Func(Func::Other(0x1234))), -1);
+}
+
+/// Review items 2 and 3: a key CUA gives a command (Ctrl+G: GoToDlg) or
+/// leaves alone, pressed while CUA's Home waits for a second key: CHAR
+/// reads it (Ctrl+G as -6791, as the real 6.2) and PRESSKEY does what the
+/// key does (Go To opens; Ctrl+B is Bold, not Repeat Value; Shift+F8 the
+/// Format box).
+#[test]
+fn keys_after_home_of_cua_do_what_they_do() {
+    let mut w = with_kb(cua_like());
+    kb_keys(&mut w, "{Alt-q}{Ctrl-g}");
+    assert_eq!(text(&w), "[-6791|-6791|-8062]");
+    let mut w = with_kb(cua_like());
+    kb_keys(&mut w, "\"abc\"{Home}{Ctrl-g}");
+    assert!(screen(&w).contains("Go to"), "{}", screen(&w));
+    let mut w = with_kb(cua_like());
+    kb_keys(&mut w, "\"abc\"{Home}{Ctrl-b}\"x\"");
+    assert!(!is_running(&w) && !screen(&w).contains("Repeat"), "{}", screen(&w));
+    assert!(text(&w).starts_with('[') && text(&w).matches('x').count() == 1 && text(&w).ends_with("abc"), "{}", text(&w));
+    let mut w = with_kb(cua_like());
+    kb_keys(&mut w, "\"abc\"{Home}{Shift-F8}");
+    assert!(screen(&w).contains("Format") && !screen(&w).contains("Repeat"), "{}", screen(&w));
+    // PRESSKEY of what CHAR gives: the command, the key
+    let mut w = wp();
+    start(&mut w, "PRESSKEY(-6791)");
+    assert!(w.has_screens() && last_error(&w).is_none(), "{}", screen(&w));
+    let mut w = wp();
+    start(&mut w, "PRESSKEY(-8141)");
+    assert!(w.has_screens() && last_error(&w).is_none(), "{}", screen(&w));
+    crate::dlg::set(false);
+}
+
+/// Review item 4: a command for the text with the menu bar open closes
+/// the menus first (the real 6.2 did so for CUA's End in the File menu);
+/// in a box it presses the key there or does nothing.
+#[test]
+fn text_commands_close_the_menus_and_leave_a_box_alone() {
+    let mut w = with_kb(cua_like());
+    kb_keys(&mut w, "\"abc def\"{Left}{Left}{Left}");
+    w.input(Input::Func(Func::MenuBar));
+    assert!(w.has_screens());
+    kb_keys(&mut w, "{End}");
+    assert!(!w.has_screens(), "{}", screen(&w));
+    assert_eq!(w.ed_ref().cursor, 7);
+    // Table Edit (CUA's Del gives DeleteCharNext there): the key of Table Edit, the text stays
+    let mut w = with_kb(cua_like());
+    start(&mut w, "Type(\"x\") TableCreate(2;2) Type(\"in\")");
+    let before = w.ed_ref().doc.els.clone();
+    w.input(Input::Func(Func::Other(crate::keys::K62_TABLE_EDIT)));
+    assert!(w.screens.last().is_some_and(|s| s.kind() == crate::ui::ScreenKind::Menu(298)), "{}", screen(&w));
+    kb_keys(&mut w, "{Del}{End}");
+    assert_eq!(w.docs[0].doc.els, before, "{}", screen(&w));
+    crate::dlg::set(false);
+}
+
+/// Every product command run with a box over the text leaves the text,
+/// its cursor and its block as they were (those that open the text of a
+/// sub-editor aside, which the box's own items do too).
+#[test]
+fn no_command_changes_the_text_behind_a_box() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let cwd = std::env::current_dir().unwrap();
+    let files = names_in(&cwd);
+    let mut bad = vec![];
+    for src in generated_commands() {
+        let mut w = wp();
+        keys(&mut w, "abc def\nghi");
+        press(&mut w, Input::Func(Func::Up));
+        let before = (w.ed_ref().doc.els.clone(), w.ed_ref().cursor, w.ed_ref().block_anchor);
+        w.push(crate::mac6_ui::menu_list("T", vec!["a".into(), "b".into()], None, Rc::new(RefCell::new(None))));
+        let _ = run_source(&mut w, "T", &src);
+        for _ in 0..5000 {
+            if !step(&mut w) {
+                break;
+            }
+        }
+        // (nor does it go to another document: the box belongs to this one)
+        let e = &w.docs[0];
+        if (e.doc.els.clone(), e.cursor, e.block_anchor) != before || w.cur != 0 {
+            bad.push(src);
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+    // the files they made are in the test's folder (StyleSave(1)), none in the project
+    assert!(crate::mac6c::sandbox::dir().join("1").is_file(), "{:?}", names_in(&crate::mac6c::sandbox::dir()));
+    assert_eq!(names_in(&cwd), files);
+    crate::dlg::set(false);
+}
+
+/// Every product command with a handler, without and with all its
+/// parameters (each 1, or the first value of its list).
+fn generated_commands() -> Vec<String> {
+    let skip = ["ExitWordPerfect", "Shell", "InitialCodes", "DelayCodes"];
+    let mut v = vec![];
+    for c in crate::mac6_table::CMDS.iter().filter(|c| c.name.chars().any(|ch| ch.is_lowercase()) && crate::mac6c::has(c.name)) {
+        if skip.iter().any(|k| c.name.contains(k)) {
+            continue;
+        }
+        let args: Vec<String> = c.params.iter().map(|p| if p.en > 0 { crate::mac6_table::ENUMS[p.en as usize].first().map(|e| e.0.to_string()).unwrap_or("1".into()) } else { "1".into() }).collect();
+        v.push(c.name.to_string());
+        v.push(format!("{}({})", c.name, args.join(";")));
+    }
+    v
+}
+
+/// The names in a folder (to see that a test made nothing there).
+fn names_in(d: &std::path::Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(d).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// Review (round 2.0.9, K2) item 1: the same commands with nothing over
+/// the text (FileSave, FileCopy, FileDelete, DirectoryCreate, StyleSave,
+/// KeyboardCreate… all with the name 1): nothing is made, changed or
+/// deleted outside the test's own folder.
+#[test]
+fn generated_commands_stay_in_the_test_folder() {
+    let cwd = std::env::current_dir().unwrap();
+    let files = names_in(&cwd);
+    let mut bad = vec![];
+    for src in generated_commands() {
+        let mut w = wp();
+        keys(&mut w, "abc def\nghi");
+        let _ = run_source(&mut w, "T", &src);
+        for _ in 0..5000 {
+            if !step(&mut w) {
+                break;
+            }
+        }
+        if bad.is_empty() && names_in(&cwd) != files {
+            bad.push(src);
+        }
+    }
+    let d = crate::mac6c::sandbox::dir();
+    assert!(d.join("1").is_file() && d.join("1.docx").is_file(), "{:?}", names_in(&d));
+    assert!(bad.is_empty() && names_in(&cwd) == files, "{bad:?}: {:?}", names_in(&cwd));
+    crate::dlg::set(false);
+}
+
+/// Review (round 2.0.9, K2) item 1: macro commands that write, copy,
+/// rename, make or delete files work in the test's own folder only:
+/// relative names land there, any other place is refused (the review found
+/// `1` and `1.docx` of the test above in the project folder).
+#[test]
+fn file_commands_work_in_the_test_folder_only() {
+    let cwd = std::env::current_dir().unwrap();
+    let files = names_in(&cwd);
+    let mut w = wp();
+    start(
+        &mut w,
+        "Type(\"abc\") FileSave(\"k2rel.wpd\") StyleSave(\"k2rel.sty\") DirectoryCreate(\"k2sub\") FileCopy(\"k2rel.wpd\";\"k2sub\") FileMoveRename(\"k2rel.wpd\";\"k2moved.wpd\")\n\
+         BlockOn(CharMode!) PosDocTop BlockSave(\"k2blk.wpd\") BlockOff KeyboardCreate(\"k2kb\")",
+    );
+    assert_eq!(last_error(&w), None);
+    let d = crate::mac6c::sandbox::dir();
+    for f in ["k2moved.wpd", "k2rel.sty", "k2sub/k2rel.wpd", "k2blk.wpd", "K2KB.WPK"] {
+        assert!(d.join(f).is_file(), "{f}: {:?}", names_in(&d));
+    }
+    // a name outside the test's folder, also one that climbs out of it: refused, nothing made
+    let out = std::env::temp_dir().join(format!("bsw51-k2-outside-{}.wpd", std::process::id()));
+    let mut cases = vec![format!("FileSave(\"{}\")", out.display()), format!("DirectoryCreate(\"{}\")", cwd.join("k2dir").display())];
+    // (a backslash is a separator on Windows only; elsewhere it is part of a name in the folder)
+    if cfg!(windows) {
+        cases.push("FileSave(\"..\\k2up.wpd\")".to_string());
+    }
+    cases.extend(["FileSave(\"../k2up.wpd\")", "FileCopy(\"k2moved.wpd\";\"../k2up.wpd\")", "StyleSave(\"../k2up.sty\")"].map(String::from));
+    for src in cases {
+        let mut w = wp();
+        keys(&mut w, "x");
+        start(&mut w, &src);
+        assert!(last_error(&w).is_some_and(|e| e.contains("Outside the folder of the test")), "{src}: {:?}", last_error(&w));
+    }
+    assert!(!out.exists() && !d.parent().unwrap().join("k2up.wpd").exists() && !d.parent().unwrap().join("k2up.sty").exists());
+    assert_eq!(names_in(&cwd), files);
+}
+
+/// Review (round 2.0.9, K2) item 2, as measured on the real 6.2 (CUAWPW52,
+/// test-out/wp62/screens/k2h, k2i): the macro of a key that plays over a
+/// macro waiting in PAUSEKEY lets that one wait on when it ends well
+/// (CUA's Left and End); when its search finds nothing (CUA's Shift-F2,
+/// SearchNext, with no ONNOTFOUND), the waiting macro ends with it.
+#[test]
+fn a_key_macro_that_fails_ends_the_macro_it_played_over() {
+    let kb = || {
+        kb6(&[
+            ("{Shift-F2}", Ok("ERROR(Off!) CANCEL(Off!)\nIF(?EditScreen)\nSearchNext\nELSE\nSearchBackwardDlg\nENDIF")),
+            ("{End}", Ok("ERROR(Off!) CANCEL(Off!)\nPosLineEnd")),
+            ("{Left}", Ok("ERROR(Off!) CANCEL(Off!)\nLeftArrow")),
+        ])
+    };
+    let waiting = "SearchString(\"zzz\") Type(\"A\") PAUSEKEY(TabKey) Type(\"B\") PAUSEKEY(TabKey) Type(\"C\")";
+    let mut w = with_kb(kb());
+    start(&mut w, waiting);
+    kb_keys(&mut w, "\"q\"{Tab}{Left}{End}\"y\"{Tab}\"z\"");
+    assert_eq!(text(&w), "AqByCz");
+    assert!(!is_running(&w));
+    let mut w = with_kb(kb());
+    start(&mut w, waiting);
+    kb_keys(&mut w, "\"q\"{Tab}{Shift-F2}");
+    assert!(!is_running(&w));
+    kb_keys(&mut w, "\"y\"{Tab}\"z\"");
+    assert!(text(&w).starts_with("AqBy") && !text(&w).contains('C'), "{}", text(&w));
+    // nothing is left over: the next macro waits and goes on as any
+    start(&mut w, "Type(\"D\") PAUSEKEY(TabKey) Type(\"E\")");
+    kb_keys(&mut w, "{End}{Tab}");
+    assert!(text(&w).ends_with("DE") && !is_running(&w), "{}", text(&w));
+    crate::dlg::set(false);
+}
+
+/// Review (round 2.0.9, K2) item 2: the macro of a key that plays over a
+/// waiting macro is released in every way it ends (its end, RETURN, a box
+/// it opened and waited for), and the waiting macro waits on; QUIT and an
+/// error end both (as a search that finds nothing does in the real 6.2).
+#[test]
+fn a_key_macro_over_a_waiting_macro_is_released() {
+    let kb = || {
+        kb6(&[
+            ("{Ctrl-j}", Ok("Type(\"j\")")),
+            ("{Ctrl-r}", Ok("Type(\"r\") RETURN Type(\"never\")")),
+            ("{Ctrl-s}", Ok("FileSaveDlg Type(\"s\")")),
+            ("{Ctrl-q}", Ok("QUIT")),
+            ("{Ctrl-e}", Ok("ASSIGN(x;STRNUM(\"a\"))")),
+        ])
+    };
+    let waiting = "Type(\"A\") PAUSEKEY(TabKey) Type(\"B\")";
+    for (keys, want) in [("{Ctrl-j}", "AjB"), ("{Ctrl-r}", "ArB"), ("{Ctrl-s}{Esc}", "AsB")] {
+        let mut w = with_kb(kb());
+        start(&mut w, waiting);
+        kb_keys(&mut w, keys);
+        assert!(is_running(&w) && !w.has_screens(), "{keys}: {}", screen(&w));
+        kb_keys(&mut w, "{Tab}");
+        assert_eq!(text(&w), want, "{keys}");
+        assert!(!is_running(&w), "{keys}");
+    }
+    for k in ["{Ctrl-q}", "{Ctrl-e}"] {
+        let mut w = with_kb(kb());
+        start(&mut w, waiting);
+        kb_keys(&mut w, k);
+        assert!(!is_running(&w), "{k}");
+        start(&mut w, "Type(\"D\") PAUSEKEY(TabKey) Type(\"E\")");
+        kb_keys(&mut w, "{Ctrl-j}{Tab}");
+        assert!(text(&w).ends_with("DjE") && !is_running(&w), "{k}: {}", text(&w));
+    }
+    crate::dlg::set(false);
+}
+
+/// Review (round 2.0.9, K2) item 2: every key whose macro waits, pressed
+/// over macros that wait, starts one more; their number has a bound (the
+/// key beyond it plays nothing and says so), and they all end again.
+#[test]
+fn macros_over_waiting_macros_have_a_bound() {
+    let mut w = with_kb(kb6(&[("{Ctrl-j}", Ok("Type(\"j\") PAUSEKEY(TabKey) Type(\"k\")"))]));
+    start(&mut w, "PAUSEKEY(TabKey) Type(\"end\")");
+    for _ in 0..300 {
+        kb_keys(&mut w, "{Ctrl-j}");
+    }
+    assert_eq!(last_error(&w).as_deref(), Some("Macros are nested too deeply"));
+    let started = text(&w).matches('j').count();
+    assert!((100..300).contains(&started), "{started}");
+    let mut n = 0;
+    while is_running(&w) && n < 400 {
+        kb_keys(&mut w, "{Tab}");
+        n += 1;
+    }
+    assert!(!is_running(&w) && n == started + 1, "{n} {started}");
+    assert_eq!(text(&w).matches('k').count(), started);
+    assert!(text(&w).ends_with("end"));
+}
+
+/// Review (round 2.0.9, K2) item 3: a box of a table (`Txn`) keeps to the
+/// document it was opened on: OK or Cancel after a switch to another
+/// document leaves that one's text and Undo alone (before, OK gave it the
+/// first document's Undo, and Undo brought in the first document's text).
+#[test]
+fn a_table_box_keeps_to_its_document() {
+    for ok in [true, false] {
+        let mut w = wp();
+        keys(&mut w, "one");
+        let t = crate::tables::tblbox::Txn::new(&w);
+        keys(&mut w, "!");
+        assert!(w.switch_to(1));
+        keys(&mut w, "two");
+        if ok {
+            t.commit(&mut w);
+        } else {
+            t.cancel(&mut w);
+        }
+        assert_eq!(text(&w), "two");
+        while w.ed().undo() {}
+        assert!(!text(&w).contains("one"), "{}", text(&w));
+        assert!(w.switch_to(0));
+        assert_eq!(text(&w), "one!");
+    }
+}
+
+/// Review (round 2.0.9, K2) item 3: commands that go to, open, make or
+/// close a document do nothing while a box or Table Edit is on top, also
+/// from the macro of a key that plays in the box.
+#[test]
+fn no_other_document_under_a_box() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    for cmd in ["SwitchDoc(2)", "SwitchDoc", "WindowNext", "WindowPrevious", "FileNew", "Close", "CloseAllDocuments", "ClearDoc"] {
+        let mut w = wp();
+        keys(&mut w, "one");
+        assert!(w.switch_to(1));
+        keys(&mut w, "two");
+        assert!(w.switch_to(0));
+        w.push(crate::mac6_ui::menu_list("T", vec!["a".into()], None, Rc::new(RefCell::new(None))));
+        start(&mut w, cmd);
+        assert!(w.cur == 0 && text(&w) == "one" && w.has_screens(), "{cmd}");
+        // in Table Edit too
+        let mut w = with_kb(cua_like());
+        keys(&mut w, "two");
+        assert!(w.switch_to(1));
+        start(&mut w, "TableCreate(2;2)");
+        w.input(Input::Func(Func::Other(crate::keys::K62_TABLE_EDIT)));
+        assert!(w.screens.last().is_some_and(|s| s.kind() == crate::ui::ScreenKind::Menu(298)), "{}", screen(&w));
+        let before = w.ed_ref().doc.els.clone();
+        start(&mut w, cmd);
+        assert!(w.cur == 1 && w.ed_ref().doc.els == before, "{cmd} in Table Edit");
+        crate::dlg::set(false);
+    }
+    // the macro of a key in a box
+    let mut w = with_kb(kb6(&[("{Ctrl-w}", Ok("WindowNext"))]));
+    keys(&mut w, "one");
+    assert!(w.switch_to(1));
+    keys(&mut w, "two");
+    assert!(w.switch_to(0));
+    w.push(crate::mac6_ui::menu_list("T", vec!["a".into()], None, Rc::new(RefCell::new(None))));
+    kb_keys(&mut w, "{Ctrl-w}");
+    assert!(w.cur == 0 && w.has_screens());
+    w.close_menus();
+    kb_keys(&mut w, "{Ctrl-w}");
+    assert_eq!(w.cur, 1);
+    crate::dlg::set(false);
+}
+
+/// Review item 5: the number of a note only in a note's text, also after
+/// a macro opened a note before (its screen count told nothing).
+#[test]
+fn note_number_only_in_a_note() {
+    let mut w = wp();
+    start(&mut w, "FootnoteCreate\nType(\"n\")\nSubstructureExit");
+    assert!(!w.has_screens());
+    crate::subedit::open(&mut w, "Header A", vec![], false, |_, _| {});
+    start(&mut w, "FootnoteNumberDisplay");
+    assert_eq!(last_error(&w).as_deref(), Some("Not in the text of a footnote or endnote"));
+    assert!(!text(&w).contains("Note Num"), "{}", text(&w));
+}
+
+/// Review item 6: a box of a macro with places and sizes out of all
+/// measure is drawn, no arithmetic overflows.
+#[test]
+fn a_macro_box_with_absurd_places() {
+    let mut w = wp();
+    start(&mut w, "DLGCREATE(r;\"T\";;99999999999;-99999999999;99999999999;99999999999)\nDLGCONTROL(CtrlLabel!;;\"x\";;9999999999999;9999999999999;99999999999;9999999999)\nDLGCONTROL(CtrlText!;t;\"y\";;9223372036854775807;9223372036854775807;9223372036854775807;9223372036854775807)\nDLGEND");
+    assert!(w.has_screens());
+    let _ = screen(&w);
+    press(&mut w, Input::Func(Func::Cancel));
+    assert!(!is_running(&w));
+}
+
+/// The private copy's CUAWPW52.WPK (when it is there): the review's cases.
+#[test]
+fn cua_of_6_2_in_boxes_and_after_home() {
+    if shipped_dir().is_none() {
+        return;
+    }
+    let dir = temp_dir("g2cua");
+    let file = dir.join("named.wpd");
+    let mut w = with_keyboard("CUAWPW52.WPK").unwrap();
+    kb_keys(&mut w, &format!("\"abc def\"{{Left}}{{Left}}{{Left}}{{F3}}\"{}\"{{Enter}}", file.display()));
+    assert!(!w.has_screens() && !is_running(&w) && file.is_file(), "{}", screen(&w));
+    kb_keys(&mut w, "{F3}\"hello\"{Esc}{Space}{Del}");
+    assert!(!w.has_screens() && !is_running(&w), "{}", screen(&w));
+    assert_eq!(text(&w), "abc  ef");
+    for k in ["{Ctrl-g}", "{Alt-Del}", "{Ctrl-Ins}", "{Ctrl-y}", "{Shift-F8}", "{Alt-F8}"] {
+        let mut w = with_keyboard("CUAWPW52.WPK").unwrap();
+        kb_keys(&mut w, &format!("\"abc\"{{Home}}{k}"));
+        assert!(!screen(&w).contains("Repeat") && (k != "{Ctrl-g}" || screen(&w).contains("Go to")), "{k}: {}", screen(&w));
+    }
+    let mut w = with_keyboard("CUAWPW52.WPK").unwrap();
+    kb_keys(&mut w, "\"abc\"{Home}{Ctrl-b}\"x\"");
+    assert!(text(&w).matches('x').count() == 1 && text(&w).starts_with('['), "{}", text(&w));
+    let _ = std::fs::remove_dir_all(&dir);
+    crate::dlg::set(false);
+}
+
+/// Found with the review (round 2.0.9, K2): a macro that ends after
+/// SpecificSearchStringBegin without SpecificStringEnd (it forgot it, an
+/// error, Cancel) leaves the user in the document they were in, not in
+/// the scratch document the codes were put into.
+#[test]
+fn a_macro_without_specific_string_end_leaves_its_document() {
+    for src in ["SpecificSearchStringBegin Type(\"x\")", "SpecificReplaceStringBegin Type(\"x\") ASSIGN(x;STRNUM(\"a\"))", "SpecificDeleteStringBegin QUIT"] {
+        let mut w = wp();
+        keys(&mut w, "abc");
+        start(&mut w, src);
+        assert!(!is_running(&w));
+        assert_eq!((w.cur, text(&w).as_str()), (0, "abc"), "{src}");
+        assert!(!w.doc_in_use(1), "{src}");
+        // and the next macro starts afresh
+        start(&mut w, "SpecificSearchStringBegin Type(\"b\") SpecificStringEnd PosDocTop SearchNext Type(\"!\")");
+        assert_eq!((last_error(&w), text(&w)), (None, "ab!c".to_string()), "{src}");
+    }
 }

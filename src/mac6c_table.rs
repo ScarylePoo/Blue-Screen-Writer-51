@@ -46,8 +46,22 @@ fn cur(wp: &Wp) -> Result<(Table, usize, usize), Stop> {
     Ok((t, r, c))
 }
 
+thread_local! {
+    /// The block a formatting command found: it stays on after the command (as in 6.2), see `go`.
+    static KEEP: std::cell::Cell<Option<(usize, usize, usize)>> = const { std::cell::Cell::new(None) };
+}
+
+/// As `take_block`, for a command that formats the cells: the block is
+/// on again after it (`go` puts it back), as 6.2 keeps it on.
+fn keep_block(wp: &mut Wp, t: &Table) -> Option<(usize, usize)> {
+    let from = take_block(wp, t);
+    KEEP.with(|k| k.set(from.map(|(r, c)| (t.def, r, c))));
+    from
+}
+
 /// The cell where Block was switched on, when that is in this table.  The block ends.
 fn take_block(wp: &mut Wp, t: &Table) -> Option<(usize, usize)> {
+    KEEP.with(|k| k.set(None));
     let e = wp.ed();
     let a = e.block_anchor.filter(|a| *a > t.def && *a <= t.off)?;
     e.block_anchor = None;
@@ -84,7 +98,14 @@ fn enter(e: &mut Editor, def: usize, r: usize, c: usize) {
 }
 
 fn go(wp: &mut Wp, def: usize, r: usize, c: usize) -> R {
-    ed(wp, |e| enter(e, def, r, c))
+    let keep = KEEP.with(|k| k.take()).filter(|k| k.0 == def);
+    ed(wp, |e| {
+        if let Some((_, br, bc)) = keep {
+            enter(e, def, br, bc);
+            e.block_anchor = Some(e.cursor);
+        }
+        enter(e, def, r, c)
+    })
 }
 
 /// As the program's own functions leave the cursor (for the calls in between).
@@ -302,11 +323,11 @@ fn cell_attrs(wp: &mut Wp, a: &Args, scope: usize, on: bool) -> R {
     let f = move |b: u32| if on { b | mask } else { b & !mask };
     match scope {
         0 => {
-            let from = take_block(wp, &t);
+            let from = keep_block(wp, &t);
             tblx::cell_attrs(wp, from, move |b| Some(f(b)));
         }
         1 => {
-            let from = take_block(wp, &t);
+            let from = keep_block(wp, &t);
             tblx::col_attrs(wp, from, f);
         }
         _ => all_cols(wp, &t, r, |wp, from| tblx::col_attrs(wp, from, f)),
@@ -325,7 +346,7 @@ fn justify(wp: &mut Wp, a: &Args, scope: usize) -> R {
     let (t, r, c) = cur(wp)?;
     match scope {
         0 => {
-            let from = take_block(wp, &t);
+            let from = keep_block(wp, &t);
             let col_dec = tblx::cur_info(wp).is_some_and(|(i, _, c)| i.col(c).dec);
             tblx::cell_dec(wp, from, if dec { Some(true) } else if col_dec { Some(false) } else { None });
             if !dec {
@@ -358,7 +379,7 @@ fn col_set(wp: &mut Wp, all: bool, f: impl Fn(&mut tblx::ColX)) -> R {
     if all {
         all_cols(wp, &t, r, |wp, from| tblx::change_cols(wp, from, f));
     } else {
-        let from = take_block(wp, &t);
+        let from = keep_block(wp, &t);
         tblx::change_cols(wp, from, f);
     }
     go(wp, t.def, r, c)
@@ -368,7 +389,7 @@ fn col_set(wp: &mut Wp, all: bool, f: impl Fn(&mut tblx::ColX)) -> R {
 fn row_set(wp: &mut Wp, f: impl Fn(&mut tblx::RowX, [i32; 2])) -> R {
     let (t, r, c) = cur(wp)?;
     let pad = tables::opt_at(&wp.ed_ref().doc.els, t.def).pad;
-    let from = take_block(wp, &t);
+    let from = keep_block(wp, &t);
     tblx::change_rows(wp, from, |x| f(x, [pad[2], pad[3]]));
     go(wp, t.def, r, c)
 }
@@ -385,7 +406,7 @@ fn row_margin(wp: &mut Wp, a: &Args, side: usize) -> R {
 
 fn cell_opt(wp: &mut Wp, f: impl Fn(&mut CellOpt)) -> R {
     let (t, r, c) = cur(wp)?;
-    let from = take_block(wp, &t);
+    let from = keep_block(wp, &t);
     tables::change_cell_opt(wp, from, f);
     go(wp, t.def, r, c)
 }
@@ -425,12 +446,12 @@ fn cell_line(wp: &mut Wp, a: &Args) -> R {
     let (t, r, c) = cur(wp)?;
     if a.int(1) != 126 {
         let (style, pen) = line_style(a.int(1))?;
-        let from = take_block(wp, &t);
+        let from = keep_block(wp, &t);
         tables::set_lines(wp, from, which, Some(style), false, pen, None);
         return go(wp, t.def, r, c);
     }
     // the table's own line again: double at its edge, single inside
-    let b = take_block(wp, &t).unwrap_or((r, c));
+    let b = keep_block(wp, &t).unwrap_or((r, c));
     let (r0, r1, c0, c1) = (b.0.min(r), b.0.max(r), b.1.min(c), b.1.max(c));
     let (out, inside) = (which == Which::Outside, which == Which::Inside);
     for rr in r0..=r1 {
@@ -476,7 +497,7 @@ fn shade(wp: &mut Wp, def: usize, from: Option<(usize, usize)>, pct: Option<u8>)
 fn cell_fill(wp: &mut Wp, a: &Args) -> R {
     let pct = fill_pct(a.int(0))?;
     let (t, r, c) = cur(wp)?;
-    let from = take_block(wp, &t);
+    let from = keep_block(wp, &t);
     shade(wp, t.def, from, pct);
     go(wp, t.def, r, c)
 }
@@ -484,7 +505,9 @@ fn cell_fill(wp: &mut Wp, a: &Args) -> R {
 /// The border of a table is the outer lines of its cells; its fill the shading of all of them.
 fn table_border(wp: &mut Wp, border: Option<i64>, fill: Option<i64>) -> R {
     let style = match border {
-        Some(127) => Some((LineStyle::None, None)),
+        // (no border of its own: the edge keeps the lines of its cells, single
+        // lines, as the real 6.2 leaves a table after TableBorder(NoBorder!))
+        Some(127) => Some((LineStyle::Single, None)),
         Some(n @ 1..=8) => Some(line_style(n - 1)?),
         Some(_) => return err("Border style not available"),
         None => None,
@@ -545,7 +568,7 @@ fn num(wp: &mut Wp, a: &Args, scope: NumScope, what: u8) -> R {
         _ => v as u8,
     };
     let (t, r, c) = cur(wp)?;
-    let from = if scope == NumScope::Cell { take_block(wp, &t) } else { None };
+    let from = if scope == NumScope::Cell { keep_block(wp, &t) } else { None };
     tables::change_num(wp, scope, from, move |mut f| {
         match what {
             0 => return Some(CellNum::of(NumKind::ALL[pick as usize])),
@@ -1185,7 +1208,7 @@ pub const CMDS: &[(&str, H)] = &[
     // (Yes: the attributes of the column again; No: the cell keeps those that count now as its own)
     ("TableCellUseColumnAttribute", |wp, a| {
         let (yes, (t, r, c)) = (a.on(0, true), cur(wp)?);
-        let from = take_block(wp, &t);
+        let from = keep_block(wp, &t);
         tblx::cell_attrs(wp, from, |b| (!yes).then_some(b));
         go(wp, t.def, r, c)
     }),
@@ -1193,7 +1216,7 @@ pub const CMDS: &[(&str, H)] = &[
     // keeps the one it has as its own)
     ("TableCellUseColumnJust", |wp, a| {
         let (yes, (t, r, c)) = (a.on(0, true), cur(wp)?);
-        let from = take_block(wp, &t);
+        let from = keep_block(wp, &t);
         if yes {
             let info = tblx::Info::of(&wp.ed_ref().doc.els, &t);
             let in_force = wp.ed_ref().format_state_at(t.def).just;
@@ -1232,7 +1255,7 @@ pub const CMDS: &[(&str, H)] = &[
         let rgb = |k: usize| (a.has(k) && a.has(k + 1) && a.has(k + 2)).then(|| (a.int(k).clamp(0, 255) as u8, a.int(k + 1).clamp(0, 255) as u8, a.int(k + 2).clamp(0, 255) as u8));
         let (Some(fg), bg) = (rgb(1), rgb(6)) else { return err(INVALID) };
         let (t, r, c) = cur(wp)?;
-        let from = take_block(wp, &t);
+        let from = keep_block(wp, &t);
         let now = tblx::cur_info(wp).and_then(|(i, r, c)| i.look(r, c).fill).filter(|f| !f.is_none()).unwrap_or(Fill::gray(a.int_or(4, 100).clamp(1, 100) as u8));
         tables::set_lines(wp, from, Which::All, None, true, None, Some(Fill { fg: Some(fg), bg, ..now }));
         go(wp, t.def, r, c)
@@ -1279,7 +1302,7 @@ pub const CMDS: &[(&str, H)] = &[
     // (Yes: the cell has no number type of its own any more; No: it keeps the one that counts now as its own)
     ("TableCellUseColumnNumberType", |wp, a| {
         let (yes, (t, r, c)) = (a.on(0, true), cur(wp)?);
-        let from = take_block(wp, &t);
+        let from = keep_block(wp, &t);
         tables::change_num(wp, NumScope::Cell, from, |f| (!yes).then_some(f));
         go(wp, t.def, r, c)
     }),
@@ -1542,7 +1565,7 @@ mod tests {
         assert_eq!(run("TableCreate(2;1) PosTableCellNext TableCellLine(Left!;ThickLine!) TableCellLine(Left!;TableDefaultLine!) TableCellFillStyle(Fill30!) TableCellFillStyle(NoFill!)"), format!("{T22}[Row][Cell][Cell][Tbl Off]"));
         assert_eq!(run("TableCreate(1;1) TableBorderEditBegin TableBorder(ThickBorder!) TableBorderEditEnd(Save!) TableBorderEditBegin TableBorder(NoBorder!) TableBorderEditEnd(Cancel!)"), "[Tbl Def:I;1,6.5\"][Row][Cell][Cell Lines:Left Thick;Right Thick;Top Thick;Bottom Thick][Tbl Off]");
         // settings of cells and of the table
-        assert_eq!(run("TableCreate(1;2) TableCellIgnoreCalculation(Yes!) TableCellLock(Yes!) TableCellLock(No!) TablePosition(AlignAbsolute!;2\") TableMarginLeft(0.2\") TableHeader(Yes!) PosTableCellDown TableHeader(Yes!)"), "[Tbl Def:I;1,6.5\"][Tbl Opt:Hdr 2;Spacing 0.2\",0.1\",0\",0\";Pos 2\"][Row][Cell][Cell Opt:Ignore][Row][Cell][Tbl Off]");
+        assert_eq!(run("TableCreate(1;2) TableCellIgnoreCalculation(Yes!) TableCellLock(Yes!) TableCellLock(No!) TablePosition(AlignAbsolute!;2\") TableMarginLeft(0.2\") TableHeader(Yes!) PosTableCellDown TableHeader(Yes!)"), "[Tbl Def:I;1,6.5\"][Tbl Opt:Hdr 2;Spacing 0.2\",0.083\",0.1\",0\";Pos 2\"][Row][Cell][Cell Opt:Ignore][Row][Cell][Tbl Off]");
     }
 
     #[test]

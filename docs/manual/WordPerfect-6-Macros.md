@@ -272,6 +272,8 @@ With the SHOW commands a macro paints a screen of its own, for example a menu: `
 
 Cancel in one of the boxes is a Cancel for the macro.
 
+A macro that ends between `SpecificSearchStringBegin` (or the Replace and Delete ones) and `SpecificStringEnd`, because it forgot the end, stopped on an error or was cancelled, leaves you in the document you were in; the codes it had put in are dropped.
+
 **Dialog boxes of your own:**
 
 ```
@@ -307,11 +309,11 @@ The language of WordPerfect 6.2 knows 1,489 commands. 1,392 of them are product 
 
 | Product commands | Number |
 |---|---|
-| Carried out | 1148 |
+| Carried out | 1151 |
 | Accepted, change nothing (see below) | 114 |
-| Stop the macro with `Macro command … is not available` | 130 |
+| Stop the macro with `Macro command … is not available` | 127 |
 | **All product commands of 6.2** | **1392** |
-| System variables available | 214 of 380 |
+| System variables available | 220 of 380 |
 
 **Accepted and change nothing.** A command is accepted without doing anything only when the rest of the macro works the same without it. These are: the sound card and the playing of sound clips (`SoundClipPlay`, `SoundSetMasterVolume`, `SoundStopPlay`…); DOS printer drivers, ports, cartridges, the print queue and colour printing of the driver (`PrinterAdd`, `PrinterSelectPrs`, `PrinterPause`, `PrintInkColor`…); the mouse driver, the text and graphics screen drivers and their colours, the ruler, the button bar style, Quick Table Lines, Reveal Codes details, Print Preview's own display (`GraphicsScreenSelect`, `DisplayGraphics`, `PrintPreviewInvert`…); font matching and graphics fonts; defaults of Setup this program keeps in the document only (`RedlineMethodSetup`, `BaselinePlacementSetup`, `ToAUnderlining`…); locations of files it does not keep apart (`LocationOfGraphicsFiles`, `LocationOfWritingTools`, the shared paths…); and ways of working this program has in one way only (`FastSave`, `FormatForDefaultPrinter`…). `PersonalInfoSelect` is accepted because the program keeps one set of personal information; `MergeDataFile` (the data file whose field names 6.2 offers while you type a form) because this program offers no such list and a merge names its data file itself.
 
@@ -325,14 +327,14 @@ The language of WordPerfect 6.2 knows 1,489 commands. 1,392 of them are product 
 - **Printing to a file** (`PrinterPortFilename`), the code page of a document (`ConvertCodePage`), selecting a labels file (`LabelsFileSelect`).
 - **Sending a fax:** `FaxFile`, `FaxRasterize`, `FaxRasterizeCover`, and every step of a fax (`FaxBegin`, `FaxDestination`, `FaxParameters`, `FaxEnd`, `FaxScheduleBegin`, `FaxScheduleEnd`, `FaxStatusBegin`, `FaxStatusEnd`, `FaxDialOutSelect`, `FaxError`): a macro must not go on as if a fax had been sent.
 - **Details of graphics boxes the program does not keep:** overlap, staying on the page, automatic position, line height, rotated text, caption styles, the image editor's dither, halftone, threshold, background and clipboard, the equation editor's fonts and settings, box styles made, named, saved or retrieved by macro, `BoxDlg`.
-- **Borders, fills and lines:** separator lines and spacing of borders, WPG2 patterns, saving and retrieving border, fill and line styles as files, the segments of a line style, `GraphicsLineDlg`, `LineStyleEditDlg`.
+- **Borders, fills and lines:** separator lines of borders, WPG2 patterns, saving and retrieving border, fill and line styles as files, the segments of a line style, `GraphicsLineDlg`, `LineStyleEditDlg`.
 - **Drop caps:** border, fill, kerning, descender and diacritic room, vertical adjustment.
 - **Tables:** per-column cell margins, hard row and column breaks, `TableUndelete`; the number formats of floating cells; renaming a counter level.
-- **Lists, Table of Authorities, outlines, notes:** the box type, style and page format of a list definition, combining and retrieving Table of Authorities sections, outline styles saved, retrieved, by level or numbers only, `OutlineRight`, `OutlineHideShowingBodyText`, the note number shown in the text (`FootnoteNumberDisplay`, `EndnoteNumberDisplay`), the numbering method of line numbers.
+- **Lists, Table of Authorities, outlines, notes:** the box type, style and page format of a list definition, combining and retrieving Table of Authorities sections, outline styles saved, retrieved, by level or numbers only, `OutlineRight`, `OutlineHideShowingBodyText`, the numbering method of line numbers.
 - **Files:** label files made or described, templates made or described, a set of personal information deleted, printing the data file of a merge (`MergePrintText`), `SaveTempDoc`.
 - **Menus of functions that are not here:** `SpecialCodesDlg`, `PrintSetupDlg`, `DocSummarySelectDlg`.
 - **Others:** `GoToMail`, `GetProfileData`, `CtrlNumPlus`.
-- **System variables:** those about the mouse, printing, the shell and network, most fields of the document summary, and the settings named above. `?KeyAlt`, `?KeyCtrl` and `?KeyLeftShift` say which of these keys was held with the key pressed last (`?KeyRightShift` and the lock keys are 0).
+- **System variables:** those about the mouse, printing, the shell and network, most fields of the document summary, and the settings named above. `?KeyAlt`, `?KeyCtrl` and `?KeyLeftShift` say which of these keys was held with the key pressed last (`?KeyRightShift` and the lock keys are 0). `?KeyPressed` is the number of the key pressed last as the keyboard in use has it (for a key the keyboard gives a macro, the number of that entry, which `PRESSKEY` plays), `?OriginalKey` its number without the keyboard.
 
 The programming commands of the language (variables, loops, procedures, handlers, prompts, dialogs) are all there, with the differences listed below.
 
@@ -360,6 +362,6 @@ The programming commands of the language (variables, loops, procedures, handlers
 - **`ConvertCaseInitialCaps`** capitalises every word of the block.
 - **`Type` and QuickCorrect.** As in 6.2, the quotes a macro types become smart quotes when QuickCorrect has them on (after a digit always a straight mark, as 6.2 types `5"` from a macro); words are not replaced as they would be when you type them.
 - **Blocks and styles as in 6.2.** `BlockOn(ParagraphMode!)` selects the paragraph of the cursor; `HardReturn` inside a paragraph style ends the style, as Enter does. Codes a macro inserts with Auto Code Placement on go to the start of the paragraph or page in the order they were inserted.
-- **The boxes of `GETSTRING`, `GETNUMBER`, `GETUNITS`, `MENULIST` and `DLGCREATE`** look as in 6.2: a blank line at the top, the entry field in a box of its own, controls one under the other with a blank line between, OK and Cancel at the bottom right.
+- **The boxes of `GETSTRING`, `GETNUMBER`, `GETUNITS`, `MENULIST` and `DLGCREATE`** look as in 6.2: a blank line at the top, the entry field in a box of its own, controls one under the other with a blank line between, OK and Cancel at the bottom right. A control given a column and row stands there counted from the corner of the box, and the box is as large as its controls need; a label three or more rows high is a frame with its title in the top line round the controls in it; a drop-down list shows its choice with an arrow; from the tenth control on, a control shows a letter instead of its number.
 - **The menu.** **Tools**, **Macro** has Play, Record and Control, as in 6.2, and also Stop and Edit. The boxes are called Macro and Define macro, not Play Macro and Record Macro.
 - **Commands of functions that are not in this program** stop the macro with `Macro command … is not available`; see the lists above and [For WordPerfect 6 Users](For-WordPerfect-6-Users).

@@ -118,7 +118,7 @@ pub fn code_text(c: &Code) -> String {
                 parts.push(format!("Hdr {}", o.header_rows));
             }
             if o.pad != d.pad {
-                parts.push(format!("Spacing {}", o.pad.iter().map(|p| fmt_inches(*p)).collect::<Vec<_>>().join(",")));
+                parts.push(format!("Spacing {}", o.pad.iter().map(|p| crate::doc::fmt_inches_fine(*p)).collect::<Vec<_>>().join(",")));
             }
             if o.neg_paren {
                 parts.push("Neg ()".into());

@@ -143,8 +143,7 @@ impl Screen for HiddenBox {
             }
         }
         let by = y + h - 2;
-        let e = dlg::button(wp, g, x + w - 20, by, "OK", self.at != 3, Input::Func(Func::Exit));
-        dlg::button(wp, g, e + 2, by, "Cancel", self.at == 3, Input::Func(Func::Cancel));
+        let e = dlg::ok_cancel(wp, g, x, w, by, self.at != 3, self.at == 3, Input::Func(Func::Exit)) + 8;
         match self.at {
             2 => g.cursor = Some((x + w - 19, by)),
             3 => g.cursor = Some((e + 3, by)),
@@ -639,11 +638,39 @@ pub fn quickformat(wp: &mut Wp) {
             .prefix("QuickFormat is on: ");
             wp.push(s);
         }
+        // (6.2: the QuickFormat box, Style Name and the update of the
+        // style; OK copies the format, fonts and paragraph alike)
+        (None, _) if dlg::on() => {
+            let s = quickformat_box62();
+            wp.push(s);
+        }
         (None, _) => {
             let s = quick_copy_menu(wp);
             wp.push(s);
         }
     }
+}
+
+/// The QuickFormat box of 6.2: the name of the style 6.2 makes and the
+/// automatic update of it are shown dim (this program copies the format
+/// itself, without a style); OK copies the fonts, attributes and
+/// paragraph format at the cursor (or the start of the block), Cancel
+/// copies nothing.
+fn quickformat_box62() -> Box<dyn Screen> {
+    use crate::menus::{Edit, Form, Item};
+    let items = vec![
+        Item { key: '1', labels: vec!["~Style Name:"], value: std::rc::Rc::new(|_| vec!["[ QuickFmt1    ↓]".into()]), edit: Edit::None },
+        Item { key: '2', labels: vec!["~Allow Automatic Update of Style in Document"], value: std::rc::Rc::new(|_| vec!["Yes".into()]), edit: Edit::None },
+    ];
+    let mut form = Form::new("QuickFormat", items);
+    form.checks = vec!['2'];
+    form.cancel = Some(std::rc::Rc::new(|_| {}));
+    crate::fmtmenu::FormOnClose::new(form, |wp| {
+        let at = wp.ed_ref().block_range().map(|r| r.0).unwrap_or(wp.ed_ref().cursor);
+        quick_set(Some(quick_capture(wp.ed_ref(), at, true)));
+        wp.ed().block_anchor = None;
+        wp.flash("QuickFormat on: Block text, press Shift-F8");
+    })
 }
 
 fn quick_copy_menu(_wp: &Wp) -> Box<dyn Screen> {
@@ -1422,14 +1449,16 @@ mod tests {
         wp.input(Input::Func(Func::Format));
         keys(&mut wp, "q3");
         assert!(quick_armed().is_none());
-        // 6.x: Shift-F8, 9, 1 (fonts and attributes); block; Shift-F8
+        // 6.x: Shift-F8, 9, the QuickFormat box, OK (fonts, attributes and the
+        // paragraph's format, as 6.2 copies them); block; Shift-F8
         crate::dlg::set(true);
         let mut wp = wp_with(quick_doc());
         wp.ed().cursor = 5;
         wp.input(Input::Func(Func::Format));
-        keys(&mut wp, "91");
+        keys(&mut wp, "9");
+        wp.input(Input::Func(Func::Exit));
         assert!(!wp.has_screens());
-        assert!(quick_armed().is_some_and(|q| q.para.is_none()));
+        assert!(quick_armed().is_some_and(|q| q.para.is_some()));
         let a = wp.ed_ref().doc.els.iter().position(|e| *e == El::Ch('p')).unwrap();
         wp.ed().cursor = a;
         wp.input(Input::Func(Func::Block));
@@ -1438,7 +1467,7 @@ mod tests {
         }
         wp.input(Input::Func(Func::Format));
         let t = shown(&wp.ed_ref().doc);
-        assert!(t.contains("\n[Just:Left][Font:Arial 14pt][BOLD]plain[bold][Font:Courier New 12pt] one"), "{t}");
+        assert!(t.contains("[Font:Arial 14pt][BOLD]plain[bold][Font:Courier New 12pt] one"), "{t}");
         quick_set(None);
         crate::dlg::set(false);
     }

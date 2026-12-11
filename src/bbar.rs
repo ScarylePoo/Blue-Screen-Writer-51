@@ -539,8 +539,7 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, rows: &[String], k: usize, choi
         }
     }
     let ok = 1 + choices.len();
-    let bx = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", focus.is(ok), Input::Func(Func::Exit));
-    dlg::button(wp, g, bx + 2, y + h - 2, "Cancel", focus.is(ok + 1), Input::Func(Func::Cancel));
+    let bx = dlg::ok_cancel(wp, g, x, w, y + h - 2, focus.is(ok), focus.is(ok + 1), Input::Func(Func::Exit)) + 8;
     g.cursor = Some(match focus.at {
         0 => (lx + 2, y + 3 + k - top),
         n if n < ok => (lx + lw + 5, y + 2 + n),
@@ -919,8 +918,7 @@ impl Screen for BarEdit {
                 g.text(x + 3, y + bh - 2, "Move with the arrows, Enter when done", dlg::MN);
             }
             let ok = 1 + choices.len();
-            let bx = dlg::button(wp, g, x + bw - 20, y + bh - 2, "OK", at == 0 || at == ok, Input::Func(Func::Exit));
-            dlg::button(wp, g, bx + 2, y + bh - 2, "Cancel", at == ok + 1, Input::Func(Func::Cancel));
+            let bx = dlg::ok_cancel(wp, g, x, bw, y + bh - 2, at == 0 || at == ok, at == ok + 1, Input::Func(Func::Exit)) + 8;
             g.cursor = Some(match at {
                 0 => (lx + 2, y + 3 + k - top),
                 n if n < ok => (lx + lw + 5, y + 2 + n),
@@ -1044,8 +1042,7 @@ impl Screen for Pick {
         let e = g.text(c, fr, &self.find, st);
         g.cursor = Some((e, fr));
         if dlg::on() {
-            let bx = dlg::button(wp, g, x + w - 18, fr + 1, "OK", !self.focus.is(2), Input::Func(Func::Enter));
-            dlg::button(wp, g, bx + 2, fr + 1, "Cancel", self.focus.is(2), Input::Func(Func::Cancel));
+            let bx = dlg::ok_cancel(wp, g, x, w, fr + 1, !self.focus.is(2), self.focus.is(2), Input::Func(Func::Enter)) + 8;
             match self.focus.at {
                 1 => g.cursor = Some((x + w - 17, fr + 1)),
                 2 => g.cursor = Some((bx + 3, fr + 1)),
@@ -1118,8 +1115,7 @@ impl Screen for Options {
         g.text(x + 27, y + 5, "(the buttons show their", dlg::BOX);
         g.text(x + 27, y + 6, "names)", dlg::BOX);
         let n = POS.len();
-        let bx = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", self.focus.at <= n, Input::Func(Func::Exit));
-        dlg::button(wp, g, bx + 2, y + h - 2, "Cancel", self.focus.is(n + 1), Input::Func(Func::Cancel));
+        let bx = dlg::ok_cancel(wp, g, x, w, y + h - 2, self.focus.at <= n, self.focus.is(n + 1), Input::Func(Func::Exit)) + 8;
         g.cursor = Some(match self.focus.at {
             k if k < n => (x + 10, y + 3 + k),
             k if k == n => (x + w - 19, y + h - 2),

@@ -1047,7 +1047,7 @@ impl Writer {
         // the cell margins as 5.1 counts them (see `wp5::pad_from_file`)
         let (pad, changed) = crate::wp5::pad_to_file(opt.pad);
         if changed {
-            self.lose("spacing of table cells below 0.017\" at the left or right, or more than 2\"");
+            self.lose("spacing of table cells of more than 2\"");
         }
         let mut p = Pay::new(base + 24 + 5 * n + 2)
             .b(5, 10)
@@ -1442,7 +1442,7 @@ pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
     printer.extend_from_slice(&d0[..24]);
     printer.extend_from_slice(&[0; 13]);
     printer.extend_from_slice(&d0[24..]);
-    let mut packets: Vec<(u16, Vec<u8>)> = vec![(6, vec![0x08, 0x23, 0x7C, 0x00, 0x78, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), (7, names), (12, printer), (15, recs)];
+    let mut packets: Vec<(u16, Vec<u8>)> = vec![(6, crate::wp5::packet6()), (7, names), (12, printer), (15, recs)];
     let s = &doc.summary;
     if [&s.descriptive_name, &s.subject, &s.author, &s.typist, &s.comments, &s.doc_type].iter().any(|t| !t.trim().is_empty()) {
         packets.push((1, summary(s)));
@@ -1499,6 +1499,30 @@ mod tests {
         assert!(matches!(b.els.first(), Some(El::Code(Code::Fmt(Fmt::Paper(p)))) if (p.w, p.h) == (d.init.page_width, d.init.page_height)), "{:?}", b.els.first());
         b.els.remove(0);
         b
+    }
+
+    /// Fixed row heights: this version's files say who wrote them (packet
+    /// 6, "BSW5" and the version) and read back as written; a file of a
+    /// version before 2.0.9 (packet 6 with eight bytes of 0 behind 5.1's),
+    /// which held the height of the text, gets the line and spacing added;
+    /// a file of 5.1 (8 bytes) is read as it is.
+    #[test]
+    fn fixed_row_heights_of_earlier_versions() {
+        use crate::tables::tblx::{RowX, TblX};
+        let mut d = Document::new();
+        d.els = crate::tables::new_table(2, 3, 4800);
+        let rows: Vec<usize> = d.els.iter().enumerate().filter(|(_, e)| matches!(e, El::Code(Code::Row))).map(|(k, _)| k).collect();
+        for (k, at) in rows.iter().enumerate().rev() {
+            d.els.insert(at + 2, El::Code(Code::TblX(TblX::Row(RowX { height: Some(600), single: k == 1, mar: None }))));
+        }
+        let heights = |d: &Document| d.els.iter().filter_map(|e| if let El::Code(Code::TblX(TblX::Row(x))) = e { x.height } else { None }).collect::<Vec<_>>();
+        let f = write(&d);
+        let p6 = f.windows(12).position(|w| w[..8] == [0x08, 0x23, 0x7C, 0x00, 0x78, 0, 0, 0] && &w[8..] == b"BSW5").expect("marked packet 6");
+        assert_eq!(heights(&read(&f).unwrap()), vec![600, 600, 600]);
+        // (as 2.0.8 wrote it)
+        let mut old = f.clone();
+        old[p6 + 8..p6 + 16].fill(0);
+        assert_eq!(heights(&read(&old).unwrap()), vec![600 + 48 + 120, 600 + 16 + 120, 600 + 16 + 120 + 48]);
     }
 
     #[test]

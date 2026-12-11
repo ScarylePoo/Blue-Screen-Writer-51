@@ -155,7 +155,9 @@ pub fn code_to_str(c: &Code) -> String {
                 TblPos::Full => ('F', 0),
                 TblPos::Set(x) => ('S', x),
             };
-            format!("TblOpt|{}|{}|{}|{}|{}|{}|{pos}|{x}|{}|{}", o.header_rows, o.pad[0], o.pad[1], o.pad[2], o.pad[3], o.neg_paren as u8, o.gray, o.no_auto_row as u8)
+            // (the spacing in the scale of the earlier versions, `pad_to_old`)
+            let pad = pad_to_old(o.pad);
+            format!("TblOpt|{}|{}|{}|{}|{}|{}|{pos}|{x}|{}|{}", o.header_rows, pad[0], pad[1], pad[2], pad[3], o.neg_paren as u8, o.gray, o.no_auto_row as u8)
         }
         // CellFmt|left|right|top|bottom|shade — a line is `-` (not set)
         // or 0 None … 6 Extra Thick
@@ -169,6 +171,7 @@ pub fn code_to_str(c: &Code) -> String {
             format!("NumT|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", *scope as u8, f.kind as u8, f.digits, f.commas as u8, f.round as u8, f.neg as u8, f.cur_on as u8, f.cur_align as u8, f.currency, f.date)
         }
         Code::CellOpt(o) => format!("CellOpt|{}|{}|{}", o.lock as u8, o.ignore as u8, o.valign as u8),
+        Code::TblX(crate::tables::tblx::TblX::Row(r)) => crate::tables::tblx::to_stream(&crate::tables::tblx::TblX::Row(row_to_old(*r))),
         Code::TblX(x) => crate::tables::tblx::to_stream(x),
         Code::NumVal { val, shown } => format!("NumV|{}|{}", esc(val), esc(shown)),
         Code::RevOn { del, author, date } => format!("Rev|{}|{}|{}", *del as u8, esc(author), esc(date)),
@@ -294,10 +297,12 @@ pub fn str_to_code(s: &str) -> Option<Code> {
         "Join" => Code::Join { cols: p(1).parse().unwrap_or(1), rows: p(2).parse().unwrap_or(1) },
         "TblOpt" => {
             let d = TblOpt::default();
-            let pad = |k: usize| p(k + 2).parse::<i32>().map(|v| v.max(0)).unwrap_or(d.pad[k]);
+            // (in the scale of the earlier versions, `pad_from_old`; what
+            // cannot be read is their default, as there)
+            let pad = |k: usize| p(k + 2).parse::<i32>().unwrap_or(PAD_OLD[k]);
             Code::TblOpt(TblOpt {
                 header_rows: p(1).parse().unwrap_or(0),
-                pad: [pad(0), pad(1), pad(2), pad(3)],
+                pad: pad_from_old([pad(0), pad(1), pad(2), pad(3)]),
                 neg_paren: p(6) == "1",
                 pos: match p(7) {
                     "R" => TblPos::Right,
@@ -332,7 +337,10 @@ pub fn str_to_code(s: &str) -> Option<Code> {
             }
         }
         "CellOpt" => Code::CellOpt(CellOpt { lock: p(1) == "1", ignore: p(2) == "1", valign: [VAlign::Top, VAlign::Center, VAlign::Bottom][p(3).parse::<usize>().unwrap_or(0).min(2)] }),
-        "TblX" => Code::TblX(crate::tables::tblx::from_stream(&parts[1..])?),
+        "TblX" => Code::TblX(match crate::tables::tblx::from_stream(&parts[1..])? {
+            crate::tables::tblx::TblX::Row(r) => crate::tables::tblx::TblX::Row(row_from_old(r)),
+            x => x,
+        }),
         "NumV" => Code::NumVal { val: unesc(p(1)), shown: unesc(p(2)) },
         "Rev" => Code::RevOn { del: p(1) == "1", author: unesc(p(2)), date: unesc(p(3)) },
         "RevOff" => Code::RevOff { del: p(1) == "1" },
@@ -548,8 +556,18 @@ pub fn write(doc: &Document) -> String {
         // (type, account and keywords only when there are any)
         if [&s.doc_type, &s.account, &s.keywords].iter().all(|t| t.is_empty()) { String::new() } else { format!("|{}|{}|{}", esc(&s.doc_type), esc(&s.account), esc(&s.keywords)) }
     ));
+    // (fixed row heights in the stream's scale, `fixed_heights`)
+    let old_scale;
+    let els: &[El] = if has_fixed_height(&doc.els) {
+        let mut v = doc.els.clone();
+        fixed_heights(&mut v, true);
+        old_scale = v;
+        &old_scale
+    } else {
+        &doc.els
+    };
     let mut run = String::new();
-    for e in &doc.els {
+    for e in els {
         match e {
             El::Ch(c) => run.push(*c),
             El::Code(c) => {
@@ -571,6 +589,140 @@ pub fn write(doc: &Document) -> String {
         out.push('\n');
     }
     out
+}
+
+/// The spacing of table cells and the margins and fixed heights of rows
+/// are kept on disk, in every stream (documents, the stream in a .docx,
+/// notes, headers and boxes inside it, initial codes, styles and style
+/// libraries, Setup's Initial Codes, recovery and revision files), in the
+/// scale of the versions before 2.0.9, which they read and write back
+/// unchanged: so a file goes to and fro between this version and 2.0.8
+/// without its tables changing.  That layout had no line widths and no top
+/// spacing of its own: the text stood the left (right) spacing from the
+/// column's boundary without the width of the line, and the line between
+/// two rows was 0.05" high with 5.1's top spacing of 0.1" in it; its
+/// default, `[120, 120, 0, 0]` (`doc::PAD_OLD`), is 5.1's `PAD_51`.  Each
+/// code is converted by itself, when it is written (`pad_to_old`,
+/// `row_to_old`) and read (`pad_from_old`, `row_from_old`), so a code is
+/// converted exactly once wherever it is nested, and reading gives back
+/// every value written; fixed row heights need the table around them and
+/// are converted with the text they stand in (`fixed_heights`).
+///
+/// One loss is the earlier versions' alone: a top spacing below 0.1" is
+/// negative there; they read it as 0 (this version's 0.1") and write that.
+fn pad_to_old(p: [i32; 4]) -> [i32; 4] {
+    if as_208() {
+        return p;
+    }
+    [p[0] + 20, p[1] + 20, p[2] - 120, p[3]]
+}
+
+/// The spacing of a stream as 5.1's (see `pad_to_old`): left and right
+/// 0.017" less, top 0.1" more.
+fn pad_from_old(p: [i32; 4]) -> [i32; 4] {
+    if as_208() {
+        // (2.0.8 reads a negative value as 0)
+        return p.map(|v| v.max(0));
+    }
+    [(p[0] - 20).max(0), (p[1] - 20).max(0), (p[2] + 120).max(0), p[3].max(0)]
+}
+
+// For the tests: read and write as 2.0.8 did (its values as they are;
+// a negative spacing of the table read as 0, a row's numbers kept).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static AS_208: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn as_208() -> bool {
+    AS_208.with(|c| c.get())
+}
+
+#[cfg(not(test))]
+fn as_208() -> bool {
+    false
+}
+
+/// A row's margins in the stream's scale (`pad_to_old`): the top one
+/// 0.1" less.
+fn row_to_old(mut r: crate::tables::tblx::RowX) -> crate::tables::tblx::RowX {
+    if as_208() {
+        return r;
+    }
+    if let Some(m) = r.mar.as_mut() {
+        m[0] -= 120;
+    }
+    r
+}
+
+fn row_from_old(mut r: crate::tables::tblx::RowX) -> crate::tables::tblx::RowX {
+    if as_208() {
+        return r;
+    }
+    if let Some(m) = r.mar.as_mut() {
+        *m = [(m[0] + 120).max(0), m[1].max(0)];
+    }
+    r
+}
+
+/// What a fixed row height of the stream (in the earlier versions the
+/// height of the row's text) leaves out of the whole row's (5.1's, this
+/// version's, `TableGeom::text_room`): the line above the row, the double
+/// one of a new table above the first row and a single one above the
+/// others; the spacing above and below the text, the row's own (Row
+/// Format) or the table's (its `[Tbl Opt]`, else 5.1's default); below the
+/// last row the table's bottom line, a double one.  The lines are fixed
+/// constants, not the lines the table has, and everything else is in the
+/// table's own codes, so writing and reading take the same amount off and
+/// put it back: what is written is read back exactly.
+fn row_extra(row: usize, rows: usize, pad: [i32; 4], mar: Option<[i32; 2]>) -> i32 {
+    use crate::layout::line_w;
+    let [top, bottom] = mar.unwrap_or([pad[2], pad[3]]);
+    let line = line_w(if row <= 1 { LineStyle::Double } else { LineStyle::Single });
+    let below = if row == rows { line_w(LineStyle::Double) } else { 0 };
+    line + top + bottom + below
+}
+
+/// The fixed row heights of the tables of `els` (not those nested in
+/// notes, headers or boxes: each of those is a stream of its own, written
+/// and read by itself) into the stream's scale (`to_old`) or back.  The
+/// margins of the rows and the table's spacing are this version's (codes
+/// read are converted already, codes to write are converted later).
+fn fixed_heights(els: &mut [El], to_old: bool) {
+    use crate::tables::tblx::TblX;
+    if as_208() {
+        return;
+    }
+    let mut i = 0;
+    while i < els.len() {
+        if !matches!(els[i], El::Code(Code::TblDef { .. })) {
+            i += 1;
+            continue;
+        }
+        let end = els[i..].iter().position(|e| matches!(e, El::Code(Code::TblOff))).map_or(els.len(), |p| i + p);
+        let rows = els[i..end].iter().filter(|e| matches!(e, El::Code(Code::Row))).count();
+        let pad = els[i..end].iter().find_map(|e| if let El::Code(Code::TblOpt(o)) = e { Some(o.pad) } else { None }).unwrap_or(PAD_51);
+        let mut row = 0;
+        for e in &mut els[i..end] {
+            match e {
+                El::Code(Code::Row) => row += 1,
+                El::Code(Code::TblX(TblX::Row(x))) => {
+                    let extra = row_extra(row, rows, pad, x.mar);
+                    if let Some(h) = x.height.as_mut() {
+                        *h = if to_old { *h - extra } else { (*h + extra).max(0) };
+                    }
+                }
+                _ => {}
+            }
+        }
+        i = end + 1;
+    }
+}
+
+/// Does `els` hold a fixed row height (`fixed_heights` has work to do)?
+fn has_fixed_height(els: &[El]) -> bool {
+    els.iter().any(|e| matches!(e, El::Code(Code::TblX(crate::tables::tblx::TblX::Row(x))) if x.height.is_some()))
 }
 
 pub fn read(s: &str) -> Option<Document> {
@@ -637,6 +789,9 @@ pub fn read(s: &str) -> Option<Document> {
             }
         }
     }
+    if has_fixed_height(&d.els) {
+        fixed_heights(&mut d.els, false);
+    }
     Some(d)
 }
 
@@ -673,8 +828,172 @@ mod tests {
             d.els.push(El::Code(Code::TblOpt(TblOpt { pos, ..Default::default() })));
         }
         let s = write(&d);
-        assert!(s.contains("TblOpt|1|100|0|60|30|1|S|2040|45"), "{s}");
+        // (on disk in the scale of 2.0.8: `pad_to_old`)
+        assert!(s.contains("TblOpt|1|120|20|-60|30|1|S|2040|45"), "{s}");
         assert!(s.contains("CellFmt|0|6|-|-|1"), "{s}");
         assert_eq!(read(&s).unwrap().els, d.els);
+    }
+
+    /// 2.0.8 reading a stream and writing it back (`AS_208`).
+    pub(crate) fn through_208(s: &str) -> String {
+        AS_208.with(|c| c.set(true));
+        let back = write(&read(s).unwrap());
+        AS_208.with(|c| c.set(false));
+        back
+    }
+
+    fn opt(pad: [i32; 4]) -> El {
+        El::Code(Code::TblOpt(TblOpt { pad, header_rows: 1, ..Default::default() }))
+    }
+
+    fn row(height: Option<i32>, mar: Option<[i32; 2]>) -> El {
+        use crate::tables::tblx::{RowX, TblX};
+        El::Code(Code::TblX(TblX::Row(RowX { height, single: false, mar })))
+    }
+
+    /// A table with the spacing `pad` and a row of each kind: fixed
+    /// heights down to below the line and spacing, row margins down to 0.
+    fn table(pad: [i32; 4]) -> Vec<El> {
+        let mut t = crate::tables::new_table(2, 5, 4800);
+        t.insert(1, opt(pad));
+        let rows: Vec<usize> = t.iter().enumerate().filter(|(_, e)| matches!(e, El::Code(Code::Row))).map(|(k, _)| k).collect();
+        let kinds = [row(Some(600), None), row(Some(60), None), row(None, Some([0, 0])), row(Some(20), Some([0, 40])), row(Some(900), Some([300, 150]))];
+        for (k, at) in rows.iter().enumerate().rev() {
+            t.insert(at + 2, kinds[k].clone());
+        }
+        t
+    }
+
+    /// Everything a stream holds tables in: the text, a note, a header, a
+    /// graphics box, a delayed code, initial codes, a style.
+    fn sample(pad: [i32; 4]) -> Document {
+        let mut d = Document::new();
+        d.els = table(pad);
+        d.els.push(El::Code(Code::Note { kind: NoteKind::Foot, els: table(pad) }));
+        d.els.push(El::Code(Code::HeadFoot { which: 0, occ: Occurrence::Every, els: table(pad) }));
+        d.els.push(El::Code(Code::Fmt(crate::fmt::Fmt::Delay(1, table(pad)))));
+        let mut b = crate::gfx::GBox::new(crate::gfx::BoxKind::Text);
+        b.text = table(pad);
+        d.els.push(El::Code(Code::GBox(Box::new(b))));
+        d.initial_codes = vec![opt(pad), row(Some(500), Some([10, 0]))];
+        d.styles = vec![StyleDef { name: "T".into(), on: table(pad), ..Default::default() }];
+        d
+    }
+
+    /// The on-disk scale is that of 2.0.8 and earlier, for every stream:
+    /// a document of this version goes through 2.0.8 (read and written
+    /// back) any number of times and comes back as it was; only a top
+    /// spacing below 0.1" cannot be held there and comes back as 0.1".
+    #[test]
+    fn tables_survive_trips_through_2_0_8() {
+        for pad in [PAD_51, [220, 160, 180, 36], [0, 10, 120, 0], [2400, 2400, 2400, 2400], [100, 100, 0, 30], [5, 19, 60, 0]] {
+            let d = sample(pad);
+            let s = write(&d);
+            assert!(!s.contains("pad51"), "{s}");
+            // read here as written
+            assert_eq!(read(&s).unwrap().els, d.els, "{pad:?}");
+            assert_eq!(read(&s).unwrap().initial_codes, d.initial_codes);
+            assert_eq!(read(&s).unwrap().styles, d.styles);
+            // what 2.0.8 cannot hold: a top below 0.1" (it comes back as
+            // 0.1"; a row of fixed height with the table's spacing keeps
+            // the room for its text and grows by as much)
+            let mut want = sample([pad[0], pad[1], pad[2].max(120), pad[3]]);
+            if pad[2] < 120 {
+                let grow = |els: &mut Vec<El>| {
+                    for e in els.iter_mut() {
+                        if let El::Code(Code::TblX(crate::tables::tblx::TblX::Row(x))) = e {
+                            if let (Some(h), None) = (x.height.as_mut(), x.mar) {
+                                *h += 120 - pad[2];
+                            }
+                        }
+                    }
+                };
+                grow(&mut want.els);
+                for e in want.els.iter_mut() {
+                    match e {
+                        El::Code(Code::Note { els, .. } | Code::HeadFoot { els, .. } | Code::Fmt(crate::fmt::Fmt::Delay(_, els))) => grow(els),
+                        El::Code(Code::GBox(b)) => grow(&mut b.text),
+                        _ => {}
+                    }
+                }
+                grow(&mut want.styles[0].on);
+            }
+            let mut s = s;
+            for trip in 1..=3 {
+                s = through_208(&s);
+                let back = read(&s).unwrap();
+                assert_eq!(back.els, want.els, "{pad:?} trip {trip}");
+                assert_eq!(back.initial_codes, want.initial_codes, "{pad:?} trip {trip}");
+                assert_eq!(back.styles, want.styles, "{pad:?} trip {trip}");
+                // and written here again: the same text
+                s = write(&back);
+            }
+        }
+    }
+
+    /// What 2.0.8 wrote, read here once: its default table is 5.1's, its
+    /// values 0.017" less at the left and right and 0.1" more at the top;
+    /// a row's top margin 0.1" more; a fixed height (its text's) gets the
+    /// line and spacing.  A default table written here is 2.0.8's default.
+    #[test]
+    fn streams_of_2_0_8_are_read_in_5_1_s_scale() {
+        let one = |line: &str| match read(&format!("#WPSTREAM 1\nk{line}\n")).unwrap().els.as_slice() {
+            [El::Code(c)] => c.clone(),
+            x => panic!("{x:?}"),
+        };
+        let pad = |c: Code| if let Code::TblOpt(o) = c { o.pad } else { panic!() };
+        assert_eq!(pad(one("TblOpt|0|120|120|0|0|0|L|0|10|0")), PAD_51);
+        assert!(matches!(one("TblOpt|0|120|120|0|0|0|L|0|10|0"), Code::TblOpt(o) if o.is_default()));
+        // 0.2", 0.15", 0.05", 0.03" there
+        assert_eq!(pad(one("TblOpt|0|240|180|60|36|0|L|0|10|0")), [220, 160, 180, 36]);
+        // nonsense: as there
+        assert_eq!(pad(one("TblOpt|0|x|10|-5|y|0|L|0|10|0")), [100, 0, 115, 0]);
+        // rows: the first with the double line above, the last with the
+        // bottom line, margins and spacing of the row or the table
+        let rows = |opt: &str| {
+            let s = format!("#WPSTREAM 1\nkTbl|2400\n{opt}kRow\nkCell\nkTblX|R|600|0|-|-\nkRow\nkCell\nkTblX|R|600|0|60|30\nkRow\nkCell\nkTblX|R|-|0|0|0\nkRow\nkCell\nkTblX|R|500|0|-|-\nkTblOff\n");
+            let d = read(&s).unwrap();
+            let v: Vec<_> = d.els.iter().filter_map(|e| if let El::Code(Code::TblX(crate::tables::tblx::TblX::Row(r))) = e { Some((r.height, r.mar)) } else { None }).collect();
+            // (and written back as it was)
+            assert!(write(&d).ends_with(&s["#WPSTREAM 1\n".len()..]), "{}", write(&d));
+            v
+        };
+        assert_eq!(rows(""), vec![(Some(600 + 48 + 120), None), (Some(600 + 16 + 180 + 30), Some([180, 30])), (None, Some([120, 0])), (Some(500 + 16 + 120 + 48), None)]);
+        // the table's spacing: 0.05" and 0.03" there are 0.15" and 0.03"
+        assert_eq!(rows("kTblOpt|0|240|180|60|36|0|L|0|10|0\n")[3], (Some(500 + 16 + 180 + 36 + 48), None));
+        // the default written here
+        assert!(code_to_str(&Code::TblOpt(TblOpt::default())).starts_with("TblOpt|0|120|120|0|0|"));
+        assert_eq!(code_to_str(&Code::TblOpt(TblOpt { pad: [220, 160, 180, 36], ..Default::default() })), "TblOpt|0|240|180|60|36|0|L|0|10|0");
+    }
+
+    /// Setup's Initial Codes and style libraries: the same scale as
+    /// documents (what 2.0.8 stored reads the same every time).
+    #[test]
+    fn setup_initial_codes_and_style_libraries_keep_their_tables() {
+        let mut s = crate::settings::Settings::default();
+        s.set_initial_code_els(&[opt([240, 120, 60, 0]), row(Some(300), None)]);
+        assert!(!s.initial_codes.contains("pad51"), "{}", s.initial_codes);
+        assert!(s.initial_codes.contains("TblOpt|1|260|140|-60|0|"), "{}", s.initial_codes);
+        for _ in 0..2 {
+            assert_eq!(s.initial_code_els(), vec![opt([240, 120, 60, 0]), row(Some(300), None)]);
+        }
+        // (as 2.0.8 stored them)
+        s.initial_codes = "kTblOpt|1|240|120|0|0|0|L|0|10|0\\nkTblX|R|300|0|-|-".into();
+        for _ in 0..2 {
+            // (a row's height outside a table: as it is)
+            assert_eq!(s.initial_code_els(), vec![opt([220, 100, 120, 0]), row(Some(300), None)]);
+        }
+        s.set_initial_code_els(&[]);
+        assert!(s.initial_codes.is_empty());
+        // a style library
+        let dir = std::env::temp_dir().join(format!("bsw_stylib_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.sty");
+        let st = StyleDef { name: "T".into(), on: table([0, 10, 150, 30]), ..Default::default() };
+        crate::styles::save_library(&p, std::slice::from_ref(&st)).unwrap();
+        assert_eq!(crate::styles::load_library(&p).unwrap(), vec![st.clone()]);
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("TblOpt\\p1\\p20\\p30\\p30\\p30"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

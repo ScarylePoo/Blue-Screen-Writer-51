@@ -60,11 +60,11 @@ fn format_boxes_have_the_numbers_of_6_2() {
     shows(F::Format, "2", &["Margin Format", "1. Left Margin", "4. Bottom Margin"]);
     shows(F::Format, "31", &["Page Numbering", "1. Page Number Position...", "2. Page Number...", "6. Page Number Format", "7. Insert Formatted Page Number"]);
     shows(F::Format, "39", &["Suppress (This Page Only)", "1. Header A", "2. Header B", "3. Footer A", "4. Footer B", "7. Page Numbering", "8. Print Page Number at Bottom Center", "A. Suppress All"]);
-    shows(F::Format, "4", &["Document Format", "1. Document Initial Codes...", "2. Initial Codes Setup...", "3. Initial Font...", "4. Summary...", "5. Redline Method", "7. Display Pitch", "8. Baseline Placement"]);
+    shows(F::Format, "4", &["Document Format", "1. Document Initial Codes...", "2. Initial Codes Setup...", "3. Initial Font...", "4. Summary...", "5. Redline Method", "7. Display Pitch:", "(■) Automatic", "( ) Manual", "8. [ ] Baseline Placement"]);
     shows(F::Format, "5", &["Header/Footer/Watermark", "1. Headers", "2. Footers", "3. Watermarks"]);
     shows(F::Format, "51a", &["Header A", "1. (■) All Pages", "2. ( ) Even Pages", "3. ( ) Odd Pages", "Create", "Edit", "Off", "Cancel"]);
     shows(F::Format, "6", &["Character Format", "1. Decimal/Align Character", "2. Thousands Separator", "5. Create Overstrike...", "6. Edit Overstrike...", "8. Drop Cap..."]);
-    let wp = shows(F::Format, "7", &["Other Format", "2. Conditional End of Page", "3. Widow/Orphan Protect", "6. Advance...", "7. Language...", "9. Printer Functions...", "U. Underline", "B. Border Options"]);
+    let wp = shows(F::Format, "7", &["Other Format", "1. [ ] Block Protect", "2. [ ] Conditional End of Page", "Number of Lines to Keep Together:  0", "3. [ ] Widow/Orphan Protect", "4. [ ] End Centering/Alignment", "6. Advance...", "7. Language...  English - U.S.", "9. Printer Functions..."]);
     assert!(!screen(&wp).contains("Overstrike") && !screen(&wp).contains("Decimal"), "they are in Character Format");
     shows(F::Format, "76", &["Advance", "1. Left from Cursor", "2. Right from Cursor", "3. From Left Edge of Page", "4. Up from Cursor", "5. Down from Cursor", "6. From Top of Page"]);
     shows(F::Format, "79", &["Printer Functions", "1. Word Spacing Justification Limits", "3. Kerning", "4. Leading Adjustment", "5. Printer Command", "6. Word Spacing"]);
@@ -97,7 +97,9 @@ fn format_numbers_of_6_2_do_what_they_name() {
     let mut wp = open(true, F::Format, "7611\"");
     wp.input(Input::Func(F::Enter));
     assert!(has(&wp, |c| matches!(c, Code::Fmt(Fmt::Adv(crate::fmt::Adv::Left, 1200)))), "{}", codes(&wp));
-    let mut wp = open(true, F::Format, "77fr");
+    // (7 Language: the list of languages, French the fifth)
+    let mut wp = open(true, F::Format, "775");
+    assert!(screen(&wp).contains("French - National"), "{}", screen(&wp));
     wp.input(Input::Func(F::Enter));
     assert!(has(&wp, |c| matches!(c, Code::Fmt(Fmt::Lang(l)) if l == "FR")), "{}", codes(&wp));
     // Character: 1 Decimal/Align Character, 2 Thousands Separator, 5 Create Overstrike
@@ -153,10 +155,10 @@ fn setup_boxes_have_the_numbers_of_6_2() {
     shows(F::Setup, "234", &["Window Options", "1. [", "] Framed Window", "] Hor. Scroll Bar (Text)", "] Vert. Scroll Bar (Text)", "4. [", "] Ruler (Graphics)", "] Display Comments", "8. Status Line"]);
     // the letters work as before
     shows(F::Setup, "2s4", &["Window Options"]);
-    shows(F::Setup, "3", &["Environment", "1. Backup Options...", "2. Beep Options...", "3. Units of Measure...", "7. Prompt for Hyphenation", "K. Alternate Keyboard", "V. Leave Block On", "Y. Typing Replaces Blocked Text", "Q. Typing Aids", "S. Default Save Format"]);
+    shows(F::Setup, "3", &["Environment", "1. Backup Options...", "2. Beep Options...", "3. Units of Measure...", "7. Prompt for Hyphenation", "K. [ ] WP 5.1 Keyboard (F1 = Cancel)", "V. [ ] Leave Block On", "Y. [ ] Typing Replaces Blocked Text", "X. Extras of This Program..."]);
     shows(F::Setup, "31", &["Backup", "1. Timed Document Backup", "2. Minutes Between Backups", "3. Back Up Original Document", "D. Backup Directory"]);
     shows(F::Setup, "33", &["Units of Measure", "1. Display and Entry of Numbers", "2. Status Line Display"]);
-    shows(F::Setup, "3q", &["Typing Aids"]);
+    shows(F::Setup, "3x1", &["Typing Aids"]);
     shows(F::Setup, "5", &["Location of Files", "1. Backup Files", "2. Macros/Keyboards", "3. Writing Tools", "5. Style Files", "7. Documents", "T. Template Files"]);
     shows(F::Setup, "4", &["Keyboard Layout"]);
     shows(F::Setup, "i", &["Initial Settings", "Date Format", "Repeat Value"]);
@@ -179,10 +181,11 @@ fn setup_boxes_have_the_numbers_of_6_2() {
     assert_eq!(wp.settings.backup_minutes, 0);
     keys(&mut wp, "1y");
     assert_eq!(wp.settings.backup_minutes, 10);
-    let wp = open(true, F::Setup, "3vy");
-    assert!(wp.settings.block_stays);
-    let wp = open(true, F::Setup, "3vn");
-    assert!(!wp.settings.block_stays);
+    // (V is a check box: on and off)
+    let wp = open(true, F::Setup, "3v");
+    let on = wp.settings.block_stays;
+    let wp = open(true, F::Setup, "3vv");
+    assert_ne!(wp.settings.block_stays, on);
     // Display, I: back to the 5.1 menus
     let wp = open(true, F::Setup, "2i1");
     assert_eq!(wp.settings.interface, "51");
@@ -207,8 +210,8 @@ fn menu_boxes_have_the_numbers_of_6_2() {
     let wp = open(true, F::DateOutline, "4");
     assert!(wp.has_screens() && !has(&wp, |c| matches!(c, Code::Outline(_))), "4 is not a number of the Date box");
     shows(F::ColumnsTable, "", &["Columns/Tables", "1. Columns...", "2. Tables", "3. Math", "4. Floating Cell", "5. Spreadsheet"]);
-    shows(F::ColumnsTable, "1", &["Text Columns", "1. Column Type", "Newspaper", "2. Number of Columns", "3. Distance Between Columns", "5. Column Borders...", "F. Off", "W. Custom Widths"]);
-    shows(F::ColumnsTable, "11", &["1. Newspaper", "2. Balanced Newspaper", "3. Parallel", "4. Parallel with Block Protect"]);
+    shows(F::ColumnsTable, "1", &["Text Columns", "1. Column Type", "(■) Newspaper", "2. Number of Columns:", "3. Distance Between Columns:", "4. Line Spacing Between Rows:", "5. Column Borders...", " Off ", " Custom Widths... "]);
+    shows(F::ColumnsTable, "11", &["1. (■) Newspaper", "2. ( ) Balanced Newspaper", "3. ( ) Parallel", "4. ( ) Parallel with Block Protect"]);
     shows(F::ColumnsTable, "15", &["Column Border", "1. Border Style", "4. Lines"]);
     // OK defines the columns and turns them on; Off ends them
     let mut wp = open(true, F::ColumnsTable, "11223");
@@ -945,7 +948,7 @@ fn boxes_are_spaced_as_in_6_2() {
 /// dim, and OK and Cancel; the 5.1 menu is as it was.
 #[test]
 fn the_mouse_box_has_the_numbers_of_6_2() {
-    let mut wp = shows(F::Setup, "1", &["Mouse", "1. Type...", "2. Port", "3. Double-click Interval", "4. Acceleration Factor", "5. Left-handed Mouse", "(set in your system)", "OK", "Cancel"]);
+    let mut wp = shows(F::Setup, "1", &["Mouse", "1. Type...", "2. Port", "3. Double-click Interval", "4. Acceleration Factor", "5. [ ] Left-handed Mouse", "(100ths of a second)", "OK      Cancel"]);
     // dim: the colour of a choice that is not available
     let mut g = crate::grid::Grid::new(wp.cols, wp.rows, wp.theme.normal);
     wp.draw(&mut g);
@@ -962,7 +965,7 @@ fn the_mouse_box_has_the_numbers_of_6_2() {
     assert_eq!(wp.settings.env.double_click, 60);
     wp.input(Input::Func(F::Cancel));
     assert_eq!(wp.settings.env.double_click, 45);
-    let mut wp = open(true, F::Setup, "1d70");
+    let mut wp = open(true, F::Setup, "1370");
     wp.input(Input::Func(F::Enter));
     wp.input(Input::Func(F::Exit));
     assert_eq!(wp.settings.env.double_click, 70);

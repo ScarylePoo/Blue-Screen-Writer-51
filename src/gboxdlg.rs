@@ -623,15 +623,14 @@ impl Screen for BoxDlg {
             dlg::button(wp, g, x + 11, by, "Previous Home,PgUp", sel(IPrev), Input::Char(act_char(IPrev)));
             dlg::button(wp, g, x + 33, by, "Next Home,PgDn", sel(INext), Input::Char(act_char(INext)));
         }
-        dlg::button(wp, g, x + 58, by, "OK", sel(IOk), Input::Func(Func::Exit));
-        dlg::button(wp, g, x + 66, by, "Cancel", sel(ICancel), Input::Func(Func::Cancel));
+        let ok = dlg::ok_cancel(wp, g, x, w, by, sel(IOk), sel(ICancel), Input::Func(Func::Exit)) - x;
         if let Some(a @ (IHelp | IPrev | INext | IOk | ICancel)) = Some(self.focus) {
             let bx = match a {
                 IHelp => 3,
                 IPrev => 11,
                 INext => 33,
-                IOk => 58,
-                _ => 66,
+                IOk => ok + 3,
+                _ => ok + 10,
             };
             cursor = Some((x + bx, by));
         }
@@ -674,8 +673,7 @@ impl Screen for BoxDlg {
             let e = g.text(fx + 13, fy + 2, &shown, dlg::BOX);
             let ff = self.file_focus.at;
             dlg::button(wp, g, fx + 2, fy + 4, "Built-in Pictures F5", ff == 1, Input::Func(Func::List));
-            let o = dlg::button(wp, g, fx + fw - 20, fy + 4, "OK", ff == 0 || ff == 2, Input::Func(Func::Enter));
-            dlg::button(wp, g, o + 2, fy + 4, "Cancel", ff == 3, Input::Func(Func::Cancel));
+            let o = dlg::ok_cancel(wp, g, fx, fw, fy + 4, ff == 0 || ff == 2, ff == 3, Input::Func(Func::Enter)) + 8;
             cursor = Some(match ff {
                 1 => (fx + 3, fy + 4),
                 2 => (fx + fw - 19, fy + 4),
@@ -833,13 +831,13 @@ impl Screen for SelectBox {
         lit(g, x + 6, y + 8, &format!("{} Ne~xt Box", mark(2)), 3);
         dlg::choice(wp, g, x + 3, y + 10, '4', &format!("{} ~Previous Box", mark(3)), false);
         lit(g, x + 6, y + 10, &format!("{} ~Previous Box", mark(3)), 4);
-        let b = dlg::button(wp, g, x + w - 22, y + h - 2, "Edit", at < 6, Input::Func(Func::Enter));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", at == 6, Input::Func(Func::Cancel));
+        let bs = dlg::buttons(wp, g, x + w - 1, y + h - 2, &[dlg::Btn::key("Edit", at < 6, Input::Func(Func::Enter)), dlg::Btn::key("Cancel", at == 6, Input::Func(Func::Cancel))]);
+        let b = bs[1] - 2;
         let rows = [2, 4, 5, 8, 10];
         g.cursor = cursor.or(Some(match at {
             k if k < 5 => (x + if k == 2 { 14 } else { 6 }, y + rows[k]),
             6 => (b + 3, y + h - 2),
-            _ => (x + w - 21, y + h - 2),
+            _ => (bs[0] + 1, y + h - 2),
         }));
     }
 }

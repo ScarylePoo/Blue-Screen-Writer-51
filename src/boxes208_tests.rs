@@ -102,13 +102,17 @@ fn status_line_shows_the_font() {
     assert!(screen(&wp).contains("Status Line  [Filename ↕]"), "{}", screen(&wp));
     // 4, 8: the list of the three; 2 Font
     keys(&mut wp, "48");
-    has_all(&screen(&wp), &["1. Filename", "2. Font", "3. Nothing"]);
+    // (Q3, 2.0.9: a drop-down in place, as in 6.2)
+    has_all(&screen(&wp), &["│ Filename │", "│ Font     │", "│ Nothing  │"]);
     keys(&mut wp, "2");
     assert!(wp.settings.status_font && wp.settings.filename_on_status);
     // (Cancel: out of the box Window Options the entry opened, to Screen Setup)
     wp.input(Input::Func(F::Cancel));
     assert!(screen(&wp).contains("Status Line  [Font     ↕]"), "{}", screen(&wp));
-    wp.input(Input::Func(F::Exit));
+    // (F7 goes back through Display and Setup, as in 6.2)
+    for _ in 0..3 {
+        wp.input(Input::Func(F::Exit));
+    }
     assert!(!wp.has_screens(), "{}", screen(&wp));
     let s = screen(&wp);
     let last = s.lines().last().unwrap().to_string();
@@ -141,6 +145,9 @@ fn double_sided_printing_is_a_drop_down() {
     has_all(&screen(&wp), &["1. None", "2. Long Edge", "3. Short Edge"]);
     // (Enter keeps the choice the list starts on)
     wp.input(Input::Func(F::Enter));
+    // (F7: back to the Format box, as in 6.2; F7 there leaves it)
+    wp.input(Input::Func(F::Exit));
+    assert!(screen(&wp).contains("═ Format ═"), "{}", screen(&wp));
     wp.input(Input::Func(F::Exit));
     assert!(!wp.has_screens());
     let codes = crate::ui::els_to_prompt(&wp.ed_ref().doc.els);
@@ -201,7 +208,7 @@ fn pull_downs_have_the_groups_of_6_2() {
         "Text Mode|Graphics Mode|Page Mode|-|Reveal Codes|Ribbon|Ruler|Outline Bar|Pull-Down Menus|-|Button Bar|Button Bar Setup|-|Zoom|Split Window|Print Preview...|-|Horizontal Scroll Bar|Vertical Scroll Bar|-|Screen Setup..."
     );
     let tools = pulldown(&mut wp, 't');
-    assert_eq!(tools.join("|"), "Writing Tools...|-|Macro|Outline|Merge Codes...|Merge...|Sort...|Date|-|Mark Text|-|Math|Spreadsheet...|-|Hypertext...");
+    assert_eq!(tools.join("|"), "Writing Tools...|-|Macro|Outline|Merge|Sort...|Date|-|Index|Table of Contents|List|Cross-Reference|Table of Authorities|Generate...|-|Math|Spreadsheet...|-|Hypertext...");
     let font = pulldown(&mut wp, 'o');
     assert_eq!(
         font.join("|"),

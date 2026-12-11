@@ -65,7 +65,7 @@ const TASKS: &[Task] = &[
     ("Check the spelling", "Ctrl-F2", &[f(F::Spell)], &[]),
     ("Find another word (thesaurus)", "Alt-F1|Alt-F1, 2", &[f(F::Thesaurus)], &[f(F::Thesaurus), c('2')]),
     ("Count the words", "Ctrl-F5, 7|Alt-F1, 4", &[f(F::TextInOut), c('7')], &[f(F::Thesaurus), c('4')]),
-    ("Protect the document with a password", "Ctrl-F5, 2|File, Password", &[f(F::TextInOut), c('2')], &[]),
+    ("Protect the document with a password", "Ctrl-F5, 2|F10, F8", &[f(F::TextInOut), c('2')], &[f(F::Save), f(F::Underline)]),
     ("Merge a letter with a list of addresses", "Ctrl-F9, 1", &[f(F::MergeSort), c('1')], &[]),
     ("Sort lines, paragraphs or the rows of a table", "Ctrl-F9, 2", &[f(F::MergeSort), c('2')], &[]),
     ("Choose the paper size", "Shift-F8, 2, 7|Shift-F8, 3, 4", &[f(F::Format), c('2'), c('7')], &[f(F::Format), c('3'), c('4')]),

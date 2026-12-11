@@ -174,7 +174,7 @@ pub fn coverage() -> (usize, usize, usize, usize, usize) {
     // (Error is ERROR, which the interpreter carries out itself)
     let done = product.iter().filter(|c| has(c.name) || c.name == "Error").count();
     let vars = crate::mac6_table::SYSVARS;
-    let vdone = vars.iter().filter(|v| sysvar(&v.to_lowercase()).is_some() || ["keypressed", "originalkey", "notfound", "macrospeed", "initials", "dialogcontrol", "dialog", "entry", "list"].contains(&v.to_lowercase().as_str())).count();
+    let vdone = vars.iter().filter(|v| sysvar(&v.to_lowercase()).is_some() || crate::mac6_vm::VM_SYSVARS.contains(&v.to_lowercase().as_str())).count();
     (all.len(), product.len(), done, vars.len(), vdone)
 }
 
@@ -266,27 +266,46 @@ pub fn value_char(v: i64) -> Option<char> {
     }
 }
 
-/// The number CHAR and LOOK give for a key.
+/// The number CHAR and LOOK give for a key known only by what it does (a
+/// key typed ahead): the key's number, else that of the key of 6.2's
+/// original keyboard that does it; -1 for a key with none (never the
+/// number of another key).  A key pressed on the keyboard is numbered by
+/// `wpk::Keyboard::char_value` / `wpk::original_value`.
 pub fn key_value(i: &Input) -> i64 {
     match i {
         Input::Char(c) => char_value(*c),
-        Input::Func(f) => KEYS.iter().find(|k| k.1 == *f && k.2 != 0).map(|k| k.2).unwrap_or(-8160),
+        Input::Func(Func::AltLetter(c)) if c.is_ascii_alphabetic() => 0xFDDC_u16.wrapping_add(c.to_ascii_uppercase() as u16 - b'A' as u16) as i16 as i64,
+        Input::Func(f) => KEYS.iter().find(|k| k.1 == *f && k.2 != 0).map(|k| k.2).or_else(|| crate::wpk::input_value(i)).unwrap_or(-1),
     }
 }
 
-/// PRESSKEY: the key of a number.
+/// PRESSKEY: the key of a number (the number of a key of 6.2's original
+/// keyboard: what that key does; the word of a command of 6.x: the
+/// command, when it is one a key can do).
 pub fn value_input(v: i64) -> Option<Input> {
     // (a key's own number first: what NTOC makes of it is no character to type)
     if let Some(k) = KEYS.iter().find(|k| k.2 == v && v < 0) {
         return Some(Input::Func(k.1));
+    }
+    if (-32768..0).contains(&v) {
+        if let Some(i) = crate::wpk::original_key(v).and_then(crate::keys::default_map) {
+            return Some(i);
+        }
+        if let Some(crate::wpk::KeyAction::Input(i)) = crate::wpk::word_action(v as i16 as u16) {
+            return Some(i);
+        }
     }
     value_char(v).filter(|c| !('\u{e000}'..='\u{f8ff}').contains(c) || v >= 0).map(Input::Char)
 }
 
 // ----------------------------------------------------------------- helpers
 
-/// Work on the document, then bring layout and view up to date.
+/// Work on the document, then bring layout and view up to date (nothing
+/// while the text is out of reach: `text_hidden`).
 pub fn ed(wp: &mut Wp, f: impl FnOnce(&mut Editor)) -> R {
+    if text_hidden(wp) {
+        return ok();
+    }
     f(wp.ed());
     wp.after_edit();
     ok()
@@ -300,6 +319,90 @@ pub fn code(wp: &mut Wp, c: Code) -> R {
 /// Insert a format code (one of the same kind right before the cursor is replaced).
 pub fn format(wp: &mut Wp, c: Code) -> R {
     ed(wp, |e| e.insert_format(c))
+}
+
+/// The pull-down menus over the text close before a command for the text
+/// (as in the real 6.2: CUA's End, whose macro is PosLineEnd, in the open
+/// File menu closes the menu and goes to the end of the line).
+fn leave_menu_bar(wp: &mut Wp) {
+    let keep = wp.screens.iter().rposition(|s| s.kind() == ScreenKind::SubEdit).map_or(0, |k| k + 1);
+    if keep < wp.screens.len() && wp.screens[keep..].iter().all(|s| s.kind() == ScreenKind::Menu(0x806B)) {
+        let gone: Vec<_> = wp.screens.drain(keep..).collect();
+        for mut s in gone.into_iter().rev() {
+            s.closing(wp);
+        }
+    }
+}
+
+/// Is the text being edited out of reach of a macro's commands: a box, a
+/// menu, a prompt or a list is on top of it?  Then a command that moves
+/// its cursor, deletes, types or puts a code in presses the key that does
+/// the same in the screen on top (`keys_or`), or does nothing: never
+/// changes the text behind the screen.  (Table Edit is no such screen: the
+/// commands of tables work there.)  The pull-down menus close first.
+pub fn text_hidden(wp: &mut Wp) -> bool {
+    leave_menu_bar(wp);
+    in_dialog(wp) && !wp.screens.last().is_some_and(|s| s.kind() == ScreenKind::Menu(298))
+}
+
+/// Is a box, a menu, a prompt, a list or Table Edit on top of the text?
+/// Then a command that is a key there (a cursor key, Delete, Indent …)
+/// is that key, for the screen on top.  The pull-down menus close first.
+pub fn box_on_top(wp: &mut Wp) -> bool {
+    leave_menu_bar(wp);
+    in_dialog(wp)
+}
+
+/// Commands that change the text, its codes or the documents by other
+/// ways than `ed`, `code` and `format` (found by the test
+/// `no_command_changes_the_text_behind_a_box`): with the text out of reach
+/// (`text_hidden`) they do nothing.
+const TEXT_COMMANDS: &[&str] = &[
+    "Binding", "BookmarkCreate", "ClearDoc", "ClipboardRetrieve", "Close", "CloseAllDocuments", "ColumnsDefinition",
+    "ColumnsDefinitionSimple", "CrossRefBothTarget", "DateText", "DocCompare", "DoubleSidedPrint", "DropCapUsePrevious", "FileRetrieve",
+    "FirstLineIndent", "HiddenText", "HypertextCreate", "MakeItFit", "MarginAdjustLeft", "MarginAdjustRight", "MergeRun",
+    "OutlineNumberToggleKey", "OutlineParagraphDragDown", "PageNumberDisplayFormat", "PaperSizeSelect", "ParagraphSpacing",
+    "PosColBottom", "QuickmarkSet", "Sort", "SpellerDoc", "SpellerGrammatikDisable", "SpellerPage", "SpellerWord",
+    "SubdividePage", "SubdividePageOff", "TableCreate",
+];
+
+/// Commands that switch to, open, make or close a document: with a box,
+/// a list or Table Edit on top (`in_dialog`) they do nothing, also in
+/// Table Edit.  A box keeps the text as it found it and its Undo for its
+/// OK and Cancel: those belong to the document it was opened on.  (The
+/// macro of a key of a 6.x keyboard plays inside a box too.)
+const DOC_COMMANDS: &[&str] = &[
+    "ClearDoc", "Close", "CloseAllDocuments", "ExitWordPerfect", "FileNew", "FileOpen", "FileOpenAsCopy", "MergeRun", "SwitchDoc",
+    "TemplateEdit", "TemplateSelect", "WindowNext", "WindowPrevious",
+];
+
+/// Is `name` (a product command or its abbreviation) a command of
+/// `TEXT_COMMANDS` and the text out of reach now, or one of
+/// `DOC_COMMANDS` with a box on top?  Then it does nothing.
+pub fn held_off(wp: &mut Wp, name: &str) -> bool {
+    let n = crate::mac6::cmd_index(name).map_or(name, |k| crate::mac6_table::CMDS[k].name);
+    let is = |list: &[&str]| list.iter().any(|x| x.eq_ignore_ascii_case(n));
+    (is(TEXT_COMMANDS) && text_hidden(wp)) || (is(DOC_COMMANDS) && box_on_top(wp))
+}
+
+/// A command for the text: in a box (`box_on_top`) the keys that do the
+/// same there, else `f` on the text.
+fn keys_or(wp: &mut Wp, keys: &[Func], f: impl FnOnce(&mut Editor)) -> R {
+    if box_on_top(wp) {
+        for k in keys {
+            wp.input(Input::Func(*k));
+        }
+        return ok();
+    }
+    ed(wp, f)
+}
+
+/// A code typed: in a box the key that types it there.
+fn code_or(wp: &mut Wp, c: Code, k: Func) -> R {
+    if box_on_top(wp) {
+        return key(wp, k);
+    }
+    code(wp, c)
 }
 
 /// Press a key of the program: what the key does in the state the program is in.
@@ -317,6 +420,138 @@ pub fn in_dialog(wp: &Wp) -> bool {
 /// happens in tests and headless runs.
 pub fn headless() -> bool {
     cfg!(test) || crate::links::HEADLESS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+// ------------------------------------------------------ files and folders
+
+/// The file or folder a macro command names (a relative name: in the
+/// default directory).  Every macro command that reads, writes, copies,
+/// renames, deletes or makes a file or folder by a name of the macro takes
+/// the path from here: in tests a relative name lands in the test's own
+/// folder (`sandbox`), and nothing outside it is reached (`file_ok`).
+pub fn file_path(wp: &Wp, name: &str) -> Result<std::path::PathBuf, Stop> {
+    let name = name.trim();
+    if name.trim_matches('"').trim().is_empty() {
+        return err("Invalid parameter");
+    }
+    let p = wp.resolve_path(name);
+    #[cfg(test)]
+    let p = if !sandbox::holds(&p) && std::path::Path::new(name.trim_matches('"')).is_relative() { sandbox::dir().join(name.trim_matches('"')) } else { p };
+    file_ok(p)
+}
+
+/// A file or folder a macro command reaches by a path it has from
+/// elsewhere (the document's own name, a keyboard in the macro folders, a
+/// file of the settings folder): in tests only inside the test's own
+/// folder or the tests' settings folder; otherwise as it is.
+pub fn file_ok(p: std::path::PathBuf) -> Result<std::path::PathBuf, Stop> {
+    #[cfg(test)]
+    if !sandbox::holds(&p) && !sandbox::in_settings(&p) {
+        return err(&format!("Outside the folder of the test -- {}", p.display()));
+    }
+    Ok(p)
+}
+
+/// May a macro command write a file of the settings folder (QuickCorrect's
+/// list, papers, palettes, color schemes, QuickFinder's lists, the recent
+/// files)?  Not in a headless run (it leaves the settings as they are, as
+/// `setting` does); in tests only when the settings folder is the tests'
+/// own one in the temp folder.
+pub fn settings_files() -> bool {
+    #[cfg(test)]
+    return sandbox::in_settings(&crate::settings::config_dir().join("x"));
+    #[cfg(not(test))]
+    !headless()
+}
+
+/// Tests: every test has a folder of its own for the files of macro
+/// commands (made at its first use in the temp folder, removed when the
+/// test's thread ends), or names one itself with `set`.
+#[cfg(test)]
+pub mod sandbox {
+    use std::cell::RefCell;
+    use std::path::{Component, Path, PathBuf};
+
+    /// The folder, and whether it was made here (then it goes at the end).
+    struct Dir(PathBuf, bool);
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            if self.1 {
+                let _ = std::fs::remove_dir_all(&self.0);
+                if let Some(parent) = self.0.parent() {
+                    let _ = std::fs::remove_dir(parent);
+                }
+            }
+        }
+    }
+
+    thread_local! {
+        static DIR: RefCell<Option<Dir>> = const { RefCell::new(None) };
+    }
+
+    /// The test's folder (made when it is not there yet).
+    pub fn dir() -> PathBuf {
+        // (and the settings folder of the tests, never the user's)
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        DIR.with(|d| {
+            let mut d = d.borrow_mut();
+            if d.is_none() {
+                let t = std::thread::current();
+                let name: Vec<char> = t.name().unwrap_or("test").chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+                let tail: String = name[name.len().saturating_sub(60)..].iter().collect();
+                let id = format!("{:?}", t.id()).chars().filter(char::is_ascii_digit).collect::<String>();
+                let p = std::env::temp_dir().join(format!("bsw51-sandbox-{}", std::process::id())).join(format!("{tail}-{id}"));
+                *d = Some(Dir(p, true));
+            }
+            let p = d.as_ref().unwrap().0.clone();
+            let _ = std::fs::create_dir_all(&p);
+            p
+        })
+    }
+
+    /// A test names its own folder (in the temp folder) for the files of the macros it plays.
+    pub fn set(p: &Path) {
+        assert!(inside(p, &std::env::temp_dir()), "a test's folder is in the temp folder: {}", p.display());
+        DIR.with(|d| *d.borrow_mut() = Some(Dir(p.to_path_buf(), false)));
+    }
+
+    /// The path without `.`, in small letters; None when it climbs with `..`.
+    fn norm(p: &Path) -> Option<PathBuf> {
+        let mut out = PathBuf::new();
+        for c in p.components() {
+            match c {
+                Component::CurDir => {}
+                Component::ParentDir => return None,
+                c => out.push(c.as_os_str().to_string_lossy().to_lowercase()),
+            }
+        }
+        Some(out)
+    }
+
+    /// `p` is `root` or in it.
+    fn under(p: &Path, root: &Path) -> bool {
+        match (norm(p), norm(root)) {
+            (Some(p), Some(r)) => p.starts_with(&r),
+            _ => false,
+        }
+    }
+
+    /// `p` is in `root` (not `root` itself).
+    fn inside(p: &Path, root: &Path) -> bool {
+        under(p, root) && norm(p) != norm(root)
+    }
+
+    /// Is `p` in the test's folder?
+    pub fn holds(p: &Path) -> bool {
+        under(p, &dir())
+    }
+
+    /// Is `p` in the tests' settings folder (one in the temp folder)?
+    pub fn in_settings(p: &Path) -> bool {
+        let cfg = crate::settings::config_dir();
+        inside(&cfg, &std::env::temp_dir()) && under(p, &cfg)
+    }
 }
 
 /// Attribute numbers of the language.
@@ -372,6 +607,9 @@ fn set_attr(wp: &mut Wp, a: Attr, on: Option<bool>) {
 }
 
 fn attrs(wp: &mut Wp, a: &Args, on: Option<bool>) -> R {
+    if text_hidden(wp) {
+        return ok();
+    }
     // (the real program puts the last one named outermost: around a block
     // each goes around the one before, at the cursor each goes inside)
     let blocked = wp.ed_ref().block_anchor.is_some();
@@ -394,6 +632,7 @@ fn attrs(wp: &mut Wp, a: &Args, on: Option<bool>) -> R {
 /// What `Type` types: as `type_text`, the quotation marks as smart
 /// quotes when QuickCorrect makes them (the real 6.2 does so in macros).
 pub fn type_typed(wp: &mut Wp, s: &str) {
+    leave_menu_bar(wp);
     if in_dialog(wp) {
         return type_text(wp, s);
     }
@@ -418,6 +657,7 @@ pub fn type_typed(wp: &mut Wp, s: &str) {
 }
 
 pub fn type_text(wp: &mut Wp, s: &str) {
+    leave_menu_bar(wp);
     if in_dialog(wp) {
         for c in s.chars() {
             wp.input(if c == '\n' { Input::Func(Func::Enter) } else { Input::Char(c) });
@@ -516,6 +756,9 @@ fn key_cmd(wp: &mut Wp, name: &str) -> R {
 }
 
 fn block_on(wp: &mut Wp, a: &Args) -> R {
+    if text_hidden(wp) {
+        return ok();
+    }
     mark_prev(wp);
     let mode = a.int_or(0, 1);
     let e = wp.ed();
@@ -581,6 +824,7 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     // (in a style, what its Enter key does, as the real 6.2 ends a paragraph style)
     ("HardReturn", |wp, _| {
+        leave_menu_bar(wp);
         if in_dialog(wp) {
             key(wp, Func::Enter)
         } else if crate::styles::open_style_at(&wp.ed_ref().doc, wp.ed_ref().cursor).is_some() && crate::styles_ui::enter(wp) {
@@ -590,16 +834,16 @@ pub const CMDS: &[(&str, H)] = &[
             code(wp, Code::HRt)
         }
     }),
-    ("HardPageBreak", |wp, _| ed(wp, crate::columns::hard_page)),
-    ("HardSpace", |wp, _| code(wp, Code::HardSpace)),
-    ("SoftHyphen", |wp, _| code(wp, Code::SoftHyphen)),
-    ("MinusSign", |wp, _| code(wp, Code::HardHyphen)),
+    ("HardPageBreak", |wp, _| keys_or(wp, &[Func::HardPage], crate::columns::hard_page)),
+    ("HardSpace", |wp, _| code_or(wp, Code::HardSpace, Func::HardSpace)),
+    ("SoftHyphen", |wp, _| code_or(wp, Code::SoftHyphen, Func::SoftHyphen)),
+    ("MinusSign", |wp, _| if box_on_top(wp) { type_text(wp, "-"); ok() } else { code(wp, Code::HardHyphen) }),
     ("Tab", |wp, _| key(wp, Func::Tab)),
     ("BackTab", |wp, _| key(wp, Func::MarRel)),
-    ("Indent", |wp, _| code(wp, Code::Indent)),
-    ("IndentLeftRight", |wp, _| code(wp, Code::DblIndent)),
-    ("Center", |wp, _| code(wp, Code::Center)),
-    ("FlushRight", |wp, _| code(wp, Code::FlushRight)),
+    ("Indent", |wp, _| code_or(wp, Code::Indent, Func::Indent)),
+    ("IndentLeftRight", |wp, _| code_or(wp, Code::DblIndent, Func::DblIndent)),
+    ("Center", |wp, _| code_or(wp, Code::Center, Func::Center)),
+    ("FlushRight", |wp, _| code_or(wp, Code::FlushRight, Func::FlushRight)),
     ("EndField", |wp, _| key(wp, Func::EndField)),
     // ---- keys
     ("HomeKey", |wp, _| key_cmd(wp, "HomeKey")),
@@ -631,58 +875,77 @@ pub const CMDS: &[(&str, H)] = &[
     ("AltHome", |wp, _| key_cmd(wp, "AltHome")),
     ("PageUp", |wp, _| key_cmd(wp, "PageUp")),
     ("PageDown", |wp, _| key_cmd(wp, "PageDown")),
-    ("ExitDlg", |wp, _| key(wp, Func::Exit)),
-    // ---- cursor
-    ("PosCharNext", |wp, _| ed(wp, |e| e.right())),
-    ("PosCharPrevious", |wp, _| ed(wp, |e| e.left())),
-    ("PosLineUp", |wp, _| ed(wp, |e| e.up())),
-    ("PosLineDown", |wp, _| ed(wp, |e| e.down())),
-    ("PosLineBeg", |wp, _| ed(wp, |e| e.line_start())),
-    ("PosLineVeryBeg", |wp, _| ed(wp, |e| e.line_start_before_codes())),
-    ("PosLineEnd", |wp, _| ed(wp, |e| e.line_end())),
-    ("PosLineVeryEnd", |wp, _| ed(wp, |e| e.line_end())),
-    ("PosWordNext", |wp, _| ed(wp, |e| e.word_right())),
-    ("PosWordPrevious", |wp, _| ed(wp, |e| e.word_left())),
-    ("ParagraphUp", |wp, _| ed(wp, |e| e.para_up())),
-    ("ParagraphDown", |wp, _| ed(wp, |e| e.para_down())),
+    // (F7 in a box opened from another box comes back to that box; a macro's ExitDlg
+    // leaves them all, as in the real 6.2: FormatDlg FormatOtherDlg ExitDlg, then Type
+    // types into the document)
+    ("ExitDlg", |wp, _| {
+        let n = wp.screens.len();
+        key(wp, Func::Exit)?;
+        if crate::dlg::on() && n > 1 && wp.screens.len() == n - 1 && wp.screens.last().is_some_and(|s| s.ok_parent()) {
+            wp.close_menus();
+        }
+        ok()
+    }),
+    // ---- cursor (in a box: the keys that move there)
+    ("PosCharNext", |wp, _| keys_or(wp, &[Func::Right], |e| e.right())),
+    ("PosCharPrevious", |wp, _| keys_or(wp, &[Func::Left], |e| e.left())),
+    ("PosLineUp", |wp, _| keys_or(wp, &[Func::Up], |e| e.up())),
+    ("PosLineDown", |wp, _| keys_or(wp, &[Func::Down], |e| e.down())),
+    ("PosLineBeg", |wp, _| keys_or(wp, &[Func::Home, Func::Left], |e| e.line_start())),
+    ("PosLineVeryBeg", |wp, _| keys_or(wp, &[Func::Home, Func::Left], |e| e.line_start_before_codes())),
+    ("PosLineEnd", |wp, _| keys_or(wp, &[Func::End], |e| e.line_end())),
+    ("PosLineVeryEnd", |wp, _| keys_or(wp, &[Func::End], |e| e.line_end())),
+    ("PosWordNext", |wp, _| keys_or(wp, &[Func::WordRight], |e| e.word_right())),
+    ("PosWordPrevious", |wp, _| keys_or(wp, &[Func::WordLeft], |e| e.word_left())),
+    ("ParagraphUp", |wp, _| keys_or(wp, &[Func::ParaUp], |e| e.para_up())),
+    ("ParagraphDown", |wp, _| keys_or(wp, &[Func::ParaDown], |e| e.para_down())),
     ("PosDocTop", |wp, _| {
         mark_prev(wp);
-        ed(wp, |e| e.doc_start())
+        keys_or(wp, &[Func::Home, Func::Home, Func::Up], |e| e.doc_start())
     }),
     ("PosDocVeryTop", |wp, _| {
         mark_prev(wp);
-        ed(wp, |e| e.doc_start_before_codes())
+        keys_or(wp, &[Func::Home, Func::Home, Func::Up], |e| e.doc_start_before_codes())
     }),
     ("PosDocBottom", |wp, _| {
         mark_prev(wp);
-        ed(wp, |e| e.doc_end())
+        keys_or(wp, &[Func::Home, Func::Home, Func::Down], |e| e.doc_end())
     }),
     ("PosDocVeryBottom", |wp, _| {
         mark_prev(wp);
-        ed(wp, |e| e.doc_end())
+        keys_or(wp, &[Func::Home, Func::Home, Func::Down], |e| e.doc_end())
     }),
     ("PosPageTop", |wp, _| ed(wp, |e| e.page_top())),
     ("PosPageBottom", |wp, _| ed(wp, |e| e.page_bottom())),
-    ("PosPageNext", |wp, _| ed(wp, |e| e.page_move(1))),
-    ("PosPagePrevious", |wp, _| ed(wp, |e| e.page_move(-1))),
+    ("PosPageNext", |wp, _| keys_or(wp, &[Func::PgDn], |e| e.page_move(1))),
+    ("PosPagePrevious", |wp, _| keys_or(wp, &[Func::PgUp], |e| e.page_move(-1))),
     ("PosPage", |wp, a| {
         mark_prev(wp);
         let page = a.int_or(2, 1).max(1) as u32;
         ed(wp, |e| e.goto_page(page))
     }),
     ("PosScreenUp", |wp, _| {
+        if box_on_top(wp) {
+            return key(wp, Func::ScreenUp);
+        }
         wp.edit_func(Func::Up, 1);
         wp.after_edit();
         ok()
     }),
     ("PosScreenDown", |wp, _| {
+        if box_on_top(wp) {
+            return key(wp, Func::ScreenDown);
+        }
         wp.edit_func(Func::Down, 1);
         wp.after_edit();
         ok()
     }),
-    ("PosScreenLeft", |wp, _| ed(wp, |e| e.line_start())),
-    ("PosScreenRight", |wp, _| ed(wp, |e| e.line_end())),
+    ("PosScreenLeft", |wp, _| keys_or(wp, &[Func::Home, Func::Left], |e| e.line_start())),
+    ("PosScreenRight", |wp, _| keys_or(wp, &[Func::Home, Func::Right], |e| e.line_end())),
     ("PosGoPrevious", |wp, _| {
+        if text_hidden(wp) {
+            return ok();
+        }
         let cur = wp.ed_ref().cursor;
         let Some(p) = PREV.with(|p| p.replace(Some(cur))) else { return ok() };
         ed(wp, |e| e.cursor = p.min(e.doc.els.len()))
@@ -705,6 +968,9 @@ pub const CMDS: &[(&str, H)] = &[
         }
     })),
     ("PosCharacter", |wp, a| {
+        if text_hidden(wp) {
+            return ok();
+        }
         let c = a.s(0).chars().next();
         let e = wp.ed();
         let from = e.cursor;
@@ -714,6 +980,9 @@ pub const CMDS: &[(&str, H)] = &[
         }
     }),
     ("PosFunction", |wp, a| {
+        if text_hidden(wp) {
+            return ok();
+        }
         let want = a.int(0);
         let e = wp.ed();
         let hit = e.doc.els.iter().enumerate().skip(e.cursor).find(|(_, el)| match (want, el) {
@@ -728,22 +997,22 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     // ---- deleting
     // (with a block on, the block goes, as the real 6.2 does it for the Del key of its CUA keyboard)
-    ("DeleteCharNext", |wp, _| if in_dialog(wp) { key(wp, Func::Del) } else { ed(wp, |e| {
+    ("DeleteCharNext", |wp, _| if box_on_top(wp) { key(wp, Func::Del) } else { ed(wp, |e| {
         if e.block_anchor.is_some() {
             e.delete_block();
         } else if let Some(t) = e.del_target() {
             e.delete_at(t);
         }
     }) }),
-    ("DeleteCharPrevious", |wp, _| if in_dialog(wp) { key(wp, Func::Backspace) } else { ed(wp, |e| {
+    ("DeleteCharPrevious", |wp, _| if box_on_top(wp) { key(wp, Func::Backspace) } else { ed(wp, |e| {
         if let Some(t) = e.backspace_target() {
             e.delete_at(t);
         }
     }) }),
-    ("DeleteWord", |wp, _| ed(wp, |e| e.delete_word())),
-    ("DeleteToBeginningOfWord", |wp, _| ed(wp, |e| e.delete_word_left())),
-    ("DeleteToEndOfWord", |wp, _| ed(wp, |e| e.delete_word_right())),
-    ("DeleteToEndOfLine", |wp, _| ed(wp, |e| e.delete_eol())),
+    ("DeleteWord", |wp, _| keys_or(wp, &[Func::DelWord], |e| e.delete_word())),
+    ("DeleteToBeginningOfWord", |wp, _| keys_or(wp, &[Func::Home, Func::Backspace], |e| e.delete_word_left())),
+    ("DeleteToEndOfWord", |wp, _| keys_or(wp, &[Func::Home, Func::Del], |e| e.delete_word_right())),
+    ("DeleteToEndOfLine", |wp, _| keys_or(wp, &[Func::DelEol], |e| e.delete_eol())),
     ("DeleteToEndOfPage", |wp, _| ed(wp, |e| e.delete_eop())),
     ("Undelete", |wp, a| {
         let level = (a.int_or(0, 1).max(1) - 1) as usize;
@@ -768,6 +1037,9 @@ pub const CMDS: &[(&str, H)] = &[
     ("AttributeAppearanceOff", |wp, a| attrs(wp, a, Some(false))),
     ("AttributeAppearanceToggle", |wp, a| attrs(wp, a, None)),
     ("AttributePosition", |wp, a| {
+        if text_hidden(wp) {
+            return ok();
+        }
         let want = a.int(0);
         for (num, at) in [(5, Attr::Superscript), (6, Attr::Subscript)] {
             if want == num {
@@ -781,6 +1053,9 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     ("AttributePositionToggle", |wp, a| attrs(wp, a, None)),
     ("AttributeRelativeSize", |wp, a| {
+        if text_hidden(wp) {
+            return ok();
+        }
         let want = a.int(0);
         for num in 0..5 {
             let at = attr_of(num).unwrap();
@@ -795,6 +1070,9 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     ("AttributeRelativeSizeToggle", |wp, a| attrs(wp, a, None)),
     ("AttributeNormal", |wp, _| {
+        if text_hidden(wp) {
+            return ok();
+        }
         // behind every attribute that is on at the cursor
         let on: Vec<Attr> = {
             let e = wp.ed_ref();

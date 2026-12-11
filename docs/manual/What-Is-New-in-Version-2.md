@@ -12,6 +12,28 @@ In one paragraph: the last gaps against WordPerfect 5.1 were closed. Nearly ever
 
 Unless a line says otherwise, the keys on this page are those of the 5.1 interface. The 6.2 keys are on the page that is linked, and all together in [The 6.2 Interface](The-6.2-Interface).
 
+## New in 2.0.9
+
+Tables measured against 5.1, the remaining boxes of the 6.2 interface, and keyboards of WordPerfect 6.
+
+**Both interfaces**
+
+- **Tables take the room 5.1 gives them.** Rows, lines and the spacing in cells were measured on 5.1 and follow it now: a row of one line is 0.28" high, the first cell of a new table is at `Ln 1.14" Pos 1.12"`, every line style has its width, the spacing in a cell is 0.083" left and right and 0.1" at the top, a fixed row height is the height of the whole row, and at the top of a page the line and the spacing come again. Pages of a long table break where 5.1 breaks them. **Tables are higher than they were** (a row was 0.217"), so a long table can run on to another page. Documents written by earlier versions are converted when they are opened; spacing you had set is kept ([Tables](Tables-Columns-and-Math)).
+- **A footnote or header works with the document's styles and settings.** The Style list in a note is the document's, a style turned on there stays, and what is set in a note for the whole document (summary, dictionary, Format: Document) is the document's. Create and Edit of a style do nothing in a note, as in 5.1 ([Footnotes](Footnotes-Endnotes-Headers-and-Footers)).
+- **A table in a header or footer takes its room;** it used to run into the text below it.
+- **Track Changes** is not switched or compared from inside a footnote or header; a line says to leave it first.
+
+**6.2 interface**
+
+- **One row of buttons for all boxes,** placed and spaced as in 6.2 (`OK      Cancel`), and a click anywhere on a button presses it.
+- **F7 in a box opened from another box returns to that box,** as in 6.2; a box opened from the pull-down menus stands alone. Going through a box with Tab changes nothing.
+- **Setup:** Environment, Mouse and Location of Files are the boxes of 6.2, with drop-down lists, check boxes and OK and Cancel. The settings only this program has are under **X Extras of This Program** in Environment ([Setup](Setup)).
+- **Format:** Footnote and Endnote Options, Text Columns, Document Format, Other Format, Margin Format, Line Format, QuickFormat, Run Merge and Sort as in 6.2. **Shift-F8** with Block on opens Format; Block Protect is a check box in Other Format.
+- **Tables:** Create Table and the Table Edit boxes take Tab into their fields; Fill Styles and Color Selection are the boxes of 6.2; the Table pull-down has Multiple Tables, Floating Cell, Copy Cell, Calculate, AutoFill and Size Column to Fit.
+- **Pull-down menus:** File and Tools as in 6.2 (Merge, Index, Table of Contents, List, Cross-Reference, Table of Authorities, Generate directly in Tools); **Home, F7** is Exit All. Password is **F10, F8**.
+- **Keyboards of WordPerfect 6:** the macro of a key plays inside boxes too, as in 6.2, and at once; before, keys pressed in a box opened by such a key were kept and played on the text afterwards. Shifted keys run the key's macro (Shift-Home selects with the CUA keyboard), and `CHAR`, `PRESSKEY`, `?KeyPressed` and `?OriginalKey` use the key numbers of 6.2 ([For WordPerfect 6 Users](For-WordPerfect-6-Users)).
+- **Macros of WordPerfect 6:** more commands and system variables; the boxes a macro makes are laid out as in 6.2; no command changes the text behind an open box ([WordPerfect 6 Macros](WordPerfect-6-Macros)).
+
 ## New in 2.0.8
 
 The points left open after 2.0.7, and what a review of them found.

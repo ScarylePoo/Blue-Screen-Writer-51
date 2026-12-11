@@ -42,6 +42,9 @@ pub struct Keyboard {
     /// Keys of a 6.x keyboard whose command this program does not know:
     /// they keep their usual action.
     pub unknown: Vec<String>,
+    /// A keyboard of 6.x: the word of its key table for each key it
+    /// redefines (?KeyPressed of such a key; PRESSKEY of it plays the key).
+    pub words: HashMap<KeyIn, u16>,
 }
 
 impl Keyboard {
@@ -51,14 +54,130 @@ impl Keyboard {
         if self.v6 && alternate { crate::keys::alternate_map(k) } else { crate::keys::default_map(k) }
     }
 
+    /// The keyboard's own action of `k`.  The PC gives a cursor or editing
+    /// key (Home, Del, Enter …) the same code with Shift as without, so a
+    /// key macro of 6.x on such a key also runs with Shift held (it asks
+    /// ?KeyLeftShift itself: CUA's Shift-Home selects), as in 6.2; the
+    /// Space bar has one code with Shift, Ctrl and Alt (CUA's Space asks
+    /// ?KeyCtrl for a hard space).
+    pub fn action(&self, k: KeyIn) -> Option<&KeyAction> {
+        self.map.get(&k).or_else(|| {
+            let plain = match k.k {
+                K::Char(' ') if k.m != Mods::default() => Mods::default(),
+                K::Home | K::End | K::PgUp | K::PgDn | K::Up | K::Down | K::Left | K::Right | K::Ins | K::Del | K::Enter | K::Backspace | K::Esc if k.m.shift => Mods { shift: false, ..k.m },
+                _ => return None,
+            };
+            if !self.v6 {
+                return None;
+            }
+            self.map.get(&KeyIn { k: k.k, m: plain }).filter(|a| matches!(a, KeyAction::Macro6 { .. }))
+        })
+    }
+
+    /// The word of the key table behind `k` on a keyboard of 6.x (also for
+    /// a shifted key that plays the macro of the key without Shift).
+    pub fn word(&self, k: KeyIn) -> Option<u16> {
+        if let Some(&w) = self.words.get(&k) {
+            return Some(w);
+        }
+        self.action(k)?;
+        let plain = if k.k == K::Char(' ') { Mods::default() } else { Mods { shift: false, ..k.m } };
+        self.words.get(&KeyIn { k: k.k, m: plain }).copied()
+    }
+
+    /// The number a macro waiting in CHAR reads for `k` (as the real 6.2
+    /// gives it, measured with CUAWPW52): the keyboard's own word for a
+    /// key it gives a command, a character or an Alt key (Ctrl+G of CUA:
+    /// -6791, GoToDlg); for a key that plays a macro or types a text, and
+    /// for every key the keyboard leaves alone, the key's number on 6.2's
+    /// original keyboard (`original_value`).  `None`: a key with no number.
+    pub fn char_value(&self, k: KeyIn) -> Option<i64> {
+        match self.word(k).filter(|_| self.v6) {
+            Some(w @ (0x0020..=0x007E | 0x0100..=0x0CFF | 0xE000..=0xEFFF | 0xFDDC..=0xFDFF)) => Some(word_value(w)),
+            _ => original_value(k),
+        }
+    }
+
+    /// The key whose word of the key table is `w` (PRESSKEY(?KeyPressed)).
+    pub fn by_word(&self, w: u16) -> Option<&KeyAction> {
+        let mut keys: Vec<&KeyIn> = self.words.iter().filter(|(_, v)| **v == w).map(|(k, _)| k).collect();
+        keys.sort_by_key(|k| key_label(k));
+        keys.first().and_then(|k| self.map.get(k))
+    }
+
     /// What `k` does with this keyboard: its own action, or the usual one.
     pub fn input(&self, alternate: bool, k: KeyIn) -> Option<Result<Input, &KeyAction>> {
-        match self.map.get(&k) {
+        match self.action(k) {
             Some(KeyAction::Input(i)) => Some(Ok(i.clone())),
             Some(a) => Some(Err(a)),
             None => self.base(alternate, k).map(Ok),
         }
     }
+}
+
+/// The number of a word of a key table as the macros of 6.x see it (a
+/// character as itself, a command or key as a negative number).
+fn word_value(w: u16) -> i64 {
+    if w < 0x8000 { w as i64 } else { w as i16 as i64 }
+}
+
+/// The number CHAR and LOOK of 6.x give for a physical key: a character as
+/// itself, every other key the word of 6.2's original keyboard for it
+/// (measured in the real 6.2: Ctrl+B -8155, Shift+F8 -8141, Alt+F8 -8129,
+/// Alt+F -543, F3 -7832, F11 -8134, Ctrl+Enter -8097, Esc -8160).  A key
+/// the PC gives the same code with Shift as without has the number of the
+/// key without Shift.  `None`: a key 6.2 has no number for (Alt+[ …).
+pub fn original_value(k: KeyIn) -> Option<i64> {
+    use std::sync::OnceLock;
+    if let K::Char(c) = k.k {
+        if (!k.m.ctrl && !k.m.alt) || c == ' ' {
+            return Some(crate::mac6c::char_value(c));
+        }
+    }
+    static TABLE: OnceLock<HashMap<KeyIn, u16>> = OnceLock::new();
+    let t = TABLE.get_or_init(|| {
+        let mut m = HashMap::new();
+        for e in table_entries(&default62()) {
+            if let (Some(key), false) = (slot_key(e.slot), matches!(e.value, 0x0000 | 0xFFFF | 0x7FFF)) {
+                m.entry(key).or_insert(e.value);
+            }
+        }
+        m
+    });
+    let w = t.get(&k).or_else(|| k.m.shift.then(|| t.get(&KeyIn { k: k.k, m: Mods { shift: false, ..k.m } })).flatten())?;
+    Some(word_value(*w))
+}
+
+/// What a word of a 6.x key table does when a macro presses it
+/// (PRESSKEY of a number CHAR gave): a command of 6.x, an Alt key.
+pub fn word_action(w: u16) -> Option<KeyAction> {
+    match w {
+        0xFDDC..=0xFDF5 => Some(KeyAction::Input(Input::Func(Func::AltLetter((b'A' + (w - 0xFDDC) as u8) as char)))),
+        0xE000..=0xEFFF => match cmd6(w)? {
+            Cmd6::Input(i) => Some(KeyAction::Input(i)),
+            Cmd6::Key(k) => crate::keys::default_map(k).map(KeyAction::Input),
+            Cmd6::Macro(c) => Some(KeyAction::Macro6 { name: c.to_string(), src: Ok(c.to_string()) }),
+            Cmd6::Nothing => None,
+        },
+        _ => None,
+    }
+}
+
+/// The key of 6.2's original keyboard whose number (`original_value`) is
+/// `v`, if a key has it.
+pub fn original_key(v: i64) -> Option<KeyIn> {
+    let w = i16::try_from(v).ok().filter(|x| *x < 0).map(|x| x as u16).filter(|w| !matches!(w, 0xFFFF | 0x7FFF))?;
+    let mut keys: Vec<KeyIn> = table_entries(&default62()).into_iter().filter(|e| e.value == w).filter_map(|e| slot_key(e.slot)).collect();
+    keys.sort_by_key(key_label);
+    keys.into_iter().next()
+}
+
+/// The number (`original_value`) of the first key of 6.2's original
+/// keyboard that does `i` here, if one does.
+pub fn input_value(i: &Input) -> Option<i64> {
+    let mut keys: Vec<KeyIn> = table_entries(&default62()).into_iter().filter(|e| !matches!(e.value, 0x0000 | 0xFFFF | 0x7FFF)).filter_map(|e| slot_key(e.slot)).collect();
+    keys.sort_by_key(key_label);
+    keys.into_iter().find(|k| crate::keys::default_map(*k).as_ref() == Some(i)).and_then(original_value)
 }
 
 /// Built-in default key table (WP.MRS packet 2, identical to US.WPK packet 1).
@@ -632,6 +751,7 @@ fn parse6(d: &[u8], name: &str) -> Result<Keyboard, String> {
             };
             kb.descriptions.insert(id, desc);
         }
+        kb.words.insert(key, e.value);
         kb.map.insert(key, action);
     }
     Ok(kb)

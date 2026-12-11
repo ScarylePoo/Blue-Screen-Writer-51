@@ -30,7 +30,7 @@ Setup
 | **3 Double Click Interval** | Two clicks on the same place within this time are a double click. In 100ths of a second, from 10 to 200. Standard: 45. |
 | **1 Type and Port**, **5 Acceleration Factor**, **6 Left-Handed Mouse** | Information only. These belong to your system: set them there. |
 
-*6.2 interface: **Shift-F1**, **1** Mouse, with the numbers of 6.2: **1** Type, **2** Port, **3** Double-click Interval, **4** Acceleration Factor, **5** Left-handed Mouse. All but 3 belong to your system and are shown dim. **OK** (Enter, F7) keeps the interval, **Cancel** (Esc) puts back the one the box opened with. The letters D, T, P, A and L work too.* Kept in `settings.txt` as `double_click`. See [The Screen and Keyboard](The-Screen-and-Keyboard) for what the mouse does.
+*6.2 interface: **Shift-F1**, **1** Mouse, the box of 6.2: **1** Type, **2** Port (a drop-down), **3** Double-click Interval (a number with ▲▼: type it, or Up and Down; from 10 to 200), **4** Acceleration Factor, **5** [ ] Left-handed Mouse. All but 3 belong to your system and are shown dim. **OK** (Enter, F7) keeps the interval, **Cancel** (Esc) puts back the one the box opened with.* Kept in `settings.txt` as `double_click`. See [The Screen and Keyboard](The-Screen-and-Keyboard) for what the mouse does.
 
 ## 2 Display
 
@@ -174,17 +174,19 @@ In the 6.2 interface the menu bar stays on the top row unless **Shift-F1**, **2*
 
 The items stand on the screen in this order: 1, 2, T, 7, 8, 3, G, D, L, R, O, F, 9. G, D, L, R and O are extras from WordPerfect 6 and are hidden with them (Display, X).
 
-*6.2 interface:* **Shift-F1**, **3** Environment has other keys, and one more item:
+*6.2 interface:* **Shift-F1**, **3** Environment is the box of 6.2: items 1 to 5 open boxes, 6 and 7 are drop-down lists, and the letters are check boxes. The program's own settings that 6.2 does not have are in **X** Extras of This Program.
 
 | 5.1 | 6.2 | | 5.1 | 6.2 |
 |---|---|---|---|---|
-| 1 Backup Options | **1** | | L Leave Block On After Formatting | **V** Leave Block On After Block Operation |
-| 2 Beep Options | **2** | | R Typing Replaces Blocked Text | **Y** |
-| 8 Units of Measure | **3** | | T Typing Aids | **Q** |
-| G Language | **4** | | F Default Save Format | **S** |
-| D Delimited Text Options | **5** | | O Formula Order in Tables | **O** |
-| 3 Cursor Speed | **6** | | 9 Alternate Keyboard | **K** |
-| 7 Prompt for Hyphenation | **7** | | (not in 5.1) | **T** Auto Code Placement |
+| 1 Backup Options | **1** | | L Leave Block On After Formatting | **V** [ ] Leave Block On After Block Operation |
+| 2 Beep Options | **2** | | R Typing Replaces Blocked Text | **Y** [ ] |
+| 8 Units of Measure | **3** | | 9 Alternate Keyboard | **K** [ ] WP 5.1 Keyboard (F1 = Cancel): checked = the original keyboard |
+| G Language | **4** (a drop-down) | | (not in 5.1) | **T** [ ] Auto Code Placement |
+| D Delimited Text Options | **5** | | T Typing Aids | **X**, **1** |
+| 3 Cursor Speed | **6** (a drop-down) | | F Default Save Format | **X**, **2** |
+| 7 Prompt for Hyphenation | **7** (a drop-down) | | O Formula Order in Tables | **X**, **3** |
+
+A drop-down opens in place: the arrow keys or the first letter move, **Enter** chooses, **Esc** closes it. **Tab** and the arrow keys move between the items and the buttons; **Enter** or **Space** works the one marked, a click works too. **A** Allow Undo, **F** Format Document for Default Printer on Open, **W** WP 5.1 Cursor Movement and **O** Allow Duplicate Codes are in the box as in 6.2 but dim: the program always undoes, has no printer to format for, and keeps one way of moving the cursor and of placing codes. **OK** (Enter, F7) keeps what you changed, **Cancel** (Esc) puts every setting of the box back as it was when the box opened.
 
 **T** Auto Code Placement (Yes or No) is the same setting as row **A** of [Work Like](#l-work-like), where it is explained.
 
@@ -224,7 +226,7 @@ The crash recovery copy (every 30 seconds) and the revision history are always o
 
 ### Typing Aids (Shift-F1, 3, T)
 
-*6.2 interface: **Shift-F1**, **3**, **Q**.*
+*6.2 interface: **Shift-F1**, **3**, **X**, **1**.*
 
 | Item | What it does | Standard |
 |---|---|---|
@@ -257,7 +259,7 @@ Whatever the setting, you can always type a value with its own unit, for example
 |---|---|---|
 | **2 Date Format** | The pattern for Shift-F5 Date. The bottom line explains the numbers: 1 Day, 2 Month, 3 Month name, 4 Year, 5 Year (2 digits), 6 Weekday, 7 Hour (24), 8 Hour (12), 9 Minute, 0 am/pm. See [Formatting](Formatting). | `3 1, 4` |
 | **3 Date Language** | 1 English or 2 Deutsch month and day names. | English |
-| **5 Initial Codes** | Opens an editing screen (with Reveal Codes) for codes that every **new** document starts with, for example your usual margins, font, justification or footnote options (**Ctrl-F7**, **1**, **4**). Press F7 when done: you are back in *Setup: Initial Settings*. | none |
+| **5 Initial Codes** | Opens an editing screen (with Reveal Codes) for codes that every **new** document starts with, for example your usual margins, font, justification or footnote options (**Ctrl-F7**, **1**, **4**). Press F7 when done: you are back in *Setup: Initial Settings*. These codes are no part of the document on the screen: editing them does not mark it as changed. | none |
 | **6 Repeat Value** | How many times F3 (Repeat) repeats a key when you do not type a number. | 8 |
 | **F Initial Font (all new documents)** | The font and size every new document starts with. A document you have started and the files you open keep their own font. Also in Font Setup ([Formatting](Formatting#font-setup)). *From WordPerfect 6.* | Courier New 12 pt |
 
@@ -271,7 +273,7 @@ Opens the list of `.WPK` keyboard files: select, create, edit or map keyboards, 
 
 ## 6 Location of Files
 
-*6.2 interface: **Shift-F1**, **5** Location of Files, with the same numbers and letters except: **2** is named Macros/Keyboards, the Grammar Checker is **3** Writing Tools: Grammar Checker (LanguageTool), **7** is named Documents, the Settings Folder is **E**, and **9** QuickFinder Files opens the box with the Personal and the Shared path of the QuickFinder indexes (see [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates)).*
+*6.2 interface: **Shift-F1**, **5** Location of Files, with the numbers of 6.2: **1** Backup Files, **2** Macros/Keyboards/Button Bar... (a box with the Personal and the Shared Path), **3** Writing Tools... (the Grammar Checker), **4** Printer Files (dim), **5** Style Files... (the Directory and the Library Filenames), **6** Graphics Files (dim), **7** Documents, **8** Spreadsheet Files (dim), **9** QuickFinder Files... (the Personal and the Shared path of the QuickFinder indexes, see [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates)), **T** Template Files, **R** WP.DRS File and *.WFW Files (dim), **F** Graphics Fonts Data Files (dim), and **E** Settings Folder (opens it). **OK** keeps what you changed, **Cancel** puts it back.*
 
 A path too long for the screen loses its middle, for example `C:\…\Letters\Outgoing`. Its end, the folder or file name, stays visible.
 
@@ -393,7 +395,7 @@ Only the way of showing and choosing the codes differs. A form file or a data fi
 | 5.1 left to right | A table formula is worked out from left to right: `1+2*2` gives 6. |
 | 6.2 * / before + - | Multiplication and division come first: `1+2*2` gives 5. |
 
-The same setting as *Formula Order in Tables* in **Shift-F1**, **3** Environment (**O** in both interfaces). With multiplication first, powers come before multiplication and division, and those before addition and subtraction. Parentheses give the same result either way. The setting counts the next time a table is calculated; results already in a document change only then. See [Tables, Columns and Math](Tables-Columns-and-Math#formula-order).
+The same setting as *Formula Order in Tables* in **Shift-F1**, **3** Environment (**O**; in the 6.2 interface **X**, **3**). With multiplication first, powers come before multiplication and division, and those before addition and subtraction. Parentheses give the same result either way. The setting counts the next time a table is calculated; results already in a document change only then. See [Tables, Columns and Math](Tables-Columns-and-Math#formula-order).
 
 **D Formula Results Displayed as**
 

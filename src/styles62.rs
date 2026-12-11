@@ -310,8 +310,7 @@ impl Screen for CreateBox {
         if at == 2 {
             dlg::label(g, x + 6, y + 6, &from, true);
         }
-        let b = dlg::button(wp, g, x + w - 19, y + h - 2, "OK", at != 4, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 4, y + h - 2, "Cancel", at == 4, Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, at != 4, at == 4, Input::Func(Func::Exit)) + 8;
         g.cursor = Some(match at {
             _ if self.typing => (e, y + 2),
             1 | 2 => (x + 6, y + 2 + 2 * at),
@@ -413,8 +412,7 @@ impl Screen for OptionsBox {
                 dlg::label(g, x + 7, y + 6 + k, label, true);
             }
         }
-        let b = dlg::button(wp, g, x + w - 19, y + h - 2, "OK", at != 4, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 4, y + h - 2, "Cancel", at == 4, Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, at != 4, at == 4, Input::Func(Func::Exit)) + 8;
         g.cursor = Some(match at {
             0 => (x + 7, y + 1),
             1 | 2 => (x + 7, y + 5 + at),
@@ -549,8 +547,7 @@ impl StyleEdit {
             let c = dlg::choice_focus(wp, g, cx, y + 16, '6', "~Enter Key Action...", false, on('6', cx + 3, y + 16));
             g.text(c + 2, y + 16, &enter_text(&s), dlg::BOX);
         }
-        let b = dlg::button(wp, g, x + w - 19, y + h - 2, "OK", self.focus != 'x', Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 4, y + h - 2, "Cancel", self.focus == 'x', Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, self.focus != 'x', self.focus == 'x', Input::Func(Func::Exit)) + 8;
         if self.focus == 'x' {
             spot = (b + 5, y + h - 2);
         }

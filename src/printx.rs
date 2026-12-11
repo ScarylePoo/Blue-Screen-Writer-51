@@ -333,8 +333,7 @@ impl Screen for MultiBox {
         line(g, y + 10, '7', &check(crate::pagex::booklet(), "Print as ~Booklet"), "");
         line(g, y + 11, '8', &check(m.descending, "Descending Order (~Last Page First)"), "");
         let by = y + h - 2;
-        let e = dlg::button(wp, g, x + w - 20, by, "OK", at != 9, Input::Func(Func::Enter));
-        dlg::button(wp, g, e + 2, by, "Cancel", at == 9, Input::Func(Func::Cancel));
+        let e = dlg::ok_cancel(wp, g, x, w, by, at != 9, at == 9, Input::Func(Func::Enter)) + 8;
         g.cursor = Some(match at {
             9 => (e + 3, by),
             0..=3 => (x + 5, y + 2 + at),

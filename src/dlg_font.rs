@@ -550,8 +550,7 @@ impl Screen for FontDialog {
         let e = dlg::key_button(wp, g, x + 2, by, "Setup...", "Shft+F1", f(P_SETUP), Some(HitAction::Input(Input::Func(Func::Setup))));
         let ne = dlg::button(wp, g, e + 2, by, "~Normal", f(P_NORMAL), hit(HIT_NORMAL));
         dlg::button_hit(wp, g, ne + 2, by, "Co~lor...", f(P_COLOR), (!block).then_some(HitAction::Input(hit(HIT_COLOR))));
-        let ok = dlg::button(wp, g, x + w - 20, by, "OK", f(P_OK), Input::Func(Func::Exit));
-        dlg::button(wp, g, ok + 2, by, "Cancel", f(P_CANCEL), Input::Func(Func::Cancel));
+        let ok = dlg::ok_cancel(wp, g, x, w, by, f(P_OK), f(P_CANCEL), Input::Func(Func::Exit)) + 8;
         let at = match self.focus.at {
             P_FONT => Some((x + 7, fy)),
             P_SIZE => Some((sx + 3, fy)),

@@ -793,7 +793,10 @@ pub fn apply_table_in(els: &mut Vec<El>, def: usize, info: &TableIn) -> usize {
             pad[k] = (*p).clamp(0, 2400);
         }
     }
-    if info.pad.iter().any(|p| p.is_some()) && !ORDINARY_PAD.iter().any(|o| (0..4).all(|k| (o[k] - pad[k]).abs() <= 3)) {
+    // (the ordinary spacings are of the other programs, which leave out a
+    // side of 0: compared as such)
+    let stated = info.pad.map(|p| p.map_or(0, |p| p.clamp(0, 2400)));
+    if info.pad.iter().any(|p| p.is_some()) && !ORDINARY_PAD.iter().any(|o| (0..4).all(|k| (o[k] - stated[k]).abs() <= 3)) {
         opt.pad = pad;
     }
     // insert from the back, so the positions in front stay valid

@@ -45,12 +45,27 @@ pub(crate) struct Txn {
     cursor: usize,
     log: crate::editor::UndoLog,
     modified: bool,
+    /// the document (`wp.cur`) and how many sub-editors were open: the
+    /// text, cursor and Undo kept here belong to that document only
+    doc: usize,
+    subs: usize,
+}
+
+fn sub_editors(wp: &Wp) -> usize {
+    wp.screens.iter().filter(|s| s.kind() == crate::ui::ScreenKind::SubEdit).count()
 }
 
 impl Txn {
     pub(crate) fn new(wp: &Wp) -> Txn {
         let e = wp.ed_ref();
-        Txn { els: e.doc.els.clone(), cursor: e.cursor, log: e.undo_save(), modified: e.modified }
+        Txn { els: e.doc.els.clone(), cursor: e.cursor, log: e.undo_save(), modified: e.modified, doc: wp.cur, subs: sub_editors(wp) }
+    }
+
+    /// Still the document the box started on (no other document switched
+    /// to, no sub-editor opened or closed since)?  Else OK and Cancel leave
+    /// the text alone: what is kept here is another document's.
+    fn same(&self, wp: &Wp) -> bool {
+        wp.cur == self.doc && sub_editors(wp) == self.subs
     }
 
     /// Back to where the box started.
@@ -66,6 +81,9 @@ impl Txn {
     }
 
     pub(crate) fn cancel(&self, wp: &mut Wp) {
+        if !self.same(wp) {
+            return;
+        }
         let changed = wp.ed_ref().doc.els != self.els;
         self.back(wp);
         if changed {
@@ -76,6 +94,9 @@ impl Txn {
     }
 
     pub(crate) fn commit(&self, wp: &mut Wp) {
+        if !self.same(wp) {
+            return;
+        }
         let (now, cur) = (wp.ed_ref().doc.els.clone(), wp.ed_ref().cursor);
         self.back(wp);
         if now == self.els {
@@ -130,25 +151,73 @@ impl Field {
             _ => false,
         }
     }
+    /// Was anything typed?  A field only tabbed through is not (6.2,
+    /// measured: Tab through Width of Table Format leaves the widths as
+    /// they were, though it shows them rounded).
+    fn edited(&self) -> bool {
+        !self.fresh
+    }
     /// The value typed (what stood there when nothing was).
     fn value(&self) -> &str {
         if self.text.trim().is_empty() { &self.was } else { &self.text }
     }
+    /// Draw the field at (x, y) between the two lines 6.2 puts around a
+    /// field being typed in, `w` wide; returns where the cursor stands.
+    fn draw_in(&self, g: &mut Grid, x: usize, y: usize, w: usize) -> (usize, usize) {
+        g.put(x.saturating_sub(1), y, '│', dlg::BOX);
+        g.fill_row(y, x, x + w, ' ', VALUE);
+        g.put(x + w, y, '│', dlg::BOX);
+        self.draw(g, x, y)
+    }
     /// Draw the field at (x, y); returns where the cursor stands.
     fn draw(&self, g: &mut Grid, x: usize, y: usize) -> (usize, usize) {
-        let e = g.text(x, y, &self.text, if self.fresh { dlg::SEL } else { dlg::BOX });
+        let e = g.text(x, y, &self.text, if self.fresh { dlg::SEL } else { VALUE });
         (if self.fresh { x } else { e }, y)
     }
+}
+
+/// The colour of a value in a box (`0.083"`, `Black`, `[None]`): 6.2
+/// shows values in the colour of the numbers and letters (red on grey in
+/// the standard colours), as the graphics box of this program does too.
+pub(crate) const VALUE: crate::grid::Style = dlg::MN;
+
+/// A check box `[X]` at (x, y): its mark in the colour of a value, as
+/// 6.2 draws it.  Returns the column behind it.
+fn check_box(g: &mut Grid, x: usize, y: usize, on: bool, dim: bool) -> usize {
+    if dim {
+        return g.text(x, y, check(on), dlg::dim());
+    }
+    g.text(x, y, "[", dlg::BOX);
+    g.text(x + 1, y, if on { "X" } else { " " }, VALUE);
+    g.text(x + 2, y, "]", dlg::BOX)
+}
+
+/// A check box with its label, `[X] Label`; with the focus the two in
+/// reverse, as 6.2 marks them.  Returns the column behind the label.
+fn check_item(g: &mut Grid, x: usize, y: usize, on: bool, label: &str, focused: bool, dim: bool) -> usize {
+    if dim {
+        let c = g.text(x, y, &format!("{} ", check(on)), dlg::dim());
+        return g.text_mn(c, y, label, dlg::dim(), dlg::dim());
+    }
+    if focused {
+        return dlg::label(g, x, y, &format!("{} {label}", check(on)), true);
+    }
+    check_box(g, x, y, on, false);
+    g.text(x + 3, y, " ", dlg::BOX);
+    dlg::label(g, x + 4, y, label, false)
+}
+
+/// A value at (x, y), dim when its item is.
+fn value(g: &mut Grid, x: usize, y: usize, v: &str, dim: bool) -> usize {
+    g.text(x, y, v, if dim { dlg::dim() } else { VALUE })
 }
 
 /// The two buttons OK and Cancel at the right of the line `by` of a box
 /// at `x` of width `w`, as 6.2 sets them; OK is the one Enter chooses
 /// unless the focus is on Cancel.
 fn ok_cancel(wp: &Wp, g: &mut Grid, x: usize, w: usize, by: usize, on_cancel: bool) -> (usize, usize) {
-    let ok = x + w - 19;
-    dlg::button(wp, g, ok, by, "OK", !on_cancel, Input::Func(Func::Exit));
-    dlg::button(wp, g, x + w - 11, by, "Cancel", on_cancel, Input::Func(Func::Cancel));
-    (ok + 1, x + w - 10)
+    let ok = dlg::ok_cancel(wp, g, x, w, by, !on_cancel, on_cancel, Input::Func(Func::Exit));
+    (ok + 3, x + w - 10)
 }
 
 // ------------------------------------------------------------ Create Table
@@ -172,7 +241,7 @@ pub(crate) fn create_box() -> Box<dyn Screen> {
 
 impl CreateBox {
     fn stop(&mut self) {
-        if let Some((k, f)) = self.field.take() {
+        if let Some((k, f)) = self.field.take().filter(|f| f.1.edited()) {
             let n = f.value().trim().parse::<usize>().unwrap_or(1);
             self.vals[k] = n.clamp(1, CT_MAX[k]).to_string();
         }
@@ -181,6 +250,18 @@ impl CreateBox {
         self.stop();
         self.focus.at = k;
         self.field = Some((k, Field::start(self.vals[k].clone())));
+    }
+    /// Tab, Shift-Tab, the arrows: the focus moves on; Tab and Shift-Tab
+    /// into Columns or Rows start typing there (as in 6.2: a number typed
+    /// then is the number of columns or rows, not a choice of the box).
+    fn step(&mut self, i: &Input) -> bool {
+        if !self.focus.key(i, 5) {
+            return false;
+        }
+        if dlg::is_tab(i) && self.focus.at < 2 {
+            self.start(self.focus.at);
+        }
+        true
     }
     /// The arrows of a number: one more or one less.
     fn spin(&mut self, k: usize, up: bool) {
@@ -233,14 +314,16 @@ impl Screen for CreateBox {
                 }
                 return Outcome::Keep;
             }
-            if dlg::focus_step(i).is_some() {
+            // (6.2: Up and Down leave the field as Shift-Tab and Tab do;
+            // Left and Right stay in it)
+            if dlg::focus_step(i).is_some() && !matches!(i, Input::Func(Func::Left | Func::Right)) {
                 self.stop();
                 self.focus.at = k;
-                self.focus.key(i, 5);
+                self.step(i);
             }
             return Outcome::Keep;
         }
-        if self.focus.key(i, 5) {
+        if self.step(i) {
             return Outcome::Keep;
         }
         match i {
@@ -273,15 +356,17 @@ impl Screen for CreateBox {
             if nums {
                 g.text(x + 2, row, &format!("{key}."), dlg::MN);
             }
-            let e = dlg::label(g, x + 5, row, label, nums && self.focus.is(k));
+            let typing = matches!(&self.field, Some((f, _)) if *f == k);
+            // (6.2: the label of the field being typed in, in the colour of a value)
+            let e = if typing { g.text_mn(x + 5, row, label, VALUE, VALUE) } else { dlg::label(g, x + 5, row, label, nums && self.focus.is(k)) };
             wp.hit(row, x + 2, e, HitAction::Select(k));
             match &self.field {
                 Some((f, field)) if *f == k => cur = Some(field.draw(g, x + 16, row)),
                 _ => {
-                    g.text(x + 16, row, &self.vals[k], dlg::BOX);
+                    value(g, x + 16, row, &self.vals[k], false);
                 }
             }
-            g.text(x + 23, row, "▲▼", dlg::BOX);
+            g.text(x + 23, row, "▲▼", VALUE);
             wp.hit(row, x + 23, x + 24, HitAction::Select(10 + 2 * k));
             wp.hit(row, x + 24, x + 25, HitAction::Select(11 + 2 * k));
             if nums && self.focus.is(k) {
@@ -291,8 +376,7 @@ impl Screen for CreateBox {
         if nums {
             g.text(x + 2, y + 5, "3.", dlg::MN);
         }
-        g.text(x + 5, y + 5, check(self.edit), dlg::BOX);
-        let e = dlg::label(g, x + 9, y + 5, "~Edit Table", nums && self.focus.is(2));
+        let e = check_item(g, x + 5, y + 5, self.edit, "~Edit Table", nums && self.focus.is(2), false);
         wp.hit(y + 5, x + 2, e, HitAction::Select(2));
         if nums && self.focus.is(2) {
             cur = Some((x + 9, y + 5));
@@ -332,6 +416,9 @@ enum P {
     Split,
     Ok,
     Cancel,
+    /// a group as a whole (Appearance, Justification…): where Tab stops
+    /// in 6.2; Enter or Space then numbers its entries
+    G(Grp),
 }
 
 /// A group whose entries a number numbers.
@@ -377,6 +464,10 @@ enum Fld {
     Width,
     PosDist,
 }
+
+/// The narrowest a column gets when Table Format gives every column a
+/// width the text width has no room for (6.2: 0.08").
+const MIN_COL: i32 = 96;
 
 /// What the format boxes show of the table at the cursor.
 struct Now {
@@ -466,6 +557,66 @@ impl FormatBox {
         v
     }
 
+    /// Where Tab stops, in 6.2's order: the groups as a whole and the
+    /// single items, a field only while it is available.  (6.2's Table
+    /// Format goes from Appearance to Auto Row Insert and back to Size.)
+    fn tab_places(&self, wp: &Wp) -> Vec<P> {
+        let mut v = vec![P::G(Grp::App)];
+        if self.scope == 2 {
+            v.push(P::AutoRow);
+        }
+        v.extend([P::G(Grp::Size), P::Normal, P::G(Grp::Just)]);
+        if self.scope == 0 {
+            v.extend([P::G(Grp::VAl), P::Num, P::G(Grp::Use), P::Lock, P::Ignore]);
+        } else {
+            v.extend([P::G(Grp::Dec), P::Num]);
+            if self.scope == 2 {
+                v.extend([P::MarL, P::MarR]);
+            }
+            v.extend([P::Width, P::Fixed]);
+            if self.scope == 2 {
+                v.push(P::Pos);
+                if now(wp).is_some_and(|n| matches!(n.opt.pos, TblPos::Set(_))) {
+                    v.push(P::PosDist);
+                }
+                v.extend([P::Join, P::Split]);
+            } else {
+                v.push(P::Fit);
+            }
+        }
+        v.extend([P::Ok, P::Cancel]);
+        v
+    }
+
+    /// The field a place types in, if it is one.
+    fn field_of(p: P) -> Option<Fld> {
+        match p {
+            P::MarL => Some(Fld::MarL),
+            P::MarR => Some(Fld::MarR),
+            P::Width => Some(Fld::Width),
+            P::PosDist => Some(Fld::PosDist),
+            _ => None,
+        }
+    }
+
+    /// Tab, Shift-Tab or an arrow at the top level: the focus to the next
+    /// place; Tab and Shift-Tab into a field start typing in it.
+    fn step(&mut self, wp: &Wp, i: &Input) -> bool {
+        let Some(fwd) = dlg::focus_step(i) else { return false };
+        let places = self.tab_places(wp);
+        // (from an entry of a group: from the group)
+        let at = places.iter().position(|p| *p == self.focus).or_else(|| places.iter().position(|p| matches!(p, P::G(g) if g.entries().contains(&self.focus)))).unwrap_or(places.len() - 2);
+        self.focus = places[dlg::step(at, places.len(), fwd)];
+        if dlg::is_tab(i) {
+            if let Some(f) = Self::field_of(self.focus) {
+                let p = self.focus;
+                self.back = P::Ok;
+                self.start(wp, f, p);
+            }
+        }
+        true
+    }
+
     fn size(&self) -> (usize, usize) {
         if self.scope == 0 { (75, 22) } else { (78, 24) }
     }
@@ -536,8 +687,8 @@ impl FormatBox {
                 tblx::DecPos::Dist(d) => fmt_inches(d),
                 _ => String::new(),
             },
-            Fld::MarL => fmt_inches(n.opt.pad[0]),
-            Fld::MarR => fmt_inches(n.opt.pad[1]),
+            Fld::MarL => crate::doc::fmt_inches_fine(n.opt.pad[0]),
+            Fld::MarR => crate::doc::fmt_inches_fine(n.opt.pad[1]),
             Fld::Width => n.t.cols.get(n.c).map(|w| fmt_inches(*w)).unwrap_or_default(),
             Fld::PosDist => fmt_inches(pos_dist(wp, &n)),
         }
@@ -552,7 +703,7 @@ impl FormatBox {
     /// The end of the typing: what was typed is set (`keep`).
     fn stop(&mut self, wp: &mut Wp, keep: bool) {
         let Some((f, field)) = self.field.take() else { return };
-        if !keep || field.text.trim().is_empty() {
+        if !keep || !field.edited() || field.text.trim().is_empty() {
             return;
         }
         let v = field.text.trim().to_string();
@@ -577,7 +728,22 @@ impl FormatBox {
                 if let Some(w) = parse_measure(&v).filter(|w| *w > 0) {
                     if self.scope == 2 {
                         TableEdit::with_table(wp, |e, t, _, _| {
-                            let cols = vec![w.max(240); t.cols.len()];
+                            // (6.2, measured: the columns get the width one
+                            // after the other while the text width has room;
+                            // those that come after take what is left, 0.08"
+                            // at least: the table stays between the margins)
+                            let fs = e.format_state_at(t.def);
+                            let room = (e.doc.init.page_width - fs.left - fs.right).max(t.cols.iter().sum::<i32>().min(w.saturating_mul(t.cols.len() as i32)));
+                            let n = t.cols.len();
+                            let mut left = room;
+                            let cols: Vec<i32> = (0..n)
+                                .map(|k| {
+                                    let rest = (n - k - 1) as i32 * MIN_COL;
+                                    let v = w.max(MIN_COL).min((left - rest).max(MIN_COL));
+                                    left -= v;
+                                    v
+                                })
+                                .collect();
                             if cols != t.cols {
                                 set_cols(e, &t, cols);
                             }
@@ -725,6 +891,11 @@ impl FormatBox {
                 }
                 return Outcome::Close;
             }
+            // (a group: its entries numbered, the focus on the first)
+            P::G(gr) => {
+                self.group = Some(gr);
+                self.focus = gr.entries()[0];
+            }
         }
         Outcome::Keep
     }
@@ -769,25 +940,33 @@ impl Screen for FormatBox {
             Input::Func(Func::Cancel | Func::Esc) => return self.press(wp, P::Cancel),
             _ => {}
         }
-        let places = self.places();
         if self.field.is_some() {
             if let Some((_, f)) = &mut self.field {
                 if f.key(i, 10) {
                     return Outcome::Keep;
                 }
             }
-            if *i == Input::Func(Func::Enter) || dlg::focus_step(i).is_some() {
+            // (Left and Right stay in the field, as in 6.2)
+            if *i == Input::Func(Func::Enter) || (dlg::focus_step(i).is_some() && !matches!(i, Input::Func(Func::Left | Func::Right))) {
                 self.stop(wp, true);
                 if *i == Input::Func(Func::Enter) {
                     self.focus = self.back;
                 } else {
-                    let at = places.iter().position(|p| *p == self.focus).unwrap_or(0);
-                    self.focus = places[dlg::step(at, places.len(), dlg::focus_step(i) == Some(true))];
+                    self.step(wp, i);
                 }
             }
             return Outcome::Keep;
         }
         if let Some(gr) = self.group {
+            // (Space ticks the entry with the focus and stays in the group)
+            if *i == Input::Char(' ') {
+                let p = self.focus;
+                let o = self.press(wp, p);
+                if self.field.is_none() {
+                    (self.group, self.focus) = (Some(gr), p);
+                }
+                return o;
+            }
             if let Input::Char(c) = i {
                 let c = c.to_ascii_lowercase();
                 let entries = gr.entries();
@@ -812,11 +991,19 @@ impl Screen for FormatBox {
                 self.group = None;
                 return self.pick(wp, p);
             }
+            // (the arrows go among the entries of the group; Tab leaves it)
+            if let (Some(fwd), false) = (dlg::focus_step(i), dlg::is_tab(i)) {
+                let entries = gr.entries();
+                let at = entries.iter().position(|p| *p == self.focus).unwrap_or(0);
+                self.focus = entries[dlg::step(at, entries.len(), fwd)];
+                return Outcome::Keep;
+            }
             self.group = None;
+            if dlg::is_tab(i) {
+                self.focus = P::G(gr);
+            }
         }
-        if let Some(fwd) = dlg::focus_step(i) {
-            let at = places.iter().position(|p| *p == self.focus).unwrap_or(0);
-            self.focus = places[dlg::step(at, places.len(), fwd)];
+        if self.step(wp, i) {
             return Outcome::Keep;
         }
         match i {
@@ -853,6 +1040,17 @@ impl Screen for FormatBox {
         }
     }
 
+    fn ok_parent(&self) -> bool {
+        true
+    }
+    /// (closed with the boxes over it: what its OK does)
+    fn closing(&mut self, wp: &mut Wp) {
+        self.stop(wp, true);
+        if let Some(t) = self.txn.take() {
+            t.commit(wp);
+        }
+    }
+
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let Some(n) = now(wp) else { return };
         let (w, h) = self.size();
@@ -875,12 +1073,28 @@ impl Screen for FormatBox {
                 g.text(x + dx - 3, y + dy, &format!("{}.", k + 1), dlg::MN);
             }
             let mut lx = x + dx;
+            let focused = self.focus == p && self.field.is_none();
+            // (6.2 marks the check box or radio button and the label together)
             if let Some(m) = mark {
-                g.text(lx, y + dy, m, if dim { dlg::dim() } else { dlg::BOX });
+                if dim {
+                    g.text(lx, y + dy, m, dlg::dim());
+                } else if focused {
+                    g.text(lx, y + dy, &format!("{m} "), dlg::SEL);
+                } else if m.starts_with('[') {
+                    check_box(g, lx, y + dy, m == "[X]", false);
+                } else {
+                    g.text(lx, y + dy, m, dlg::BOX);
+                }
                 lx += 4;
             }
-            let focused = self.focus == p && self.field.is_none();
-            let e = if dim { g.text_mn(lx, y + dy, label, dlg::dim(), dlg::dim()) } else { dlg::label(g, lx, y + dy, label, focused) };
+            let typing = self.field.is_some() && self.focus == p;
+            let e = if dim {
+                g.text_mn(lx, y + dy, label, dlg::dim(), dlg::dim())
+            } else if typing {
+                g.text_mn(lx, y + dy, label, VALUE, VALUE)
+            } else {
+                dlg::label(g, lx, y + dy, label, focused)
+            };
             if let Some(k) = places.iter().position(|q| *q == p).filter(|_| !dim) {
                 wp.hit(y + dy, x + dx, e, HitAction::Select(k));
             }
@@ -889,13 +1103,22 @@ impl Screen for FormatBox {
             }
             e
         };
+        // the label of a group: in reverse while Tab has put the focus on it
+        let glabel = |g: &mut Grid, dx: usize, dy: usize, label: &str, gr: Grp| {
+            if nums && self.focus == P::G(gr) {
+                cur.set(Some((x + dx, y + dy)));
+                dlg::label(g, x + dx, y + dy, label, true)
+            } else {
+                g.text_mn(x + dx, y + dy, label, dlg::BOX, if nums { dlg::MN } else { dlg::BOX })
+            }
+        };
         // Attributes
         let attrs = self.attrs(&n);
         dlg::group(g, x + 2, y + 1, 44, 12, "Attributes");
         num(g, 4, 2, "1");
-        g.text_mn(x + 7, y + 2, "~Appearance", dlg::BOX, if nums { dlg::MN } else { dlg::BOX });
+        glabel(g, 7, 2, "~Appearance", Grp::App);
         num(g, 26, 2, "2");
-        g.text_mn(x + 29, y + 2, "~Size", dlg::BOX, if nums { dlg::MN } else { dlg::BOX });
+        glabel(g, 29, 2, "~Size", Grp::Size);
         for (k, l) in APP_LABELS.iter().enumerate() {
             entry(g, P::Attr(k), 7, 3 + k, Some(check(attrs & APPEARANCE[k].bit() != 0)), l, false);
         }
@@ -914,7 +1137,7 @@ impl Screen for FormatBox {
         let aw = if self.scope == 0 { 26 } else { 29 };
         dlg::group(g, x + 47, y + 1, aw, 15, "Alignment");
         num(g, 49, 2, "4");
-        g.text_mn(x + 52, y + 2, "~Justification", dlg::BOX, if nums { dlg::MN } else { dlg::BOX });
+        glabel(g, 52, 2, "~Justification", Grp::Just);
         let j = just_of(wp, &n, n.r, n.c);
         let j = if self.scope == 1 && n.info.col(n.c).dec { 5 } else { j };
         for (k, l) in JUST_LABELS.iter().enumerate() {
@@ -923,7 +1146,7 @@ impl Screen for FormatBox {
         let col = n.info.col(n.c);
         if self.scope == 0 {
             num(g, 49, 10, "5");
-            g.text_mn(x + 52, y + 10, "~Vertical Alignment", dlg::BOX, if nums { dlg::MN } else { dlg::BOX });
+            glabel(g, 52, 10, "~Vertical Alignment", Grp::VAl);
             let v = crate::math::cell_opt(&wp.ed_ref().doc.els, &n.t, n.r, n.c).valign;
             for (k, l) in VAL_LABELS.iter().enumerate() {
                 entry(g, P::VAl(k), 52, 11 + k, Some(radio(VALS[k] == v)), l, false);
@@ -933,7 +1156,7 @@ impl Screen for FormatBox {
             if nums {
                 g.text(x + 4, y + 16, "7. ", dlg::MN);
             }
-            g.text_mn(x + 7, y + 16, "~Use Column", dlg::BOX, if nums { dlg::MN } else { dlg::BOX });
+            glabel(g, 7, 16, "~Use Column", Grp::Use);
             for (k, l) in USE_LABELS.iter().enumerate() {
                 entry(g, P::Use(k), 7, 17 + k, Some(check(use_column(wp, &n, k))), l, false);
             }
@@ -944,7 +1167,7 @@ impl Screen for FormatBox {
             entry(g, P::Ignore, 38, 18, Some(check(o.ignore)), "~Ignore When Calculating", false);
         } else {
             num(g, 49, 10, "5");
-            g.text_mn(x + 52, y + 10, "~Decimal Align Position", dlg::BOX, if nums { dlg::MN } else { dlg::BOX });
+            glabel(g, 52, 10, "~Decimal Align Position", Grp::Dec);
             g.text(x + 52, y + 11, "(From Right of Cell)", dlg::BOX);
             let (digits, val) = match col.pos {
                 tblx::DecPos::Digits(d) => (true, d.to_string()),
@@ -953,9 +1176,9 @@ impl Screen for FormatBox {
             for (p, f, row, label, on) in [(P::Digits, Fld::Digits, 12, "~Digits:", digits), (P::Dist, Fld::Dist, 13, "D~istance:", !digits)] {
                 entry(g, p, 52, row, Some(radio(on)), label, false);
                 match &self.field {
-                    Some((ff, field)) if *ff == f => cur.set(Some(field.draw(g, x + 67, y + row))),
+                    Some((ff, field)) if *ff == f => cur.set(Some(field.draw_in(g, x + 67, y + row, 7))),
                     _ if on => {
-                        g.text(x + 67, y + row, &val, dlg::BOX);
+                        value(g, x + 67, y + row, &val, false);
                     }
                     _ => {}
                 }
@@ -977,9 +1200,9 @@ impl Screen for FormatBox {
                 let dim = p != P::Width && !margins;
                 entry(g, p, if p == P::Width { 29 } else { 7 }, row, None, label, dim);
                 match &self.field {
-                    Some((ff, field)) if *ff == f => cur.set(Some(field.draw(g, x + vx, y + row))),
+                    Some((ff, field)) if *ff == f => cur.set(Some(field.draw_in(g, x + vx, y + row, if p == P::Width { 6 } else { 9 }))),
                     _ => {
-                        g.text(x + vx, y + row, &fmt_inches(v), if dim { dlg::dim() } else { dlg::BOX });
+                        value(g, x + vx, y + row, &if p == P::Width { fmt_inches(v) } else { crate::doc::fmt_inches_fine(v) }, dim);
                     }
                 }
             }
@@ -996,13 +1219,13 @@ impl Screen for FormatBox {
                     TblPos::Full => 3,
                     TblPos::Set(_) => 4,
                 };
-                g.text(x + 63, y + 17, &format!("[{:<8}↕]", POS_NAMES[pos]), dlg::BOX);
+                value(g, x + 63, y + 17, &format!("[{:<8}↕]", POS_NAMES[pos]), false);
                 let set = pos == 4;
                 entry(g, P::PosDist, 52, 18, None, "Distance:", !set);
                 match &self.field {
-                    Some((Fld::PosDist, field)) => cur.set(Some(field.draw(g, x + 63, y + 18))),
+                    Some((Fld::PosDist, field)) => cur.set(Some(field.draw_in(g, x + 63, y + 18, 9))),
                     _ => {
-                        g.text(x + 63, y + 18, &fmt_inches(pos_dist(wp, &n)), if set { dlg::BOX } else { dlg::dim() });
+                        value(g, x + 63, y + 18, &fmt_inches(pos_dist(wp, &n)), !set);
                     }
                 }
                 num(g, 49, 20, "R");
@@ -1066,7 +1289,7 @@ impl DeleteBox {
         self.kind < 2 && self.from.is_none()
     }
     fn stop(&mut self) {
-        if let Some(f) = self.field.take() {
+        if let Some(f) = self.field.take().filter(Field::edited) {
             let n = f.value().trim().parse::<usize>().unwrap_or(1);
             self.count = n.clamp(1, 32765).to_string();
         }
@@ -1127,9 +1350,11 @@ impl Screen for DeleteBox {
             }
             return Outcome::Keep;
         }
-        if self.focus.key(i, DEL_OK + 2) {
-            if self.focus.at == 3 && !self.counts() {
-                self.focus.key(i, DEL_OK + 2);
+        let counts = self.counts();
+        if self.focus.key_skip(i, DEL_OK + 2, |k| k == 3 && !counts) {
+            // (Tab into How Many types in it)
+            if self.focus.at == 3 && dlg::is_tab(i) {
+                self.press(wp, 3);
             }
             return Outcome::Keep;
         }
@@ -1195,10 +1420,10 @@ impl Screen for DeleteBox {
         match &self.field {
             Some(f) => cur = Some(f.draw(g, x + 17, row)),
             None => {
-                g.text(x + 17, row, &self.count, if counts { dlg::BOX } else { dlg::dim() });
+                value(g, x + 17, row, &self.count, !counts);
             }
         }
-        g.text(x + 22, row, "▲▼", if counts { dlg::BOX } else { dlg::dim() });
+        value(g, x + 22, row, "▲▼", !counts);
         let (ok, cancel) = ok_cancel(wp, g, x, w, y + h - 2, self.focus.is(DEL_OK + 1));
         g.cursor = cur.or(Some(if self.focus.is(DEL_OK + 1) { (cancel, y + h - 2) } else { (ok, y + h - 2) }));
     }
@@ -1267,10 +1492,8 @@ impl Screen for MoveBox {
             Input::Func(Func::Cancel | Func::Esc | Func::Exit) => return Outcome::Close,
             _ => {}
         }
-        if self.focus.key(i, 8) {
-            if self.focus.at == 0 && self.from.is_none() {
-                self.focus.key(i, 8);
-            }
+        let block = self.from.is_some();
+        if self.focus.key_skip(i, 8, |k| k == 0 && !block) {
             return Outcome::Keep;
         }
         match i {
@@ -1399,7 +1622,7 @@ impl CopyCellBox {
         self.way > 0
     }
     fn stop(&mut self) {
-        if let Some(f) = self.field.take() {
+        if let Some(f) = self.field.take().filter(Field::edited) {
             self.count = f.value().trim().parse::<usize>().unwrap_or(1).clamp(1, 32765).to_string();
         }
     }
@@ -1451,9 +1674,11 @@ impl Screen for CopyCellBox {
             }
             return Outcome::Keep;
         }
-        if self.focus.key(i, 6) {
-            if self.focus.at == 3 && !self.counts() {
-                self.focus.key(i, 6);
+        let counts = self.counts();
+        if self.focus.key_skip(i, 6, |k| k == 3 && !counts) {
+            // (Tab into How Many types in it)
+            if self.focus.at == 3 && dlg::is_tab(i) {
+                self.press(wp, 3);
             }
             return Outcome::Keep;
         }
@@ -1514,7 +1739,7 @@ impl Screen for CopyCellBox {
         match &self.field {
             Some(f) => cur = Some(f.draw(g, x + 16, row)),
             None => {
-                g.text(x + 16, row, &self.count, if counts { dlg::BOX } else { dlg::dim() });
+                value(g, x + 16, row, &self.count, !counts);
             }
         }
         let (ok, cancel) = ok_cancel(wp, g, x, w, y + h - 2, self.focus.is(5));
@@ -1580,22 +1805,6 @@ fn set_style(wp: &mut Wp, from: Option<(usize, usize)>, which: Which, k: usize, 
     };
     let special = style > lf::EXTRA_THICK || (color.is_some() && style > 0);
     set_lines(wp, from, which, Some(near), false, special.then_some(Pen { style, color: color.filter(|_| style > 0) }), None);
-}
-
-/// The fills of the list: [None], shadings of 10 to 100%, the patterns.
-fn fill_list() -> Vec<String> {
-    let mut v = vec!["[None]".to_string()];
-    v.extend((1..=10).map(|k| format!("{}% Shaded Fill", k * 10)));
-    v.extend(crate::linefill::PATTERN_NAMES.iter().map(|s| s.to_string()));
-    v
-}
-
-fn fill_at(k: usize) -> Option<Fill> {
-    match k {
-        0 => None,
-        1..=10 => Some(Fill::gray((k * 10) as u8)),
-        _ => Some(Fill { kind: crate::linefill::FillKind::Pattern((k - 11).min(5) as u8), pct: 0, fg: None, bg: None, angle: 0 }),
-    }
 }
 
 /// Table Lines: Entire Table (Default Line, Border/Fill) and Current Cell
@@ -1679,7 +1888,7 @@ impl LinesBox {
             }
             9 => {
                 let cur = cell_color(wp);
-                Outcome::Push(crate::linefill_ui::color_screen("Line Color", "Black", cur, Rc::new(move |wp, c| set_color(wp, from, c))))
+                Outcome::Push(super::fillsel62::color_box("Line Color", cur, (0, 0, 0), Rc::new(move |wp, c| set_color(wp, from, c))))
             }
             10 => Outcome::Push(fill_box(from)),
             _ => Outcome::Close,
@@ -1766,7 +1975,7 @@ impl Screen for LinesBox {
         for (k, label) in ["~Left...", "~Right...", "~Top...", "~Bottom...", "~Inside...", "~Outside..."].into_iter().enumerate() {
             item(g, 2 + k, 6 + k, &(k + 3).to_string(), label);
             if let (Some(n), true) = (&n, k < 4) {
-                g.text(x + 18, y + 6 + k, &pen_label(side_pen(els, &n.t, &n.info, n.r, n.c, k)), dlg::BOX);
+                g.text(x + 18, y + 6 + k, &pen_label(side_pen(els, &n.t, &n.info, n.r, n.c, k)), VALUE);
             }
         }
         if nums {
@@ -1795,7 +2004,7 @@ impl Screen for LinesBox {
                 (None, true) => format!("{}% Shaded Fill", n.opt.gray),
                 (None, false) => "[None]".into(),
             };
-            g.text(x + 18, y + 16, &fill, dlg::BOX);
+            g.text(x + 18, y + 16, &fill, VALUE);
         }
         let by = y + h - 2;
         dlg::button_hit(wp, g, x + w - 12, by, "Close", true, Some(HitAction::Select(LN_CLOSE)));
@@ -1814,15 +2023,6 @@ fn cell_fill(wp: &Wp) -> Option<Fill> {
         Some(f) if f.kind != crate::linefill::FillKind::None => Some(f),
         _ if shade => Some(Fill::gray(n.opt.gray)),
         _ => None,
-    }
-}
-
-/// The entry of `fill_list` a fill is.
-fn fill_index(f: Option<Fill>) -> usize {
-    match f.map(|f| (f.kind, f.pct)) {
-        Some((crate::linefill::FillKind::Shade, pct)) => (pct as usize).div_ceil(10).clamp(1, 10),
-        Some((crate::linefill::FillKind::Pattern(p), _)) => 11 + p as usize,
-        _ => 0,
     }
 }
 
@@ -1883,24 +2083,23 @@ impl FillBox {
         }
         // (a number leaves the focus where it was: Enter is still OK, as in 6.2)
         match k {
-            0 => Outcome::Push(crate::linefill_ui::list_screen(
-                "Fill Styles",
-                fill_list(),
-                fill_index(cur),
-                Rc::new(move |wp, k| {
+            0 => Outcome::Push(super::fillsel62::fill_styles_box(
+                wp,
+                cur,
+                Some(Rc::new(move |wp, f: Option<Fill>| {
                     // (a new style keeps the colours chosen)
-                    let f = fill_at(k).map(|f| Fill { fg: cur.and_then(|c| c.fg), bg: cur.and_then(|c| c.bg), ..f });
+                    let f = f.map(|f| Fill { fg: cur.and_then(|c| c.fg).or(f.fg), bg: cur.and_then(|c| c.bg).or(f.bg), ..f });
                     set_fill(wp, from, f);
-                }),
+                })),
             )),
             1 | 2 => {
                 let fg = k == 1;
-                let (title, dflt) = if fg { ("Foreground Color", "Black") } else { ("Background Color", "White") };
+                let (title, dflt) = if fg { ("Foreground Color", (0, 0, 0)) } else { ("Background Color", (255, 255, 255)) };
                 let now = cur.and_then(|f| if fg { f.fg } else { f.bg });
-                Outcome::Push(crate::linefill_ui::color_screen(
+                Outcome::Push(super::fillsel62::color_box(
                     title,
-                    dflt,
                     now,
+                    dflt,
                     Rc::new(move |wp, c| {
                         let Some(f) = cell_fill(wp) else { return };
                         let f = if fg { Fill { fg: c, ..f } } else { Fill { bg: c, ..f } };
@@ -1934,7 +2133,9 @@ impl Screen for FillBox {
             Input::Func(Func::Cancel | Func::Esc) => return self.press(wp, FB_OK + 1),
             _ => {}
         }
-        if self.focus.key(i, FB_OK + 2) {
+        // (the colours are dim without a fill: Tab passes over them)
+        let none = cell_fill(wp).is_none();
+        if self.focus.key_skip(i, FB_OK + 2, |k| none && matches!(k, 1 | 2)) {
             return Outcome::Keep;
         }
         match i {
@@ -1956,6 +2157,16 @@ impl Screen for FillBox {
         self.press(wp, n)
     }
 
+    fn ok_parent(&self) -> bool {
+        true
+    }
+    /// (closed with the boxes over it: what its OK does)
+    fn closing(&mut self, wp: &mut Wp) {
+        if let Some(t) = self.txn.take() {
+            t.commit(wp);
+        }
+    }
+
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let (w, h) = (59, 12);
         let (x, y) = fill_xy(g, w, h);
@@ -1964,8 +2175,8 @@ impl Screen for FillBox {
         let mut cur = None;
         for (k, (label, value)) in [
             ("Fill St~yle...", Some(fill_name(fill))),
-            ("Foreground ~Color...", fill.map(|f| crate::linefill::color_name(f.fg))),
-            ("Background Co~lor...", fill.map(|f| f.bg.map_or("White".into(), |c| crate::linefill::color_name(Some(c))))),
+            ("Foreground ~Color...", fill.map(|f| super::fillsel62::color_label(f.fg, "Black"))),
+            ("Background Co~lor...", fill.map(|f| super::fillsel62::color_label(f.bg, "White"))),
         ]
         .into_iter()
         .enumerate()
@@ -1984,7 +2195,7 @@ impl Screen for FillBox {
                 cur = Some((x + 5, row));
             }
             if let Some(v) = value {
-                g.text(x + 29, row, &v, dlg::BOX);
+                g.text(x + 29, row, &v, VALUE);
             }
         }
         let by = y + h - 2;
@@ -2238,6 +2449,12 @@ impl Screen for FormulaBox {
             return Outcome::Keep;
         }
         if self.focus.key(i, FM_OK + 2) {
+            // (Tab into the formula types in it, as in 6.2)
+            if self.focus.at == 0 && dlg::is_tab(i) {
+                let o = self.press(wp, 0);
+                self.fresh.set(!self.text.borrow().is_empty());
+                return o;
+            }
             return Outcome::Keep;
         }
         match i {
@@ -2278,10 +2495,8 @@ impl Screen for FormulaBox {
             g.text(2, y + 1, "Use arrow keys to define block.", dlg::BOX);
             g.text(2, y + 2, "Press Enter to exit.", dlg::BOX);
             dlg::key_button(wp, g, 40, y + 2, "Start Block", "F4", false, Some(HitAction::Input(Input::Func(Func::Indent))));
-            let ok = g.cols.saturating_sub(21);
-            dlg::button(wp, g, ok, y + 2, "OK", true, Input::Func(Func::Enter));
-            dlg::button(wp, g, ok + 8, y + 2, "Cancel", false, Input::Func(Func::Esc));
-            g.cursor = Some((ok + 1, y + 2));
+            let at = dlg::buttons(wp, g, g.cols.saturating_sub(1), y + 2, &[dlg::Btn::key("OK", true, Input::Func(Func::Enter)), dlg::Btn::key("Cancel", false, Input::Func(Func::Esc))]);
+            g.cursor = Some((at[0] + 3, y + 2));
             return;
         }
         let (w, h) = (78, 11);
@@ -2303,15 +2518,14 @@ impl Screen for FormulaBox {
         let p = self.pos.get().min(text.chars().count());
         let first = p.saturating_sub(room - 1);
         let shown: String = text.chars().skip(first).take(room).collect();
-        g.text(x + 15, y + 2, &shown, if self.typing && self.fresh.get() { dlg::SEL } else { dlg::BOX });
+        g.text(x + 15, y + 2, &shown, if self.typing && self.fresh.get() { dlg::SEL } else { VALUE });
         if self.typing {
             cur = Some((x + 15 + p - first, y + 2));
         } else if self.focus.is(0) {
             cur = Some((x + 5, y + 2));
         }
-        g.text(x + 5, y + 7, check(self.recog.get()), dlg::BOX);
         let on = nums && self.focus.is(1);
-        let e = dlg::label(g, x + 9, y + 7, "F~ormula Recognition at Document Level", on);
+        let e = check_item(g, x + 5, y + 7, self.recog.get(), "F~ormula Recognition at Document Level", on, false);
         wp.hit(y + 7, x + 2, e, HitAction::Select(1));
         if on {
             cur = Some((x + 9, y + 7));

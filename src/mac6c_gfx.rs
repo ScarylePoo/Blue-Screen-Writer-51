@@ -403,7 +403,7 @@ fn box_end(wp: &mut Wp, a: &Args) -> R {
 /// The file of a box, as the box screen's Filename takes it: a picture,
 /// for an equation box its text, else a document.
 fn box_file(wp: &mut Wp, name: &str) -> R {
-    let p = wp.resolve_path(name.trim());
+    let p = crate::mac6c::file_path(wp, name)?;
     let Ok(bytes) = std::fs::read(&p) else { return err(&format!("File not found -- {name}")) };
     let fname = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| name.to_string());
     with_gbox(|b| {
@@ -456,7 +456,8 @@ fn box_content_edit(wp: &mut Wp) -> R {
             }
         });
     });
-    ok()
+    // (the cursor at the start of the box's text, where 6.2 puts it)
+    ed(wp, |e| e.cursor = 0)
 }
 
 fn with_box_val<T>(f: impl FnOnce(&mut GBox) -> T) -> Result<T, Stop> {
@@ -492,7 +493,7 @@ fn box_save(wp: &mut Wp, a: &Args, equation: bool) -> R {
     }
     let bytes = with_box_val(|b| if equation { (b.contents == Contents::Equation).then(|| b.equation.clone().into_bytes()) } else { b.data.as_ref().map(|d| d.to_vec()) })?;
     let Some(bytes) = bytes else { return err(if equation { "The box holds no equation" } else { "The box holds no picture" }) };
-    let p = wp.resolve_path(name.trim());
+    let p = crate::mac6c::file_path(wp, &name)?;
     std::fs::write(&p, bytes).map_err(|e| Stop::Error(format!("File not saved -- {e}")))?;
     ok()
 }
@@ -1311,6 +1312,13 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     // (the colours of the fill: in front, behind)
     ("BorderFillColor", |_, a| with_border(|st| fill_colors(a, &mut st.d.fill))),
+    // (No: the spacing of the style, none here; Yes: what the spacing commands set)
+    ("BorderSetSpacing", |_, a| with_border(|st| {
+        if !a.on(0, true) {
+            (st.d.inside, st.d.outside) = ([0; 4], [0; 4]);
+        }
+        ok()
+    })),
     ("BorderInsideSpacing", |_, a| with_border(|st| {
         spacing(a, &mut st.d.inside);
         ok()
@@ -1780,7 +1788,7 @@ mod tests {
         // a border and a fill of the kind: its options code in front
         assert_eq!(run("BoxCreate(FigureBox!) BoxBorderStyle(ThickBorder!) BoxFillStyle(Fill20!) BoxCaptionPosition(Top!;OutsideBorder!) BoxEnd(Save!)"), "[Fig Opt][Fig Box:#;;]");
         // the contents from a file
-        let f = std::env::temp_dir().join("bsw_m6g_box.txt");
+        let f = crate::mac6c::sandbox::dir().join("bsw_m6g_box.txt");
         std::fs::write(&f, "from a file\r\n").unwrap();
         let mut w = wp();
         start(&mut w, &format!("BoxCreate(TextBox!) BoxImageRetrieve(MakeInternal!;\"{}\") BoxEnd(Save!)", f.display()));

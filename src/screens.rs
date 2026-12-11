@@ -230,8 +230,7 @@ impl Screen for Prompt {
             let (x, y) = crate::dlg::place(g, w, 5);
             crate::dlg::frame(g, x, y, w, 6, &self.label);
             let by = y + 4;
-            let e = crate::dlg::button(wp, g, x + w - 18, by, "OK", self.focus == 1, Input::Func(Func::SearchFwd));
-            crate::dlg::button(wp, g, e + 2, by, "Cancel", self.focus == 2, Input::Func(Func::Cancel));
+            crate::dlg::ok_cancel(wp, g, x, w, by, self.focus == 1, self.focus == 2, Input::Func(Func::SearchFwd));
             let st = crate::dlg::BTN;
             g.fill_row(y + 2, x + 3, x + 3 + field, ' ', st);
             let avail = field - 1;
@@ -660,8 +659,7 @@ impl MenuLine {
         let mut at = (bx + w - 10, by);
         match buttons62(title) {
             Buttons::OkCancel => {
-                crate::dlg::button(wp, g, bx + w - 19, by, "OK", on_button && self.focus != CANCEL_FOCUS, Input::Func(crate::keys::Func::Exit));
-                crate::dlg::button(wp, g, bx + w - 11, by, "Cancel", on_button && self.focus == CANCEL_FOCUS, Input::Func(crate::keys::Func::Cancel));
+                crate::dlg::ok_cancel(wp, g, bx, w, by, on_button && self.focus != CANCEL_FOCUS, on_button && self.focus == CANCEL_FOCUS, Input::Func(crate::keys::Func::Exit));
                 if self.focus != CANCEL_FOCUS {
                     at = (bx + w - 18, by);
                 }

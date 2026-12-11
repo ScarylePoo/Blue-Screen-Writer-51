@@ -229,8 +229,7 @@ impl Screen for Info {
         }
         let by = y + h - 2;
         if boxed {
-            let b = dlg::button(wp, g, x + w - 22, by, "OK", self.btn == Some(0), Input::Func(Func::Exit));
-            dlg::button(wp, g, b + 2, by, "Cancel", self.btn == Some(1), Input::Func(Func::Cancel));
+            let b = dlg::ok_cancel(wp, g, x, w, by, self.btn == Some(0), self.btn == Some(1), Input::Func(Func::Exit)) + 8;
             match self.btn {
                 Some(0) => g.cursor = Some((x + w - 21, by)),
                 Some(_) => g.cursor = Some((b + 3, by)),

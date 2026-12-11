@@ -200,6 +200,68 @@ pub fn button_hit(wp: &Wp, g: &mut Grid, x: usize, y: usize, label: &str, select
     e
 }
 
+/// One button of the bottom row of a box (`buttons`): its label (`~`
+/// before its letter), whether Enter chooses it now (the focus), and what
+/// a click does (`None`: not available now, dim).
+pub struct Btn<'a> {
+    pub label: &'a str,
+    pub on: bool,
+    pub hit: Option<HitAction>,
+}
+
+impl<'a> Btn<'a> {
+    /// A button whose click gives the box `key`.
+    pub fn key(label: &'a str, on: bool, key: Input) -> Btn<'a> {
+        Btn { label, on, hit: Some(HitAction::Input(key)) }
+    }
+    /// A button whose click does `hit` (`None`: dim).
+    pub fn hit(label: &'a str, on: bool, hit: Option<HitAction>) -> Btn<'a> {
+        Btn { label, on, hit }
+    }
+}
+
+/// The columns a button of the bottom row takes: its label with a blank on
+/// either side; OK as wide as Cancel (`   OK   `), as 6.2 draws it.
+pub fn button_w(label: &str) -> usize {
+    if label == "OK" { 8 } else { width(label) + 2 }
+}
+
+/// The bottom row of buttons of a box, as 6.2 sets it (measured on 6.2's
+/// boxes): to the right, the last one two blanks before the box's right
+/// frame line (column `right`), two blanks between them, OK as wide as
+/// Cancel (`   OK   ` `  ` ` Cancel `), the one Enter chooses white on
+/// red; on the black-and-white screen between parentheses (`button_hit`).
+/// The mouse takes each button.  Returns the column each starts at (on a
+/// screen too narrow, those that do not fit start at 0 and are not drawn).
+pub fn buttons(wp: &Wp, g: &mut Grid, right: usize, y: usize, row: &[Btn]) -> Vec<usize> {
+    let mut at = vec![0; row.len()];
+    let mut fits = vec![false; row.len()];
+    let mut end = Some(right.saturating_sub(2));
+    for (k, b) in row.iter().enumerate().rev() {
+        let Some(x) = end.and_then(|e| e.checked_sub(button_w(b.label))) else { break };
+        at[k] = x;
+        fits[k] = true;
+        end = x.checked_sub(2);
+    }
+    for (k, b) in row.iter().enumerate() {
+        if fits[k] {
+            let label = if b.label == "OK" { "  OK  " } else { b.label };
+            button_hit(wp, g, at[k], y, label, b.on, b.hit.clone());
+        }
+    }
+    at
+}
+
+/// OK and Cancel at the bottom of the box at column `x`, `w` wide, on
+/// line `y` (`buttons`): Enter chooses OK when `ok`, Cancel when
+/// `cancel`; a click on OK gives the box `ok_key`, on Cancel Cancel.
+/// Returns the column OK starts at.
+#[allow(clippy::too_many_arguments)]
+pub fn ok_cancel(wp: &Wp, g: &mut Grid, x: usize, w: usize, y: usize, ok: bool, cancel: bool, ok_key: Input) -> usize {
+    let row = [Btn::key("OK", ok, ok_key), Btn::key("Cancel", cancel, Input::Func(crate::keys::Func::Cancel))];
+    buttons(wp, g, (x + w).saturating_sub(1), y, &row)[0]
+}
+
 /// A button on the black-and-white screen, as 6.2 shows it there: the
 /// label between parentheses in the colour of the box, the one Enter
 /// chooses in reverse, `(` ` Print ` `)`.  The parentheses stand on the
@@ -217,23 +279,35 @@ fn paren_button(wp: &Wp, g: &mut Grid, x: usize, y: usize, label: &str, selected
         g.text(x + 1, y, plain.trim_end(), BOX);
         return e;
     };
-    // (the other buttons: the parentheses close round the label, `(Cancel)`)
+    // (the other buttons: the parentheses close round the label, `(Cancel)`;
+    // a label with blanks before it, OK of a button row, `  (OK)  `)
     if !selected {
         g.fill_row(y, x, e, ' ', BOX);
-        g.put(x, y, '(', BOX);
-        let c = g.text_mn(x + 1, y, label.trim_end(), BOX, MN);
+        let lead = label.len() - label.trim_start().len();
+        g.put(x + lead, y, '(', BOX);
+        let c = g.text_mn(x + lead + 1, y, label.trim(), BOX, MN);
+        g.put(c, y, ')', BOX);
+        wp.hit(y, x, e, hit);
+        return e;
+    }
+    let (st, mn) = (SEL, SEL);
+    // (OK of a button row, chosen: `( OK )` in the middle of its width)
+    let lead = label.len() - label.trim_start().len();
+    if lead > 0 {
+        g.fill_row(y, x, e, ' ', BOX);
+        g.put(x + lead - 1, y, '(', BOX);
+        let c = g.text_mn(x + lead, y, &format!(" {} ", label.trim()), st, mn);
         g.put(c, y, ')', BOX);
         wp.hit(y, x, e, hit);
         return e;
     }
     g.put(l, y, '(', BOX);
     g.put(r, y, ')', BOX);
-    let (st, mn) = (SEL, SEL);
     if outside {
         g.text_mn(x, y, &format!(" {label} "), st, mn);
     } else {
         g.fill_row(y, x + 1, e - 1, ' ', BOX);
-        g.text_mn(x + 1, y, label.trim_end(), st, mn);
+        g.text_mn(x + 1, y, if label.starts_with(' ') { label } else { label.trim_end() }, st, mn);
     }
     wp.hit(y, l, r + 1, hit);
     e
@@ -371,6 +445,14 @@ pub enum Part {
     /// The item of this key with what it opens listed under it, indented,
     /// without a frame (6.2's Graphics box); its entries as in a `Group`.
     List(char, &'static [Entry]),
+    /// The item of this key (a choice) as `N. Label`, its choices under it
+    /// as radio buttons without a frame, so many columns in from the
+    /// label (6.2's Text Columns, `1. Column Type`).
+    Pick(char, usize),
+    /// The choices of the item of this key as radio buttons without a
+    /// frame and without a line of their own, so many columns in from the
+    /// labels: under the item before them (6.2's Display Pitch).
+    Under(char, usize),
 }
 
 /// An entry of a `Group` or a `List`: the key that chooses it in the box
@@ -419,9 +501,10 @@ const NOTE62: &[Entry] = &[
 
 /// Entries that press more than one key in the box their group opens
 /// (key `'+'`): box title, the position of the entry, the keys.  Notes,
-/// Edit Style in Document: Options, 3 Style for Number in Text; Edit Style
-/// in Note: Options, 4 Style for Number in Note.
-const CHAIN: [(&str, usize, &str); 2] = [("Notes", 4, "43"), ("Notes", 5, "44")];
+/// Edit Style in Document: Options, T Style for Number in Text; Edit Style
+/// in Note: Options, N Style for Number in Note (letters the Options box
+/// of 6.2 does not show).
+const CHAIN: [(&str, usize, &str); 2] = [("Notes", 4, "4t"), ("Notes", 5, "4n")];
 
 /// The keys entry `n` of a group of the box `title` presses (`'+'`).
 pub fn chain(title: &str, n: usize) -> Option<&'static str> {
@@ -573,7 +656,55 @@ const BANDS: [(&str, &[Band]); 9] = [
 /// The bands of the box `title` (none for most boxes).
 pub fn bands(title: &str) -> &'static [Band] {
     let t: String = title.chars().filter(|&c| c != '~').collect();
-    BANDS.iter().find(|b| b.0 == t.trim()).map_or(&[], |b| b.1)
+    BANDS.iter().find(|b| b.0 == t.trim()).or_else(|| BANDS209.iter().find(|b| b.0 == t.trim())).map_or(&[], |b| b.1)
+}
+
+/// More boxes in bands (round 2.0.9), measured on the real 6.2: a single
+/// column, blank lines where 6.2 has them, check boxes and radio buttons.
+/// Items the bands do not name are not shown (they keep their key).
+const BANDS209: [(&str, &[Band]); 7] = [
+    ("Run Merge", &[(&[It('1'), Gap, It('2'), Gap, It('3'), Gap, It('4'), It('5'), Gap], &[])]),
+    ("QuickFormat", &[(&[It('1'), Gap, It('2'), Gap], &[])]),
+    ("Footnote Options", &[(&[It('1'), Gap, It('2'), Gap, It('3'), Gap, It('4'), Gap, It('5'), Gap, It('6'), Gap], &[])]),
+    ("Endnote Options", &[(&[It('1'), Gap, It('2'), Gap], &[])]),
+    ("Text Columns", &[(&[Part::Pick('1', 0), Gap, It('2'), Gap, It('3'), Gap, It('4'), Gap, It('5'), Gap, Gap, Gap], &[])]),
+    ("Document Format", &[(&[It('1'), It('2'), It('3'), Gap, Gap, It('4'), Gap, It('5'), It('6'), Gap, It('7'), Part::Under('P', 3), Gap, It('8'), Gap], &[])]),
+    ("Other Format", &[(&[It('1'), It('2'), Gap, It('3'), It('4'), Gap, It('5'), It('6'), It('7'), It('8'), It('9')], &[])]),
+];
+
+/// Does the box `title` show its item of key `key`?  Not when it is one
+/// of the boxes in bands of `BANDS209` and its bands do not name it.
+pub fn shows(title: &str, key: char) -> bool {
+    fn named(ps: &[Part], key: char) -> bool {
+        ps.iter().any(|p| match p {
+            Part::Item(c) | Part::Radio(c, _) | Part::Group(c, _, _) | Part::List(c, _) | Part::Pick(c, _) | Part::Under(c, _) => *c == key,
+            Part::Frame(_, inner) => named(inner, key),
+            Part::Gap | Part::Rule => false,
+        })
+    }
+    let t: String = title.chars().filter(|&c| c != '~').collect();
+    BANDS209.iter().find(|b| b.0 == t.trim()).is_none_or(|b| b.1.iter().any(|band| named(band.0, key) || named(band.1, key)))
+}
+
+/// How 6.2 sets the items of a box in bands where it differs from the
+/// rest (box title): the width of the box at least, the column of
+/// the item numbers from the left frame line (4 in most boxes), the
+/// column of the values from the labels (none: two after each label).
+const LOOK: [(&str, usize, usize, Option<usize>); 7] = [
+    ("Run Merge", 70, 4, None),
+    ("QuickFormat", 54, 2, Some(12)),
+    ("Footnote Options", 55, 2, Some(37)),
+    ("Endnote Options", 60, 2, Some(45)),
+    ("Text Columns", 50, 2, Some(28)),
+    ("Document Format", 53, 3, Some(21)),
+    ("Other Format", 52, 2, None),
+];
+
+/// The look of the box `title` in bands (`LOOK`): width at least,
+/// column of the numbers, column of the values from the labels.
+pub fn look(title: &str) -> (usize, usize, Option<usize>) {
+    let t: String = title.chars().filter(|&c| c != '~').collect();
+    LOOK.iter().find(|l| l.0 == t.trim()).map_or((0, 4, None), |l| (l.1, l.2, l.3))
 }
 
 /// A part placed by `lay_bands`: column and line from the top left of
@@ -631,6 +762,22 @@ pub fn lay_bands(bands: &[Band], size: &dyn Fn(&Part) -> (usize, usize)) -> (Vec
                     return (0, 0);
                 }
                 ((w + 8).max(iw + 3), h + 1)
+            }
+            // (`N. ` and the label, then `( ) ` and the widest choice)
+            Part::Pick(c, ind) => {
+                let (h, w) = size(p);
+                let (_, iw) = size(&Part::Item(*c));
+                if h == 0 {
+                    return (0, 0);
+                }
+                ((ind + w + 9).max(iw + 3), h + 1)
+            }
+            Part::Under(_, ind) => {
+                let (h, w) = size(p);
+                if h == 0 {
+                    return (0, 0);
+                }
+                (ind + w + 9, h)
             }
         }
     }
@@ -880,7 +1027,7 @@ pub fn choice_focus(wp: &Wp, g: &mut Grid, x: usize, y: usize, key: char, label:
 /// line between the groups: box title and the keys of the items a blank
 /// line follows ("" = no blank lines between the items at all).  The
 /// items of every other box stand on every second line, as in Setup.
-const GROUPS: [(&str, &str); 12] = [
+const GROUPS: [(&str, &str); 13] = [
     ("Format", "47"),
     ("Line Format", "123458"),
     ("Page Format", "137"),
@@ -893,6 +1040,7 @@ const GROUPS: [(&str, &str); 12] = [
     ("Window", "358"),
     ("Writing Tools", ""),
     ("Move", ""),
+    ("Location of Files", "59F"),
 ];
 
 /// Where the items of a box stand, as in 6.2: a blank line above the
@@ -995,6 +1143,28 @@ impl Focus {
     pub fn is(&self, k: usize) -> bool {
         self.at == k
     }
+    /// As `key`, but the places `off` says are not available now (dim)
+    /// are passed over, as 6.2 passes over a dim choice (when all are
+    /// off, the focus stays where it is).
+    pub fn key_skip(&mut self, i: &Input, n: usize, off: impl Fn(usize) -> bool) -> bool {
+        let Some(fwd) = focus_step(i).filter(|_| n > 0) else { return false };
+        let mut at = self.at.min(n - 1);
+        for _ in 0..n {
+            at = step(at, n, fwd);
+            if !off(at) {
+                self.at = at;
+                break;
+            }
+        }
+        true
+    }
+}
+
+/// Tab or Shift-Tab (not an arrow): in 6.2 these go into a text field to
+/// type in it, the arrows only put the focus on it.
+pub fn is_tab(i: &Input) -> bool {
+    use crate::keys::Func;
+    matches!(i, Input::Func(Func::Tab | Func::MarRel))
 }
 
 /// The label of an item, `~` before its letter; the item with the focus
@@ -1058,6 +1228,15 @@ pub fn draw_stack(wp: &Wp, screens: &[Box<dyn crate::ui::Screen>], g: &mut Grid)
         for s in screens {
             s.draw(wp, g);
         }
+        return;
+    }
+    // (an open drop-down list: drawn over its box, which stays active)
+    if let Some((last, rest)) = screens.split_last().filter(|(l, _)| l.part_of_box()) {
+        let hits = wp.hits.borrow().len();
+        draw_stack(wp, rest, g);
+        // (only the list takes the mouse)
+        wp.hits.borrow_mut().truncate(hits);
+        last.draw(wp, g);
         return;
     }
     let base = g.cells.clone();

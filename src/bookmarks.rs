@@ -438,15 +438,20 @@ impl Screen for BookmarkBox {
             cursor = (x + 7, y + VIS + 3);
         }
         let by = y + h - 2;
-        let mut c = x + 3;
-        for (k, (label, f)) in BUTTONS.iter().enumerate() {
+        let mut c = x + 4;
+        for (k, (label, f)) in BUTTONS.iter().enumerate().take(2) {
             let place = CHECK + 1 + k;
-            // (OK is the default while the list or a choice has the focus)
-            let sel = at == place || (k == 2 && at < CHECK);
             if at == place {
                 cursor = (c + 1, by);
             }
-            c = dlg::button(wp, g, c, by, label, sel, Input::Func(*f)) + if k == 1 { 3 } else { 2 };
+            c = dlg::button(wp, g, c, by, label, at == place, Input::Func(*f)) + 2;
+        }
+        // (OK is the default while the list or a choice has the focus)
+        let ok = dlg::ok_cancel(wp, g, x, w, by, at == CHECK + 3 || at < CHECK, at == CHECK + 4, Input::Func(BUTTONS[2].1));
+        if at == CHECK + 3 {
+            cursor = (ok + 3, by);
+        } else if at == CHECK + 4 {
+            cursor = (ok + 11, by);
         }
         g.cursor = Some(cursor);
     }

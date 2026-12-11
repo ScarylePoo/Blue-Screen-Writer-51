@@ -92,14 +92,21 @@ impl Screen for Revisions {
             }
             Input::Char('3') | Input::Char('c') | Input::Char('C') => {
                 if let Some(old) = history::load_revision(&self.list[self.sel].file) {
+                    if wp.refuse_in_sub_editor() {
+                        return Outcome::Keep;
+                    }
                     crate::track::compare_into_current(wp, &old);
                     return Outcome::CloseAll;
                 }
             }
             Input::Char('4') | Input::Char('s') | Input::Char('S') => {
+                // (a note's text is not the document: nothing replaced there)
+                if wp.refuse_in_sub_editor() {
+                    return Outcome::Keep;
+                }
                 let file = self.list[self.sel].file.clone();
                 return Outcome::Push(YesNo::new("Replace the current text with this version?", false, move |wp, yes| {
-                    if yes {
+                    if yes && !wp.refuse_in_sub_editor() {
                         if let Some(d) = history::load_revision(&file) {
                             // keep the current text as a revision first
                             let p = wp.ed_ref().path.clone();

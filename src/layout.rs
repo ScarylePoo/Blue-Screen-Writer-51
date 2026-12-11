@@ -155,20 +155,52 @@ impl TableGeom {
     pub fn shaded(&self, r: usize, c: usize) -> bool {
         self.rows.get(r).and_then(|g| g.shade.get(c).copied()).unwrap_or(false)
     }
-    /// Height a border row takes on paper: the line itself, the bottom
-    /// spacing of the row above it and the top spacing of the row below.
+    /// Height a border row takes on paper: the line itself (the widest of
+    /// it, `line_w`), the bottom spacing of the row above it and the top
+    /// spacing of the row below (5.1, measured).
     pub fn border_height(&self, kind: BorderKind, row: usize) -> i32 {
-        BORDER_H + if kind != BorderKind::Top { self.row_pad(row.saturating_sub(1))[1] } else { 0 } + if kind != BorderKind::Bottom { self.row_pad(row)[0] } else { 0 }
+        self.line_h(row) + if kind != BorderKind::Top { self.row_pad(row.saturating_sub(1))[1] } else { 0 } + if kind != BorderKind::Bottom { self.row_pad(row)[0] } else { 0 }
+    }
+    /// How high the line in front of row `row` is (0 = the top of the
+    /// table, the number of rows = its bottom): its widest part.
+    pub fn line_h(&self, row: usize) -> i32 {
+        (0..self.x.len().saturating_sub(1)).map(|c| line_w(self.line_above(row, c))).max().unwrap_or(0)
+    }
+    /// What a table that goes on at the top of a page puts in front of
+    /// the text of row `row` there: its line again and its top spacing
+    /// (5.1, measured: a row cut by the page as well as a row that starts
+    /// the page).
+    pub fn page_lead(&self, row: usize) -> i32 {
+        self.line_h(row) + self.row_pad(row)[0]
     }
     /// The margins above and below the text of row `r`: its own (Row
     /// Format) or those of the table.
     pub fn row_pad(&self, r: usize) -> [i32; 2] {
         self.fx.row(r).mar.unwrap_or([self.pad[2], self.pad[3]])
     }
+    /// The room for the text of row `r` of the fixed height `h` (Row
+    /// Format): the height is the whole row's, with its line above and the
+    /// spacing above and below the text (5.1, measured: it offers 0.307"
+    /// for the first row of a new table, and a row of 0.5" puts the text
+    /// of the next one 0.5" + its line + its top spacing below the top of
+    /// the row, also with a bottom spacing of 0.1"); in the last row the
+    /// table's bottom line as well (5.1: a last row of 0.5" ends the table
+    /// 0.18" lower than its 0.32" did).  A height below that leaves the
+    /// text no room (5.1 then starts the next row that height below the
+    /// top of this one, over its text; `paginate_pass` keeps the next
+    /// row's text below this one's).
+    pub fn text_room(&self, r: usize, h: i32) -> i32 {
+        let [top, bottom] = self.row_pad(r);
+        (h - self.line_h(r) - top - bottom - self.bottom_line(r)).max(0)
+    }
+    /// The table's bottom line when `r` is its last row, else 0.
+    pub fn bottom_line(&self, r: usize) -> i32 {
+        if r + 1 == self.rows.len() { self.line_h(r + 1) } else { 0 }
+    }
     /// Where the line is inside its border row (its middle, from the top
     /// of the row).
     pub fn rule_offset(&self, kind: BorderKind, row: usize) -> i32 {
-        BORDER_H / 2 + if kind != BorderKind::Top { self.row_pad(row.saturating_sub(1))[1] } else { 0 }
+        self.line_h(row) / 2 + if kind != BorderKind::Top { self.row_pad(row.saturating_sub(1))[1] } else { 0 }
     }
 }
 
@@ -315,8 +347,20 @@ fn table_columns(cols: &[i32], pos: TblPos, left: i32, right_edge: i32) -> Vec<i
     x
 }
 
-/// Height a table border takes on paper.
-pub const BORDER_H: i32 = 60;
+/// The room a line of a table takes, across (a line between rows) or
+/// beside the text (a line between columns: the text of a cell starts
+/// behind the line on its left and its spacing).  Measured on the real
+/// 5.1 (Ln and Pos in the cells): single, dashed and dotted 0.013",
+/// double 0.04", thick 0.063", extra thick 0.125".
+pub fn line_w(s: LineStyle) -> i32 {
+    match s {
+        LineStyle::None => 0,
+        LineStyle::Single | LineStyle::Dashed | LineStyle::Dotted => 16,
+        LineStyle::Double => 48,
+        LineStyle::Thick => 75,
+        LineStyle::ExtraThick => 150,
+    }
+}
 
 struct TblState {
     id: usize,
@@ -514,6 +558,31 @@ impl Layout {
     /// Display row of a line.
     pub fn drow_of_line(&self, li: usize) -> usize {
         self.line_vrow.get(li).and_then(|v| self.vrow_drow.get(*v)).copied().unwrap_or(li)
+    }
+
+    /// The height of row `r` of table `t` as laid out, as 5.1 offers it
+    /// for a fixed height (Table Edit, Format, Row Height): the line above
+    /// it, its spacing above and below the text, the text, and in the last
+    /// row the table's bottom line (5.1, measured: 0.307" for the first row
+    /// of a new table, 0.28" for the next, 0.32" for the last); a row of a
+    /// fixed height, that height.
+    pub fn row_height(&self, t: usize, r: usize) -> Option<i32> {
+        let g = self.tables.get(t)?;
+        if let Some(h) = g.fx.row(r).height {
+            return Some(h);
+        }
+        let (mut cur, mut text, mut seen) = (None, 0, false);
+        for vr in &self.vrows {
+            match vr {
+                VRow::Border { table, kind, row } => cur = (*table == t && *kind != BorderKind::Bottom).then_some(*row),
+                VRow::Lines(ls) if cur == Some(r) => {
+                    seen = true;
+                    text += ls.iter().filter_map(|&li| self.lines.get(li)).map(|l| l.height).max().unwrap_or(0);
+                }
+                _ => {}
+            }
+        }
+        seen.then(|| g.line_h(r) + g.row_pad(r).iter().sum::<i32>() + text + g.bottom_line(r))
     }
 }
 
@@ -901,7 +970,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                             st.attrs.0 = st.attrs.0 & !t.cell_bits | bits;
                             t.cell_bits = bits;
                             let row = fx.row(t.done);
-                            t.fixed = row.height.map(|h| (h / line_height(&st.font, st.spacing).max(1)).max(1) as usize);
+                            t.fixed = row.height.map(|h| (tables[t.id].text_room(t.done, h) / line_height(&st.font, st.spacing).max(1)).max(1) as usize);
                             t.limit = if row.single { 1 } else { t.fixed.unwrap_or(0) };
                         }
                         let codes = els[pre_end + 1..].iter().map_while(|e| if let El::Code(c) = e { Some(c) } else { None });
@@ -976,7 +1045,9 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         }
         let in_col = colrun.as_mut().map(|r| r.edges(line_start, col_hints));
         // spacing between text and lines (Table Options)
-        let cell_pad = tbl.as_ref().map(|t| tables[t.id].pad).unwrap_or([0; 4]);
+        let mut cell_pad = tbl.as_ref().map(|t| tables[t.id].pad).unwrap_or([0; 4]);
+        // (5.1: the text of a cell starts behind the line on its left)
+        cell_pad[0] += tbl.as_ref().and_then(|t| t.col.map(|c| line_w(tables[t.id].style_v(t.done, c)))).unwrap_or(0);
         // paragraph margins ([Lft Mar Adj], [Rgt Mar Adj], [First Ln Ind])
         let par_l = st.fx.par_left + if para_first { st.fx.first_indent } else { 0 };
         let par_r = st.fx.par_right;
@@ -1938,28 +2009,65 @@ pub fn block_height(doc: &Document, els: &[El], m: &dyn Metrics) -> i32 {
     block_line_heights(doc, els, m).iter().sum()
 }
 
-/// … and the heights of its lines.
+/// … and the heights of its lines (`line_slots`).
 pub fn block_line_heights(doc: &Document, els: &[El], m: &dyn Metrics) -> Vec<i32> {
     let mut d = Document::new();
     d.init = doc.init.clone();
     d.opts = doc.opts.clone();
     d.file_path = doc.file_path.clone();
     d.init.page_height = i32::MAX / 4;
-    d.els = els.to_vec();
-    let mut sub = layout_lines_only(&d, m);
-    // the empty line after a trailing HRt does not count
-    if sub.len() > 1 && sub.last().is_some_and(|l| l.start == l.end) {
-        sub.pop();
-    }
-    sub.iter().map(|l| l.height).collect()
-}
-
-fn layout_lines_only(doc: &Document, m: &dyn Metrics) -> Vec<Line> {
     // Nested blocks never contain notes/headers, so a plain layout is fine;
     // avoid recursion through paginate by laying out a copy without them.
-    let mut d = doc.clone();
-    d.els.retain(|e| !matches!(e, El::Code(Code::Note { .. } | Code::HeadFoot { .. })));
-    layout(&d, m).lines
+    d.els = els.iter().filter(|e| !matches!(e, El::Code(Code::Note { .. } | Code::HeadFoot { .. }))).cloned().collect();
+    let l = layout(&d, m);
+    line_slots(&l, block_lines(&l)).iter().map(|s| s.1).collect()
+}
+
+/// How many lines of a laid-out nested text count: the empty line after a
+/// trailing HRt does not.
+pub fn block_lines(l: &Layout) -> usize {
+    let n = l.lines.len();
+    if n > 1 && l.lines.last().is_some_and(|x| x.start == x.end) { n - 1 } else { n }
+}
+
+/// The room each of the first `n` lines of a laid-out nested text (a
+/// note, a header …) takes, as (top, height): its visual row from its top
+/// to the top of the next one, the first from where the text starts, the
+/// last to where it ends — so that the lines of a table and the spacing
+/// around its text (and paragraph borders) take their room there as in
+/// the text.  Lines side by side (the cells of a row) share it: the last
+/// of them has the height, the others none.  Lines in text columns: each
+/// its own height.
+pub fn line_slots(l: &Layout, n: usize) -> Vec<(i32, i32)> {
+    let lines = &l.lines[..n.min(l.lines.len())];
+    let Some(first) = lines.first() else { return vec![] };
+    let vr: Vec<Option<usize>> = (0..lines.len()).map(|k| l.line_vrow.get(k).copied().filter(|v| *v < l.vrow_y.len())).collect();
+    let down = (1..lines.len()).all(|k| match (vr[k - 1], vr[k]) {
+        (Some(a), Some(b)) => b >= a && l.vrow_y[b] >= l.vrow_y[a],
+        _ => false,
+    });
+    if !down || vr.iter().any(|v| v.is_none()) {
+        return lines.iter().map(|x| (x.y, x.height)).collect();
+    }
+    let vr: Vec<usize> = vr.into_iter().flatten().collect();
+    let start = l.vrow_y.first().copied().unwrap_or(first.y).min(first.y);
+    let mut end = lines.iter().map(|x| x.y + x.height).max().unwrap_or(start);
+    // (the line below a table at the end of the text)
+    for (v, row) in l.vrows.iter().enumerate() {
+        if let (VRow::Border { table, kind, row }, Some(&y)) = (row, l.vrow_y.get(v)) {
+            end = end.max(y + l.tables[*table].border_height(*kind, *row));
+        }
+    }
+    let top = |k: usize| if vr[k] == vr[0] { start } else { l.vrow_y[vr[k]] };
+    (0..lines.len())
+        .map(|k| {
+            if k + 1 < lines.len() && vr[k + 1] == vr[k] {
+                return (top(k), 0);
+            }
+            let bottom = (k + 1..lines.len()).map(top).next().unwrap_or(end);
+            (top(k), (bottom - top(k)).max(0))
+        })
+        .collect()
 }
 
 /// Space between header/footer and body text (WP: 0.16").
@@ -2232,7 +2340,8 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             }
         }
     }
-    // rows of fixed height (Row Format): their visual rows share it
+    // rows of fixed height (Row Format): their visual rows share the room
+    // for the text (`TableGeom::text_room`)
     let mut fixed_h: Vec<Option<i32>> = vec![None; nv];
     {
         let mut v = 0;
@@ -2243,8 +2352,20 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             };
             let n = (v..nv).take_while(|&k| vrow_tbl[k] == Some((t, r)) && matches!(l.vrows[k], VRow::Lines(_))).count();
             if let Some(h) = l.tables[t].fx.row(r).height {
+                let h = l.tables[t].text_room(r, h);
                 for k in 0..n {
                     fixed_h[v + k] = Some(h / n as i32 + if k + 1 == n { h % n as i32 } else { 0 });
+                }
+                // a row lower than its line, spacing and one line of text:
+                // 5.1 starts the next row that height below the top of
+                // this one, its text over this one's; here the next row's
+                // text starts no higher than where this one's ends (the
+                // heights from which that is so are as in 5.1)
+                let last = v + n - 1;
+                if let (VRow::Lines(ls), Some(VRow::Border { table, kind, row })) = (&l.vrows[last], l.vrows.get(last + 1)) {
+                    let text = ls.iter().map(|&li| l.lines[li].height).max().unwrap_or(0);
+                    let need = text - l.tables[*table].border_height(*kind, *row);
+                    fixed_h[last] = fixed_h[last].map(|f| f.max(need));
                 }
             }
             v += n;
@@ -2373,6 +2494,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             page_first_v = v;
         }
         // a table continues on this page: room for its header rows
+        let mut repeated = false;
         if v > 0 && (brk || first_on_page) && flow.is_none() {
             if let Some((t, row)) = vrow_tbl[v] {
                 let n = l.tables[t].header_rows;
@@ -2399,8 +2521,23 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                     if end < v && last > first && vrow_page[first] == vrow_page[last] && h > 0 && h + height <= room {
                         tbl_repeats.push(TblRepeat { table: t, page, y, first_v: first, last_v: last });
                         y += h;
+                        repeated = true;
                     }
                 }
+            }
+            // text of a table row at the top of the page (the row starts
+            // here or goes on from the last page): its line again and its
+            // top spacing in front of it, as in 5.1 (`page_lead`)
+            if let (false, VRow::Lines(_), Some((t, row))) = (repeated, &l.vrows[v], vrow_tbl[v]) {
+                y += l.tables[t].page_lead(row);
+            }
+            // a line between two rows at the top of the page: the bottom
+            // spacing of the row above stays on the last page, its line and
+            // the top spacing come here, as when a row is cut by the page
+            // (5.1, measured with a bottom spacing of 0.1": the text of the
+            // row at 1.11" as with none)
+            if let (false, VRow::Border { table, kind: BorderKind::Mid, row }) = (repeated, &l.vrows[v]) {
+                y -= l.tables[*table].row_pad(row.saturating_sub(1))[1];
             }
         }
         if !row_notes.is_empty() {
@@ -2592,13 +2729,180 @@ mod tests {
         assert_eq!((g.style_v(0, 0), g.line_above(0, 0), g.line_above(1, 0), g.line_above(0, 1)), (LineStyle::Thick, LineStyle::None, LineStyle::Dotted, LineStyle::Double));
         assert!(g.rule_v(0, 0) && g.rule_h(0, 0) && g.rule_v(0, 1));
         assert!(g.shaded(0, 0) && !g.shaded(0, 1) && g.gray == 20 && g.header_rows == 1);
-        // spacing: text 0.2" from the left line; borders are higher by the
-        // spacing above and below the text
-        assert_eq!(l.lines[0].caret[0].1, g.x[0] + 240);
+        // spacing: text 0.2" from the left line, behind the line (a thick
+        // one, 0.063"); borders are as high as their widest line and the
+        // spacing above and below the text (5.1, measured)
+        assert_eq!(l.lines[0].caret[0].1, g.x[0] + 75 + 240);
         assert_eq!(l.lines[0].right, g.x[1] - 120);
-        assert_eq!((g.border_height(BorderKind::Top, 0), g.border_height(BorderKind::Mid, 1), g.border_height(BorderKind::Bottom, 2)), (160, 210, 110));
-        assert_eq!((g.rule_offset(BorderKind::Top, 0), g.rule_offset(BorderKind::Mid, 1)), (30, 80));
+        assert_eq!((g.border_height(BorderKind::Top, 0), g.border_height(BorderKind::Mid, 1), g.border_height(BorderKind::Bottom, 2)), (48 + 100, 16 + 50 + 100, 48 + 50));
+        assert_eq!((g.rule_offset(BorderKind::Top, 0), g.rule_offset(BorderKind::Mid, 1)), (24, 50 + 8));
         let (a, b) = (plain.lines.last().unwrap(), l.lines.last().unwrap());
-        assert_eq!(b.y, a.y + 100 + 150 + 50);
+        assert_eq!(b.y, a.y + (100 - 120) + (50 + 100 - 120) + 50);
+        // the default table as 5.1 has it: 0.083" behind the double line on
+        // the left, 0.1" above the text; a row of one line 0.28" high
+        let g = &plain.tables[0];
+        assert_eq!(plain.lines[0].caret[0].1, g.x[0] + 48 + 100);
+        assert_eq!((g.border_height(BorderKind::Top, 0), g.border_height(BorderKind::Mid, 1), g.border_height(BorderKind::Bottom, 2)), (48 + 120, 16 + 120, 48));
+        assert_eq!(plain.lines[2].y - plain.lines[0].y, 336);
+    }
+
+    /// A table of 2 columns of 3.25" with `rows` rows as 5.1 makes it
+    /// (Alt-F7, Tables, Create), every cell of column A holding `a` (lines
+    /// of text), every cell the lines `lines` all round (None: the default
+    /// lines), and the spacing `pad` (None: the default).
+    fn table_51(rows: usize, a: &[&str], lines: Option<LineStyle>, pad: Option<[i32; 4]>) -> Document {
+        let mut d = Document::new();
+        let mut els = crate::tables::new_table(2, rows, 7800);
+        if let Some(p) = pad {
+            els.insert(1, El::Code(Code::TblOpt(TblOpt { pad: p, ..Default::default() })));
+        }
+        let mut k = 0;
+        let mut col = 0;
+        while k < els.len() {
+            match els[k] {
+                El::Code(Code::Row) => col = 0,
+                El::Code(Code::Cell) => {
+                    let mut add: Vec<El> = vec![];
+                    if let Some(s) = lines {
+                        add.push(El::Code(Code::CellFmt(CellFmt { lines: [Some(s); 4], shade: false })));
+                    }
+                    if col == 0 {
+                        for (n, t) in a.iter().enumerate() {
+                            if n > 0 {
+                                add.push(El::Code(Code::HRt));
+                            }
+                            add.extend(t.chars().map(El::Ch));
+                        }
+                    }
+                    col += 1;
+                    let n = add.len();
+                    els.splice(k + 1..k + 1, add);
+                    k += n;
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        d.els = els;
+        d
+    }
+
+    /// Page, Ln and Pos (as the status line shows them) of the first
+    /// character of the n-th line of text in column A of every row, and
+    /// of column B of the first row.
+    fn where_51(d: &Document, line: usize) -> (Vec<(u32, String, String)>, String) {
+        let l = layout(d, &MonoMetrics);
+        let mut out = vec![];
+        let mut b1 = String::new();
+        let mut col = 0;
+        let mut row = 0;
+        for (k, e) in d.els.iter().enumerate() {
+            match e {
+                El::Code(Code::Row) => {
+                    col = 0;
+                    row += 1;
+                }
+                El::Code(Code::Cell) => {
+                    col += 1;
+                    if col == 1 {
+                        let first = d.els[k + 1..].iter().position(|e| matches!(e, El::Ch(_))).unwrap() + k + 1;
+                        let li = l.line_of(first) + line;
+                        let x = &l.lines[li];
+                        out.push((x.page, fmt_inches_raw(x.y), fmt_inches_raw(x.caret[0].1)));
+                    } else if col == 2 && row == 1 {
+                        let x = &l.lines[l.line_of(k + 1)];
+                        b1 = fmt_inches_raw(x.caret[0].1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        (out, b1)
+    }
+
+    /// Ln and Pos in the cells of tables, as the real 5.1 shows them
+    /// (measured with Courier 10cpi, 1" margins).
+    #[test]
+    fn rows_and_cells_as_the_real_5_1() {
+        let at = |v: &[(u32, String, String)], r: usize| (v[r - 1].0, v[r - 1].1.clone(), v[r - 1].2.clone());
+        let s = |p: u32, ln: &str, pos: &str| (p, format!("{ln}\""), format!("{pos}\""));
+        // a new table of 2 x 60: 0.28" a row, A1 at 1.14" 1.12", B 4.35";
+        // 32 rows on page 1, the 33rd at 1.11" on page 2
+        let (v, b) = where_51(&table_51(60, &["a"], None, None), 0);
+        assert_eq!((at(&v, 1), at(&v, 2), at(&v, 10), at(&v, 30)), (s(1, "1.14", "1.12"), s(1, "1.42", "1.12"), s(1, "3.66", "1.12"), s(1, "9.26", "1.12")));
+        assert_eq!((at(&v, 31), at(&v, 32), at(&v, 33), at(&v, 34), at(&v, 46)), (s(1, "9.54", "1.12"), s(1, "9.82", "1.12"), s(2, "1.11", "1.12"), s(2, "1.39", "1.12"), s(2, "4.75", "1.12")));
+        assert_eq!(b, "4.35\"");
+        // lines of every kind all round (Table Edit, Lines, All)
+        for (style, rows, b1) in [
+            (LineStyle::None, ["1.1", "1.37", "1.63", "1.9"], "4.33"),
+            (LineStyle::Double, ["1.14", "1.45", "1.75", "2.06"], "4.37"),
+            (LineStyle::Dashed, ["1.11", "1.39", "1.67", "1.95"], "4.35"),
+            (LineStyle::Dotted, ["1.11", "1.39", "1.67", "1.95"], "4.35"),
+            (LineStyle::Thick, ["1.16", "1.49", "1.82", "2.15"], "4.4"),
+            (LineStyle::ExtraThick, ["1.23", "1.62", "2.01", "2.4"], "4.46"),
+        ] {
+            let (v, b) = where_51(&table_51(4, &["a"], Some(style), None), 0);
+            let lns: Vec<String> = v.iter().map(|x| x.1.trim_end_matches('"').to_string()).collect();
+            assert_eq!((lns, b), (rows.map(String::from).to_vec(), format!("{b1}\"")), "{style:?}");
+        }
+        let pos = |style| where_51(&table_51(1, &["a"], Some(style), None), 0).0[0].2.clone();
+        assert_eq!([pos(LineStyle::None), pos(LineStyle::Dashed), pos(LineStyle::Thick), pos(LineStyle::ExtraThick)], ["1.08\"", "1.1\"", "1.15\"", "1.21\""]);
+        // Options, spacing 0.2", 0.15", 0.3", 0.05"
+        let (v, b) = where_51(&table_51(3, &["a"], None, Some([240, 180, 360, 60])), 0);
+        assert_eq!((at(&v, 1), at(&v, 2), at(&v, 3), b), (s(1, "1.34", "1.24"), s(1, "1.87", "1.24"), s(1, "2.4", "1.24"), "4.46\"".to_string()));
+        // rows of three lines: the 15th is cut by the page after its first
+        // line; the rest of it goes on below the line again and the
+        // spacing on page 2 (at 1.11")
+        let d = table_51(20, &["a", "b", "c"], None, None);
+        let (v, _) = where_51(&d, 0);
+        assert_eq!((at(&v, 14), at(&v, 15), at(&v, 16)), (s(1, "9.11", "1.12"), s(1, "9.73", "1.12"), s(2, "1.56", "1.12")));
+        let (v, _) = where_51(&d, 1);
+        assert_eq!((at(&v, 1), at(&v, 14), at(&v, 15)), (s(1, "1.31", "1.12"), s(1, "9.28", "1.12"), s(2, "1.11", "1.12")));
+        let (v, _) = where_51(&d, 2);
+        assert_eq!((at(&v, 2), at(&v, 15)), (s(1, "2.09", "1.12"), s(2, "1.28", "1.12")));
+        // a top margin of 1.01": the 32nd row still on page 1 (its line
+        // below need not fit), the 33rd at 1.12" on page 2
+        let mut d = table_51(40, &["a"], None, None);
+        d.init.top = 1212;
+        let (v, _) = where_51(&d, 0);
+        assert_eq!((at(&v, 1), at(&v, 31), at(&v, 32), at(&v, 33)), (s(1, "1.15", "1.12"), s(1, "9.55", "1.12"), s(1, "9.83", "1.12"), s(2, "1.12", "1.12")));
+        // a bottom spacing of 0.1": 0.38" a row; the row that starts page
+        // 2 has its line and its top spacing there, the bottom spacing of
+        // the row above stays on page 1 (A24 at 1.11")
+        let (v, _) = where_51(&table_51(30, &["a"], None, Some([100, 100, 120, 120])), 0);
+        assert_eq!((at(&v, 21), at(&v, 22), at(&v, 23), at(&v, 24), at(&v, 25)), (s(1, "8.74", "1.12"), s(1, "9.12", "1.12"), s(1, "9.5", "1.12"), s(2, "1.11", "1.12"), s(2, "1.49", "1.12")));
+        // a fixed row height of 0.5" (Row Format) is the whole row's, its
+        // line and spacing in it: A2 at 1.61" (also with a bottom spacing of
+        // 0.1", A3 then at 1.99"), as 5.1 has it
+        for (pad, a3) in [(None, "1.89"), (Some([100, 100, 120, 120]), "1.99")] {
+            let mut d = table_51(3, &["a"], None, pad);
+            let c = d.els.iter().position(|e| matches!(e, El::Code(Code::Cell))).unwrap();
+            d.els.insert(c + 1, El::Code(Code::TblX(crate::tables::tblx::TblX::Row(crate::tables::tblx::RowX { height: Some(600), single: false, mar: None }))));
+            let (v, _) = where_51(&d, 0);
+            assert_eq!((at(&v, 1), at(&v, 2), at(&v, 3)), (s(1, "1.14", "1.12"), s(1, "1.61", "1.12"), s(1, a3, "1.12")), "{pad:?}");
+        }
+        // a table in a footnote or header takes its room there as in the
+        // text: its lines and the spacing (3 rows: 0.04" + 0.1" + 0.167",
+        // twice 0.013" + 0.1" + 0.167", the double line below)
+        let t3 = table_51(3, &["a"], None, None).els;
+        // (and the line of [Tbl Off] behind it)
+        assert_eq!(block_height(&Document::new(), &t3, &MonoMetrics), 368 + 2 * 336 + 48 + 200);
+        let mut d = Document::new();
+        d.els.push(El::Code(Code::HeadFoot { which: 0, occ: crate::doc::Occurrence::Every, els: t3.clone() }));
+        d.els.push(El::Ch('x'));
+        let l = layout(&d, &MonoMetrics);
+        let x = &l.lines[l.line_of(d.els.len() - 1)];
+        assert!(x.y >= 1200 + 368 + 2 * 336 + 48, "the text below the header: {}", x.y);
+        let pages = crate::page::build_pages(&d, &l, &MonoMetrics);
+        let lowest = pages[0].runs.iter().filter(|r| r.text.iter().collect::<String>() != "x").map(|r| r.y).max().unwrap();
+        assert!(lowest + 200 <= x.y, "{lowest} {}", x.y);
+        // the text after a table of 4 rows below a line of text: at 2.35",
+        // right below the double line
+        let mut d = table_51(4, &["a"], None, None);
+        d.els.splice(0..0, [El::Ch('x'), El::Code(Code::HRt)]);
+        d.els.push(El::Ch('y'));
+        let l = layout(&d, &MonoMetrics);
+        let after = &l.lines[l.line_of(d.els.len() - 1)];
+        assert_eq!((after.page, fmt_inches_raw(after.y)), (1, "2.35\"".to_string()));
     }
 }

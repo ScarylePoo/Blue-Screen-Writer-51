@@ -383,8 +383,7 @@ impl Screen for FilePrompt {
         let e = key_button_focus(wp, g, x + 2, by, "File List... F5", Some(Input::Func(Func::List)), f.is(1));
         key_button_focus(wp, g, e + 3, by, "QuickList... F6", Some(Input::Func(Func::Bold)), f.is(2));
         // (OK is what Enter does in the field; a click on it is OK wherever the focus is)
-        let b = dlg::button(wp, g, x + w - 20, by, "OK", f.is(0) || f.is(3), Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, by, "Cancel", f.is(4), Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, by, f.is(0) || f.is(3), f.is(4), Input::Func(Func::Exit)) + 8;
         g.cursor = Some(match f.at {
             1 => (x + 3, by),
             2 => (e + 4, by),
@@ -491,8 +490,7 @@ impl Screen for SelectList {
         g.put(fx + fw - 2, y + 2, '↓', if self.list.is_empty() { dlg::dim() } else { dlg::BOX });
         wp.hit(y + 2, fx + fw - 3, fx + fw - 1, HitAction::Input(Input::Func(Func::Down)));
         let f = self.focus;
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", !f.is(2), Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", f.is(2), Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, !f.is(2), f.is(2), Input::Func(Func::Exit)) + 8;
         g.cursor = Some(match f.at {
             1 => (x + w - 19, y + h - 2),
             2 => (b + 3, y + h - 2),

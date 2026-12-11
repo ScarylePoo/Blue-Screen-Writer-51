@@ -468,8 +468,7 @@ impl Screen for DefBox {
             None => self.msg.clone(),
         };
         g.text(x + 3, by, &msg.chars().take(w.saturating_sub(24)).collect::<String>(), dlg::BOX);
-        dlg::button(wp, g, x + w - 19, by, "OK", f.is(DB_OK), Input::Func(Func::Exit));
-        dlg::button(wp, g, x + w - 11, by, "Cancel", f.is(5), Input::Func(Func::Cancel));
+        dlg::ok_cancel(wp, g, x, w, by, f.is(DB_OK), f.is(5), Input::Func(Func::Exit));
         g.cursor = Some(match f.at {
             0 => (x + 6, y + 2),
             1 => (x + 6, y + 4),
@@ -628,8 +627,7 @@ impl Screen for OptBox {
             dlg::label(g, c, r, l, f.is(k + 7));
         }
         let by = y + h - 2;
-        dlg::button(wp, g, x + w - 19, by, "OK", f.is(OB_OK), Input::Func(Func::Exit));
-        dlg::button(wp, g, x + w - 11, by, "Cancel", f.is(OB_OK + 1), Input::Func(Func::Cancel));
+        dlg::ok_cancel(wp, g, x, w, by, f.is(OB_OK), f.is(OB_OK + 1), Input::Func(Func::Exit));
         g.cursor = at.or(Some(if f.is(OB_OK) { (x + w - 18, by) } else { (x + w - 10, by) }));
         if let Some(p) = self.popup {
             let under = g.cells.clone();

@@ -404,7 +404,8 @@ fn other_sub_editors_do_not_switch() {
         keys(&mut wp, "c");
         f(&mut wp, F::Switch);
         assert_eq!(wp.cur, 0);
-        assert_eq!(wp.message.as_deref(), Some(SUB_EDITOR_OPEN), "{boxes}");
+        // (2.0.9: a message that fits the screen, not "the footnote or header")
+        assert_eq!(wp.message.as_deref(), Some(crate::subedit::SCREEN_OPEN), "{boxes}");
         f(&mut wp, F::Exit);
         // Initial Codes: nothing, no message
         crate::subedit::edit_initial_codes(&mut wp);
@@ -579,9 +580,8 @@ fn the_close_button_counts_a_note_open_or_waiting() {
 }
 
 /// Style (Alt-F8) in a footnote: the note and its document stay as they
-/// are.  5.1: Create and Edit of the list do nothing there (measured on
-/// the real 5.1); 6.2: a style's codes are edited over the note, and the
-/// note is there again after them.
+/// are.  Create and Edit of the list do nothing there (measured on the
+/// real 5.1 and 6.2).
 #[test]
 fn styles_in_a_footnote_keep_the_document() {
     // 5.1: "doc one", Ctrl-F7 1 1 "note", Alt-F8, 3, 4, then Exit
@@ -601,27 +601,21 @@ fn styles_in_a_footnote_keep_the_document() {
     assert!(!wp.in_sub_editor());
     assert_eq!(body(&wp, 0), "doc one");
     assert_eq!(notes(&wp, 0), ["note"]);
-    // 6.2: Create, a name, Edit Style, 4 the codes: over the note
+    // 6.2: Create and Edit do nothing in a note either (2.0.9: measured
+    // on the real 6.2; the list is the document's, `subedit::share`)
     let mut wp = new_wp(true);
     keys(&mut wp, "doc one");
     new_footnote(&mut wp);
     keys(&mut wp, "note");
     f(&mut wp, F::Style);
+    let list = wp.screens.len();
     keys(&mut wp, "2");
-    keys(&mut wp, "Mine");
-    f(&mut wp, F::Enter);
-    keys(&mut wp, "4");
+    assert_eq!(wp.screens.len(), list, "{}", screen(&wp));
+    keys(&mut wp, "3");
+    assert_eq!(wp.screens.len(), list, "{}", screen(&wp));
     let subs = wp.screens.iter().filter(|s| s.kind() == crate::ui::ScreenKind::SubEdit).count();
-    assert_eq!(subs, 2, "the style's codes over the note: {}", screen(&wp));
-    assert_eq!(crate::subedit::current(&wp).map(|s| s.sub_kind()), Some(crate::subedit::SubKind::Style));
-    // (no switch from the style's codes)
-    f(&mut wp, F::Home);
-    keys(&mut wp, "2");
-    assert_eq!(wp.cur, 0);
-    f(&mut wp, F::Exit);
-    while wp.screens.last().is_some_and(|s| s.kind() != crate::ui::ScreenKind::SubEdit) {
-        wp.screens.pop();
-    }
+    assert_eq!(subs, 1, "{}", screen(&wp));
+    wp.close_menus();
     assert!(wp.in_sub_editor() && letters(&wp.ed_ref().doc.els).ends_with("note"), "{}", letters(&wp.ed_ref().doc.els));
     f(&mut wp, F::Exit);
     assert!(!wp.in_sub_editor());
@@ -833,5 +827,157 @@ fn a_macro_switches_from_a_note_and_back() {
     f(&mut wp, F::Exit);
     assert_eq!(notes(&wp, 0), ["b"]);
     assert_eq!(body(&wp, 0), "one");
+    crate::dlg::set(false);
+}
+
+/// The timed copies (autosave, backup, crash recovery) whatever is open
+/// on a footnote or header: Setup's Initial Codes, an envelope's address
+/// or the macro editor in it (no part of the document), a style's codes
+/// in it (6.2), a note waiting in another document.  The copies are of
+/// the document's own text with its styles, summary, initial codes and
+/// password, never of the note's text or of an editor apart.
+#[test]
+fn timed_copies_keep_the_document_whatever_is_open_on_a_note() {
+    use crate::doc::StyleDef;
+    let dir = scratch("stacked");
+    let ago = || std::time::Instant::now().checked_sub(std::time::Duration::from_secs(3600));
+    for case in 0..5 {
+        let boxes = case == 3;
+        let mut wp = new_wp(boxes);
+        wp.settings.backup_dir = Some(dir.join(format!("bk{case}")));
+        wp.settings.backup_minutes = 1;
+        wp.settings.autosave_minutes = 1;
+        keys(&mut wp, "doc one");
+        {
+            let d = &mut wp.ed().doc;
+            d.styles.push(StyleDef { name: "Mine".into(), ..Default::default() });
+            d.summary.author = "Maria".into();
+            d.initial_codes = vec![El::Code(Code::CenterPage)];
+            d.password = Some("pw".into());
+        }
+        let p = dir.join(format!("d{case}.docx"));
+        wp.do_save(&p);
+        keys(&mut wp, "!");
+        match case {
+            // a footnote, Setup's Initial Codes in it
+            0 => {
+                new_footnote(&mut wp);
+                keys(&mut wp, "note");
+                crate::setup::edit_initial_codes(&mut wp);
+                wp.ed().insert_code(Code::CenterPage);
+            }
+            // a footnote, an envelope's address in it
+            1 => {
+                new_footnote(&mut wp);
+                keys(&mut wp, "note");
+                crate::subedit::open(&mut wp, "Envelope: Mailing Address", vec![], false, |_, _| {});
+                keys(&mut wp, "addr");
+            }
+            // a header, the macro editor in it
+            2 => {
+                crate::subedit::open(&mut wp, "Header A", vec![], false, |_, _| {});
+                keys(&mut wp, "head");
+                crate::subedit::open(&mut wp, "Macro (Ctrl-PgUp lists the commands)", vec![], false, |_, _| {});
+                keys(&mut wp, "mac");
+            }
+            // 6.2: a style's codes in a footnote (a style made there is the document's)
+            3 => {
+                new_footnote(&mut wp);
+                keys(&mut wp, "note");
+                crate::subedit::open_kind(&mut wp, "Style", crate::subedit::SubKind::Style, vec![], false, |_, _| {});
+                wp.ed().doc.styles.push(StyleDef { name: "Made".into(), ..Default::default() });
+                keys(&mut wp, "codes");
+            }
+            // a footnote waiting in document 1, document 2 in front
+            _ => {
+                new_footnote(&mut wp);
+                keys(&mut wp, "note");
+                f(&mut wp, F::Switch);
+                assert_eq!(wp.cur, 1);
+                keys(&mut wp, "two");
+            }
+        }
+        let subs = wp.screens.iter().filter(|s| s.sub_edit().is_some()).count();
+        // (the backup first: an autosave leaves the document unchanged, and
+        // only a changed one is backed up)
+        wp.settings.autosave_minutes = 0;
+        if let Some(t) = ago() {
+            wp.timers.last_recovery = t;
+            wp.last_backup = t;
+        }
+        wp.maybe_backup();
+        wp.settings.autosave_minutes = 1;
+        if let Some(t) = ago() {
+            wp.timers.last_autosave = t;
+        }
+        wp.maybe_backup();
+        // the stack as it was
+        assert_eq!(wp.screens.iter().filter(|s| s.sub_edit().is_some()).count(), subs, "{case}");
+        let check = |what: &str, f: &std::path::Path, styles: &[&str]| {
+            assert!(crate::fileio::load(f).is_err(), "{case} {what}: saved without its password");
+            let d = crate::fileio::load_with_password(f, "pw").unwrap_or_else(|e| panic!("{case} {what}: {e}"));
+            assert_eq!(letters(&d.els), "doc one!", "{case} {what}");
+            assert_eq!(d.styles.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), styles, "{case} {what}");
+            assert_eq!(d.summary.author, "Maria", "{case} {what}");
+            assert_eq!(d.initial_codes, vec![El::Code(Code::CenterPage)], "{case} {what}");
+        };
+        let styles: &[&str] = if case == 3 { &["Mine", "Made"] } else { &["Mine"] };
+        check("autosave", &p, styles);
+        check("backup", &dir.join(format!("bk{case}")).join("BSW51.BK1.docx"), styles);
+        // and the document itself, once all is closed
+        if case == 4 {
+            f(&mut wp, F::Switch);
+        }
+        while wp.in_sub_editor() {
+            f(&mut wp, F::Exit);
+            wp.close_menus();
+        }
+        assert_eq!(wp.cur, 0, "{case}");
+        let d = &wp.ed_ref().doc;
+        assert_eq!((letters(&d.els).as_str(), d.password.as_deref(), d.summary.author.as_str()), ("doc one!", Some("pw"), "Maria"), "{case}");
+        assert_eq!(d.initial_codes, vec![El::Code(Code::CenterPage)], "{case}");
+        assert_eq!(d.styles.len(), styles.len(), "{case}");
+        wp.settings.initial_codes.clear();
+    }
+    crate::dlg::set(false);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The refusal says what to leave: "the footnote or header" in a note or
+/// header, "this screen" in Initial Codes, a style's codes, Setup's
+/// Initial Codes and a comment (Track Changes on/off, and Switch from a
+/// comment).
+#[test]
+fn the_refusal_fits_the_screen() {
+    for boxes in [false, true] {
+        let mut wp = new_wp(boxes);
+        keys(&mut wp, "one");
+        let track = |wp: &mut Wp| {
+            wp.message = None;
+            crate::track::menu(wp);
+            keys(wp, "1");
+            let m = wp.message.clone();
+            wp.close_menus();
+            m
+        };
+        new_footnote(&mut wp);
+        assert_eq!(track(&mut wp).as_deref(), Some(SUB_EDITOR_OPEN), "{boxes} note");
+        f(&mut wp, F::Exit);
+        crate::subedit::open(&mut wp, "Header A", vec![], false, |_, _| {});
+        assert_eq!(track(&mut wp).as_deref(), Some(SUB_EDITOR_OPEN), "{boxes} header");
+        f(&mut wp, F::Exit);
+        crate::subedit::edit_initial_codes(&mut wp);
+        assert_eq!(track(&mut wp).as_deref(), Some(crate::subedit::SCREEN_OPEN), "{boxes} initial codes");
+        f(&mut wp, F::Exit);
+        crate::setup::edit_initial_codes(&mut wp);
+        assert_eq!(track(&mut wp).as_deref(), Some(crate::subedit::SCREEN_OPEN), "{boxes} Setup's initial codes");
+        f(&mut wp, F::Exit);
+        wp.close_menus();
+        crate::subedit::open(&mut wp, "Style", vec![], true, |_, _| {});
+        assert_eq!(track(&mut wp).as_deref(), Some(crate::subedit::SCREEN_OPEN), "{boxes} style");
+        f(&mut wp, F::Exit);
+        wp.settings.initial_codes.clear();
+        assert!(!wp.in_sub_editor());
+    }
     crate::dlg::set(false);
 }

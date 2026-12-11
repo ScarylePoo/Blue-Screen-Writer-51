@@ -215,7 +215,12 @@ const COACHES: &[Coach] = &[
                 &[T("11.5"), k(F::Enter), T("21.5"), k(F::Enter)],
                 Some(|wp| has(wp, |c| matches!(c, Code::LRMargin { .. }))),
             ),
-            menu("F7 goes back to the text. The setting is a code, [L/R Mar], which Reveal Codes (Alt-F3) shows.", &[k(F::Exit)], Some(closed)),
+            menu2(
+                "F7 goes back to the text. The setting is a code, [L/R Mar], which Reveal Codes (Alt-F3) shows.|F7 twice goes back to the text (the first closes Margin Format, the second the Format box). The setting is a code, [L/R Mar], which Reveal Codes (Alt-F3) shows.",
+                &[k(F::Exit)],
+                &[k(F::Exit), k(F::Exit)],
+                Some(closed),
+            ),
             read("Top and bottom margins: Shift-F8, 2 Page, 5 Margins.|Top and bottom margins are 3 and 4 in the same box."),
         ],
     },
@@ -224,7 +229,12 @@ const COACHES: &[Coach] = &[
         steps: &[
             edit("Tab stops apply from the cursor on. Shift-F8, 1 Line, Tab Set shows them on a ruler.", &[k(F::Format), T("1t")], Some(open)),
             menu("Type a position, for example 2.75, and Enter: a new tab stop. Del removes the stop under the cursor, Ctrl-End all from there on.", &[T("2.75"), k(F::Enter)], None),
-            menu("F7 twice goes back to the text. A [Tab Set] code holds the new stops.", &[k(F::Exit), k(F::Exit)], Some(|wp| closed(wp) && has(wp, |c| matches!(c, Code::TabSet(_))))),
+            menu2(
+                "F7 twice goes back to the text. A [Tab Set] code holds the new stops.|F7 three times goes back to the text (Tab Set, Line Format, the Format box). A [Tab Set] code holds the new stops.",
+                &[k(F::Exit), k(F::Exit)],
+                &[k(F::Exit), k(F::Exit), k(F::Exit)],
+                Some(|wp| closed(wp) && has(wp, |c| matches!(c, Code::TabSet(_)))),
+            ),
             read("Tab now moves to these stops. On the ruler, L, C, R and D make a stop left, centred, right or decimal."),
         ],
     },
@@ -259,7 +269,12 @@ const COACHES: &[Coach] = &[
                 act: None,
                 done: Some(|wp| has(wp, |c| matches!(c, Code::PageNumberPos(_)))),
             },
-            menu("F7 goes back to the text. Shift-F7, 6 View Document shows the pages.|F7 goes back to the text. Shift-F7, 7 Print Preview shows the pages.", &[k(F::Exit)], Some(closed)),
+            menu2(
+                "F7 goes back to the text. Shift-F7, 6 View Document shows the pages.|F7 three times goes back to the text (Page Numbering, Page Format, the Format box). Shift-F7, 7 Print Preview shows the pages.",
+                &[k(F::Exit)],
+                &[k(F::Exit), k(F::Exit), k(F::Exit)],
+                Some(closed),
+            ),
         ],
     },
     Coach {

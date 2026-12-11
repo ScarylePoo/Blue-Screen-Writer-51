@@ -101,6 +101,13 @@ impl Screen for KeepBlock {
     fn real_colors(&self) -> bool {
         self.inner.real_colors()
     }
+    fn ok_parent(&self) -> bool {
+        self.inner.ok_parent()
+    }
+    fn closing(&mut self, wp: &mut Wp) {
+        self.inner.closing(wp);
+        self.after(wp, Outcome::Close);
+    }
 }
 
 impl TableEdit {
@@ -318,8 +325,7 @@ impl Screen for Insert62 {
                 g.text(c + 7, row, "▲▼", dlg::BOX);
             }
         }
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", self.focus.is(INSERT_OK), Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", self.focus.is(INSERT_OK + 1), Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, self.focus.is(INSERT_OK), self.focus.is(INSERT_OK + 1), Input::Func(Func::Exit)) + 8;
         g.cursor = match self.focus.at {
             _ if self.typing => Some((e, y + 5)),
             k @ 0..=4 => Some((x + 6, rows[k].0)),
@@ -506,7 +512,7 @@ fn pad_item(key: char, label: &'static str, side: usize) -> Item {
     Item {
         key,
         labels: vec![label],
-        value: Rc::new(move |wp| vec![fmt_inches(cur_opt(wp).pad[side])]),
+        value: Rc::new(move |wp| vec![crate::doc::fmt_inches_fine(cur_opt(wp).pad[side])]),
         edit: Edit::Fields(Rc::new(move |wp, vals| {
             if let Some(m) = vals.first().and_then(|s| parse_measure(s)) {
                 change_opt(wp, |o| o.pad[side] = m.clamp(0, 1200));
@@ -738,7 +744,7 @@ mod tests {
             shows(k, &["Cell Format", "Attributes", "1. Appearance", "2. Size", "[ ] Bold", "[ ] Extra Large", "3. Normal", "Alignment", "4. Justification", "( ) Decimal Align", "5. Vertical Alignment", "(■) Top", "6. Number Type...   General", "7. Use Column", "[X] Attributes", "[X] Justification", "[X] Number Type", "8. [ ] Lock", "9. [ ] Ignore When Calculating", " OK ", " Cancel "]);
         }
         for k in ["2", "o"] {
-            shows(k, &["Column Format", "1. Appearance", "3. Normal", "4. Justification", "5. Decimal Align Position", "(■) Digits:    2", "( ) Distance:", "6. Number Type...", "Columns", "   Column Margins", "Left:   0.1\"", "8. Width:  2.17\"", "9. [ ] Fixed Width", "Size Column To Fit", " OK "]);
+            shows(k, &["Column Format", "1. Appearance", "3. Normal", "4. Justification", "5. Decimal Align Position", "(■) Digits:    2", "( ) Distance:", "6. Number Type...", "Columns", "   Column Margins", "Left:   0.083\"", "8. Width:  2.17\"", "9. [ ] Fixed Width", "Size Column To Fit", " OK "]);
         }
         for k in ["3", "r"] {
             shows(k, &["Row Format", "Row Margins", "1. Top:", "2. Bottom:", "3. ( ) Fixed:", "4. (•) Auto", "5. ( ) Single", "6. (•) Multiple", "7. [ ] Header Row"]);
@@ -759,7 +765,7 @@ mod tests {
         }
         shows("63", &["Line Styles", "[None]", "[Default]", "Double Line", "Extra Thick Line", "Thick Thin Line"]);
         shows("6f", &["Fill Style and Color", "1. Fill Style...           [None]", "2. Foreground Color...", "3. Background Color...", "Graphics Mode", " OK "]);
-        shows("6f1", &["Fill Styles", "[None]", "10% Shaded Fill", "100% Shaded Fill", "Crosshatch"]);
+        shows("6f1", &["═ Fill Styles ═", "List Styles From:  (■) Document  ( ) Personal Library  ( ) Shared Library", "│  [None]", "│ •10% Shaded Fill", "1.→Select", "2. Create...", "N. Name Search", "• Denotes library style", " Close "]);
         shows("i", &["═ Insert ═", "1. (•) Columns", "2. ( ) Rows", "3. How Many?   1   ▲▼", "4. (•) Before Cursor Position", "5. ( ) After Cursor Position", " OK ", " Cancel "]);
         shows("d", &["═ Delete ═", "1. (■) Columns", "2. ( ) Rows", "3. ( ) Cell Contents", "4. How Many?   1    ▲▼", " OK ", " Cancel "]);
         shows("m", &["═ Move ═", "1. ( ) Block", "2. ( ) Row", "3. ( ) Column", "4. (■) Cell", " Move ", " Copy ", " Retrieve ", " Cancel "]);
@@ -847,15 +853,15 @@ mod tests {
         keys(&mut wp, "7");
         f(&mut wp, Func::Exit);
         let row = tblx::Info::of(&wp.ed_ref().doc.els, &table(&wp)).row(1);
-        assert_eq!((row.mar, opt(&wp).pad[2], opt(&wp).pad[3], opt(&wp).header_rows), (Some([60, 120]), 0, 0, 2));
+        assert_eq!((row.mar, opt(&wp).pad[2], opt(&wp).pad[3], opt(&wp).header_rows), (Some([60, 120]), crate::doc::PAD_51[2], crate::doc::PAD_51[3], 2));
         // 4 Table: position (a list), column margins, auto row insert, justification, number type
         keys(&mut wp, "4p");
         assert!(screen(&wp).contains("Position") && screen(&wp).contains("Center"), "{}", screen(&wp));
         keys(&mut wp, "3");
         assert!(screen(&wp).contains("[Center  ↕]"), "{}", screen(&wp));
+        // (6.2: Tab from Left types in Right)
         keys(&mut wp, "7.2");
         f(&mut wp, Func::Tab);
-        f(&mut wp, Func::Enter);
         keys(&mut wp, ".3");
         f(&mut wp, Func::Enter);
         keys(&mut wp, "r");
@@ -871,13 +877,19 @@ mod tests {
         keys(&mut wp, "63");
         keys(&mut wp, "5");
         assert!(screen(&wp).contains("3. Left...    Dashed Line"), "{}", screen(&wp));
-        // (F: the box Fill Style and Color; 1 its list, 4 the fourth fill, Enter OK)
-        keys(&mut wp, "f14");
+        // (F: the box Fill Style and Color; 1 the box Fill Styles, the
+        // fourth fill, Enter Select, Enter OK)
+        keys(&mut wp, "f1");
+        for _ in 0..3 {
+            f(&mut wp, Func::Down);
+        }
+        f(&mut wp, Func::Enter);
         f(&mut wp, Func::Enter);
         assert!(screen(&wp).contains("F. Fill...    30% Shaded Fill"), "{}", screen(&wp));
+        // (9 Line Color, 2 Choose Color: the box Color Selection, Red)
         keys(&mut wp, "92");
-        keys(&mut wp, "12");
-        f(&mut wp, Func::Exit);
+        f(&mut wp, Func::Down);
+        f(&mut wp, Func::Enter);
         assert!(screen(&wp).contains("(■) Choose Color..."), "{}", screen(&wp));
         assert!(screen(&wp).contains("3. Left...    Dashed Line"), "a colour keeps the style: {}", screen(&wp));
         f(&mut wp, Func::Exit);

@@ -102,7 +102,7 @@ The status line stands above the frame and begins with the table and the cell, `
 | **3** or **R** | Row | The Row Format box: row margins, row height, lines of text, Header Row |
 | **4** or **T** | Table | The Table Format box: Appearance, Size, Normal, Justification, Decimal Align Position, Number Type, Column Margins, Width, Fixed Width (for every column), Position, Auto Row Insert; the buttons Join with Next Table and Split Table Here |
 | **5** or **F** | Formula | The Table Formula box: Formula, Formula Recognition at Document Level, the buttons Functions (F5), Point Mode (F4) and Names (F6) |
-| **6** or **L** | Lines/Fill | The Table Lines box: Entire Table (Default Line, Border/Fill), Current Cell or Block (Left, Right, Top, Bottom with what they are, Inside, Outside, Line Color, Fill). **F** Fill opens the box Fill Style and Color: **1** Fill Style (the list of fills: None, 10% to 100% shading, the patterns), **2** Foreground Color and **3** Background Color (dim while the cell has no fill). The focus starts on OK; what you choose shows at once, **OK** keeps it as one undo step, **Cancel** or **Esc** takes it back. Graphics Mode (a picture of the fill) is dim |
+| **6** or **L** | Lines/Fill | The Table Lines box: Entire Table (Default Line, Border/Fill), Current Cell or Block (Left, Right, Top, Bottom with what they are, Inside, Outside, Line Color, Fill). **F** Fill opens the box Fill Style and Color: **1** Fill Style opens the Fill Styles box, **2** Foreground Color and **3** Background Color open the Color Selection box (both dim while the cell has no fill; Tab passes over them then). The focus starts on OK; what you choose shows at once, **OK** keeps it as one undo step, **Cancel** or **Esc** takes it back. Graphics Mode (a picture of the fill) is dim. See *Fill Styles and Color Selection* below |
 | **7** or **J**, **8** or **S** | Join, Split | Join the blocked cells; split a joined cell |
 | **Ins** or **I**, **Del** or **D** | Ins, Del | The Insert box (Columns or Rows, How Many, Before or After the cursor) and the Delete box (Columns, Rows or Cell Contents, How Many; with Block on Block instead of Cell Contents) |
 | **Ctrl-F4** or **M** | Move/Copy | The Move box: Block, Row, Column or Cell, and the buttons Move, Copy, Retrieve, Cancel; Copy of a Cell opens Copy Cell (To Cell, or Down or Right How Many times, which also copies the formula) |
@@ -115,6 +115,12 @@ The status line stands above the frame and begins with the table and the cell, `
 The boxes are laid out as in 6.2. Cell Format, Column Format and Table Format have the frames *Attributes* (Appearance and Size as check boxes, Normal), *Alignment* (Justification, and Vertical Alignment or Decimal Align Position), Number Type, and *Use Column* (Cell Format) or *Columns* and *Table Position* (Column and Table Format). A number opens its group: its entries get the numbers 1, 2, 3…, and the number of one sets it at once (**1**, **1** is Bold); a value such as Width or Digits is typed in its place and **Enter** sets it. What a box changes shows in the table at once; **OK** (or **F7**) keeps it as one undo step, **Cancel** (or **Esc**) takes it all back (the document is then not marked as changed). A box opened with Block on and cancelled leaves the block on; Move or Copy in the Move box ends the block (the cells wait for Enter where they go). While a box is open the frame of Table Edit is drawn single-lined and without its titles, as 6.2 draws it.
 
 The Table Formula box opens typing the formula (the cell's formula is marked, the cursor before it: typing takes its place); **Enter** or **F7** ends the typing, **Enter** or **F7** once more (OK) puts the formula into the cell. **F5** lists the functions, **F6** the names of the document, and the one chosen goes into the formula; **F4** Point Mode moves the box out of the way and the frame says `Use arrow keys to define block.` / `Press Enter to exit.` with the buttons Start Block F4, OK and Cancel: move to a cell (**F4** or Block for several) and **Enter** puts it into the formula where the cursor stood. `+`, `=` and `*` typed as the formula are Subtotal, Total and Grand Total. The Table Lines box shows the line of each side of the cell; a side opens the list of line styles ([None], [Default] — the table's own line — and the line styles), Fill the list of fills (shadings of 10 to 100% and the patterns), Line Color gives the lines around the cell or block the current colour or one chosen, each keeping its style.
+
+**Tab, fields and values.** As in 6.2, **Tab** and **Shift-Tab** go from one group of a box to the next (Appearance, Size, Normal, Justification, … OK, Cancel); **Enter** on a group puts the focus into it, where the arrows go among its entries and **Space** ticks one. Tab onto a number or measure (Columns and Rows of Create Table, Width, Column Margins, Digits, How Many, the formula) starts typing in it: the field is drawn between bars, and **Enter** ends the typing with the focus on OK. The arrows only move the focus; they never start typing. Dim entries are passed over. Values (0.083", General, Black, the ticks of check boxes) are shown in the value colour of the scheme, as 6.2 shows them.
+
+**Fill Styles and Color Selection.** The Fill Styles box (the same box as Graphics, Fill Styles, Alt-F9 **4**) lists [None], 10% to 100% Shaded Fill and the six patterns, marked • as library styles, then the fill styles of the document. **1** Select (or **Enter** on the list) takes the style; **2** Create and **3** Edit ask a name and open the fill screen, and keep the style in the document; **4** Delete removes a style of the document; **N** Name Search jumps to the first style whose name begins with what you type. Personal Library, Shared Library, Copy, Save, Retrieve and Options are dim. Tab goes between the list and Close. The Color Selection box lists the palette colours (Black, Red, Green, Blue, Cyan, Magenta, Yellow, White) and has **2** Shade % of Color (typed, or the arrows), **3** Custom Color (the colour mixture screen) and **N** Name Search; Red, Green and Blue show the colour that results. Close takes the colour, Cancel or **Esc** leaves it as it was. Line Color, Choose Color in Table Lines opens the same box. A shade is kept as the colour it makes (Red at 50% is red 255, green and blue 128). In this program's own files the fill and colours of a cell are kept with the cell; a WordPerfect 5.1 file keeps only whether a cell is shaded and the table's shading percent, not the colours.
+
+**Size of the table.** A width given to every column in Table Format keeps the table between the margins, as 6.2 does: the columns get the width one after the other while there is room, and those after take what is left (0.08" at least).
 
 The line above the frame shows the cell address, `Block on` and messages. The complete table of 5.1 keys beside 6.2 keys is in [The 6.2 Interface](The-6.2-Interface#table-edit-alt-f11-or-alt-f7-2-2); each feature below also gives both.
 
@@ -167,7 +173,7 @@ A column of fixed width keeps its width when another column is made wider: the c
 
 The column shows `[Col Fmt:Fixed Width]`.
 
-In the 6.2 interface, **2** Column, **Z** Size Column to Fit, **Y** makes the column as wide as its longest line of text.
+In the 6.2 interface, **2** Column, **Z** Size Column to Fit, **Y** makes the column as wide as its longest line of text (with the spacing and the line at the left of its cells, so that the line still fits after it).
 
 **In other programs and files:** kept in this program's own .docx files and in WordPerfect 6 files. WordPerfect 5.1 files do not keep the mark (reported); other programs have no such setting.
 
@@ -233,7 +239,7 @@ The table takes the place of the text and Table Edit opens. It has as many colum
 | Interface | Keys in Table Edit |
 |---|---|
 | 5.1 | **Ctrl-F4**, then **1** Block, **2** Row, **3** Column or **4** Retrieve |
-| 6.2 | **Ctrl-F4** or **M**, then **1** Block, **2** Row, **3** Column, **4** Cell (the single cell of the cursor) or **R** Retrieve; or **Table**, **Move/Copy** |
+| 6.2 | **Ctrl-F4** or **M**, then **1** Block, **2** Row, **3** Column, **4** Cell (the single cell of the cursor) or **R** Retrieve; **Table**, **Copy Cell...** opens Copy Cell |
 
 Moves, copies or deletes cells, rows or columns inside Table Edit, and brings them back in another place or another table. In Table Edit, press **Ctrl-F4**:
 
@@ -367,11 +373,11 @@ A cell that is not aligned at the top shows `[Cell Opt:Center]` or `[Cell Opt:Bo
 A row is normally as high as the cell with the most lines (Multi-line Auto). The other three:
 
 - **Single Auto:** every cell of the row shows one line of text. What does not fit is not shown and not printed.
-- **Multi-line Fixed:** the row has the height you type, whatever its text. Text that does not fit is not shown and not printed.
+- **Multi-line Fixed:** the row has the height you type, whatever its text. Text that does not fit is not shown and not printed. As in 5.1 the height is the whole row's: the line above it and the spacing above and below its text are part of it, and in the last row the bottom line of the table too (measured on the real 5.1: a row of 0.5" puts the next row's line 0.5" below its own line).
 - **Single Fixed:** one line of text in a row of the height you type.
 
 1. In Table Edit, put the cursor in the row (or block several rows with Alt-F4).
-2. Press **2**, **3** and the choice. For a fixed height, type the height and press **Enter**.
+2. Press **2**, **3** and the choice. For a fixed height, `Enter fixed height for row:` offers the height the row has now, as 5.1 does (0.307" for the first row of a new table, 0.28" for the rows in between, 0.32" for the last); type the height and press **Enter**. A height of 0 changes nothing. A height lower than the row's line, spacing and one line of text is taken; 5.1 then starts the next row that far below this one's top, over its text, while here the next row's text starts no higher than where this row's text ends.
 
 In the 6.2 box the margins above and below the text can be set for this row alone; the other rows keep the margins of the table (6 Options, 1). The row shows `[Row Fmt:Hgt 0.5";Single Line;Margins 0.2",0.1"]` in its first cell.
 
@@ -487,7 +493,11 @@ A full screen with the settings of the whole table:
 
 With the extras hidden (**Shift-F1**, **2**, **X**) the screen has only 1 to 4. The table's settings show as `[Tbl Opt:…]` after `[Tbl Def]` in Reveal Codes. F7 returns to Table Edit.
 
-The spacing between text and lines goes into a WordPerfect 5.1 file and comes back from it as it was set. This program's standard spacing (0.1" left and right, 0" above and below) is written as 5.1's own (0.083" left and right, 0.1" above, 0" below), so a table made by WordPerfect 5.1 with its standard spacing looks here as one made here, and a value changed in 5.1 changes the table here by just as much (0.1" left in 5.1 is 0.117" here; 0.2" above is 0.1" here). Files saved by earlier versions of this program keep their standard spacing. A spacing of less than 0.017" left or right cannot be written into a 5.1 file, and less than 0.1" above in a 5.1 file is 0" here. Auto Row Insert switched off is not kept in a 5.1 file; saving says so (also spacing that cannot be kept).
+**Rows, lines and spacing as in 5.1.** A new table has 5.1's spacing: 0.083" left and right, 0.1" above the text, 0" below. The lines take room of their own, as in 5.1 (measured on the real program): a single, dashed or dotted line 0.013", a double line 0.04", a thick line 0.063", an extra thick line 0.125". The text of a cell starts behind the line on its left and the spacing, and a row is as high as its text, its spacing and the line above it. So a row of one line of 10-pitch Courier is 0.28" high, the first cell of a new table shows *Ln 1.14" Pos 1.12"* at the top of a page, 32 rows fill a page with 1" margins, and pages break in a table where 5.1 breaks them. Where a table goes on at the top of a new page (a row that starts there, or a row of several lines cut by the page), the line and the top spacing come again above its text, as in 5.1; the bottom spacing of the row before stays on the page before (measured on the real 5.1 with 0.1" below the text). A table in a footnote, endnote or header takes its room there with its lines and spacing, so the text below it does not run into it. The 5.1 Options screen shows the spacing to the thousandth of an inch (0.083"), as 5.1 does.
+
+The spacing between text and lines goes into a WordPerfect 5.1 file and comes back from it exactly as it was set: the values in a 5.1 file are this program's values. A file saved by a version of this program before 2.0.8 holds 0.1", 0.1", 0", 0" for a table with the standard spacing; it opens as a table with the standard spacing (a table really set to 0.1", 0.1", 0", 0" is written with a top of 1/1200" and comes back as 0.1", 0.1", 0", 0"). Spacing of more than 2" cannot be written into a 5.1 file. A fixed row height in a 5.1 file saved by a version of this program before 2.0.9 was the height of the row's text; such a file (it can be told from a real 5.1 file by a part of its prefix) opens with the line and spacing added, so that the text keeps its room. From 2.0.9 on the 5.1 files of this program carry its version number there, which 5.1 itself ignores. Auto Row Insert switched off is not kept in a 5.1 file; saving says so (also spacing that cannot be kept).
+
+**Documents of earlier versions.** Versions before 2.0.9 counted every line between rows as 0.05" high, put no spacing above the text and 0.1" left and right; their tables were about 0.22" a row, so tables of old documents now take more room, as in 5.1, and may break onto a page more. This program's own format (.docx, .bsw, the crash-recovery copies and revisions, style libraries and Setup's Initial Codes) keeps the spacing of table cells, the margins of single rows and fixed row heights in the scale of those versions, in every version: so a document can go back and forth between 2.0.8 and this version any number of times and its tables stay exactly as they were in each, and 2.0.8 shows it as it always did. Read here, the values are 5.1's: left and right 0.017" less (the width of the line, which those versions counted in the spacing), top 0.1" more (the 0.1" those versions counted in the line between rows), bottom as it was. So the old standard 0.1", 0.1", 0", 0" is today's 0.083", 0.083", 0.1", 0", and 0.2", 0.15", 0.05", 0.03" set in 2.0.8 is 0.183", 0.133", 0.15", 0.03" here, just as when that table went through a 5.1 file. The margins of single rows (6.2 Row Format) get the same 0.1" on top, and a fixed row height (there the height of the text) the line above the row (counted as the double line of a new table above the first row and a single line above the others), the row's spacing (its own margins or the table's) and, in the last row, the double bottom line, so that the text keeps its room. One thing 2.0.8 cannot hold: a top spacing of a table below 0.1"; opened and saved there, it comes back as 0.1" (and a row of fixed height that has the table's spacing keeps the room for its text, so it grows by as much). RTF, ODT and HTML files of earlier versions are read as those formats say (their cell margins as written), not converted.
 
 ### Number types
 
@@ -742,7 +752,7 @@ When rows or columns are inserted or deleted in Table Edit (Ins, Del, 1 Size, Ct
 | Interface | Keys in Table Edit |
 |---|---|
 | 5.1 | **5** Math, **7** Functions |
-| 6.2 | **5** Formula, **U** Functions, or **Table**, **Functions** |
+| 6.2 | **5** Formula, **F5** Functions, or **Table**, **Formula...**, **F5** |
 
 A function is a ready-made calculation with a name: `SUM(B2:B9)` adds the cells B2 to B9. There are 109 functions, for sums and statistics, mathematics, logic, money, dates, text and look-ups.
 
@@ -1136,16 +1146,17 @@ In the 6.2 interface **Alt-F7**, **1** (or **Layout**, **Columns** on the menu b
 
 | Choice | What it does |
 |---|---|
-| **1** Column Type | 1 Newspaper, 2 Balanced Newspaper, 3 Parallel, 4 Parallel with Block Protect |
+| **1** Column Type | Radio buttons: Newspaper, Balanced Newspaper, Parallel, Parallel with Block Protect. **1** numbers them, then **1** to **4** chooses |
 | **2** Number of Columns | 1 to 24; the columns get equal widths between the margins |
 | **3** Distance Between Columns | One distance for all columns; the widths are worked out again |
+| **4** Line Spacing Between Rows | Shown dim (see Limits) |
 | **5** Column Borders | The Column Border box (see above) |
-| **W** Custom Widths | The widths one by one, on one line: column, space, column, and so on, for example `2", 0.5", 4"` |
-| **F** Off | Ends the columns at the cursor (**[Col Off]**) |
+| **W** Custom Widths... (button) | A small box with the widths one by one, on one line: column, space, column, and so on, for example `2", 0.5", 4"` |
+| **F** Off (button) | Ends the columns at the cursor (**[Col Off]**) |
 
-**F7**, **Enter** or **Close** accepts the box: outside columns it puts **[Col Def]** and **[Col On]** in at the cursor, so the columns are defined and on in one step. With the cursor in columns it changes the definition those columns have. **Esc** leaves the text as it was.
+**F7**, **Enter** or **Close** accepts the box: outside columns it puts **[Col Def]** and **[Col On]** in at the cursor, so the columns are defined and on in one step. With the cursor in columns it changes the definition those columns have. **Cancel** or **Esc** leaves the text as it was, also when Column Borders was changed from the box.
 
-**Limits:** there is no **4** Line Spacing Between Rows of WordPerfect 6.2 (a row of parallel columns is followed by one blank line, as in 5.1), and Custom Widths is one line to type instead of a list with a Fixed mark for each width.
+**Limits:** **4** Line Spacing Between Rows cannot be changed (a row of parallel columns is followed by one blank line, as in 5.1), and Custom Widths is one line to type instead of a list with a Fixed mark for each width.
 
 ### Moving between columns
 

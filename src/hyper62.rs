@@ -275,15 +275,19 @@ fn change(wp: &mut Wp, at: usize, url: &str, button: bool) {
 
 /// The Hypertext box of 6.2 (Alt-F5, 6), or its choices in 5.1 (extras).
 pub fn menu() -> Box<dyn Screen> {
-    Box::new(Menu { focus: dlg::Focus::new(ITEMS.len()) })
+    Box::new(Menu { focus: dlg::Focus::new(ITEMS.len()), was: active() })
 }
 
-/// The focus of the 6.2 box: the items, then OK and Cancel.
+/// The focus of the 6.2 box: the items, then OK and Cancel; whether
+/// hypertext was active when it opened (Cancel puts that back).
 struct Menu {
     focus: dlg::Focus,
+    was: bool,
 }
 
-const ITEMS: [(char, &str); 8] = [
+// (8, Edit Hypertext Style, as 6.2 has it: this program has no style for
+// the text of links, the item is dim)
+const ITEMS: [(char, &str); 9] = [
     ('1', "~Create Link..."),
     ('2', "~Edit Link..."),
     ('3', "~Delete Link(s)"),
@@ -291,6 +295,7 @@ const ITEMS: [(char, &str); 8] = [
     ('5', "~Return from Jump"),
     ('6', "Go to ~Next Link"),
     ('7', "Go to ~Previous Link"),
+    ('8', "Edit Hypertext ~Style..."),
     ('9', "Hypertext is ~Active"),
 ];
 
@@ -304,16 +309,26 @@ impl Screen for Menu {
             if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.focus.at < ITEMS.len() {
                 return self.input(wp, &Input::Char(ITEMS[self.focus.at].0));
             }
+            // (Enter or Space on Cancel)
+            if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.focus.at == ITEMS.len() + 1 {
+                set_active(self.was);
+                return Outcome::Close;
+            }
             if *i == Input::Char(' ') {
                 return Outcome::Close;
             }
         }
         let c = match i {
             Input::Char(c) => c.to_ascii_lowercase(),
+            // (6.2: Cancel takes back Hypertext is Active)
+            Input::Func(Func::Cancel | Func::Esc) if dlg::on() => {
+                set_active(self.was);
+                return Outcome::Close;
+            }
             Input::Func(Func::Exit | Func::Cancel | Func::Esc | Func::Enter) => return Outcome::Close,
             _ => return Outcome::Keep,
         };
-        let k = ITEMS.iter().position(|(n, l)| *n == c || dlg::mnemonic(l) == Some(c));
+        let k = ITEMS.iter().position(|(n, l)| (*n == c || dlg::mnemonic(l) == Some(c)) && (*n != '8' || dlg::on()));
         match k.map(|k| ITEMS[k].0) {
             Some('1') => return Outcome::Replace(Box::new(LinkBox::new(wp, None))),
             Some('2') => {
@@ -341,7 +356,7 @@ impl Screen for Menu {
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         if dlg::on() {
-            let (w, h) = (34, ITEMS.len() + 6);
+            let (w, h) = (31, ITEMS.len() + 6);
             let (x, y) = dlg::place(g, w, h);
             dlg::frame(g, x, y, w, h, "Hypertext");
             // what has nothing to work on now is dim: no link at the
@@ -358,6 +373,7 @@ impl Screen for Menu {
                     '3' => !at && e.block_range().is_none(),
                     '5' => !back,
                     '6' | '7' => !any,
+                    '8' => true,
                     _ => false,
                 };
                 if off {
@@ -371,8 +387,7 @@ impl Screen for Menu {
             }
             let by = y + h - 2;
             let at = self.focus.at;
-            let b = dlg::button(wp, g, x + w - 19, by, "OK", at != ITEMS.len() + 1, Input::Func(Func::Exit));
-            dlg::button(wp, g, b + 1, by, "Cancel", at == ITEMS.len() + 1, Input::Func(Func::Cancel));
+            let b = dlg::ok_cancel(wp, g, x, w, by, at != ITEMS.len() + 1, at == ITEMS.len() + 1, Input::Func(Func::Exit)) + 8;
             g.cursor = Some(match at {
                 k if k < ITEMS.len() => (x + 5, y + 2 + k + usize::from(k == ITEMS.len() - 1)),
                 k if k == ITEMS.len() => (x + w - 18, by),
@@ -386,9 +401,9 @@ impl Screen for Menu {
         g.text(0, row - 1, &format!("Hypertext is Active: {}", if active() { "Yes" } else { "No" }), st);
         g.fill_row(row, 0, g.cols, ' ', st);
         let mut c = 0;
-        for (n, l) in ITEMS {
+        for (k, (n, l)) in ITEMS.into_iter().filter(|x| x.0 != '8').enumerate() {
             let _ = l;
-            let l = ["~Create", "~Edit", "~Delete", "~Jump", "~Return", "~Next", "~Previous", "~Active"][ITEMS.iter().position(|x| x.0 == n).unwrap_or(0)];
+            let l = ["~Create", "~Edit", "~Delete", "~Jump", "~Return", "~Next", "~Previous", "~Active"][k.min(7)];
             let c0 = c;
             c = g.text(c, row, &format!("{n} "), st);
             c = g.text_mn(c, row, l, st, wp.theme.bold);
@@ -627,8 +642,7 @@ impl Screen for LinkBox {
                 dlg::label(g, bx, by, label, true);
             }
         }
-        let b = dlg::button(wp, g, x + w - 21, by, "OK", at < 7 || at == LINK_OK, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 1, by, "Cancel", at == LINK_OK + 1, Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, by, at < 7 || at == LINK_OK, at == LINK_OK + 1, Input::Func(Func::Exit)) + 8;
         let place = match at {
             7 => Some((x + 3, by)),
             8 => Some((e + 2, by)),

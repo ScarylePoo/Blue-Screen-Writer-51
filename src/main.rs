@@ -213,6 +213,7 @@ mod sheet_lotus;
 mod sheetbook;
 mod sort;
 mod setup;
+mod setup62;
 mod spell;
 mod subedit;
 mod stream;
@@ -251,11 +252,19 @@ mod tiny207_tests;
 #[cfg(test)]
 mod tbl208_tests;
 #[cfg(test)]
+mod tbl209_tests;
+#[cfg(test)]
 mod boxes208_tests;
+#[cfg(test)]
+mod setup209_tests;
 #[cfg(test)]
 mod subswitch_tests;
 #[cfg(test)]
 mod fmtbox62_tests;
+#[cfg(test)]
+mod boxes209_tests;
+#[cfg(test)]
+mod notestate209_tests;
 
 use keys::{Func, Input, K, KeyIn, Mods};
 use std::path::PathBuf;
@@ -267,11 +276,34 @@ pub fn dispatch_key(wp: &mut Wp, ki: KeyIn) {
     if crate::kbedit::capture_key(wp, ki) {
         return;
     }
+    // what the key does here: the keyboard's command, else the usual meaning
+    let meaning = |wp: &Wp| match &wp.keyboard {
+        Some(kb) => match kb.input(wp.alternate_keys, ki) {
+            Some(Ok(i)) => Some(i),
+            _ => None,
+        },
+        None if wp.alternate_keys => keys::alternate_map(ki),
+        None => keys::default_map(ki),
+    };
+    // a macro of 6.x waiting in CHAR reads every key (also one the keyboard puts a macro or
+    // a command on), by its number as the real 6.2 gives it; the Cancel key cancels the macro
+    if mac6_vm::waits_for_char(wp) && !wpm::is_running(wp) {
+        let (value, pressed) = match &wp.keyboard {
+            Some(kb) => (kb.char_value(ki), kb.word(ki).filter(|_| kb.v6).map(|w| w as i16 as i64)),
+            None => (wpk::original_value(ki), None),
+        };
+        let cancel = meaning(wp) == Some(Input::Func(Func::Cancel));
+        if mac6_vm::give_char(wp, value, pressed.or(value), wpk::original_value(ki), cancel) {
+            return;
+        }
+    }
     let input = if let Some(kb) = &wp.keyboard {
-        match kb.map.get(&ki) {
-            // a macro waiting in CHAR reads the key, not the keyboard's macro of the key
-            Some(wpk::KeyAction::Macro { .. } | wpk::KeyAction::Macro6 { .. }) if mac6_vm::waits_for_char(wp) => kb.base(wp.alternate_keys, ki),
+        match kb.action(ki) {
             Some(wpk::KeyAction::Input(i)) => Some(i.clone()),
+            // a macro of 5.1 that runs takes the keys with their usual meaning (it reads them
+            // itself); the Cancel key that would end a 6.x macro in PAUSE or WAIT ends it
+            Some(wpk::KeyAction::Macro { .. } | wpk::KeyAction::Macro6 { .. }) if kb.v6 && wpm::is_running(wp) => kb.base(wp.alternate_keys, ki),
+            Some(wpk::KeyAction::Macro { .. } | wpk::KeyAction::Macro6 { .. }) if kb.base(wp.alternate_keys, ki) == Some(Input::Func(Func::Cancel)) && mac6_vm::cancel_ends(wp) => Some(Input::Func(Func::Cancel)),
             Some(wpk::KeyAction::Macro { name, body }) => {
                 let (name, body) = (name.clone(), body.clone());
                 wpm::run_body(wp, &name, body);

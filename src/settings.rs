@@ -513,6 +513,8 @@ impl Settings {
         let mut d = crate::doc::Document::new();
         d.els = els.to_vec();
         let s = crate::stream::write(&d);
+        // (table spacing in the scale of the earlier versions, as in every
+        // stream: `stream::pad_to_old`)
         self.initial_codes = s.lines().filter(|l| l.starts_with('k')).collect::<Vec<_>>().join("\\n");
     }
 

@@ -276,6 +276,11 @@ fn the_boxes_of_table_edit_on_tiny_screens() {
         vec![te.clone(), c('6'), c('f'), c('1'), f(Func::Down), f(Func::Enter)],
         vec![te.clone(), c('6'), c('f'), c('1'), f(Func::Down), f(Func::Enter), c('2')],
         vec![te.clone(), c('6'), c('f'), c('1'), f(Func::Down), f(Func::Enter), c('3')],
+        // (round 2.0.9: Fill Styles with Name Search and Create, Color Selection with Shade)
+        vec![te.clone(), c('6'), c('f'), c('1'), c('n'), c('3')],
+        vec![te.clone(), c('6'), c('f'), c('1'), c('2')],
+        vec![te.clone(), c('6'), c('9'), c('2'), c('2')],
+        vec![te.clone(), c('6'), c('9'), c('2'), c('n'), c('g')],
         vec![te.clone(), c('i')],
         vec![te.clone(), c('d')],
         vec![te.clone(), c('m')],
@@ -309,6 +314,70 @@ fn the_boxes_of_table_edit_on_tiny_screens() {
                 let mut g = Grid::new(cols, rows, wp.theme.normal);
                 wp.draw(&mut g);
                 // (a key on the small screen too: the view of Table Edit follows)
+                wp.input(Input::Func(Func::Tab));
+                let mut g = Grid::new(cols, rows, wp.theme.normal);
+                wp.draw(&mut g);
+            }));
+            if let Err(e) = ok {
+                bad.push(format!("{name} at {cols}x{rows}: {}", why(&e)));
+                break;
+            }
+        }
+    }
+    crate::dlg::set(false);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(bad.is_empty(), "{} panics:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// The Format and Tools boxes rebuilt as 6.2 has them (round 2.0.9):
+/// Footnote and Endnote Options, Text Columns with its radio buttons open,
+/// Document Format with Pitch open, Other Format and its Language list,
+/// Margin Format, QuickFormat, Run Merge and Data File Options, Sort and
+/// Hypertext, drawn on the small screens with a key on each.
+#[test]
+fn the_format_and_tools_boxes_of_6_2_on_tiny_screens() {
+    let dir = scratch("q4");
+    let c = Input::Char;
+    let f = Input::Func;
+    let seqs: Vec<Vec<Input>> = vec![
+        vec![f(Func::Footnote), c('1'), c('4')],
+        vec![f(Func::Footnote), c('3'), c('4')],
+        vec![f(Func::Footnote), c('1'), c('4'), c('3')],
+        vec![f(Func::ColumnsTable), c('1')],
+        vec![f(Func::ColumnsTable), c('1'), c('1')],
+        vec![f(Func::ColumnsTable), c('1'), c('w')],
+        vec![f(Func::Format), c('4')],
+        vec![f(Func::Format), c('4'), c('p')],
+        vec![f(Func::Format), c('7')],
+        vec![f(Func::Format), c('7'), c('7')],
+        vec![f(Func::Format), c('2')],
+        vec![f(Func::Format), c('9')],
+        vec![f(Func::MergeSort), c('1')],
+        vec![f(Func::MergeSort), c('1'), c('o')],
+        vec![f(Func::MergeSort), c('2')],
+    ];
+    let mut bad = vec![];
+    for keys in &seqs {
+        let name = format!("{keys:?}");
+        let wp = catch_unwind(AssertUnwindSafe(|| {
+            let mut wp = fresh(true, &dir);
+            for k in keys {
+                wp.input(k.clone());
+            }
+            wp
+        }));
+        let mut wp = match wp {
+            Ok(wp) => wp,
+            Err(e) => {
+                bad.push(format!("{name} at 80x25: {}", why(&e)));
+                continue;
+            }
+        };
+        for (cols, rows) in SIZES {
+            let ok = catch_unwind(AssertUnwindSafe(|| {
+                wp.resize(cols, rows);
+                let mut g = Grid::new(cols, rows, wp.theme.normal);
+                wp.draw(&mut g);
                 wp.input(Input::Func(Func::Tab));
                 let mut g = Grid::new(cols, rows, wp.theme.normal);
                 wp.draw(&mut g);

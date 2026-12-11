@@ -547,8 +547,7 @@ impl Screen for QuickCorrect {
             row += 1;
         }
         let by = y + h - 2;
-        let e = crate::dlg::button(wp, g, x + w - 19, by, "OK", self.focus == QC.len(), Input::Func(Func::Exit));
-        crate::dlg::button(wp, g, e + 1, by, "Cancel", self.focus == QC.len() + 1, Input::Func(Func::Cancel));
+        crate::dlg::ok_cancel(wp, g, x, w, by, self.focus == QC.len(), self.focus == QC.len() + 1, Input::Func(Func::Exit));
         g.cursor = cursor.or(Some((x + w - 18, by)));
     }
 }

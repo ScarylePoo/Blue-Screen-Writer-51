@@ -88,13 +88,28 @@ impl Screen for SrcDst {
                 dlg::label(g, x + 7, gy + 1 + at - k, if at == k { &l1 } else { &l2 }, true);
                 cursor = Some((x + 7, gy + 1 + at - k));
             }
-            let e = g.text(c + 2, gy + 2, &name.chars().take(w - 24).collect::<String>(), dlg::BOX);
+            // (6.2: the name in a field to the frame, `[ name    ↓]`)
+            let end = (x + w).saturating_sub(4);
+            let e = if end > c + 6 {
+                g.text(c + 2, gy + 2, "[", dlg::BOX);
+                g.text(end - 1, gy + 2, "↓]", dlg::BOX);
+                let room = end - 1 - (c + 4);
+                let n = name.chars().count();
+                let shown: String = if n <= room { name.clone() } else { name.chars().skip(n - room).collect() };
+                g.text(c + 4, gy + 2, &shown, dlg::BOX)
+            } else {
+                g.text(c + 2, gy + 2, &name.chars().take(w.saturating_sub(24)).collect::<String>(), dlg::BOX)
+            };
             if self.edit == Some(f) {
                 cursor = Some((e, gy + 2));
             }
         }
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", at != 5, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", at == 5, Input::Func(Func::Cancel));
+        // (6.2's File List and QuickList for the name: not in this box, dim)
+        if h >= 4 {
+            let e = dlg::button_hit(wp, g, x + 2, y + h - 2, "File List... F5", false, None);
+            dlg::button_hit(wp, g, e + 2, y + h - 2, "QuickList... F6", false, None);
+        }
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, at != 5, at == 5, Input::Func(Func::Exit)) + 8;
         g.cursor = cursor.or(Some(if at == 5 { (b + 3, y + h - 2) } else { (x + w - 19, y + h - 2) }));
     }
 }
@@ -397,7 +412,7 @@ mod tests {
         keys(&mut wp, "x.txt");
         // Tab ends the name and goes to OK; Up Up is 3, Space: the screen again
         wp.input(Input::Func(Func::Tab));
-        assert!(screen(&wp).contains("4. [X] File:  x.txt"), "{}", screen(&wp));
+        assert!(screen(&wp).contains("4. [X] File:  [ x.txt"), "{}", screen(&wp));
         wp.input(Input::Func(Func::Up));
         wp.input(Input::Func(Func::Up));
         keys(&mut wp, " ");
@@ -444,7 +459,7 @@ mod tests {
         // 4 takes a file name, 3 is the screen again
         keys(&mut wp, "4out.txt");
         wp.input(Input::Func(Func::Enter));
-        assert!(screen(&wp).contains("4. [X] File:  out.txt") && screen(&wp).contains("3. [ ] Document on Screen"), "{}", screen(&wp));
+        assert!(screen(&wp).contains("4. [X] File:  [ out.txt") && screen(&wp).contains("3. [ ] Document on Screen"), "{}", screen(&wp));
         keys(&mut wp, "3");
         assert!(screen(&wp).contains("3. [X] Document on Screen"));
         wp.input(Input::Func(Func::Enter));

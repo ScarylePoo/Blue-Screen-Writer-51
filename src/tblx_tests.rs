@@ -224,28 +224,84 @@ fn row_height_and_single_line_rows() {
         e.layout.lines.iter().filter(|l| l.start < 60).flat_map(|l| l.cells.iter().map(|c| c.ch)).collect()
     };
     assert!(shown.starts_with("one two") && !shown.contains("twelve"), "{shown}");
-    // 3: several lines, 1" high — six lines of 12 point, whatever the text
+    // 3: several lines, 1" high — its line above and the spacing above
+    // the text in it (5.1, measured), five lines of 12 point, whatever the text
     keys(&mut wp, "2331");
     f(&mut wp, Func::Enter);
     assert_eq!(info(&wp).row(0), RowX { height: Some(1200), single: false, mar: None });
-    assert_eq!(rows_of(&mut wp, 0), 6);
-    // on paper the row is 1" high between its lines
+    assert_eq!(rows_of(&mut wp, 0), 5);
+    // on paper the row is 1" high from the top of its line to the next one
     let e = wp.ed();
     e.ensure_layout();
     let l = &e.layout;
     let borders: Vec<usize> = l.vrows.iter().enumerate().filter(|(_, v)| matches!(v, VRow::Border { .. })).map(|x| x.0).collect();
-    assert_eq!(l.vrow_y[borders[1]] - l.vrow_y[borders[0] + 1], 1200);
+    assert_eq!(l.vrow_y[borders[1]] - l.vrow_y[borders[0]], 1200);
     // the second row is as high as its text
     assert_eq!(rows_of(&mut wp, 1), 1);
     // 1: one line, 0.5" high
     keys(&mut wp, "231.5");
     f(&mut wp, Func::Enter);
     assert_eq!(info(&wp).row(0), RowX { height: Some(600), single: true, mar: None });
-    assert_eq!(rows_of(&mut wp, 0), 3);
+    assert_eq!(rows_of(&mut wp, 0), 2);
     // 4: as it was
     keys(&mut wp, "234");
     assert_eq!(info(&wp).row(0), RowX::default());
     assert!(!codes(&wp).contains("[Row Fmt") && rows_of(&mut wp, 0) == auto, "{}", codes(&wp));
+}
+
+/// 5.1's Row Height offers the height the row has (its line above, its
+/// spacing and text, in the last row the bottom line: 0.307", 0.28",
+/// 0.32" in a new table, measured), takes any height above 0 (0.01" too:
+/// the next row starts that far below the top of this one), ignores 0;
+/// the last row's height ends the table.
+#[test]
+fn row_height_offers_the_row_s_own_height() {
+    use crate::layout::VRow;
+    let border_y = |wp: &mut Wp| {
+        let e = wp.ed();
+        e.ensure_layout();
+        let l = &e.layout;
+        let v: Vec<(i32, i32)> = l.vrows.iter().enumerate().filter_map(|(v, r)| if let VRow::Border { table, kind, row } = r { Some((l.vrow_y[v], l.tables[*table].border_height(*kind, *row))) } else { None }).collect();
+        v
+    };
+    for (r, want) in [(0, "0.307\""), (1, "0.28\""), (2, "0.32\"")] {
+        let mut wp = edit(false, &["a", "b", "c", "d", "e", "f", "g", "h", "i"], r, 0);
+        keys(&mut wp, "231");
+        assert!(screen(&wp).contains(&format!("Enter fixed height for row: {want}")), "{}", screen(&wp));
+        // taken as offered: the table as it was
+        let before = border_y(&mut wp);
+        f(&mut wp, Func::Enter);
+        assert_eq!(info(&wp).row(r).height, Some([368, 336, 384][r]));
+        assert_eq!(border_y(&mut wp), before);
+    }
+    // 0.2": as in 5.1, the next row 0.2" below the top of this one
+    let mut wp = edit(false, &["a", "b", "c", "d", "e", "f", "g", "h", "i"], 1, 0);
+    keys(&mut wp, "231.2");
+    f(&mut wp, Func::Enter);
+    let b = border_y(&mut wp);
+    assert_eq!(b[2].0 - b[1].0, 240);
+    // 0.01" is taken; 5.1 would start the next row 0.01" below this
+    // one's top, its text over this one's: here the next row's text
+    // starts where this one's ends (0.167" down, a line of 12 point
+    // below), never higher; 0: no change
+    keys(&mut wp, "231.01");
+    f(&mut wp, Func::Enter);
+    assert_eq!(info(&wp).row(1).height, Some(12));
+    let b = border_y(&mut wp);
+    assert_eq!(b[2].0 - b[1].0, 200);
+    assert_eq!(b[2].0 + b[2].1 - (b[1].0 + b[1].1), 200);
+    keys(&mut wp, "2310");
+    f(&mut wp, Func::Enter);
+    assert_eq!(info(&wp).row(1).height, Some(12));
+    // the fixed height is offered again as it is
+    keys(&mut wp, "231");
+    assert!(screen(&wp).contains("Enter fixed height for row: 0.01\""), "{}", screen(&wp));
+    // the last row 0.5": the table ends 0.5" below its top
+    let mut wp = edit(false, &["a", "b", "c", "d", "e", "f", "g", "h", "i"], 2, 0);
+    keys(&mut wp, "231.5");
+    f(&mut wp, Func::Enter);
+    let b = border_y(&mut wp);
+    assert_eq!(b[3].0 + b[3].1 - b[2].0, 600, "{b:?}");
 }
 
 #[test]
@@ -273,7 +329,7 @@ fn row_format_box_of_6_2() {
     e.ensure_layout();
     let g = &e.layout.tables[0];
     use crate::layout::BorderKind;
-    assert_eq!((g.border_height(BorderKind::Top, 0), g.border_height(BorderKind::Mid, 1), g.border_height(BorderKind::Mid, 2)), (60, 300, 60));
+    assert_eq!((g.border_height(BorderKind::Top, 0), g.border_height(BorderKind::Mid, 1), g.border_height(BorderKind::Mid, 2)), (48 + 120, 16 + 240, 16 + 120));
     // Cancel leaves everything; 4 Auto and 6 Multiple with OK take it back
     keys(&mut wp, "34");
     f(&mut wp, Func::Cancel);
@@ -364,6 +420,33 @@ fn decimal_alignment_and_its_position() {
     crate::dlg::set(false);
 }
 
+/// Size Column to Fit counts the line at the left of the cells, which the
+/// layout puts in front of their text: with an Extra Thick line the
+/// longest line of the column still fits on one line after it.
+#[test]
+fn size_to_fit_counts_the_left_line() {
+    let mut wp = edit(true, &["a1", "the longest b", "c1", "a2", "b2", "c2", "a3", "b3", "c3"], 0, 1);
+    let t = table(&wp);
+    let e = wp.ed();
+    for r in (0..3).rev() {
+        let at = t.rows[r][1];
+        e.doc.els.insert(at + 1, El::Code(Code::CellFmt(CellFmt { lines: [Some(LineStyle::ExtraThick), None, None, None], shade: false })));
+    }
+    e.relayout();
+    let t = table(&wp);
+    goto_cell(wp.ed(), &t, 0, 1);
+    wp.after_edit();
+    set_width(&mut wp, fit_width);
+    assert_eq!(table(&wp).cols[1], 14 * 120 + 200 + crate::layout::line_w(LineStyle::ExtraThick));
+    wp.ed().ensure_layout();
+    let t = table(&wp);
+    let e = wp.ed_ref();
+    let (a, b) = t.cell_range(&e.doc.els, 0, 1);
+    let lines: Vec<usize> = (a..b).filter(|k| matches!(e.doc.els[*k], El::Ch(_))).map(|k| e.layout.line_of(k)).collect();
+    assert!(lines.windows(2).all(|w| w[0] == w[1]), "the text of B1 wraps: {lines:?}");
+    crate::dlg::set(false);
+}
+
 #[test]
 fn fixed_width_columns_keep_their_width() {
     let mut i = Info { cols: vec![ColX::default(); 4], ..Default::default() };
@@ -396,7 +479,8 @@ fn fixed_width_columns_keep_their_width() {
     // Size Column to Fit of 6.2
     let mut wp = edit(true, &NINE, 0, 0);
     keys(&mut wp, "2zy");
-    assert_eq!(table(&wp).cols[0], 3 * 120 + 240);
+    // (the text, the spacing and the double line at the left)
+    assert_eq!(table(&wp).cols[0], 3 * 120 + 200 + crate::layout::line_w(LineStyle::Double));
     crate::dlg::set(false);
 }
 
@@ -966,17 +1050,20 @@ fn tab_moves_the_focus_in_the_table_boxes() {
     };
     let mut wp = edit(true, &NINE, 0, 0);
     keys(&mut wp, "1");
-    // Cell Format from OK: Tab Cancel, Tab Bold, Space ticks it; Shift-Tab from Bold: Cancel, Enter takes it back
+    // Cell Format from OK: Tab Cancel, Tab Appearance (6.2: the group),
+    // Enter into it: Bold, Space ticks it, Down, Space; Shift-Tab out of
+    // the group: Cancel, Enter takes it back
     assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
     f(&mut wp, Func::Tab);
     f(&mut wp, Func::Tab);
-    assert_eq!(bg(&wp, "Bold"), crate::dlg::SEL.bg, "{}", screen(&wp));
+    assert_eq!(bg(&wp, "Appearance"), crate::dlg::SEL.bg, "{}", screen(&wp));
+    f(&mut wp, Func::Enter);
+    assert_eq!(bg(&wp, "[ ] Bold"), crate::dlg::SEL.bg, "{}", screen(&wp));
     keys(&mut wp, " ");
     assert!(screen(&wp).contains("[X] Bold"), "{}", screen(&wp));
     f(&mut wp, Func::Down);
     keys(&mut wp, " ");
     assert_eq!(info(&wp).attrs(0, 0), bits(&[Attr::Bold, Attr::Underline]));
-    f(&mut wp, Func::MarRel);
     f(&mut wp, Func::MarRel);
     assert_eq!(bg(&wp, " Cancel "), crate::dlg::SEL.bg, "{}", screen(&wp));
     f(&mut wp, Func::Enter);
@@ -986,6 +1073,7 @@ fn tab_moves_the_focus_in_the_table_boxes() {
     keys(&mut wp, "1");
     f(&mut wp, Func::Tab);
     f(&mut wp, Func::Tab);
+    f(&mut wp, Func::Enter);
     keys(&mut wp, " ");
     f(&mut wp, Func::MarRel);
     f(&mut wp, Func::MarRel);
@@ -1230,9 +1318,11 @@ fn lines_box_of_6_2() {
     f(&mut wp, Func::Enter);
     assert!(screen(&wp).contains("F. Fill...    50% Shaded Fill"), "{}", screen(&wp));
     // 9 Line Color, 1 Use Current Color
+    // (Choose Color: the box Color Selection, Green)
     keys(&mut wp, "92");
-    keys(&mut wp, "13");
-    f(&mut wp, Func::Exit);
+    f(&mut wp, Func::Down);
+    f(&mut wp, Func::Down);
+    f(&mut wp, Func::Enter);
     assert!(screen(&wp).contains("(■) Choose Color"), "{}", screen(&wp));
     keys(&mut wp, "91");
     assert!(screen(&wp).contains("(■) Use Current Color"), "{}", screen(&wp));

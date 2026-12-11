@@ -670,8 +670,7 @@ impl Screen for FmSetup {
         let e = dlg::label(g, x + 4, by, "Save ~Defaults to Setup File", self.group == 0 && fo.is(6));
         wp.hit(by, x + 4, e, HitAction::Input(Input::Char('d')));
         let ok = self.group == 0 && !fo.is(6) && !fo.is(SETUP_OK + 1);
-        let e = dlg::button(wp, g, x + w - 20, by, "OK", ok, Input::Func(Func::Enter));
-        dlg::button(wp, g, e + 4, by, "Cancel", self.group == 0 && fo.is(SETUP_OK + 1), Input::Func(Func::Cancel));
+        let e = dlg::ok_cancel(wp, g, x, w, by, ok, self.group == 0 && fo.is(SETUP_OK + 1), Input::Func(Func::Enter)) + 8;
         if self.group == 0 {
             match fo.at {
                 6 => g.cursor = Some((x + 4, by)),

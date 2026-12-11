@@ -54,12 +54,10 @@ fn st<T>(f: impl FnOnce(&mut St) -> T) -> T {
 
 // ----------------------------------------------------------------- helpers
 
-/// A file name of the macro as a path (relative names: the default directory).
+/// A file name of the macro as a path (relative names: the default
+/// directory; in tests the test's own folder: `mac6c::file_path`).
 fn path_of(wp: &Wp, name: &str) -> Result<PathBuf, Stop> {
-    if name.trim().is_empty() {
-        return err("Invalid parameter");
-    }
-    Ok(wp.resolve_path(name))
+    crate::mac6c::file_path(wp, name)
 }
 
 /// … of a document: a name without extension gets the default format's.
@@ -81,9 +79,21 @@ fn no_sub_editor(wp: &Wp) -> R {
     ok()
 }
 
+/// … nor while a box, a list or Table Edit is on top of the text: what the
+/// box keeps for its OK and Cancel (the text as it found it, Undo) belongs
+/// to the document it was opened on.  (The commands of `mac6c::DOC_COMMANDS`
+/// do nothing then; this stops any other way there.)
+fn no_other_doc(wp: &Wp) -> R {
+    no_sub_editor(wp)?;
+    if crate::mac6c::in_dialog(wp) {
+        return err("Not while a box is open");
+    }
+    ok()
+}
+
 /// Switch to document `k`; an error when it cannot be done.
 fn switch(wp: &mut Wp, k: usize) -> R {
-    no_sub_editor(wp)?;
+    no_other_doc(wp)?;
     if !wp.switch_to(k) {
         return err("Invalid parameter");
     }
@@ -141,7 +151,8 @@ fn location(wp: &mut Wp, a: &Args, f: fn(&mut Settings, Option<PathBuf>)) -> R {
 /// The document goes without being saved, as Exit answered with No does
 /// it: its unsaved text is kept in the history.
 fn discard(wp: &mut Wp, k: usize) {
-    if !cfg!(test) && wp.docs[k].modified && !wp.docs[k].is_empty() {
+    // (not in a test or a headless run: the user's history stays as it is)
+    if !headless() && wp.docs[k].modified && !wp.docs[k].is_empty() {
         let p = wp.docs[k].path.clone();
         crate::history::record(&wp.docs[k].doc, p.as_deref(), "discarded");
     }
@@ -152,7 +163,7 @@ fn discard(wp: &mut Wp, k: usize) {
 }
 
 fn close(wp: &mut Wp) -> R {
-    no_sub_editor(wp)?;
+    no_other_doc(wp)?;
     let old = wp.cur;
     discard(wp, old);
     // on to the document Switch would go to, or the next one in use
@@ -170,7 +181,7 @@ fn open_file(wp: &mut Wp, name: &str, copy: bool) -> R {
     if !p.is_file() {
         return err(&format!("File not found — {}", p.display()));
     }
-    no_sub_editor(wp)?;
+    no_other_doc(wp)?;
     if wp.doc_in_use(wp.cur) {
         let k = free_doc(wp)?;
         switch(wp, k)?;
@@ -230,7 +241,7 @@ fn file_save(wp: &mut Wp, a: &Args) -> R {
     }
     let p = if a.s(0).trim().is_empty() {
         match wp.ed_ref().path.clone() {
-            Some(p) => p,
+            Some(p) => crate::mac6c::file_ok(p)?,
             None => return err("The document has no name"),
         }
     } else {
@@ -243,7 +254,9 @@ fn file_save(wp: &mut Wp, a: &Args) -> R {
     }
     let Some(bytes) = in_format(&wp.ed_ref().doc, a.int(1)) else { return err("This file format is not written by Blue Screen Writer 51") };
     io(crate::fileio::save_bytes(&p, &bytes))?;
-    crate::recent::remember(wp, &p);
+    if crate::mac6c::settings_files() {
+        crate::recent::remember(wp, &p);
+    }
     let e = wp.ed();
     e.disk_stamp = crate::history::file_stamp(&p);
     e.clean_fp = Some(crate::history::fingerprint(&e.doc));
@@ -280,7 +293,7 @@ fn exit_program(wp: &mut Wp) -> R {
     if headless() {
         return ok();
     }
-    no_sub_editor(wp)?;
+    no_other_doc(wp)?;
     // nothing unsaved: leave; else the program asks for the first unsaved document, as Exit All does
     match (0..wp.docs.len()).find(|&k| wp.docs[k].modified && wp.doc_in_use(k)) {
         None => wp.quit = true,
@@ -519,6 +532,23 @@ fn specific_end(wp: &mut Wp) -> R {
     ok()
 }
 
+/// The macros have ended (also by an error, Cancel or QUIT) with a
+/// Specific…StringBegin and no SpecificStringEnd: back to the document
+/// they were in, the scratch document empty again (else the user would go
+/// on typing in a document that is not in use).
+pub(crate) fn macros_ended(wp: &mut Wp) {
+    if let Some((_, k, cur, prev)) = st(|s| s.spec.take()) {
+        if k < wp.docs.len() {
+            wp.docs[k] = wp.fresh_editor();
+        }
+        if cur < wp.docs.len() {
+            wp.cur = cur;
+            wp.prev = prev;
+        }
+        wp.after_edit();
+    }
+}
+
 // ----------------------------------------------------------- cut and paste
 
 /// Cut or Copy: the block into the buffer (and onto the clipboard), or
@@ -708,8 +738,19 @@ fn qf_location(a: &Args, shared: bool) -> R {
     ok()
 }
 
+/// A QuickFinder definition kept (in the settings folder: not in a headless run, see `mac6c::settings_files`).
+fn qf_store(d: crate::quickfinder::Def) {
+    if crate::mac6c::settings_files() {
+        crate::quickfinder::store_def(d);
+    }
+}
+
 fn qf_generate(wp: &mut Wp, name: &str, regenerate: bool) -> R {
     let d = qf_def(name)?;
+    // (the index files are written in the settings folder or the index's own place)
+    if !crate::mac6c::settings_files() {
+        return ok();
+    }
     let cwd = wp.cwd.clone();
     wp.push(crate::quickfinder::start_job(d, regenerate, None, cwd));
     ok()
@@ -721,12 +762,13 @@ fn kbd_file(wp: &Wp, name: &str) -> Result<PathBuf, Stop> {
     if name.is_empty() {
         return err("Invalid parameter");
     }
-    let dir = crate::macros::save_dir(wp);
+    // (a test without macro folders of its own: its own folder, never the settings folder)
+    let dir = if cfg!(test) && wp.macro_dirs.is_empty() { crate::mac6c::file_path(wp, ".")? } else { crate::macros::save_dir(wp) };
     // a layout that is there under its own spelling (file systems that ignore case too), else a new name in capitals
     let want = if std::path::Path::new(name).extension().is_some() { name.to_string() } else { format!("{name}.wpk") };
     let in_dir = |d: &PathBuf| std::fs::read_dir(d).ok().and_then(|rd| rd.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(&want))));
     let there = in_dir(&dir).or_else(|| wp.macro_dirs.iter().find_map(in_dir));
-    Ok(there.unwrap_or_else(|| dir.join(if want.ends_with(".wpk") && !name.contains('.') { want.to_uppercase() } else { want.clone() })))
+    crate::mac6c::file_ok(there.unwrap_or_else(|| dir.join(if want.ends_with(".wpk") && !name.contains('.') { want.to_uppercase() } else { want.clone() })))
 }
 
 fn kbd_select(wp: &mut Wp, a: &Args) -> R {
@@ -750,14 +792,17 @@ fn template_file(wp: &Wp, name: &str, dir: &str) -> Result<PathBuf, Stop> {
     };
     let is = |p: &PathBuf, part: Option<&std::ffi::OsStr>| part.is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name)) && p.is_file();
     match files.iter().find(|p| is(p, p.file_name())).or_else(|| files.iter().find(|p| is(p, p.file_stem()))) {
-        Some(p) => Ok(p.clone()),
+        Some(p) => crate::mac6c::file_ok(p.clone()),
         None => err("Template not found"),
     }
 }
 
 fn quickcorrect_delete(a: &Args) -> R {
     let word = a.s(0).trim().to_string();
-    let p = crate::aids::user_list_path();
+    if !crate::mac6c::settings_files() {
+        return ok();
+    }
+    let p = crate::mac6c::file_ok(crate::aids::user_list_path())?;
     let Ok(text) = std::fs::read_to_string(&p) else { return ok() };
     // lines `wrong=right` or `XX:wrong=right`
     let keep = |l: &&str| {
@@ -939,7 +984,7 @@ fn personal_item(a: &Args) -> R {
 pub const CMDS: &[(&str, H)] = &[
     // ---- documents
     ("FileNew", |wp, _| {
-        no_sub_editor(wp)?;
+        no_other_doc(wp)?;
         let k = free_doc(wp)?;
         switch(wp, k)
     }),
@@ -950,20 +995,23 @@ pub const CMDS: &[(&str, H)] = &[
     // (a document without a name: the program's Save prompt)
     ("Save", |wp, _| {
         match wp.ed_ref().path.clone() {
-            Some(p) => wp.do_save(&p),
+            Some(p) => {
+                let p = crate::mac6c::file_ok(p)?;
+                wp.do_save(&p)
+            }
             None => wp.save_flow(false),
         }
         ok()
     }),
     ("Close", |wp, _| close(wp)),
     ("ClearDoc", |wp, _| {
-        no_sub_editor(wp)?;
+        no_other_doc(wp)?;
         discard(wp, wp.cur);
         wp.after_edit();
         ok()
     }),
     ("CloseAllDocuments", |wp, _| {
-        no_sub_editor(wp)?;
+        no_other_doc(wp)?;
         for k in 0..wp.docs.len() {
             if wp.doc_in_use(k) {
                 discard(wp, k);
@@ -1318,7 +1366,9 @@ pub const CMDS: &[(&str, H)] = &[
         if a.s(0).trim().is_empty() {
             return err("Invalid parameter");
         }
-        io(crate::aids::add_user_entry(&a.s(0), &a.s(1)))?;
+        if crate::mac6c::settings_files() {
+            io(crate::aids::add_user_entry(&a.s(0), &a.s(1)))?;
+        }
         ok()
     }),
     ("QuickCorrectDeleteItem", |_, a| quickcorrect_delete(a)),
@@ -1329,13 +1379,15 @@ pub const CMDS: &[(&str, H)] = &[
             return err("Invalid parameter");
         }
         if qf_def(&name).is_err() {
-            crate::quickfinder::store_def(crate::quickfinder::Def { name, subdirs: true, ..Default::default() });
+            qf_store(crate::quickfinder::Def { name, subdirs: true, ..Default::default() });
         }
         ok()
     }),
     ("QuickFinderDelete", |_, a| {
         let d = qf_def(&a.s(1))?;
-        crate::quickfinder::delete_def(&d.name);
+        if crate::mac6c::settings_files() {
+            crate::quickfinder::delete_def(&d.name);
+        }
         ok()
     }),
     ("QuickFinderRename", |_, a| {
@@ -1344,7 +1396,7 @@ pub const CMDS: &[(&str, H)] = &[
         if d.name.is_empty() {
             return err("Invalid parameter");
         }
-        crate::quickfinder::store_def(d);
+        qf_store(d);
         ok()
     }),
     ("QuickFinderDirectoryPattern", |_, a| {
@@ -1353,20 +1405,22 @@ pub const CMDS: &[(&str, H)] = &[
         if !pat.is_empty() && !d.paths.iter().any(|p| p.eq_ignore_ascii_case(&pat)) {
             d.paths.push(pat);
         }
-        crate::quickfinder::store_def(d);
+        qf_store(d);
         ok()
     }),
     ("QuickFinderDirPatternDelete", |_, a| {
         let mut d = qf_def(&a.s(1))?;
         let pat = a.s(2).trim().to_string();
         d.paths.retain(|p| !p.eq_ignore_ascii_case(&pat));
-        crate::quickfinder::store_def(d);
+        qf_store(d);
         ok()
     }),
     ("QuickFinderSelect", |_, a| {
         let d = qf_def(&a.s(0))?;
         let defs = crate::quickfinder::load_defs().0;
-        io(crate::quickfinder::save_defs(&defs, &d.name))?;
+        if crate::mac6c::settings_files() {
+            io(crate::quickfinder::save_defs(&defs, &d.name))?;
+        }
         ok()
     }),
     // (the index chosen last; the program shows its progress line until it is done)
@@ -1411,7 +1465,7 @@ pub const CMDS: &[(&str, H)] = &[
         if a.has(7) {
             d.exclude = a.s(7).trim().to_string();
         }
-        crate::quickfinder::store_def(d);
+        qf_store(d);
         ok()
     }),
     // Search Setup of the QuickFinder box, and where it searches
@@ -1659,6 +1713,8 @@ mod tests {
         let d = std::env::temp_dir().join(format!("bsw51-m6f-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
+        // (the macro commands of the test work in this folder only)
+        crate::mac6c::sandbox::set(&d);
         d
     }
 

@@ -154,6 +154,20 @@ enum Wait {
     Until(Instant),
 }
 
+/// A macro that waited (for its box, in PAUSE, in WAIT) when the macro of
+/// a key started over it: the real 6.2 plays a keyboard's key macro at
+/// once, also then (CUA's Enter confirms the Save As box CUA's F3 opened),
+/// never after the macro that waits.  Its frames, its wait and its
+/// settings, given back when the key's macro is over.
+struct Held {
+    frames: usize,
+    wait: Wait,
+    heed: [bool; 3],
+    speed: Duration,
+    dlg_input: bool,
+    pause_key: Input,
+}
+
 enum Ev {
     Stop(Stop),
     /// A function of the macro has to run first.
@@ -198,8 +212,13 @@ pub struct Vm {
     since_look: u32,
     /// The recorder (Ctrl-F10 with 6.2-style macros).
     pub rec: Option<crate::mac6_ui::Recorder>,
-    /// ?KeyPressed: the last key CHAR or LOOK took.
+    /// ?KeyPressed: the last key CHAR or LOOK took (for a key a keyboard
+    /// of 6.x redefines: its word of the key table, as 6.2).
     pub key_pressed: i64,
+    /// ?OriginalKey: the number of that key itself.
+    original_key: i64,
+    /// Macros that waited when the macro of a key started over them.
+    held: Vec<Held>,
     /// ?NotFound: the last search of the macro found nothing.
     not_found: bool,
     /// ?DialogControl: the control that closed the macro's last dialog (-1: none).
@@ -232,6 +251,8 @@ impl Default for Vm {
             since_look: 0,
             rec: None,
             key_pressed: 0,
+            original_key: 0,
+            held: Vec::new(),
             not_found: false,
             dialog_control: -1,
             saved: None,
@@ -427,7 +448,8 @@ impl Vm {
     fn sysvar(&mut self, wp: &mut Wp, n: &str) -> E<Val> {
         let low = n.to_lowercase();
         match low.as_str() {
-            "keypressed" | "originalkey" => return Ok(Val::Num(self.key_pressed as f64)),
+            "keypressed" => return Ok(Val::Num(self.key_pressed as f64)),
+            "originalkey" => return Ok(Val::Num(self.original_key as f64)),
             "notfound" => return Ok(b(self.not_found)),
             // (no initials are kept here; no dialog of the program reports its number)
             "initials" => return Ok(Val::Str(String::new())),
@@ -813,6 +835,7 @@ impl Vm {
                 // a key typed ahead answers at once
                 if let Some(k) = self.typeahead.pop_front() {
                     self.key_pressed = crate::mac6c::key_value(&k);
+                    self.original_key = self.key_pressed;
                     self.assign(&t, Val::Num(self.key_pressed as f64));
                 } else {
                     wp.message = Some(prompt);
@@ -825,6 +848,7 @@ impl Vm {
                 let v = self.typeahead.pop_front().map(|k| crate::mac6c::key_value(&k)).unwrap_or(0);
                 if v != 0 {
                     self.key_pressed = v;
+                    self.original_key = v;
                 } else {
                     if self.since_look < 64 {
                         self.wait = Wait::Until(Instant::now() + Duration::from_millis(4));
@@ -980,7 +1004,37 @@ impl Vm {
                 return Err(Ev::Call(Box::new(Frame::new(Rc::new(Program::default()), ""))));
             }
             "PRESSKEY" => {
-                if let Some(k) = crate::mac6c::value_input(a.int(0)) {
+                // the word of a key a keyboard of 6.x redefines (?KeyPressed of that key): what the key
+                // does (its macro, then on); a command of 6.x no key has here: that command
+                let v = a.int(0);
+                let word = (-32768..0).contains(&v).then_some(v as i16 as u16);
+                let played = word.and_then(|w| wp.keyboard.as_ref().and_then(|kb| kb.by_word(w)).cloned()).or_else(|| word.and_then(crate::wpk::word_action).filter(|a| matches!(a, crate::wpk::KeyAction::Macro6 { .. })).filter(|_| crate::mac6c::value_input(v).is_none()));
+                match played {
+                    Some(crate::wpk::KeyAction::Input(k)) => {
+                        return self.product_done(wp, |wp| {
+                            wp.input(k);
+                            ok()
+                        });
+                    }
+                    Some(crate::wpk::KeyAction::Macro6 { name, src: Ok(src) }) => {
+                        if self.frames.len() >= MAX_DEPTH {
+                            return Err(Stop::Error("Macros are nested too deeply".into()).into());
+                        }
+                        let prog = compile_for(wp, &src).map_err(|e| Stop::Error(first_error(&name, &e)))?;
+                        if let Some(f) = self.frames.last_mut() {
+                            f.pc += 1;
+                        }
+                        self.frames.push(Frame::new(Rc::new(prog), &name));
+                        return Err(Ev::Call(Box::new(Frame::new(Rc::new(Program::default()), ""))));
+                    }
+                    Some(crate::wpk::KeyAction::Macro6 { name, src: Err(why) }) => return Err(Stop::Error(format!("The macro {name} of the keyboard cannot be played: {why}")).into()),
+                    Some(crate::wpk::KeyAction::Macro { name, body }) => {
+                        crate::wpm::run_body(wp, &name, body);
+                        return Ok(());
+                    }
+                    _ => {}
+                }
+                if let Some(k) = crate::mac6c::value_input(v) {
                     self.product_done(wp, |wp| {
                         wp.input(k);
                         ok()
@@ -994,6 +1048,10 @@ impl Vm {
                     }
                     return Err(Stop::Error(format!("Macro command {name} is not available")).into());
                 };
+                // (a box, menu or prompt over the text: a command that would change it behind that does nothing)
+                if crate::mac6c::held_off(wp, name) {
+                    return Ok(());
+                }
                 // (?NotFound: whether the last search found nothing)
                 let searches = u.starts_with("SEARCH") || u.starts_with("REPLACE");
                 if searches {
@@ -1089,6 +1147,9 @@ impl Vm {
             let n = f.prog.lines.get(at).copied().unwrap_or(0);
             (n, f.prog.source.get(n.saturating_sub(1) as usize).map(|s| s.trim().to_string()).unwrap_or_default(), f.name.clone())
         });
+        // (also when the macro of a key that started over a waiting macro
+        // raised it: the real 6.2 ends that one too, measured with CUA's
+        // Shift-F2, a search that finds nothing, over a macro in PAUSEKEY)
         self.stop_all(wp);
         match stop {
             Stop::Error(m) => {
@@ -1111,9 +1172,26 @@ impl Vm {
         self.chain = None;
     }
 
+    /// The macro of a key that started over a waiting macro is over: that
+    /// one waits again, with its settings.
+    fn give_back(&mut self) {
+        while let Some(h) = self.held.last() {
+            if self.frames.len() > h.frames {
+                break;
+            }
+            let h = self.held.pop().unwrap();
+            if self.frames.len() == h.frames {
+                self.wait = h.wait;
+            }
+            (self.heed, self.speed, self.dlg_input, self.pause_key) = (h.heed, h.speed, h.dlg_input, h.pause_key);
+        }
+    }
+
     /// The last macro has ended: back to the defaults.
     fn finish(&mut self, wp: &mut Wp) {
+        crate::mac6c_files::macros_ended(wp);
         self.wait = Wait::None;
+        self.held.clear();
         self.heed = [true; 3];
         self.speed = Duration::ZERO;
         self.dlg_input = false;
@@ -1139,6 +1217,8 @@ impl Vm {
             return false;
         }
         self.since_look = self.since_look.saturating_add(1);
+        // the macro of a key that started over a waiting macro is over: that one waits again
+        self.give_back();
         match std::mem::replace(&mut self.wait, Wait::None) {
             Wait::None => {}
             Wait::Screens(depth, after) => {
@@ -1191,6 +1271,7 @@ impl Vm {
             Err(Ev::Quit) => self.stop_all(wp),
             Err(Ev::Stop(s)) => self.raise(wp, s, true),
         }
+        self.give_back();
         wp.ed().note_block();
         if let (Some(s), None) = (&self.status, &wp.message) {
             wp.message = Some(s.clone());
@@ -1202,6 +1283,35 @@ impl Vm {
                 self.start_named(wp, &name);
             }
         }
+        true
+    }
+
+    /// CHAR has read a key: its number, ?KeyPressed, ?OriginalKey.
+    fn read_char(&mut self, wp: &mut Wp, t: &Target, value: i64, pressed: i64, original: i64) {
+        self.key_pressed = pressed;
+        self.original_key = original;
+        self.assign(t, Val::Num(value as f64));
+        wp.message = None;
+    }
+
+    /// Start a macro: over one that waits, it runs at once, with the
+    /// settings of a macro of its own (`Held`).  False: too many macros
+    /// are running already (a key held down over macros that wait).
+    fn start_frame(&mut self, f: Frame) -> bool {
+        if self.frames.len() >= MAX_DEPTH {
+            return false;
+        }
+        if !self.frames.is_empty() && !matches!(self.wait, Wait::None) {
+            self.held.push(Held {
+                frames: self.frames.len(),
+                wait: std::mem::replace(&mut self.wait, Wait::None),
+                heed: std::mem::replace(&mut self.heed, [true; 3]),
+                speed: std::mem::take(&mut self.speed),
+                dlg_input: std::mem::replace(&mut self.dlg_input, false),
+                pause_key: std::mem::replace(&mut self.pause_key, Input::Func(Func::Enter)),
+            });
+        }
+        self.frames.push(f);
         true
     }
 
@@ -1226,13 +1336,17 @@ impl Vm {
                 if *i == key {
                     return true;
                 }
+                // Cancel ends the macro (as in the real 6.2), unless a box opened in the pause takes it
+                if *i == Input::Func(Func::Cancel) && self.heed[0] && !crate::mac6c::in_dialog(wp) {
+                    self.raise(wp, Stop::Cancel, false);
+                    return true;
+                }
                 self.wait = Wait::Pause(key);
                 false
             }
             Wait::Char(t) => {
-                self.key_pressed = crate::mac6c::key_value(i);
-                self.assign(&t, Val::Num(self.key_pressed as f64));
-                wp.message = None;
+                let v = crate::mac6c::key_value(i);
+                self.read_char(wp, &t, v, v, v);
                 true
             }
             w => {
@@ -1498,13 +1612,18 @@ pub fn is_mac6(p: &Path) -> bool {
 /// Play a 6.x macro file.
 pub fn run_file(wp: &mut Wp, p: &Path) {
     match load_path(wp, p) {
-        Ok(Loaded::Program(prog, name)) => with_vm(wp, |vm, _| {
-            if vm.frames.is_empty() {
-                crate::mac6c_gfx::reset();
+        Ok(Loaded::Program(prog, name)) => {
+            let started = with_vm(wp, |vm, _| {
+                if vm.frames.is_empty() {
+                    crate::mac6c_gfx::reset();
+                }
+                vm.last_error = None;
+                vm.start_frame(Frame::new(prog, &name))
+            });
+            if !started {
+                too_deep(wp);
             }
-            vm.last_error = None;
-            vm.frames.push(Frame::new(prog, &name));
-        }),
+        }
         Ok(Loaded::Wp51(path)) => crate::wpm::run_file(wp, &path),
         Err(m) => {
             with_vm(wp, |vm, _| vm.last_error = Some(m.clone()));
@@ -1516,14 +1635,24 @@ pub fn run_file(wp: &mut Wp, p: &Path) {
 /// Play a macro from its source text (also a macro of a 6.x keyboard).
 pub fn run_source(wp: &mut Wp, name: &str, src: &str) -> Result<(), Vec<CompileError>> {
     let prog = compile_for(wp, src)?;
-    with_vm(wp, |vm, _| {
+    let started = with_vm(wp, |vm, _| {
         if vm.frames.is_empty() {
             crate::mac6c_gfx::reset();
         }
         vm.last_error = None;
-        vm.frames.push(Frame::new(Rc::new(prog), name));
+        vm.start_frame(Frame::new(Rc::new(prog), name))
     });
+    if !started {
+        too_deep(wp);
+    }
     Ok(())
+}
+
+/// A macro that could not start: too many are running (each waits for the next).
+fn too_deep(wp: &mut Wp) {
+    let m = "Macros are nested too deeply".to_string();
+    with_vm(wp, |vm, _| vm.last_error = Some(m.clone()));
+    wp.flash(&format!("ERROR: {m}"));
 }
 
 /// Advance the running macro by one instruction.  False: idle, waiting or finished.
@@ -1548,6 +1677,38 @@ pub fn next_deadline(wp: &Wp) -> Option<Instant> {
         Wait::Until(t) if wp.mac6.as_ref()?.running() => Some(t),
         _ => None,
     }
+}
+
+/// The system variables the interpreter answers itself (see `Vm::sysvar`).
+pub const VM_SYSVARS: &[&str] = &["keypressed", "originalkey", "notfound", "initials", "dialogcontrol", "dialog", "entry", "list", "macrospeed"];
+
+/// A key pressed while a macro waits in CHAR: its number (`None`: a key
+/// with no number, which CHAR lets pass, as 6.2 ignores it), ?KeyPressed,
+/// ?OriginalKey; `cancel`: the key cancels (Esc of 6.2's own keyboard;
+/// the real 6.2 ends the macro by it, CANCEL(Off!) aside).  True: taken.
+pub fn give_char(wp: &mut Wp, value: Option<i64>, pressed: Option<i64>, original: Option<i64>, cancel: bool) -> bool {
+    if !waits_for_char(wp) {
+        return false;
+    }
+    with_vm(wp, |vm, wp| {
+        if cancel && vm.heed[0] {
+            vm.wait = Wait::None;
+            vm.raise(wp, Stop::Cancel, false);
+            return true;
+        }
+        let Some(v) = value else { return true };
+        if let Wait::Char(t) = std::mem::replace(&mut vm.wait, Wait::None) {
+            vm.read_char(wp, &t, v, pressed.unwrap_or(v), original.unwrap_or(v));
+        }
+        true
+    })
+}
+
+/// Would the Cancel key end the running macro now (it waits in PAUSE or
+/// WAIT, with nothing over the text)?  Then a keyboard's macro on the key
+/// does not play: the key cancels the macro.
+pub fn cancel_ends(wp: &Wp) -> bool {
+    wp.mac6.as_ref().is_some_and(|v| v.running() && v.heed[0] && matches!(v.wait, Wait::Pause(_) | Wait::Until(_))) && !crate::mac6c::in_dialog(wp)
 }
 
 /// Is a macro waiting in CHAR for a key?  (Such a key is read as the key

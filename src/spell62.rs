@@ -386,8 +386,8 @@ impl Spell {
                 let (x, y) = dlg::place(g, w, h);
                 dlg::frame(g, x, y, w, h, "Speller");
                 g.text(x + 3, y + 2, &format!("Word count: {n}"), dlg::BOX);
-                dlg::button(wp, g, x + w - 7, y + h - 2, "OK", true, Input::Func(Func::Enter));
-                g.cursor = Some((x + w - 6, y + h - 2));
+                dlg::buttons(wp, g, x + w - 1, y + h - 2, &[dlg::Btn::key("OK", true, Input::Func(Func::Enter))]);
+                g.cursor = Some((x + w - 9, y + h - 2));
             }
             // the Speller box
             _ => {

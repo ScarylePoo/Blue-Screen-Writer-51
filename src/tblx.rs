@@ -683,16 +683,28 @@ pub fn set_widths(wp: &mut Wp, from: Option<(usize, usize)>, w: i32) {
 }
 
 /// Size Column to Fit: the width the longest line of text in column `c`
-/// needs (WPU), with the margins of the cells.
+/// needs (WPU), with the margins of the cells and the width of the line
+/// at their left, which the layout puts in front of the text too.
 pub fn fit_width(e: &Editor, t: &Table, c: usize) -> i32 {
     let pad = opt_at(&e.doc.els, t.def).pad;
-    let mut widest = 0usize;
+    // (which of the document's tables this is: its lines as laid out)
+    let ti = e.doc.els[..t.def.min(e.doc.els.len())].iter().filter(|el| matches!(el, El::Code(Code::TblDef { .. }))).count();
+    let geom = e.layout.tables.get(ti).filter(|g| g.x.len() == t.cols.len() + 1);
+    let line = |r: usize| {
+        let s = match geom {
+            Some(g) => g.style_v(r, c),
+            None if c == 0 => crate::doc::LineStyle::Double,
+            None => crate::doc::LineStyle::Single,
+        };
+        crate::layout::line_w(s)
+    };
+    let mut need = 0;
     for r in 0..t.rows.len() {
         if c >= t.rows[r].len() {
             continue;
         }
         let (a, b) = t.cell_range(&e.doc.els, r, c);
-        let mut n = 0usize;
+        let (mut widest, mut n) = (0usize, 0usize);
         for el in &e.doc.els[a..b] {
             match el {
                 El::Ch(_) | El::Code(Code::HardSpace | Code::HardHyphen) => n += 1,
@@ -704,8 +716,9 @@ pub fn fit_width(e: &Editor, t: &Table, c: usize) -> i32 {
             }
         }
         widest = widest.max(n);
+        need = need.max((widest as i32 + 1) * crate::layout::COL_WPU + line(r));
     }
-    (widest as i32 + 1) * crate::layout::COL_WPU + pad[0] + pad[1]
+    need + pad[0] + pad[1]
 }
 
 // ------------------------------------------------------------ for files

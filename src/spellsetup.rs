@@ -510,8 +510,7 @@ impl Screen for SupEdit {
                             g.cursor = Some((e, y + 2 + n));
                         }
                     }
-                    dlg::button(wp, g, x + w - 21, y + h - 2, "OK", true, Input::Func(Func::Exit));
-                    dlg::button(wp, g, x + w - 12, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
+                    dlg::ok_cancel(wp, g, x, w, y + h - 2, true, false, Input::Func(Func::Exit));
                 } else {
                     let row = g.rows - 1;
                     g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);

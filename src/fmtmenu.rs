@@ -65,19 +65,40 @@ impl FormOnClose {
     }
 }
 
-impl Screen for FormOnClose {
-    fn full_screen(&self) -> bool {
-        true
-    }
-    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        let out = self.form.input(wp, i);
-        if matches!(out, Outcome::Close | Outcome::CloseAll) && !matches!(i, Input::Func(Func::Cancel)) {
+impl FormOnClose {
+    /// The form closed (`out`) other than by Cancel: what it does on closing.
+    fn after(&mut self, wp: &mut Wp, out: Outcome, cancel: bool) -> Outcome {
+        if matches!(out, Outcome::Close | Outcome::CloseAll) && !cancel && !self.form.cancelled() {
             if let Some(f) = self.on_close.take() {
                 f(wp);
                 wp.after_edit();
             }
         }
         out
+    }
+}
+
+impl Screen for FormOnClose {
+    fn full_screen(&self) -> bool {
+        // (6.x: a box over the document)
+        self.form.full_screen()
+    }
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        let out = self.form.input(wp, i);
+        // (6.x, a box with Cancel: Esc is Cancel too; and Enter or Space on
+        // the Cancel button: the form says how it was left)
+        let cancel = matches!(i, Input::Func(Func::Cancel)) || (matches!(i, Input::Func(Func::Esc)) && crate::dlg::on() && self.form.cancel.is_some());
+        self.after(wp, out, cancel)
+    }
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        let out = self.form.mouse_select(wp, n, double);
+        self.after(wp, out, false)
+    }
+    fn ok_parent(&self) -> bool {
+        self.form.ok_parent()
+    }
+    fn closing(&mut self, wp: &mut Wp) {
+        self.after(wp, Outcome::Close, false);
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         self.form.draw(wp, g)
@@ -209,7 +230,20 @@ pub fn format_line() -> Box<dyn Screen> {
         for it in items.iter_mut() {
             match it.key {
                 '4' => it.value = Rc::new(|wp| vec![(if fx(wp).ln_num.is_some() { "On" } else { "Off" }).into()]),
-                '7' => headed(it, vec!["Hyphenation ~Zone", "     Left:", "     Right:"]),
+                // (6.2: `10  %`, the number in a field of three)
+                '7' => {
+                    it.value = Rc::new(|wp| {
+                        let z = fx(wp).hzone;
+                        vec![format!("{:<3} %", z.0), format!("{:<3} %", z.1)]
+                    });
+                    headed(it, vec!["Hyphenation ~Zone", "  ~Left:", "  ~Right:"]);
+                }
+                // (6.2: `( ) Fixed:`, the height after it)
+                '8' => {
+                    if let Edit::Choice(_, f) = &it.edit {
+                        it.edit = Edit::Choice(vec!["~Auto", "~Fixed:"], f.clone());
+                    }
+                }
                 // (6.2: `1.0`, with a spinner)
                 '3' => {
                     it.value = Rc::new(|wp| {
@@ -283,8 +317,10 @@ pub fn format_margins() -> Box<dyn Screen> {
     } else {
         items
     };
-    let form = Form::new("Margin Format", items);
+    let mut form = Form::new("Margin Format", items);
     if crate::dlg::on() {
+        // (6.2: Paragraph Spacing with a spinner)
+        form.spin = vec![('8', 0.1)];
         return crate::fmtbox62::ok_cancel(form);
     }
     form
@@ -1572,12 +1608,50 @@ pub fn format_document() -> Box<dyn Screen> {
         );
         // (5 Redline Method: a drop-down with the four methods of 6.2)
         let mut items = items;
-        for it in items.iter_mut().filter(|it| it.key == '5') {
-            it.value = Rc::new(|wp| vec![crate::fmtbox62::dropdown(wp.ed_ref().doc.opts.redline_name(), 18)]);
-            if let Edit::Choice(_, f) = &it.edit {
-                it.edit = Edit::Choice(vec!["~Printer Dependent", "~Left", "~Alternating", "~Right"], f.clone());
+        for it in items.iter_mut() {
+            match it.key {
+                '5' => {
+                    it.value = Rc::new(|wp| vec![crate::fmtbox62::dropdown(wp.ed_ref().doc.opts.redline_name(), 18)]);
+                    if let Edit::Choice(_, f) = &it.edit {
+                        it.edit = Edit::Choice(vec!["~Printer Dependent", "~Left", "~Alternating", "~Right"], f.clone());
+                    }
+                }
+                // (6.2 shows no value after these two)
+                '2' | '3' => it.value = Rc::new(|_| vec![]),
+                // (7 Display Pitch: the width typed, Automatic and Manual
+                // as radio buttons under it, P)
+                '7' => {
+                    it.labels = vec!["~Display Pitch:"];
+                    it.value = Rc::new(|wp| vec![fmt_inches(wp.ed_ref().doc.opts.pitch)]);
+                    it.edit = fields(|wp, v| {
+                        if let Some(p) = parse_measure(&v[0]).filter(|p| *p > 0) {
+                            let e = wp.ed();
+                            if e.doc.opts.pitch != p {
+                                e.doc.opts.pitch = p;
+                                e.modified = true;
+                            }
+                        }
+                    });
+                }
+                '8' => it.labels = vec!["~Baseline Placement for Typesetters", "(First Baseline at Top Margin)"],
+                _ => {}
             }
         }
+        items.push(item(
+            'P',
+            "Pitch",
+            |wp| vec![(if wp.ed_ref().doc.opts.pitch_auto { "Automatic" } else { "Manual" }).into()],
+            Edit::Choice(
+                vec!["~Automatic", "~Manual"],
+                Rc::new(|wp, k| {
+                    let e = wp.ed();
+                    if e.doc.opts.pitch_auto != (k == 0) {
+                        e.doc.opts.pitch_auto = k == 0;
+                        e.modified = true;
+                    }
+                }),
+            ),
+        ));
         return crate::fmtbox62::ok_cancel(Form::new("Document Format", items));
     }
     Form::new("Format: Document", items)
@@ -1677,9 +1751,187 @@ pub fn format_other() -> Box<dyn Screen> {
         items.push(widow_item('x', "~Widow/Orphan Protect"));
         let items = crate::menus::rekey(items, &[('2', '2'), ('x', '3'), ('E', '4'), ('F', '5'), ('1', '6'), ('4', '7'), ('R', '8'), ('6', '9')]);
         let items = crate::menus::relabel(items, &[('5', "Insert ~Filename..."), ('6', "~Advance..."), ('7', "~Language..."), ('8', "Ba~r Code..."), ('9', "~Printer Functions...")]);
-        return crate::fmtbox62::ok_cancel(Form::new("Other Format", items));
+        // (6.2: 1 Block Protect, 2 and 4 check boxes, Language by its name
+        // and chosen from a list)
+        let mut items: Vec<Item> = items;
+        for it in items.iter_mut() {
+            match it.key {
+                '2' => {
+                    it.labels = vec!["~Conditional End of Page", "Number of Lines to Keep Together:"];
+                    it.value = Rc::new(|wp| match code_before(wp, |f| matches!(f, Fmt::CndlEop(_))).and_then(|i| fmt_at(wp, i)) {
+                        Some(Fmt::CndlEop(n)) => vec!["Yes".into(), n.to_string()],
+                        _ => vec!["No".into(), "0".into()],
+                    });
+                    it.edit = fields(|wp, v| {
+                        let n = v.get(1).and_then(|s| s.trim().parse::<u32>().ok());
+                        let Some(n) = n else { return };
+                        let at = code_before(wp, |f| matches!(f, Fmt::CndlEop(_)));
+                        if at.and_then(|i| fmt_at(wp, i)) == Some(Fmt::CndlEop(n)) || (n == 0 && at.is_none()) {
+                            return;
+                        }
+                        if let Some(i) = at {
+                            remove_el(wp, i);
+                        }
+                        if n > 0 {
+                            wp.ed().insert_code(Code::Fmt(Fmt::CndlEop(n)));
+                        }
+                    });
+                }
+                '4' => {
+                    it.labels = vec!["~End Centering/Alignment"];
+                    it.value = Rc::new(|wp| vec![yn(code_before(wp, |f| *f == Fmt::EndCenter).is_some())]);
+                    it.edit = Edit::YesNo(Rc::new(|wp, y| match code_before(wp, |f| *f == Fmt::EndCenter) {
+                        Some(i) if !y => remove_el(wp, i),
+                        None if y => wp.ed().insert_code(Code::Fmt(Fmt::EndCenter)),
+                        _ => {}
+                    }));
+                }
+                '7' => {
+                    it.value = Rc::new(|wp| vec![lang_name62(&fx(wp).lang)]);
+                    it.edit = Edit::Sub(Rc::new(|wp| {
+                        let langs = crate::spell::langs();
+                        let cur = fx(wp).lang;
+                        let names: Vec<String> = langs.iter().map(|l| format!("{:<30}{}", lang_name62(l.code), l.code)).collect();
+                        let at = langs.iter().position(|l| l.code == cur).unwrap_or(0);
+                        crate::linefill_ui::list_screen(
+                            "Select Language",
+                            names,
+                            at,
+                            Rc::new(|wp, k| {
+                                if let Some(l) = crate::spell::langs().get(k) {
+                                    if l.code != fx(wp).lang {
+                                        ins(wp, Fmt::Lang(l.code.into()));
+                                    }
+                                }
+                            }),
+                        )
+                    }));
+                }
+                _ => {}
+            }
+        }
+        items.push(item(
+            '1',
+            "~Block Protect",
+            |wp| vec![yn(protected_at(wp).is_some())],
+            Edit::YesNo(Rc::new(|wp, y| {
+                if !y {
+                    if let Some((a, b)) = protected_at(wp) {
+                        remove_el(wp, b);
+                        remove_el(wp, a);
+                    }
+                    return;
+                }
+                match wp.ed_ref().block_range() {
+                    Some((s, e)) if protected_at(wp).is_none() => {
+                        let ed = wp.ed();
+                        ed.block_anchor = None;
+                        ed.cursor = e;
+                        ed.insert_code(Code::Fmt(Fmt::BlockPro(false)));
+                        ed.cursor = s;
+                        ed.insert_code(Code::Fmt(Fmt::BlockPro(true)));
+                    }
+                    Some(_) => {}
+                    None => wp.flash("Block the text to protect first"),
+                }
+            })),
+        ));
+        items.sort_by_key(|it| (!it.key.is_ascii_digit(), it.key));
+        let mut form = Form::new("Other Format", items);
+        form.checks = vec!['2'];
+        return crate::fmtbox62::ok_cancel(form);
     }
     Form::new("Format: Other", items)
+}
+
+/// The index of the first format code of the kind `is` among the codes
+/// right before the cursor (none: a character comes first).
+fn code_before(wp: &Wp, is: impl Fn(&Fmt) -> bool) -> Option<usize> {
+    let e = wp.ed_ref();
+    let mut i = e.cursor.min(e.doc.els.len());
+    while i > 0 {
+        i -= 1;
+        match &e.doc.els[i] {
+            El::Code(Code::Fmt(f)) if is(f) => return Some(i),
+            El::Code(Code::Fmt(_)) => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The format code at `i` of the document.
+fn fmt_at(wp: &Wp, i: usize) -> Option<Fmt> {
+    match wp.ed_ref().doc.els.get(i) {
+        Some(El::Code(Code::Fmt(f))) => Some(f.clone()),
+        _ => None,
+    }
+}
+
+/// Take out the element at `i` (the cursor keeps its place in the text).
+fn remove_el(wp: &mut Wp, i: usize) {
+    let e = wp.ed();
+    if i < e.doc.els.len() {
+        // (a step for Undo of its own, also without the box's OK around it)
+        e.snapshot();
+        e.doc.els.remove(i);
+        if i < e.cursor {
+            e.cursor -= 1;
+        }
+        e.dirty();
+    }
+}
+
+/// The `[Block Pro:On]` and `[Block Pro:Off]` around the cursor, if it
+/// stands in a protected block.
+fn protected_at(wp: &Wp) -> Option<(usize, usize)> {
+    let e = wp.ed_ref();
+    let els = &e.doc.els;
+    let cur = e.cursor.min(els.len());
+    let on = (0..cur).rev().find_map(|i| match els[i] {
+        El::Code(Code::Fmt(Fmt::BlockPro(b))) => Some((i, b)),
+        _ => None,
+    })?;
+    if !on.1 {
+        return None;
+    }
+    let off = (cur..els.len()).find(|&i| matches!(els[i], El::Code(Code::Fmt(Fmt::BlockPro(_)))))?;
+    matches!(els[off], El::Code(Code::Fmt(Fmt::BlockPro(false)))).then_some((on.0, off))
+}
+
+/// The name 6.2 gives the language of a code (`US`: English - U.S.); a
+/// language 6.2 does not have keeps the name this program gives it.
+pub(crate) fn lang_name62(code: &str) -> String {
+    let n = match code {
+        "US" => "English - U.S.",
+        "UK" => "English - U.K.",
+        "OZ" => "English - Australia",
+        "CE" => "English - Canada",
+        "DE" => "German - National",
+        "SD" => "German - Switzerland",
+        "FR" => "French - National",
+        "CF" => "French - Canada",
+        "IT" => "Italian",
+        "ES" => "Spanish",
+        "RU" => "Russian",
+        "NL" => "Dutch",
+        "DK" => "Danish",
+        "SV" => "Swedish",
+        "NO" => "Norwegian",
+        "SU" => "Finnish",
+        "PO" => "Portuguese - Portugal",
+        "BR" => "Portuguese - Brazil",
+        "CZ" => "Czech",
+        "PL" => "Polish",
+        "GR" => "Greek",
+        "MA" => "Hungarian",
+        "TR" => "Turkish",
+        "CA" => "Catalan",
+        "AF" => "Afrikaans",
+        "HR" => "Croatian",
+        _ => return crate::spell::langs().iter().find(|l| l.code == code).map_or_else(|| code.to_string(), |l| l.name.to_string()),
+    };
+    n.into()
 }
 
 /// Dot Leader Character: the character and the spaces between two.

@@ -354,8 +354,10 @@ fn the_other_boxes_of_6_2() {
     let mut wp = open(true, "text");
     wp.input(Input::Func(F::Format));
     keys(&mut wp, "7");
-    assert!(screen(&wp).contains("4. End Centering/Alignment"), "{}", screen(&wp));
+    assert!(screen(&wp).contains("4. [ ] End Centering/Alignment"), "{}", screen(&wp));
     keys(&mut wp, "4");
+    assert!(screen(&wp).contains("4. [X] End Centering/Alignment"), "{}", screen(&wp));
+    wp.input(Input::Func(F::Exit));
     assert!(fmts(&wp).contains(&Fmt::EndCenter));
     crate::dlg::set(false);
 }

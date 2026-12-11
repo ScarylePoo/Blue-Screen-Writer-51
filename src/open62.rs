@@ -363,8 +363,7 @@ impl Screen for OpenBox {
             }
         }
         let ok = !(2..=4).contains(&fo.at) && !fo.is(6);
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", ok, Input::Func(Func::Enter));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", fo.is(6), Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, ok, fo.is(6), Input::Func(Func::Enter)) + 8;
         match fo.at {
             5 => cursor = (x + w - 19, y + h - 2),
             6 => cursor = (b + 3, y + h - 2),

@@ -20,6 +20,8 @@ use std::rc::Rc;
 struct Start {
     els: Vec<El>,
     cursor: usize,
+    /// where Block was turned on (Block Protect of Other Format turns it off)
+    block: Option<usize>,
     /// Undo and Redo, and the mark of a changed document, as they were
     log: crate::editor::UndoLog,
     modified: bool,
@@ -64,6 +66,7 @@ impl Start {
         Start {
             els: e.doc.els.clone(),
             cursor: e.cursor,
+            block: e.block_anchor,
             log: e.undo_save(),
             modified: e.modified,
             meta: Meta::of(&e.doc),
@@ -108,6 +111,7 @@ impl Start {
         let codes = wp.ed_ref().doc.initial_codes != self.initial_codes;
         self.meta.clone().put(&mut wp.ed().doc);
         self.back(wp);
+        wp.ed().block_anchor = self.block.filter(|b| *b <= self.els.len());
         if changed {
             wp.after_edit();
         }
@@ -207,12 +211,84 @@ impl Screen for OkCancel {
         let out = self.form.mouse_select(wp, n, double);
         self.after(wp, out)
     }
+    fn ok_parent(&self) -> bool {
+        true
+    }
+    fn closing(&mut self, wp: &mut Wp) {
+        self.after(wp, Outcome::Close);
+    }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         self.form.draw(wp, g)
     }
     #[cfg(test)]
     fn is_form(&self) -> bool {
         true
+    }
+}
+
+/// Any box of the 6.2 interface with OK and Cancel as `OkCancel` has
+/// them: `cancelled` is set by its Cancel (the `cancel` of its form).
+pub struct Guard {
+    inner: Box<dyn Screen>,
+    start: Option<Start>,
+    cancelled: Rc<Cell<bool>>,
+}
+
+/// `inner` with what `OkCancel` does on OK and Cancel; the form in it sets
+/// `cancelled` on Cancel.
+pub fn guard(inner: Box<dyn Screen>, cancelled: Rc<Cell<bool>>) -> Box<dyn Screen> {
+    Box::new(Guard { inner, start: None, cancelled })
+}
+
+impl Screen for Guard {
+    fn kind(&self) -> ScreenKind {
+        self.inner.kind()
+    }
+    fn full_screen(&self) -> bool {
+        self.inner.full_screen()
+    }
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if self.start.is_none() {
+            self.start = Some(Start::new(wp, false));
+        }
+        let out = self.inner.input(wp, i);
+        self.after(wp, out)
+    }
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        if self.start.is_none() {
+            self.start = Some(Start::new(wp, false));
+        }
+        let out = self.inner.mouse_select(wp, n, double);
+        self.after(wp, out)
+    }
+    fn ok_parent(&self) -> bool {
+        true
+    }
+    fn closing(&mut self, wp: &mut Wp) {
+        self.inner.closing(wp);
+        self.after(wp, Outcome::Close);
+    }
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        self.inner.draw(wp, g)
+    }
+    #[cfg(test)]
+    fn is_form(&self) -> bool {
+        true
+    }
+}
+
+impl Guard {
+    fn after(&mut self, wp: &mut Wp, out: Outcome) -> Outcome {
+        if matches!(out, Outcome::Close | Outcome::CloseAll | Outcome::Replace(_)) {
+            if let Some(s) = self.start.take() {
+                if self.cancelled.get() {
+                    s.cancel(wp);
+                } else {
+                    s.commit(wp);
+                }
+            }
+        }
+        out
     }
 }
 
@@ -759,10 +835,12 @@ impl Screen for SubdivBox {
             }
         }
         let by = y + h - 2;
-        for (c, label, k) in [(x + 9, "O~ff", SD_OFF), (x + 18, "OK", SD_OK), (x + 26, "Cancel", SD_CANCEL)] {
-            dlg::button_hit(wp, g, c, by, label, self.field.is_none() && self.focus.is(k), Some(HitAction::Select(k)));
-            if self.field.is_none() && self.focus.is(k) {
-                cur = Some((c + 1, by));
+        let row = [(SD_OFF, "O~ff"), (SD_OK, "OK"), (SD_CANCEL, "Cancel")];
+        let lit = |k: usize| self.field.is_none() && self.focus.is(k);
+        let at = dlg::buttons(wp, g, x + w - 1, by, &row.map(|(k, label)| dlg::Btn::hit(label, lit(k), Some(HitAction::Select(k)))));
+        for ((k, label), c) in row.into_iter().zip(at) {
+            if lit(k) {
+                cur = Some((c + (dlg::button_w(label) - dlg::width(label)) / 2, by));
             }
         }
         g.cursor = cur;
@@ -859,8 +937,9 @@ pub fn borders62() -> Box<dyn Screen> {
     .title62("Borders")
 }
 
-/// Alt-F9, 4 Fill Styles: a fill made and saved under a name of the
-/// document's own.
+/// Alt-F9, 4 Fill Styles: the box Fill Styles of 6.2, where the
+/// document's own fills are made, edited and deleted.
 pub fn fill_styles62(wp: &Wp) -> Box<dyn Screen> {
-    crate::linefill_ui::fill_screen(wp, "Fill Styles", Default::default(), Rc::new(|_, _| {}))
+    // (the box Fill Styles of 6.2, shared with Table Lines, Fill)
+    crate::tables::fillsel62::fill_styles_box(wp, None, None)
 }

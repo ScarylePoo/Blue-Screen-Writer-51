@@ -57,15 +57,15 @@ pub fn nested_runs(doc: &Document, els: &[El], m: &dyn crate::layout::Metrics, y
     d.init.page_height = i32::MAX / 4;
     d.els = els.iter().filter(|e| !matches!(e, El::Code(Code::Note { .. } | Code::HeadFoot { .. }))).cloned().collect();
     let l = crate::layout::layout(&d, m);
-    let mut h: i32 = l.lines.iter().map(|x| x.height).sum();
-    if l.lines.len() > 1 && l.lines.last().is_some_and(|x| x.start == x.end) {
-        h -= l.lines.last().unwrap().height;
-    }
+    // (the room of its lines: a table's lines and spacing in it, `line_slots`)
+    let slots = crate::layout::line_slots(&l, crate::layout::block_lines(&l));
+    let h: i32 = slots.iter().map(|s| s.1).sum();
+    let start = slots.first().map_or(0, |s| s.0);
     let pages = build_pages(&d, &l, m);
     let mut runs = vec![];
     for p in pages {
         for mut r in p.runs {
-            r.y += y_top;
+            r.y += y_top - start;
             r.els = vec![];
             runs.push(r);
         }
@@ -85,16 +85,15 @@ fn nested_lines(doc: &Document, els: &[El], m: &dyn crate::layout::Metrics) -> V
     d.init.page_height = i32::MAX / 4;
     d.els = els.iter().filter(|e| !matches!(e, El::Code(Code::Note { .. } | Code::HeadFoot { .. }))).cloned().collect();
     let l = crate::layout::layout(&d, m);
-    let mut n = l.lines.len();
-    if n > 1 && l.lines.last().is_some_and(|x| x.start == x.end) {
-        n -= 1;
-    }
-    let mut out: Vec<(i32, Vec<Run>)> = l.lines[..n].iter().map(|x| (x.height, vec![])).collect();
+    let n = crate::layout::block_lines(&l);
+    // (each line with the room it takes: a table's lines and spacing, `line_slots`)
+    let slots = crate::layout::line_slots(&l, n);
+    let mut out: Vec<(i32, Vec<Run>)> = slots.iter().map(|s| (s.1, vec![])).collect();
     for p in build_pages(&d, &l, m) {
         for mut r in p.runs {
-            let k = l.lines[..n].partition_point(|x| x.y <= r.y).saturating_sub(1);
+            let k = slots.partition_point(|s| s.0 <= r.y).saturating_sub(1);
             if let Some(o) = out.get_mut(k) {
-                r.y -= l.lines[k].y;
+                r.y -= slots[k].0;
                 r.els = vec![];
                 o.1.push(r);
             }
@@ -1024,6 +1023,15 @@ fn table_lines(layout: &Layout, pages: &mut [Page], defs: &[crate::linefill::Lin
     use crate::linefill::{NOMINAL, draw_line, fill_rect};
     use crate::layout::{BorderKind, TableGeom, VRow};
     let none = LineStyle::None;
+    // the middle of a vertical line of `style` at boundary `k`: in the
+    // room the layout leaves for it, right of the boundary (the text of
+    // the cell starts behind it, `layout::line_w`); the table's right
+    // edge: left of it
+    let vx = |geom: &TableGeom, k: usize, style: LineStyle| {
+        let w = crate::layout::line_w(style);
+        if k + 1 < geom.x.len() { geom.x[k] + w / 2 } else { geom.x[k] - w / 2 }
+    };
+    let wider = |a: LineStyle, b: LineStyle| if crate::layout::line_w(b) > crate::layout::line_w(a) { b } else { a };
     // the border in front of row `b` (0 = top of the table) at height `y`
     let border = |pages: &mut [Page], geom: &TableGeom, pg: usize, b: usize, y: i32| {
         let Some(p) = pages.get_mut(pg - 1) else { return };
@@ -1033,13 +1041,15 @@ fn table_lines(layout: &Layout, pages: &mut [Page], defs: &[crate::linefill::Lin
         // the lines above and below the border at boundary k
         let up = |k: usize| if b > 0 { geom.style_v(b - 1, k) } else { none };
         let down = |k: usize| if b < nrows { geom.style_v(b, k) } else { none };
+        // (it meets the vertical lines in their middle)
+        let at = |k: usize| vx(geom, k, wider(up(k), down(k)));
         for c in 0..ncols {
             let m0 = Meet { opp: if c > 0 { h(c - 1) } else { none }, before: up(c), after: down(c) };
             let m1 = Meet { opp: if c + 1 < ncols { h(c + 1) } else { none }, before: up(c + 1), after: down(c + 1) };
             // (a line with a colour or a style of 6.x is drawn as that pen)
             match geom.pen_above(b, c) {
-                Some(pen) => draw_line(p, defs, pen, NOMINAL, geom.x[c], y, geom.x[c + 1], y),
-                None => table_rule(p, true, h(c), y, geom.x[c], geom.x[c + 1], m0, m1),
+                Some(pen) => draw_line(p, defs, pen, NOMINAL, at(c), y, at(c + 1), y),
+                None => table_rule(p, true, h(c), y, at(c), at(c + 1), m0, m1),
             }
         }
     };
@@ -1090,9 +1100,10 @@ fn table_lines(layout: &Layout, pages: &mut [Page], defs: &[crate::linefill::Lin
             },
         };
         for k in 0..=ncols {
+            let x = vx(geom, k, geom.style_v(r, k));
             match geom.pen_v(r, k) {
-                Some(pen) => draw_line(p, defs, pen, NOMINAL, geom.x[k], y0, geom.x[k], y1),
-                None => table_rule(p, false, geom.style_v(r, k), geom.x[k], y0, y1, meet(b0, k, true), meet(b1, k, false)),
+                Some(pen) => draw_line(p, defs, pen, NOMINAL, x, y0, x, y1),
+                None => table_rule(p, false, geom.style_v(r, k), x, y0, y1, meet(b0, k, true), meet(b1, k, false)),
             }
         }
     };
@@ -1143,6 +1154,12 @@ fn table_lines(layout: &Layout, pages: &mut [Page], defs: &[crate::linefill::Lin
                     // last header row
                     next = Some(if at_border { h } else { Open { row: o.row, ..h } });
                 }
+            } else if !at_border {
+                // (no header rows: the row's line again above its text,
+                // where the layout left room for it, `TableGeom::page_lead`)
+                let hy = y - geom.page_lead(o.row) + geom.line_h(o.row) / 2;
+                border(pages, geom, pg, o.row, hy);
+                next = Some(Open { table: o.table, row: o.row, page: pg, y0: hy, b0: Some(o.row), lines: false });
             }
             cur = next;
         }

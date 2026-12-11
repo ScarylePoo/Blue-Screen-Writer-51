@@ -229,7 +229,7 @@ One **Ctrl-Z** takes the move back. A click inside the Block that does not leave
 | **Shift-F3** | 1 Uppercase / 2 Lowercase |
 | **Shift-F6** | Center the lines (asks `[Just:Center]?`) |
 | **Alt-F6** | Align the lines at the right margin (asks `[Just:Right]?`) |
-| **Shift-F8** | Protect the Block from being split by a page break (asks `Protect block?`) |
+| **Shift-F8** | Protect the Block from being split by a page break (asks `Protect block?`; 6.2 interface: Shift-F8, 7, 1) |
 | **F10** | Save only the Block to a file (asks `Block name:`) |
 | **Shift-F7** | Print only the Block |
 | **Ctrl-F2** | Spell check only the Block |

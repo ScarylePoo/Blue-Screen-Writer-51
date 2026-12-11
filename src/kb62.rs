@@ -168,8 +168,7 @@ impl KbEdit {
             }
         }
         let ok = first_button(Which::Edit);
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", f.is(ok), Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", f.is(ok + 1), Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, f.is(ok), f.is(ok + 1), Input::Func(Func::Exit)) + 8;
         g.cursor = Some(match f.at {
             0 => (lx + 2, y + 3 + s.sel.min(s.defs.len().saturating_sub(1)) - start.min(s.sel)),
             k if k < ok => (lx + lw + 5, y + 2 + k),
@@ -234,8 +233,7 @@ impl KbMap {
             c = dlg::choice_focus(wp, g, c, row, *key, label, false, f.is(1 + k)) + 2;
         }
         let ok = first_button(Which::Map);
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", f.is(ok), Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", f.is(ok + 1), Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, f.is(ok), f.is(ok + 1), Input::Func(Func::Exit)) + 8;
         if f.at >= ok {
             cursor = Some((if f.at == ok { x + w - 19 } else { b + 3 }, y + h - 2));
         }

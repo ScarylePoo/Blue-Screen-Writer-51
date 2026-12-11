@@ -249,7 +249,7 @@ fn column_margins_are_the_table_s_and_come_back_from_a_5_1_file() {
     f(&mut wp, F::Tab, 1);
     keys(&mut wp, "1");
     f(&mut wp, F::Exit, 1);
-    assert_eq!(opt(&wp).pad[..2], [120, 120]);
+    assert_eq!(opt(&wp).pad[..2], [100, 100]);
     // (the box covers the whole screen, as in 6.2: no line above it)
     keys(&mut wp, "2");
     assert!(line(&wp, 0).contains("═ Column Format ═"), "{}", screen(&wp));
@@ -257,9 +257,9 @@ fn column_margins_are_the_table_s_and_come_back_from_a_5_1_file() {
     // Table Format: 7 sets the margins of every column (of the table)
     keys(&mut wp, "4");
     assert!(screen(&wp).contains("7. Column Margins"), "{}", screen(&wp));
+    // (6.2: Tab from Left goes into Right to type there)
     keys(&mut wp, "7.2");
     f(&mut wp, F::Tab, 1);
-    f(&mut wp, F::Enter, 1);
     keys(&mut wp, ".3");
     f(&mut wp, F::Enter, 1);
     f(&mut wp, F::Exit, 1);
@@ -268,7 +268,7 @@ fn column_margins_are_the_table_s_and_come_back_from_a_5_1_file() {
     let bytes = crate::wp5w::write(&wp.ed_ref().doc);
     let d = crate::wp5::read(&bytes).unwrap();
     let def = d.els.iter().position(|el| matches!(el, crate::doc::El::Code(crate::doc::Code::TblDef { .. }))).unwrap();
-    assert_eq!(crate::tables::opt_at(&d.els, def).pad, [240, 360, 0, 0]);
+    assert_eq!(crate::tables::opt_at(&d.els, def).pad, [240, 360, 120, 0]);
     // spacing typed here as 5.1's own values (0.083", 0.083", 0.1", 0")
     // comes back as it was
     let mut doc = wp.ed_ref().doc.clone();
@@ -338,37 +338,39 @@ fn cell_spacing_of_5_1_files() {
     let plain = with_pads([100, 100, 120, 0]);
     assert_eq!(pads_of(&plain), def);
     let where_ = after_table(plain);
-    // (b) one value changed in 5.1: only that value differs, by as much;
-    // a changed left margin leaves the rows as high as they were
-    assert_eq!(pads_of(&with_pads([120, 100, 120, 0])), [140, 120, 0, 0]);
+    // (b) since 2.0.9 the layout is 5.1's: the values are taken as they
+    // are; a changed left margin leaves the rows as high as they were
+    assert_eq!(pads_of(&with_pads([120, 100, 120, 0])), [120, 100, 120, 0]);
     assert_eq!(after_table(with_pads([120, 100, 120, 0])), where_);
-    assert_eq!(pads_of(&with_pads([100, 60, 120, 0])), [120, 80, 0, 0]);
-    assert_eq!(pads_of(&with_pads([100, 100, 180, 0])), [120, 120, 60, 0]);
+    assert_eq!(pads_of(&with_pads([100, 60, 120, 0])), [100, 60, 120, 0]);
+    assert_eq!(pads_of(&with_pads([100, 100, 180, 0])), [100, 100, 180, 0]);
     // (a top changed in 5.1 does make the rows higher)
     assert_ne!(after_table(with_pads([100, 100, 180, 0])), where_);
-    assert_eq!(pads_of(&with_pads([100, 100, 120, 30])), [120, 120, 0, 30]);
-    // a top below 0.1" cannot be less than nothing here
-    assert_eq!(pads_of(&with_pads([100, 100, 0, 0])), [120, 120, 0, 0]);
-    // (c) earlier versions of this program wrote their default as it was
+    assert_eq!(pads_of(&with_pads([100, 100, 120, 30])), [100, 100, 120, 30]);
+    assert_eq!(pads_of(&with_pads([100, 100, 0, 0])), [100, 100, 0, 0]);
+    // (c) versions before 2.0.8 wrote their default as it was
     assert_eq!(pads_of(&with_pads([120, 120, 0, 0])), def);
     assert_eq!(after_table(with_pads([120, 120, 0, 0])), where_);
     // nonsense: the default
     assert_eq!(pads_of(&with_pads([9000, 100, 120, 0])), def);
-    // (d) what this version writes comes back exactly
-    for p in [[120, 120, 0, 0], [100, 100, 120, 0], [20, 1200, 1200, 1200], [240, 360, 60, 120], [0, 0, 0, 0]] {
+    // (d) what this version writes comes back exactly (0.1", 0.1", 0",
+    // 0" goes in with a top of 1/1200" and comes back as itself, not as
+    // the default table, nor with that hair of a top)
+    for p in [[120, 120, 0, 0], [100, 100, 120, 0], [20, 1200, 1200, 1200], [240, 360, 60, 120], [0, 0, 0, 0], [10, 0, 0, 0]] {
         let mut d = with_pads([100, 100, 120, 0]);
         let k = def_of(&d.els);
         d.els.insert(k + 1, crate::doc::El::Code(crate::doc::Code::TblOpt(crate::doc::TblOpt { pad: p, ..Default::default() })));
         let (bytes, lost) = crate::wp5w::report(&d);
         let back = pads_of(&crate::wp5::read(&bytes).unwrap());
         let said = lost.iter().any(|l| l.contains("spacing of table cells"));
-        if p[0] < 20 {
-            // left or right below 0.017" cannot go into the file: said so
-            assert!(said && back == [20, 20, 0, 0], "{back:?} {lost:?}");
-        } else {
-            assert!(!said && back == p, "{p:?}: {back:?} {lost:?}");
-        }
+        assert!(!said && back == p, "{p:?}: {back:?} {lost:?}");
     }
+    // more than 2" cannot go into the file: said so
+    let mut d = with_pads([100, 100, 120, 0]);
+    let k = def_of(&d.els);
+    d.els.insert(k + 1, crate::doc::El::Code(crate::doc::Code::TblOpt(crate::doc::TblOpt { pad: [3000, 100, 120, 0], ..Default::default() })));
+    let (_, lost) = crate::wp5w::report(&d);
+    assert!(lost.iter().any(|l| l.contains("spacing of table cells")), "{lost:?}");
     // a definition cut short before the spacing: the default, not nothing
     let (b, at) = file_51();
     let start = b.windows(2).position(|w| w == [0xD2, 0x0B]).unwrap();
@@ -416,13 +418,11 @@ fn fill_style_and_color_as_6_2() {
     let s = screen(&wp);
     assert!(s.contains("1. Fill Style...           20% Shaded Fill") && s.contains("2. Foreground Color...     Black") && s.contains("3. Background Color...     White"), "{s}");
     assert_eq!(cell_fill(&wp).map(|f| f.pct), Some(20));
-    // C (Foreground Color): a colour
+    // C (Foreground Color): a colour of the box Color Selection
     keys(&mut wp, "c");
-    assert!(screen(&wp).contains("═ Foreground Color ═"), "{}", screen(&wp));
-    keys(&mut wp, "1");
+    assert!(screen(&wp).contains("═ Color Selection ═"), "{}", screen(&wp));
     f(&mut wp, F::Down, 2);
     f(&mut wp, F::Enter, 1);
-    f(&mut wp, F::Exit, 1);
     assert!(cell_fill(&wp).is_some_and(|f| f.fg.is_some()), "{}", screen(&wp));
     assert!(!screen(&wp).contains("Foreground Color...     Black"), "{}", screen(&wp));
     // Esc takes it all back
@@ -448,7 +448,7 @@ fn fill_style_and_color_as_6_2() {
     wp.apply_doc_theme();
     keys(&mut wp, "6f");
     let s = screen(&wp);
-    assert!(dlg::parens() && s.contains("( OK )") && s.contains("(Cancel)") && s.contains("  Graphics Mode  ") && !s.contains("(Graphics Mode)"), "{s}");
+    assert!(dlg::parens() && (s.contains("( OK )") || s.contains("(   OK   )")) && s.contains("(Cancel)") && s.contains("  Graphics Mode  ") && !s.contains("(Graphics Mode)"), "{s}");
     dlg::set(false);
 }
 

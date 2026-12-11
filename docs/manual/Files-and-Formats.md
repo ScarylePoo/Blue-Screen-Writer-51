@@ -412,7 +412,7 @@ Press **Ctrl-F5**:
 
 ### 2 Password
 
-*6.2 interface: also **F8** Password in the Save Document box, or **File**, **Password**.*
+*6.2 interface: **F8** Password in the Save Document box (**F10**).*
 
 1. **Add/Change** — type the password, then type it again at `Re-Enter Password:`. The next save writes the document **encrypted**, the same way Word does it. Word can open it with the same password, and so can Blue Screen Writer 51.
 2. **Remove** — the next save writes the document without a password.

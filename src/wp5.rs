@@ -73,41 +73,40 @@ fn u32_at(b: &[u8], o: usize) -> u32 {
 
 /// Spacing between the text of a table cell and its lines (left, right,
 /// top, bottom, 1/1200") as a 5.1 file holds it, and as this program
-/// keeps it (`TblOpt::pad`).  5.1 starts every table with 0.083", 0.083",
-/// 0.1", 0" (`[100, 100, 120, 0]`); this program's layout counts 5.1's
-/// top spacing of 0.1" in the height of the line between rows and draws
-/// that table with `[120, 120, 0, 0]`.  So the two differ by a fixed step
-/// (`PAD_STEP`, ours = file + step): 5.1's defaults are ours, and a value
-/// changed in 5.1 changes ours by just as much.  This version writes ours
-/// minus the step, which reads back exactly.
+/// keeps it (`TblOpt::pad`): the same values.  Since 2.0.9 this layout
+/// is 5.1's (the lines take room of their own, `layout::line_w`), and a
+/// new table has 5.1's 0.083", 0.083", 0.1", 0" (`doc::PAD_51`).
 ///
-/// What cannot be told apart: earlier versions of this program wrote
-/// their own values as they were, default `[120, 120, 0, 0]`; that one
-/// pattern is read as the default (a real 5.1 table set to 0.1", 0.1",
-/// 0", 0" would be 0.017" wider at each side; this version never writes
-/// it, since its top is at least 0.1").  Other values of earlier versions
-/// (they read none of them back) are taken as 5.1's.  A top below 0.1" in
-/// a real 5.1 file is read as 0 (this layout has no less); left or right
-/// below 0.017" here cannot go into the file (`pad_to_file` says so).
-pub(crate) const PAD_STEP: [i32; 4] = [20, 20, -120, 0];
-
+/// What cannot be told apart: the versions before 2.0.8 wrote their own
+/// default as `[120, 120, 0, 0]` (`doc::PAD_OLD`); that one pattern is
+/// read as the default table (a real 5.1 table set to 0.1", 0.1", 0", 0"
+/// gets 0.017" less at each side and a top spacing; this version never
+/// writes the pattern, `pad_to_file`).  2.0.8 wrote 5.1's values.
 pub(crate) fn pad_from_file(f: [i32; 4]) -> [i32; 4] {
     let def = crate::doc::TblOpt::default().pad;
-    if f == [120, 120, 0, 0] {
-        return def;
-    }
-    let p: [i32; 4] = std::array::from_fn(|k| (f[k] + PAD_STEP[k]).max(0));
     // nonsense (more than 2" of spacing): the default
-    if p.iter().any(|v| *v > 2400) {
+    if f == crate::doc::PAD_OLD || f.iter().any(|v| *v > 2400) {
         def
+    } else if f == PAD_OLD_MARKED {
+        // (the user's 0.1", 0.1", 0", 0", as this version writes it)
+        crate::doc::PAD_OLD
     } else {
-        p
+        f.map(|v| v.max(0))
     }
 }
 
-/// The values for the file, and whether one of them had to be changed.
+/// 0.1", 0.1", 0", 0" as this version writes it: with a top of 1/1200"
+/// (a hair 5.1 does not show), which reads back as 0.1", 0.1", 0", 0" (not
+/// as the default table of the earlier versions, `pad_from_file`).
+const PAD_OLD_MARKED: [i32; 4] = [120, 120, 1, 0];
+
+/// The values for the file, and whether one of them had to be changed
+/// (more than 2").
 pub(crate) fn pad_to_file(p: [i32; 4]) -> ([i32; 4], bool) {
-    let f: [i32; 4] = std::array::from_fn(|k| (p[k] - PAD_STEP[k]).clamp(0, 0xFFFF));
+    let mut f: [i32; 4] = p.map(|v| v.clamp(0, 2400));
+    if f == crate::doc::PAD_OLD {
+        f = PAD_OLD_MARKED;
+    }
     (f, pad_from_file(f) != p)
 }
 
@@ -287,6 +286,74 @@ fn row_lines(p: &[u8], ncols: usize) -> Option<Vec<(u8, u8)>> {
         }
     }
     (v.len() == ncols && ncols > 0).then_some(v)
+}
+
+/// Prefix packet 6 as 5.1 writes it (8 bytes).  This program writes 16:
+/// those and eight more, which the versions before 2.0.9 left 0 and which
+/// from 2.0.9 on say who wrote the file: "BSW5" and the version (major,
+/// minor, patch, 0).  5.1 reads such files and writes its own 8 bytes.
+const P6_51: [u8; 8] = [0x08, 0x23, 0x7C, 0x00, 0x78, 0, 0, 0];
+
+/// Packet 6 of the files this version writes (`P6_51`).
+pub(crate) fn packet6() -> Vec<u8> {
+    let v = |s: &str| s.parse::<u8>().unwrap_or(0);
+    let mut p = P6_51.to_vec();
+    p.extend_from_slice(b"BSW5");
+    p.extend_from_slice(&[v(env!("CARGO_PKG_VERSION_MAJOR")), v(env!("CARGO_PKG_VERSION_MINOR")), v(env!("CARGO_PKG_VERSION_PATCH")), 0]);
+    p
+}
+
+/// Written by a version of this program before 2.0.9 (`P6_51` with eight
+/// bytes of 0 behind it, which neither 5.1 nor this version writes)?
+fn by_old_version(bytes: &[u8], pk: &HashMap<u16, (usize, usize)>) -> bool {
+    pk.get(&6).is_some_and(|&(o, l)| l == 16 && bytes.get(o..o + 16).is_some_and(|b| b[..8] == P6_51 && b[8..].iter().all(|x| *x == 0)))
+}
+
+/// The fixed row heights of a file of a version before 2.0.9: there the
+/// height of the row's text, in 5.1 the whole row's (`TableGeom::
+/// text_room`): its line above (the double one of a new table above the
+/// first row, a single one above the others), its spacing (its own Row
+/// Format margins or the table's) and below the last row the table's
+/// bottom line (double) are added, in notes, headers and boxes too.
+fn old_fixed_heights(els: &mut [El]) {
+    use crate::tables::tblx::TblX;
+    use crate::layout::line_w;
+    let mut i = 0;
+    while i < els.len() {
+        if !matches!(els[i], El::Code(Code::TblDef { .. })) {
+            i += 1;
+            continue;
+        }
+        let end = els[i..].iter().position(|e| matches!(e, El::Code(Code::TblOff))).map_or(els.len(), |p| i + p);
+        let rows = els[i..end].iter().filter(|e| matches!(e, El::Code(Code::Row))).count();
+        let pad = crate::tables::opt_at(els, i).pad;
+        let mut row = 0;
+        for e in &mut els[i..end] {
+            match e {
+                El::Code(Code::Row) => row += 1,
+                El::Code(Code::TblX(TblX::Row(x))) => {
+                    let [top, bottom] = x.mar.unwrap_or([pad[2], pad[3]]);
+                    if let Some(h) = x.height.as_mut() {
+                        let line = line_w(if row <= 1 { LineStyle::Double } else { LineStyle::Single });
+                        let below = if row == rows { line_w(LineStyle::Double) } else { 0 };
+                        *h += line + top + bottom + below;
+                    }
+                }
+                _ => {}
+            }
+        }
+        i = end.max(i + 1);
+    }
+    for e in els.iter_mut() {
+        match e {
+            El::Code(Code::Note { els, .. } | Code::HeadFoot { els, .. }) => old_fixed_heights(els),
+            El::Code(Code::GBox(b)) => {
+                old_fixed_heights(&mut b.text);
+                old_fixed_heights(&mut b.caption);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The height of the row a `[Row]` code starts, from the flag byte of its
@@ -1826,6 +1893,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     }
 
     doc.els = parser.decode(&bytes[docoff..], 0);
+    if by_old_version(bytes, &pk) {
+        old_fixed_heights(&mut doc.els);
+    }
 
     // A paper size set before any text is the document's page size.
     for e in &doc.els {

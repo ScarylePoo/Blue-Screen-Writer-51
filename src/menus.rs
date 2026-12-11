@@ -174,17 +174,64 @@ pub struct Form {
     /// The 6.x box in bands: a value among the entries of a group is
     /// typed in place (else the box of the group opens for it).
     pub inline_typed: bool,
+    /// The 6.x box in bands: items typed in place (`Edit::Fields`) shown
+    /// with a check box, on when their first value is `Yes`; typing
+    /// starts on their second line (6.2's Conditional End of Page).
+    pub checks: Vec<char>,
+    /// The 6.x box: buttons at the left of the bottom row, each pressing
+    /// the key of an item the box does not show otherwise (6.2's Text
+    /// Columns: Off, Custom Widths...).
+    pub buttons: Vec<(char, &'static str)>,
+    /// The 6.x box was left by its Cancel (the key, Enter or Space on the
+    /// button, a click): the wrappers that act when it closes ask this.
+    cancelled: bool,
 }
 
 impl Form {
     pub fn new(title: &str, items: Vec<Item>) -> Box<Form> {
         // Setup, Display: the 5.1 menus without the choices from 6.x
         let items: Vec<Item> = items.into_iter().filter(|it| !crate::dlg::hidden(title, it.key)).collect();
-        Box::new(Form { title: title.into(), items, editing: None, choice: None, footer: "Selection: 0".into(), value_col: 44, headings: false, focus: usize::MAX, choice_focus: 0, cancel: None, inline: Vec::new(), open: None, inline_edit: None, spin: Vec::new(), inline_typed: false })
+        Box::new(Form { title: title.into(), items, editing: None, choice: None, footer: "Selection: 0".into(), value_col: 44, headings: false, focus: usize::MAX, choice_focus: 0, cancel: None, inline: Vec::new(), open: None, inline_edit: None, spin: Vec::new(), inline_typed: false, checks: Vec::new(), buttons: Vec::new(), cancelled: false })
     }
 }
 
 impl Form {
+    /// Was the box left by its Cancel (6.x: the key, or Enter, Space or a
+    /// click on the button)?
+    pub fn cancelled(&self) -> bool {
+        self.cancelled
+    }
+
+    /// The 6.x box: would values typed for item `k` change nothing?  They
+    /// are what the item shows (a field only tabbed or entered through:
+    /// what it shows rounded, `2.17"`, must not take the place of what it is).
+    fn unchanged(&self, wp: &Wp, k: usize, vals: &[String]) -> bool {
+        crate::dlg::on() && self.items.get(k).is_some_and(|it| (it.value)(wp).iter().map(|v| plain(v)).eq(vals.iter().cloned()))
+    }
+
+    /// The 6.x box: the value typed in a field ends (as Enter at its end:
+    /// what was typed is kept), a choice list open closes.
+    fn end_typing(&mut self, wp: &mut Wp) {
+        self.choice = None;
+        if let Some((c, e, buf, _)) = self.inline_edit.take() {
+            if let Some(Edit::Fields(f)) = self.inline_item(c, e).map(|it| &it.edit) {
+                let f = f.clone();
+                let was = self.inline_item(c, e).and_then(|it| (it.value)(wp).first().map(|v| v.trim_end_matches("▲▼").trim().to_string()));
+                if was.as_deref() != Some(buf.as_str()) {
+                    f(wp, vec![buf]);
+                    wp.after_edit();
+                }
+            }
+        }
+        if let Some((k, _, bufs, _)) = self.editing.take() {
+            if let (Edit::Fields(f), false) = (&self.items[k].edit, self.unchanged(wp, k, &bufs)) {
+                let f = f.clone();
+                f(wp, bufs);
+                wp.after_edit();
+            }
+        }
+    }
+
     /// A value is being typed or a choice is open (Enter belongs to it).
     pub fn busy(&self) -> bool {
         self.editing.is_some() || self.choice.is_some() || self.inline_edit.is_some()
@@ -284,6 +331,8 @@ impl Form {
         // for them: the boxes it opens then cover it, not its frame)
         let full = lines.iter().map(|l| l.2.chars().count()).max().unwrap_or(0);
         let full = if full == 0 && self.items.iter().all(|it| matches!(it.edit, Edit::Sub(_) | Edit::Action(_) | Edit::None)) { 0 } else { full.max(8) };
+        // (room for the arrows of a spinner, `1.0       ▲▼`)
+        let full = if self.spin.is_empty() { full } else { full.max(10) };
         let tight = lw + full + 8 > g.cols.saturating_sub(2);
         let (max_w, gap) = if tight { (g.cols, 1) } else if full == 0 { (g.cols.saturating_sub(2), 0) } else { (g.cols.saturating_sub(2), 2) };
         let vw = full.min(max_w.saturating_sub(lw + 6 + gap));
@@ -344,6 +393,12 @@ impl Form {
                 fit_value(v, room)
             };
             g.text(vcol, row, &v, dlg::BOX);
+            // (a spinner: ▲ one step more, ▼ one less, as in a box in bands)
+            if *s == 0 && self.spin_of(*k).is_some() && vcol + 12 <= (x + w).saturating_sub(1) {
+                g.text(vcol + 10, row, "▲▼", dlg::BOX);
+                wp.hit(row, vcol + 10, vcol + 11, crate::ui::HitAction::Select(SPIN_HIT + 2 * *k));
+                wp.hit(row, vcol + 11, vcol + 12, crate::ui::HitAction::Select(SPIN_HIT + 2 * *k + 1));
+            }
             if let Some((ei, es, _, _)) = &self.editing {
                 if ei == k && es == s {
                     cursor = Some(((vcol + v.chars().count()).min(x + w - 2), row));
@@ -353,10 +408,12 @@ impl Form {
         let by = y + h - 2;
         if self.cancel.is_some() {
             // OK and Cancel (the focus on OK, where Enter takes it)
-            dlg::button(wp, g, x + w - 19, by, "OK", self.focus >= self.items.len() && self.focus != CANCEL_FOCUS, Input::Func(crate::keys::Func::Exit));
-            dlg::button(wp, g, x + w - 11, by, "Cancel", self.focus == CANCEL_FOCUS, Input::Func(crate::keys::Func::Cancel));
+            dlg::ok_cancel(wp, g, x, w, by, self.focus >= self.items.len() && self.focus != CANCEL_FOCUS, self.focus == CANCEL_FOCUS, Input::Func(crate::keys::Func::Exit));
         } else {
             dlg::button(wp, g, x + w - 10, by, "Close", self.focus >= self.items.len(), Input::Func(crate::keys::Func::Exit));
+        }
+        if let Some(f) = self.draw_buttons(wp, g, x, by, true) {
+            focus_at = Some(f);
         }
         g.cursor = cursor.or(focus_at).or(Some((x + w - 9, by)));
         self.draw_choice(wp, g, &under);
@@ -419,7 +476,41 @@ impl Form {
     /// Item `k` is a Yes/No item, shown in the 6.x box in bands as a
     /// check box (`[X]`) and turned on and off in place.
     fn check(&self, k: usize) -> bool {
-        matches!(self.items[k].edit, Edit::YesNo(_))
+        matches!(self.items[k].edit, Edit::YesNo(_)) || self.checks.contains(&self.items[k].key)
+    }
+
+    /// The line of item `k` typing starts on (a heading, a check box
+    /// with a value: the second).
+    fn first_sub(&self, k: usize, n: usize) -> usize {
+        usize::from((self.headings || self.checks.contains(&self.items[k].key)) && n > 1)
+    }
+
+    /// The choices of the choice item `k` as radio buttons one under the
+    /// other from line `y` at column `x` (`dlg::Part::Pick`, `Under`),
+    /// the mouse taking them as far as column `end`: the one chosen
+    /// `(■)`, the bar on the one with the focus.  Returns where the focus is.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_radios(&self, wp: &Wp, g: &mut Grid, k: usize, x: usize, y: usize, end: usize) -> Option<(usize, usize)> {
+        use crate::dlg;
+        let Edit::Choice(opts, _) = &self.items[k].edit else { return None };
+        let on = self.radio_at(wp, k);
+        let is_open = self.choice == Some(k);
+        let mut focus = None;
+        for (n, o) in opts.iter().enumerate() {
+            let r = y + n;
+            // (open, as 6.2 shows it: the choices numbered)
+            if is_open && x >= 3 && n < 9 {
+                g.text(x - 3, r, &format!("{}. ", n + 1), dlg::MN);
+            }
+            let c0 = g.text(x, r, if on == Some(n) { "(■) " } else { "( ) " }, dlg::BOX);
+            let lit = if is_open { n == self.choice_focus } else { self.focus == k && self.open.is_none() && on.map_or(n == 0, |a| a == n) };
+            dlg::label(g, c0, r, o, lit);
+            if lit {
+                focus = Some((x + 1, r));
+            }
+            wp.hit(r, x, end.max(x), crate::ui::HitAction::Select(RADIO_HIT + k * 64 + n));
+        }
+        focus
     }
 
     /// The item of key `e` of the form an item `c` drawn as a group opens
@@ -482,14 +573,23 @@ impl Form {
         let size = |p: &Part| -> (usize, usize) {
             match *p {
                 Part::Item(c) => find(c).map_or((0, 0), |k| {
+                    // (a check box with a value on its second line)
+                    if self.checks.contains(&c) && self.items[k].labels.len() > 1 {
+                        return (self.items[k].labels.len(), 3 + 4 + label_w(k) + 2 + value_w(k));
+                    }
                     if self.check(k) {
                         return (self.items[k].labels.len(), 3 + 4 + label_w(k));
+                    }
+                    // (the values in a column of their own, `dlg::look`)
+                    if let Some(vx) = dlg::look(&self.title).2 {
+                        let v = if self.spin_of(k).is_some() { 12 } else { value_w(k) };
+                        return (self.items[k].labels.len(), 3 + (vx + v).max(dlg::width(self.items[k].labels[0])));
                     }
                     // (a spinner: its arrows ten columns after the value's start)
                     let v = if self.spin_of(k).is_some() { 12 } else { value_w(k) };
                     (self.items[k].labels.len(), 3 + (label_w(k) + if v > 0 { 2 + v } else { 0 }).max(dlg::width(self.items[k].labels[0])))
                 }),
-                Part::Radio(c, _) => radio(c).map_or((0, 0), |k| {
+                Part::Radio(c, _) | Part::Pick(c, _) | Part::Under(c, _) => radio(c).map_or((0, 0), |k| {
                     let Edit::Choice(opts, _) = &self.items[k].edit else { return (0, 0) };
                     let w = opts.iter().map(|o| dlg::width(o)).max().unwrap_or(0);
                     // (in two columns: `( ) Odd      ( ) New`)
@@ -513,8 +613,12 @@ impl Form {
             }
         };
         // (a Radio part whose item is not a choice is left out)
-        let (placed, w, body) = dlg::lay_bands(bands, &size);
-        let w = w.max(dlg::width(&self.title) + 8).max(24);
+        let (mut placed, w0, body) = dlg::lay_bands(bands, &size);
+        let w = w0.max(dlg::width(&self.title) + 8).max(24).max(dlg::look(&self.title).0);
+        // (a box made wider: the parts that reach its right side reach it still)
+        for p in placed.iter_mut().filter(|p| p.x + p.w + 2 == w0) {
+            p.w += w - w0;
+        }
         // (6.2's Screen Setup covers the menu bar: a line more for it)
         let room = rows.saturating_sub(if self.title == "Screen Setup" { 1 } else { 2 });
         if w + 2 > cols || body + 3 > room {
@@ -537,6 +641,7 @@ impl Form {
         use crate::dlg::{self, Part};
         use crate::ui::HitAction;
         let (placed, w, body) = self.lay(wp, lines, g.cols, g.rows)?;
+        let look = dlg::look(&self.title);
         let find = |c: char| self.items.iter().position(|it| it.key == c);
         let label_w = |k: usize| self.label_w(k);
         let radio = |c: char| find(c).filter(|&k| matches!(self.items[k].edit, Edit::Choice(..)));
@@ -674,7 +779,8 @@ impl Form {
                     let cw = opts.iter().map(|o| dlg::width(o)).max().unwrap_or(0) + 9;
                     for (n, o) in opts.iter().enumerate() {
                         let r = py + 1 + n % rows.max(1);
-                        let x0 = if two { px + 5 + (n / rows.max(1)) * cw } else { px + 6 };
+                        // (6.2's Screen Setup sets them a column further left, under its check boxes)
+                        let x0 = if two { px + 5 + (n / rows.max(1)) * cw } else { px + 6 - usize::from(self.title == "Screen Setup") };
                         let c0 = g.text(x0, r, if on == Some(n) { "(■) " } else { "( ) " }, dlg::BOX);
                         let lit = if is_open { n == self.choice_focus } else { self.focus == k && open.is_none() && on.map_or(n == 0, |a| a == n) };
                         let e = dlg::label(g, c0, r, o, lit);
@@ -684,6 +790,12 @@ impl Form {
                         if two {
                             wp.hit(r, x0, x0 + cw - 1, HitAction::Select(RADIO_HIT + k * 64 + n));
                             continue;
+                        }
+                        // (a choice with a number of its own, 6.2's Zoom: `Percentage:    0    ▲▼`)
+                        if o.ends_with(':') && n + 1 < opts.len() {
+                            if let Some(v) = (self.items[k].value)(wp).get(1) {
+                                g.text(e, r, &format!(" {v:>4}    ▲▼"), dlg::BOX);
+                            }
                         }
                         // (a value no choice names stands after the last: `Fixed: 0.2"`)
                         if on == Some(n) && n + 1 == opts.len() {
@@ -695,14 +807,39 @@ impl Form {
                         wp.hit(r, px + 1, px + p.w - 1, HitAction::Select(RADIO_HIT + k * 64 + n));
                     }
                 }
+                Part::Pick(c, ind) => {
+                    let Some(k) = radio(c) else { continue };
+                    radios.push(c);
+                    let lx = (px + look.1).saturating_sub(2);
+                    let mn = if open.is_some() { dlg::BOX } else { dlg::MN };
+                    if open.is_none() {
+                        g.text(lx, py, &format!("{c}. "), mn);
+                    }
+                    g.text_mn(lx + 3, py, self.items[k].labels[0], dlg::BOX, mn);
+                    wp.hit(py, px + 1, px + p.w - 1, HitAction::Select(ITEM_HIT + k));
+                    if let Some(f) = self.draw_radios(wp, g, k, lx + 3 + ind, py + 1, px + p.w - 1) {
+                        focus_at = Some(f);
+                    }
+                }
+                Part::Under(c, ind) => {
+                    let Some(k) = radio(c) else { continue };
+                    radios.push(c);
+                    let lx = (px + look.1).saturating_sub(2);
+                    if let Some(f) = self.draw_radios(wp, g, k, lx + 3 + ind, py, px + p.w - 1) {
+                        focus_at = Some(f);
+                    }
+                }
                 Part::Item(c) => {
                     let Some(k) = find(c) else { continue };
                     let it = &self.items[k];
-                    let lx = px + 2;
+                    let lx = (px + look.1).saturating_sub(2);
                     let chk = self.check(k);
                     // (a check box stands between the number and the label)
                     let tx = lx + 3 + if chk { 4 } else { 0 };
-                    let vcol = tx + label_w(k) + 2;
+                    let vcol = match look.2 {
+                        Some(vx) if !chk => lx + 3 + vx,
+                        _ => tx + label_w(k) + 2,
+                    };
                     let end = px + p.w - 1;
                     let dim = matches!(it.edit, Edit::None);
                     let (st, mn) = if dim {
@@ -736,7 +873,7 @@ impl Form {
                         } else {
                             g.text_mn(tx, r, label, st, mn);
                         }
-                        if chk {
+                        if chk && s == 0 {
                             continue;
                         }
                         let v = vals.get(s).cloned().unwrap_or_default();
@@ -768,10 +905,12 @@ impl Form {
         }
         let by = y + h - 2;
         if self.cancel.is_some() {
-            dlg::button(wp, g, x + w - 19, by, "OK", self.focus >= self.items.len() && self.focus != CANCEL_FOCUS && open.is_none(), Input::Func(crate::keys::Func::Exit));
-            dlg::button(wp, g, x + w - 11, by, "Cancel", self.focus == CANCEL_FOCUS && open.is_none(), Input::Func(crate::keys::Func::Cancel));
+            dlg::ok_cancel(wp, g, x, w, by, self.focus >= self.items.len() && self.focus != CANCEL_FOCUS && open.is_none(), self.focus == CANCEL_FOCUS && open.is_none(), Input::Func(crate::keys::Func::Exit));
         } else {
             dlg::button(wp, g, x + w - 10, by, "Close", self.focus >= self.items.len() && open.is_none(), Input::Func(crate::keys::Func::Exit));
+        }
+        if let Some(f) = self.draw_buttons(wp, g, x, by, open.is_none()) {
+            focus_at = Some(f);
         }
         g.cursor = cursor.or(focus_at).or(Some((x + w - 9, by)));
         Some(radios)
@@ -803,6 +942,14 @@ impl Form {
                     self.inline_edit = Some((c, e.0, v, true));
                     return Outcome::Keep;
                 }
+                // (a drop-down, `[Filename ↕]`: its list opens in place, over the group)
+                Edit::Choice(opts, f) if (it.value)(wp).first().is_some_and(|v| v.contains('↕')) => {
+                    let v = (it.value)(wp).first().map(|v| v.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('↕').trim().to_lowercase()).unwrap_or_default();
+                    let opts: Vec<String> = opts.iter().map(|o| o.replace('~', "")).collect();
+                    let at = opts.iter().position(|o| o.to_lowercase() == v).unwrap_or(0);
+                    let anchor = it.labels.first().map(|l| l.replace('~', "").trim_end_matches(':').to_string()).unwrap_or_default();
+                    return Outcome::Push(crate::setup62::DropList::new(&anchor, opts, at, f.clone()));
+                }
                 _ => {}
             }
         }
@@ -826,6 +973,19 @@ const ITEM_HIT: usize = 1 << 22;
 /// `HitAction::Select` of a radio button of a `Form` (item × 64 + choice).
 const RADIO_HIT: usize = 1 << 20;
 
+/// `HitAction::Select` of a button at the left of the bottom row (+ item).
+const BUTTON_HIT: usize = 1 << 23;
+
+/// The value of a file field as it is typed: what `[ name    ↓]` shows
+/// without the field around it (6.2's Run Merge); any other as it is.
+pub(crate) fn plain(v: &str) -> String {
+    let t = v.trim();
+    match t.strip_prefix('[').and_then(|t| t.strip_suffix("↓]")) {
+        Some(inner) if crate::dlg::on() => inner.trim().to_string(),
+        _ => v.to_string(),
+    }
+}
+
 /// `Form::focus` on the Cancel button (of a box with OK and Cancel).
 const CANCEL_FOCUS: usize = usize::MAX - 1;
 
@@ -833,7 +993,8 @@ impl Form {
     /// The 6.x box: move the focus to the next item that does something
     /// (or the one before), the Close button included.
     fn move_focus(&mut self, fwd: bool) {
-        let mut places: Vec<usize> = (0..self.items.len()).filter(|&k| !matches!(self.items[k].edit, Edit::None)).collect();
+        // (an item a box in bands does not show takes no focus)
+        let mut places: Vec<usize> = (0..self.items.len()).filter(|&k| !matches!(self.items[k].edit, Edit::None) && (crate::dlg::shows(&self.title, self.items[k].key) || self.buttons.iter().any(|b| b.0 == self.items[k].key))).collect();
         places.push(usize::MAX);
         // (OK and Cancel: Cancel after OK)
         if self.cancel.is_some() {
@@ -841,6 +1002,25 @@ impl Form {
         }
         let at = places.iter().position(|&p| p == self.focus).unwrap_or(places.len() - 1);
         self.focus = places[crate::dlg::step(at, places.len(), fwd)];
+    }
+
+    /// The buttons at the left of the bottom row (`buttons`) of the box at
+    /// column `x`, on line `y`; `lit`: the one with the focus shows it.
+    /// Returns where the focus is when on one of them.
+    fn draw_buttons(&self, wp: &Wp, g: &mut Grid, x: usize, y: usize, lit: bool) -> Option<(usize, usize)> {
+        let mut bx = x + 2;
+        let mut at = None;
+        for &(key, label) in &self.buttons {
+            let k = self.items.iter().position(|it| it.key == key);
+            let on = lit && k.is_some_and(|k| self.focus == k);
+            // (a click ends a value being typed, then presses the button)
+            let hit = k.filter(|&k| !matches!(self.items[k].edit, Edit::None)).map(|k| crate::ui::HitAction::Select(BUTTON_HIT + k));
+            if on {
+                at = Some((bx + 1, y));
+            }
+            bx = crate::dlg::button_hit(wp, g, bx, y, label, on, hit) + 2;
+        }
+        at
     }
 
     /// Item `k` chosen (its key, or Enter on it in the 6.x box).
@@ -866,8 +1046,9 @@ impl Form {
                 self.focus = k;
             }
             Edit::Fields(_) => {
-                let vals = (self.items[k].value)(wp);
-                let first = (self.headings && vals.len() > 1) as usize;
+                // (6.x: a file field is typed without the field around it)
+                let vals: Vec<String> = (self.items[k].value)(wp).iter().map(|v| plain(v)).collect();
+                let first = self.first_sub(k, vals.len());
                 self.editing = Some((k, first, vals, true));
             }
             Edit::YesNo(f) => {
@@ -885,7 +1066,7 @@ impl Form {
                 self.choice_focus = 0;
                 // (radio buttons in place, 6.2's bands: the bar starts on the one marked)
                 let key = self.items[k].key;
-                if crate::dlg::on() && crate::dlg::bands(&self.title).iter().flat_map(|b| b.0.iter().chain(b.1.iter())).any(|p| matches!(p, crate::dlg::Part::Radio(c, _) if *c == key)) {
+                if crate::dlg::on() && crate::dlg::bands(&self.title).iter().flat_map(|b| b.0.iter().chain(b.1.iter())).any(|p| matches!(p, crate::dlg::Part::Radio(c, _) | crate::dlg::Part::Pick(c, _) | crate::dlg::Part::Under(c, _) if *c == key)) {
                     self.choice_focus = self.radio_at(wp, k).unwrap_or(0);
                 }
                 // (a drop-down, `[Long Edge ↕]`: the bar starts on the choice shown)
@@ -919,11 +1100,24 @@ impl Screen for Form {
     fn full_screen(&self) -> bool {
         !crate::dlg::on()
     }
+    fn ok_parent(&self) -> bool {
+        crate::dlg::on()
+    }
 
     /// A click on a radio button of the 6.x box (`draw_bands`): that choice.
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, _double: bool) -> Outcome {
+        // (a button of the bottom row: what is typed is kept, then the button)
+        if let Some(k) = n.checked_sub(BUTTON_HIT) {
+            if k >= self.items.len() {
+                return Outcome::Keep;
+            }
+            self.end_typing(wp);
+            self.open = None;
+            self.focus = k;
+            return self.choose(wp, k);
+        }
         // (an item of the box in bands, an entry of one of its groups)
-        if let Some(k) = n.checked_sub(ITEM_HIT) {
+        if let Some(k) = n.checked_sub(ITEM_HIT).filter(|&k| k < BUTTON_HIT - ITEM_HIT) {
             if k >= self.items.len() || self.busy() {
                 return Outcome::Keep;
             }
@@ -1041,12 +1235,20 @@ impl Screen for Form {
                     buf.push(*ch);
                 }
                 Input::Func(Func::Backspace) => {
-                    *fresh = false;
+                    // (the value as it came is selected: Backspace takes it all)
+                    if std::mem::take(fresh) {
+                        buf.clear();
+                    }
                     buf.pop();
                 }
                 Input::Func(Func::Enter | Func::Tab | Func::Exit) => {
                     let v = buf.clone();
                     self.inline_edit = None;
+                    // (6.x: left as it was shown, nothing changes)
+                    let was = self.inline_item(c, e).and_then(|it| (it.value)(wp).first().map(|v| v.trim_end_matches("▲▼").trim().to_string()));
+                    if crate::dlg::on() && was.as_deref() == Some(v.as_str()) {
+                        return Outcome::Keep;
+                    }
                     if let Some(Edit::Fields(f)) = self.inline_item(c, e).map(|it| &it.edit) {
                         let f = f.clone();
                         f(wp, vec![v]);
@@ -1078,6 +1280,11 @@ impl Screen for Form {
                     bufs[*sub].push(*c);
                 }
                 Input::Func(Func::Backspace) => {
+                    // (6.x: the value as it came is selected: Backspace
+                    // takes it all, as the first key typed takes its place)
+                    if *fresh && crate::dlg::on() {
+                        bufs[*sub].clear();
+                    }
                     *fresh = false;
                     bufs[*sub].pop();
                 }
@@ -1086,19 +1293,17 @@ impl Screen for Form {
                         *sub += 1;
                         *fresh = true;
                     } else {
-                        let item = &self.items[*it];
-                        if let Edit::Fields(f) = &item.edit {
+                        let (k, vals) = (*it, bufs.clone());
+                        self.editing = None;
+                        if let (Edit::Fields(f), false) = (&self.items[k].edit, self.unchanged(wp, k, &vals)) {
                             let f = f.clone();
-                            let vals = bufs.clone();
-                            self.editing = None;
                             f(wp, vals);
                             wp.after_edit();
                         }
-                        self.editing = None;
                     }
                 }
                 Input::Func(Func::Up) => {
-                    let first = (self.headings && bufs.len() > 1) as usize;
+                    let first = usize::from((self.headings || self.checks.contains(&self.items[*it].key)) && bufs.len() > 1);
                     if *sub > first {
                         *sub -= 1;
                         *fresh = true;
@@ -1108,15 +1313,13 @@ impl Screen for Form {
                 Input::Func(Func::Exit) => {
                     // F7 while typing a value accepts it and returns to the
                     // menu (a second F7 then leaves the menus).
-                    let item = &self.items[*it];
-                    if let Edit::Fields(f) = &item.edit {
+                    let (k, vals) = (*it, bufs.clone());
+                    self.editing = None;
+                    if let (Edit::Fields(f), false) = (&self.items[k].edit, self.unchanged(wp, k, &vals)) {
                         let f = f.clone();
-                        let vals = bufs.clone();
-                        self.editing = None;
                         f(wp, vals);
                         wp.after_edit();
                     }
-                    self.editing = None;
                 }
                 _ => {}
             }
@@ -1161,6 +1364,7 @@ impl Screen for Form {
                     f(wp);
                     wp.after_edit();
                 }
+                self.cancelled = true;
                 Outcome::Close
             }
             Input::Func(Func::Exit) | Input::Func(Func::Cancel) | Input::Func(Func::Enter) | Input::Char('0') | Input::Char(' ') => {
@@ -1335,7 +1539,8 @@ pub fn format_menu(wp: &mut Wp) {
         crate::extras::quickformat(wp);
         return;
     }
-    if crate::fmtmenu::block_protect(wp) {
+    // (6.2: with Block on the Format box opens, Block Protect is 7, 1 there)
+    if !crate::dlg::on() && crate::fmtmenu::block_protect(wp) {
         return;
     }
     let sub = |key: char, label: &'static str, f: fn() -> Box<dyn Screen>| Item { key, labels: vec![label], value: Rc::new(|_| vec![]), edit: Edit::Sub(Rc::new(move |_| f())) };
@@ -1380,6 +1585,9 @@ impl Screen for FormatOverview {
     }
     fn full_screen(&self) -> bool {
         !crate::dlg::on()
+    }
+    fn ok_parent(&self) -> bool {
+        crate::dlg::on()
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match self.form.input(wp, i) {

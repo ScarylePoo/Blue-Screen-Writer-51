@@ -363,7 +363,7 @@ Press the number of a group. In each group screen, the current value of every se
 
 The new setting is inserted as a code at the cursor position.
 
-**With a Block on**, Shift-F8 asks `Protect block?`. Answer **Y** to keep the blocked text together on one page ([Block Pro:On] … [Block Pro:Off]).
+**With a Block on**, Shift-F8 asks `Protect block?` (6.2 interface: it opens the Format box; Block Protect is **7**, **1**). Answer **Y** to keep the blocked text together on one page ([Block Pro:On] … [Block Pro:Off]).
 
 ### 1 Line
 

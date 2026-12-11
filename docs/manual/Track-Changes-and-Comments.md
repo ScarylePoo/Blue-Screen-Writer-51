@@ -30,6 +30,8 @@ Switches change tracking on or off for this document. The status line says `Trac
 - pasting from the clipboard is marked as inserted too;
 - the status line shows **[Track]**.
 
+Changes are marked in the text of the document only. What you type in a footnote, endnote, header, footer, comment, graphics box, a style's codes or Initial Codes is not marked (Accept, Reject, Next Change and the count would not reach it there), and Track On/Off and Compare with Disk Document do nothing while such a screen is open: the message says so (`Exit the footnote or header first (F7)` in a note or header, `Exit this screen first (F7)` in the others).
+
 Inserted text is shown underlined in colour; deleted text is shown struck through. In [Reveal Codes](Reveal-Codes) you see codes like:
 
 ```

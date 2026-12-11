@@ -235,6 +235,8 @@ The Run Merge box gathers every choice of a merge in one place: the files, where
 
 The box keeps its choices until you leave the program.
 
+**6.2 interface.** The box is laid out as in 6.2: **1** to **5** in the box (the file names in fields, Output and Display of Merge Codes as drop-downs), **6** to **8** behind the button **Data File Options...** (**O**), where they are numbered **1** to **3**, and the button **Envelopes...** (**E**). **OK** or **F7** merges; **Enter** on an item changes that item. **Cancel** or **Esc** leaves the box and puts its choices back as they were.
+
 **Output.** *Unused Document* puts the result into a document window that is empty, and switches to it. *Current Document* inserts it at the cursor; if the form is the document on the screen, the result takes its place. *File* writes a file in the format its name says (`.docx`, `.wpd`, `.rtf`…). *Printer* prints the result without showing it.
 
 **Mark Records** shows the records by one field. **Up** and **Down** move; `*` or **Space** marks or unmarks; **1** changes the field shown, **2** marks, **3** unmarks, **4** marks all, **5** unmarks all. **Enter** accepts.
@@ -308,7 +310,7 @@ If the cursor is in a table when you press **Ctrl-F9** with Block on, the blocke
 
 If the cursor is in parallel columns when you press **Ctrl-F9** (with Block on, or **2** Sort and the document on the screen), the rows of those columns are sorted (the screen is headed *Sort Parallel Columns*). Each row of columns is a record and each column a field: a key names the column, the line in it and the word. The rows of columns that follow each other directly are sorted together.
 
-*6.2 interface: **Ctrl-F9**, **2** opens the box **Sort (Source and Destination)** in place of the two questions: **1** Document on Screen or **2** File for the source, **3** Document on Screen or **4** File for the destination, then **Enter**. With Block on, Ctrl-F9 goes straight to Sort, as in 5.1.*
+*6.2 interface: **Ctrl-F9**, **2** opens the box **Sort (Source and Destination)** in place of the two questions: **1** Document on Screen or **2** File for the source, **3** Document on Screen or **4** File for the destination, then **Enter**. The file names stand in fields; the buttons File List and QuickList of 6.2 are shown dim. With Block on, Ctrl-F9 goes straight to Sort, as in 5.1.*
 
 ### The Sort screen
 

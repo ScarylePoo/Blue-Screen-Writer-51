@@ -748,8 +748,7 @@ impl Screen for OvrPrompt {
             let at = self.focus.at;
             let e = crate::dlg::label(g, x + 3, y + 4, "Attributes... Ctrl+F8", at == 1);
             wp.hit(y + 4, x + 3, e, HitAction::Input(Input::Func(Func::Font)));
-            let b = crate::dlg::button(wp, g, x + w - 20, y + 4, "OK", at != 3, Input::Func(Func::Exit));
-            crate::dlg::button(wp, g, b + 2, y + 4, "Cancel", at == 3, Input::Func(Func::Cancel));
+            let b = crate::dlg::ok_cancel(wp, g, x, w, y + 4, at != 3, at == 3, Input::Func(Func::Exit)) + 8;
             g.cursor = Some(match at {
                 1 => (x + 3, y + 4),
                 2 => (x + w - 19, y + 4),

@@ -609,8 +609,56 @@ pub fn options(wp: &Wp, kind: NoteKind) -> Box<dyn Screen> {
         items.push(item('8', vec!["Print ~Continued Message"], Rc::new(|o| vec![yn(o.continued)]), yes_no(|o, y| o.continued = y)));
         items.push(item('9', vec!["Footnotes at ~Bottom of Page"], Rc::new(|o| vec![yn(o.bottom)]), yes_no(|o, y| o.bottom = y)));
     }
+    // 6.2: 1 Spacing Between, 2 Amount to Keep Together, (footnotes) 3
+    // Separator Line, 4 Restart Numbers each Page, 5 at Bottom of Page, 6
+    // Print Continued Message, with OK and Cancel; what 6.2 has elsewhere
+    // keeps a letter the box does not show (the Notes box opens the
+    // styles with T and N, `dlg::chain`)
+    if crate::dlg::on() {
+        let keys = [('1', 'W'), ('3', 'T'), ('4', 'N'), ('5', 'M'), ('6', '4'), ('7', '3'), ('8', '6'), ('9', '5')];
+        let mut v: Vec<Item> = items.into_iter().filter(|it| it.key != '2').collect();
+        for it in v.iter_mut() {
+            if let Some(k) = keys.iter().find(|k| k.0 == it.key) {
+                it.key = k.1;
+            }
+            match it.key {
+                '3' => {
+                    it.labels = vec!["Footnote Separator ~Line..."];
+                    it.value = Rc::new(|_| vec![]);
+                }
+                '4' => it.labels = vec!["Restart Footnote Numbers each ~Page"],
+                '5' => it.labels = vec!["Footnotes at ~Bottom of Page"],
+                '6' => it.labels = vec!["Print ~Continued Message"],
+                'W' => it.labels = vec![if end { "Spacing ~Within Endnotes" } else { "Spacing ~Within Footnotes" }, "        Between"],
+                _ => {}
+            }
+        }
+        v.push(item(
+            '1',
+            vec![if end { "~Spacing Between Endnotes:" } else { "~Spacing Between Footnotes:" }],
+            Rc::new(|o| vec![fmt_inches(o.between)]),
+            fields(|o, v| {
+                if let Some(b) = parse_measure(&v[0]).filter(|b| (0..=4800).contains(b)) {
+                    o.between = b;
+                }
+            }),
+        ));
+        v.push(item(
+            '2',
+            vec![if end { "~Minimum Amount of Endnote to Keep Together:" } else { "~Amount of Footnote to Keep Together:" }],
+            Rc::new(|o| vec![fmt_inches(o.keep)]),
+            fields(|o, v| o.keep = parse_measure(&v[0]).filter(|k| *k >= 0).unwrap_or(o.keep)),
+        ));
+        v.sort_by_key(|it| (!it.key.is_ascii_digit(), it.key));
+        items = v;
+    }
     let mut form = Form::new(if end { "Endnote Options" } else { "Footnote Options" }, items);
     form.value_col = 44;
+    // (6.2: Cancel takes back what the box changed)
+    if crate::dlg::on() {
+        let (s, was) = (st.clone(), was.clone());
+        form.cancel = Some(Rc::new(move |_| *s.borrow_mut() = was.clone()));
+    }
     let st2 = st.clone();
     FormOnClose::new(form, move |wp| {
         let now = st2.borrow().clone();
@@ -988,11 +1036,23 @@ mod tests {
             let mut g = crate::grid::Grid::new(80, 25, wp.theme.normal);
             wp.draw(&mut g);
             let s: String = (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>() + "\n").collect();
-            for want in ["Footnote Options", "Spacing Within Footnotes", "Between Footnotes", "Amount of Note to Keep Together", "Style for Number in Text", "Style for Number in Note", "Footnote Numbering Method", "Start Footnote Numbers each Page", "Line Separating Text and Footnotes", "Print Continued Message", "Footnotes at Bottom of Page", "2-inch Line", "Numbers"] {
+            let wants: &[&str] = if boxes {
+                // (6.2's box: its six items; the rest keeps a letter)
+                &["Footnote Options", "1. Spacing Between Footnotes:", "2. Amount of Footnote to Keep Together:", "3. Footnote Separator Line...", "4. [ ] Restart Footnote Numbers each Page", "5. [X] Footnotes at Bottom of Page", "6. [ ] Print Continued Message", "OK      Cancel"]
+            } else {
+                &["Footnote Options", "Spacing Within Footnotes", "Between Footnotes", "Amount of Note to Keep Together", "Style for Number in Text", "Style for Number in Note", "Footnote Numbering Method", "Start Footnote Numbers each Page", "Line Separating Text and Footnotes", "Print Continued Message", "Footnotes at Bottom of Page", "2-inch Line", "Numbers"]
+            };
+            for want in wants {
                 assert!(s.contains(want), "no {want} ({boxes}) in\n{s}");
             }
             // 5 Method: 2 Letters; 6 each Page: Yes; 7 Line: 3 Margin to Margin; 9 Bottom: No; 1 spacing
-            keys(&mut wp, "526y739n11.5");
+            // (6.2: M Method, 4 each Page, 3 Separator Line, 5 Bottom, W spacing)
+            keys(&mut wp, if boxes { "m2433" } else { "526y739n" });
+            if boxes {
+                keys(&mut wp, "5");
+                assert!(screen(&wp).join("\n").contains("4. [X] Restart") && screen(&wp).join("\n").contains("5. [ ] Footnotes at Bottom"), "{}", screen(&wp).join("\n"));
+            }
+            keys(&mut wp, if boxes { "w1.5" } else { "11.5" });
             wp.input(Input::Func(Func::Enter));
             keys(&mut wp, "0.2");
             wp.input(Input::Func(Func::Enter));
@@ -1018,8 +1078,9 @@ mod tests {
             let mut g = crate::grid::Grid::new(80, 25, wp.theme.normal);
             wp.draw(&mut g);
             let s: String = (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>() + "\n").collect();
-            assert!(s.contains("Endnote Options") && s.contains("Endnote Numbering Method") && !s.contains("Bottom of Page"), "{s}");
-            keys(&mut wp, "53+");
+            // (6.2: its two items; M the Method it keeps without showing it)
+            assert!(s.contains("Endnote Options") && s.contains(if boxes { "2. Minimum Amount of Endnote to Keep Together:" } else { "Endnote Numbering Method" }) && !s.contains("Bottom of Page"), "{s}");
+            keys(&mut wp, if boxes { "m3+" } else { "53+" });
             wp.input(Input::Func(Func::Enter));
             wp.input(Input::Func(Func::Exit));
             assert_eq!(wp.ed_ref().doc.els[4], opt(true, |o| {
@@ -1496,7 +1557,8 @@ mod tests {
             wp.input(Input::Func(Func::Footnote));
             keys(&mut wp, "14");
             // 3 Style for Number in Text: italic around it (Ctrl-F8, Appearance, Italic), bold too (F6)
-            keys(&mut wp, "3");
+            // (6.2: T, a letter its box does not show)
+            keys(&mut wp, if boxes { "t" } else { "3" });
             let s = screen(&wp);
             assert!(s.iter().any(|l| l.contains("[SUPRSCPT][Note Num][suprscpt]")), "{boxes}: {s:?}");
             let italic = if boxes { "34" } else { "24" };
@@ -1511,7 +1573,7 @@ mod tests {
             assert!(screen(&wp).iter().any(|l| l.contains("[Note Num][suprscpt][bold][italc]")), "{boxes}: {:?}", screen(&wp));
             wp.input(Input::Func(Func::Enter));
             // 4 Style for Number in Note: [Tab], the number (Ctrl-F7), ". "
-            keys(&mut wp, "4");
+            keys(&mut wp, if boxes { "n" } else { "4" });
             wp.input(Input::Func(Func::Home));
             wp.input(Input::Func(Func::DelEol));
             wp.input(Input::Func(Func::Tab));
@@ -1519,7 +1581,7 @@ mod tests {
             keys(&mut wp, ". ");
             wp.input(Input::Func(Func::Enter));
             // a style without the number is not taken
-            keys(&mut wp, "4");
+            keys(&mut wp, if boxes { "n" } else { "4" });
             wp.input(Input::Func(Func::Home));
             wp.input(Input::Func(Func::DelEol));
             keys(&mut wp, "x");

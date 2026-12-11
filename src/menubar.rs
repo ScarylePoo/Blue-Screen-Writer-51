@@ -24,6 +24,8 @@ enum When {
     NotRecording,
     /// no Block, and something cut or copied to paste (6.2: Paste is dim without)
     Paste,
+    /// never: what 6.2 has and this program has not (shown dim)
+    Never,
 }
 
 enum Act {
@@ -68,6 +70,10 @@ const fn tbl(label: &'static str, key: &'static str, keys: &'static [Input]) -> 
     Mi { label, key, act: Act::Keys(keys), when: When::Table }
 }
 const SEP: Mi = Mi { label: "", key: "", act: Act::Sep, when: When::Always };
+/// An item of 6.2 that this program has not: dim.
+const fn off(label: &'static str) -> Mi {
+    Mi { label, key: "", act: Act::Call(|_| {}), when: When::Never }
+}
 
 const fn f(x: Func) -> Input {
     Input::Func(x)
@@ -582,17 +588,17 @@ const FILE62: &[Mi] = &[
     sub("~Master Document", "Alt+F5", MASTER62),
     sub("Compare ~Documents", "Alt+F5", COMPARE62),
     it("S~ummary...", "", &[f(F::Format), c('d'), c('s')]),
-    sub("Pass~word", "", PASSWORD),
     SEP,
-    // (as many rows as 6.2's File menu, which fills 25 lines: Revisions is
-    // under Compare Documents, and Setup shares a group with Print)
+    // (the rows of 6.2's File menu, which fills the screen: Revisions is
+    // under Compare Documents, a password is given in the box Save As, F8)
     sub("Se~tup", "Shft+F1", SETUP62),
+    SEP,
     it("~Print...", "Shft+F7", &[f(F::Print)]),
     it("Print Pre~view...", "Shft+F7", &[f(F::Print), c('v')]),
     SEP,
     it("~Go to Shell...", "Ctrl+F1", &[f(F::Shell)]),
     it("E~xit...", "F7", &[f(F::Exit)]),
-    call("Exit A~ll Docs...", "", exit_all),
+    call("Exit A~ll Docs...", "Home,F7", exit_all),
 ];
 const EDIT62: &[Mi] = &[
     it("~Undo", "Ctrl+Z", &[f(F::CtrlLetter('Z'))]),
@@ -661,7 +667,11 @@ const VIEW62: &[Mi] = &[
     call("~Horizontal Scroll Bar", "", |wp| crate::setup::change(wp, |s| s.hscroll_bar = !s.hscroll_bar)),
     call("~Vertical Scroll Bar", "", toggle_scroll_bar),
     SEP,
-    it("~Screen Setup...", "Shft+F1", &[f(F::Setup), c('d'), c('s')]),
+    // (6.2 shows Ctrl+F3: its Screen box, Setup)
+    call("~Screen Setup...", "Ctrl+F3", |wp| {
+        let s = crate::setup::screen_setup62();
+        wp.push(s);
+    }),
 ];
 const ENDNOTE62: &[Mi] = &[
     it("~Create", "", &[f(F::Footnote), c('e'), c('1')]),
@@ -741,11 +751,6 @@ const XREF62: &[Mi] = &[
     it("~Target", "", &[f(F::MarkText), c('t'), c('t')]),
     it("~Both", "", &[f(F::MarkText), c('t'), c('b')]),
 ];
-const TOA62: &[Mi] = &[
-    blk("Mark ~Short", "", &[f(F::MarkText), c('4')]),
-    blk("Mark ~Full", "", &[f(F::MarkText), c('4')]),
-    nob("Short F~orm", "", &[f(F::MarkText), c('t'), c('s')]),
-];
 const MASTER62: &[Mi] = &[
     it("~Expand", "", &[f(F::MarkText), c('m'), c('e')]),
     it("~Condense", "", &[f(F::MarkText), c('m'), c('c')]),
@@ -760,36 +765,40 @@ const COMPARE62: &[Mi] = &[
     it("Re~ject All Changes", "", &[f(F::MarkText), c('c'), c('6')]),
     SEP,
     it("Re~visions...", "", &[f(F::TextInOut), c('6')]),
-];
-const MARK62: &[Mi] = &[
-    it("~Index", "Alt+F5", &[f(F::MarkText), c('t'), c('i')]),
-    blk("Table of ~Contents", "", &[f(F::MarkText), c('1')]),
-    blk("~List", "", &[f(F::MarkText), c('2')]),
-    sub("Cross-~Reference", "Alt+F5", XREF62),
-    sub("Table of ~Authorities", "", TOA62),
-    SEP,
-    // (the letter of a group of the box twice: its own box)
-    it("~Define...", "Alt+F5", &[f(F::MarkText), c('d'), c('d')]),
-    it("~Generate...", "Alt+F5", &[f(F::MarkText), c('g')]),
-    SEP,
-    it("~Bookmark...", "Alt+F5", &[f(F::MarkText), c('b')]),
-    it("~Hypertext...", "Alt+F5", &[f(F::MarkText), c('h')]),
-    it("Hidden Te~xt...", "Alt+F5", &[f(F::MarkText), c('i')]),
-    SEP,
+    // (Mark Text of 6.2's Mark box, Alt-F5)
     it("~Track Changes...", "Alt+F5", &[f(F::MarkText), c('c')]),
 ];
+// Index, Table of Contents, List (6.2: each with Mark and Define); the
+// Define box of the Mark box (Alt-F5) has them as 1 ToC, 2 List, 3 Index,
+// 4 ToA
+const INDEX62: &[Mi] = &[it("~Mark...", "", &[f(F::MarkText), c('t'), c('i')]), it("~Define...", "", &[f(F::MarkText), c('d'), c('d'), c('3')])];
+const TOC62: &[Mi] = &[blk("~Mark...", "", &[f(F::MarkText), c('1')]), it("~Define...", "", &[f(F::MarkText), c('d'), c('d'), c('1')])];
+const LIST62: &[Mi] = &[blk("~Mark...", "", &[f(F::MarkText), c('2')]), it("~Define...", "", &[f(F::MarkText), c('d'), c('d'), c('2')])];
+const TOA62: &[Mi] = &[
+    blk("Mark ~Short", "", &[f(F::MarkText), c('4')]),
+    blk("Mark ~Full", "", &[f(F::MarkText), c('4')]),
+    nob("Short F~orm", "", &[f(F::MarkText), c('t'), c('s')]),
+    it("~Define...", "", &[f(F::MarkText), c('d'), c('d'), c('4')]),
+];
+// Tools, Merge (6.2: Shift-F9 the codes, Ctrl-F9 the merge itself)
+const MERGE62: &[Mi] = &[it("~Run...", "Ctrl+F9", &[f(F::MergeSort), c('1')]), it("~Define...", "Shft+F9", &[f(F::MergeCodes)])];
+// (the groups of 6.2; Sound Clip, which this program has not, left out)
 const TOOLS62: &[Mi] = &[
     // (Alt-F1 is the Writing Tools box in this interface)
     it("~Writing Tools...", "Alt+F1", &[f(F::Thesaurus)]),
     SEP,
     sub("~Macro", "", MACRO62),
     sub("~Outline", "Ctrl+F5", OUTLINE62),
-    it("Me~rge Codes...", "Shft+F9", &[f(F::MergeCodes)]),
-    it("M~erge...", "Ctrl+F9", &[f(F::MergeSort), c('1')]),
+    sub("M~erge", "Shft+F9", MERGE62),
     it("~Sort...", "Ctrl+F9", &[f(F::MergeSort), c('2')]),
     sub("~Date", "Shft+F5", DATE62),
     SEP,
-    sub("Mar~k Text", "Alt+F5", MARK62),
+    sub("~Index", "Alt+F5", INDEX62),
+    sub("Table of ~Contents", "Alt+F5", TOC62),
+    sub("~List", "Alt+F5", LIST62),
+    sub("Cross-~Reference", "Alt+F5", XREF62),
+    sub("Table of ~Authorities", "", TOA62),
+    it("~Generate...", "Alt+F5", &[f(F::MarkText), c('g')]),
     SEP,
     sub("Mat~h", "Alt+F7", MATH),
     it("S~preadsheet...", "Alt+F7", &[f(F::ColumnsTable), c('s'), c('s')]),
@@ -799,15 +808,23 @@ const TOOLS62: &[Mi] = &[
 // With the cursor in a table, the key of Table Edit (Alt-F11) goes
 // straight to Table Edit, and these feed its keys.
 const TE: Input = f(F::Other(crate::keys::K62_TABLE_EDIT));
+// (Multiple Tables, Floating Cell and Calculate as 6.2 has them; 6.2's
+// Reformat All Numbers is not in this program)
+const MULTI62: &[Mi] = &[off("~Reformat All Numbers"), call("~Join", "", |wp| crate::tables::tblops::join_or_split(wp, false)), call("~Split", "", |wp| crate::tables::tblops::join_or_split(wp, true))];
+const FLOAT62: &[Mi] = &[call("~Create...", "", floating_cell), call("~Edit...", "", floating_cell)];
+const CALC62: &[Mi] = &[call("~All", "", |wp| crate::math::recalc(wp, false)), tbl("~Current Table", "", &[TE, c('a')])];
 const TABLE62: &[Mi] = &[
     it("~Create Table...", "Alt+F7", &[f(F::ColumnsTable), c('2'), c('1')]),
-    it("~Edit...", "Alt+F7", &[f(F::ColumnsTable), c('2'), c('2')]),
+    it("~Edit...", "Alt+F11", &[TE]),
+    sub("Multi~ple Tables", "", MULTI62),
+    sub("Floatin~g Cell", "", FLOAT62),
     SEP,
     tbl("~Insert...", "Ins", &[TE, f(F::Typeover)]),
     tbl("~Delete...", "Del", &[TE, f(F::Del)]),
-    tbl("Mo~ve/Copy...", "Ctrl+F4", &[TE, f(F::Move)]),
     tbl("~Join Cells", "", &[TE, c('7')]),
     tbl("~Split Cell(s)", "", &[TE, c('8')]),
+    // (Move, Cell, Copy: the box Copy Cell)
+    tbl("Cop~y Cell...", "", &[TE, f(F::Move), c('4'), c('p')]),
     SEP,
     // (Table Edit of 6.2: 1 Cell, 2 Column, 3 Row, 4 Table, 5 Formula, 6 Lines/Fill)
     tbl("Cell ~Format...", "", &[TE, c('1')]),
@@ -816,11 +833,13 @@ const TABLE62: &[Mi] = &[
     tbl("~Table Format...", "", &[TE, c('4')]),
     tbl("~Lines/Fill...", "", &[TE, c('6')]),
     SEP,
-    tbl("C~alculate", "", &[TE, c('a')]),
+    sub("C~alculate", "", CALC62),
+    // (with Block on: the cells of the block, as Table Edit's AutoFill)
+    tbl("A~utoFill", "", &[TE, c('u')]),
     tbl("For~mula...", "", &[TE, c('5')]),
-    // (the box Table Formula: F5 Functions)
-    tbl("F~unctions...", "", &[TE, c('5'), f(F::List)]),
     tbl("~Names...", "", &[TE, c('n')]),
+    // (Column Format, Size Column To Fit, OK)
+    tbl("Si~ze Column to Fit", "", &[TE, c('2'), c('z'), f(F::Exit)]),
 ];
 /// Edit, Redo: what Undo took back last.
 fn redo(wp: &mut Wp) {
@@ -1221,15 +1240,26 @@ pub fn run_path(wp: &mut Wp, path: &str) -> bool {
         return false;
     }
     match m.act {
-        Act::Keys(keys) => {
-            for k in keys {
-                wp.input(k.clone());
-            }
-        }
+        Act::Keys(keys) => feed(wp, keys),
         Act::Call(f) => f(wp),
         _ => return false,
     }
     true
+}
+
+/// The keys of an item fed in.  The 6.2 interface: a box the keys open on
+/// the way to the one the item names (Format for Layout, Other) does not
+/// stay under it: the item opens its box alone, as in the real 6.2, and
+/// F7 or OK there goes back to the document.
+fn feed(wp: &mut Wp, keys: &[Input]) {
+    let base = wp.screens.len();
+    for k in keys {
+        wp.input(k.clone());
+        while crate::dlg::on() && wp.screens.len() >= base + 2 && wp.screens[wp.screens.len() - 2].ok_parent() {
+            let at = wp.screens.len() - 2;
+            wp.screens.remove(at);
+        }
+    }
 }
 
 fn first_item(items: &[Mi]) -> usize {
@@ -1263,6 +1293,7 @@ impl MenuBar {
             When::Recording => wp.recording.is_some(),
             When::NotRecording => wp.recording.is_none(),
             When::Paste => !block && crate::move62::can_paste(wp),
+            When::Never => false,
             When::Table => {
                 let e = wp.ed_ref();
                 crate::tables::table_at(&e.doc.els, e.cursor).is_some()
@@ -1310,9 +1341,7 @@ impl MenuBar {
             }
             Act::Sep => Outcome::Keep,
             Act::Keys(keys) => {
-                for k in keys {
-                    wp.input(k.clone());
-                }
+                feed(wp, keys);
                 Outcome::Close
             }
             Act::Call(func) => {
@@ -1653,9 +1682,8 @@ mod tests {
                 wp.input(Input::Func(Func::Left));
             }
         }
-        for k in keys {
-            wp.input(k.clone());
-        }
+        // (as the menu bar feeds them)
+        feed(&mut wp, keys);
         wp
     }
 
@@ -1742,7 +1770,6 @@ mod tests {
             (true, &["File", "Setup", "Environment"], "3. Units of Measure"),
             (true, &["File", "Print"], "═ Print ═"),
             (true, &["Edit", "Bookmark"], "3.→Create..."),
-            (true, &["View", "Screen Setup"], "4. Window Options"),
             (true, &["Layout", "Character"], "Character Format"),
             (true, &["Layout", "Page"], "Page Format"),
             (true, &["Layout", "Document"], "Document Format"),
@@ -1756,16 +1783,15 @@ mod tests {
             (true, &["Layout", "Comment", "Create"], "Comment"),
             (true, &["Tools", "Outline", "On"], "[Outline On]"),
             (true, &["Tools", "Date", "Code"], "[Date:"),
-            (true, &["Tools", "Merge"], "Run Merge"),
-            (true, &["Tools", "Mark Text", "Index"], "Index heading"),
-            (true, &["Tools", "Mark Text", "Cross-Reference", "Reference"], "Tie Reference to"),
-            (true, &["Tools", "Mark Text", "Table of Authorities", "Short Form"], "Short Form"),
-            (true, &["Tools", "Mark Text", "Define"], "1. Define Table of Contents"),
-            (true, &["Tools", "Mark Text", "Generate"], "Continue?"),
-            (true, &["Tools", "Mark Text", "Bookmark"], "3.→Create..."),
-            (true, &["Tools", "Mark Text", "Hypertext"], "1. Create Link..."),
-            (true, &["Tools", "Mark Text", "Hidden Text"], "Show All Hidden Text"),
-            (true, &["Tools", "Mark Text", "Track Changes"], "Track On/Off"),
+            (true, &["Tools", "Merge", "Run"], "Run Merge"),
+            (true, &["Tools", "Index", "Mark"], "Index heading"),
+            (true, &["Tools", "Index", "Define"], "Concordance File"),
+            (true, &["Tools", "Table of Contents", "Define"], "Table of Contents Definition"),
+            (true, &["Tools", "Cross-Reference", "Reference"], "Tie Reference to"),
+            (true, &["Tools", "Table of Authorities", "Short Form"], "Short Form"),
+            (true, &["Tools", "Generate"], "Continue?"),
+            (true, &["Tools", "Hypertext"], "1. Create Link..."),
+            (true, &["File", "Compare Documents", "Track Changes"], "Track On/Off"),
             (true, &["Tools", "Math", "Define"], "Math Definition"),
             (true, &["Tools", "Spreadsheet"], "1. Import"),
             (true, &["Tools", "Hypertext"], "1. Create Link..."),
@@ -1824,15 +1850,15 @@ mod tests {
         let cases: &[(&str, &str)] = &[
             ("Insert", "1. (•) Columns"),
             ("Delete", "1. (■) Columns"),
-            ("Move/Copy", " Retrieve "),
             ("Cell Format", "9. [ ] Ignore When Calculating"),
             ("Column Format", "8. Width"),
             ("Row Format", "7. [ ] Header Row"),
             ("Table Format", "P. Position"),
             ("Lines/Fill", "Table Lines"),
-            ("Calculate", "1 Cell  2 Column  3 Row"),
+            ("Copy Cell", "1. (■) To Cell"),
+            ("AutoFill", "Block the cells first"),
+            ("Size Column to Fit", "1 Cell  2 Column  3 Row"),
             ("Formula", "Table Formula"),
-            ("Functions", "ABS(number)"),
             ("Names", "4. Table"),
             ("Split Cell(s)", "not joined"),
             ("Join Cells", "Block the cells first"),
@@ -1847,6 +1873,12 @@ mod tests {
             let (s, m) = (screen(&wp), wp.message.clone().unwrap_or_default());
             assert!(s.contains(want) || m.contains(want), "{item}: no \"{want}\" in {m}\n{s}");
         }
+        // Calculate, Current Table: Table Edit, the table calculated
+        let mut wp = fed(true, false, &[f(F::Enter), f(F::ColumnsTable), c('2'), c('1'), c('3'), f(F::Enter), c('3'), f(F::Enter), f(F::Enter), f(F::Exit)]);
+        for k in keys_of(TABLE62, &["Calculate", "Current Table"]) {
+            wp.input(k.clone());
+        }
+        assert!(screen(&wp).contains("1 Cell  2 Column  3 Row"), "{}", screen(&wp));
         crate::dlg::set(false);
     }
 
@@ -1987,9 +2019,8 @@ mod tests {
         let b = recording(fed(boxes, block, pre));
         let (bs, bd) = (screen(&b), crate::ui::els_to_prompt(&b.ed_ref().doc.els));
         let mut wp = recording(fed(boxes, block, pre));
-        for i in k {
-            wp.input(i.clone());
-        }
+        // (as the menu bar feeds them)
+        feed(&mut wp, k);
         let (s, d) = (screen(&wp), crate::ui::els_to_prompt(&wp.ed_ref().doc.els));
         let titles: Vec<String> = s.lines().filter_map(|l| l.find("═ ").and_then(|p| l[p + "═ ".len()..].split(" ═").next().map(|t| t.to_string()))).filter(|t| !t.is_empty() && !bs.contains(&format!("═ {t} ═"))).collect();
         if let Some(t) = titles.last() {
@@ -2198,8 +2229,6 @@ mod tests {
         (true, "File > Compare Documents > Reject All Changes", "╔═"),
         (true, "File > Compare Documents > Revisions", "Documents that were never saved"),
         (true, "File > Summary", "═ Document Summary ═"),
-        (true, "File > Password > Add/Change", "Enter Password:"),
-        (true, "File > Password > Remove", ""),
         (true, "File > Setup > Mouse", "═ Mouse ═"),
         (true, "File > Setup > Display", "═ Display ═"),
         (true, "File > Setup > Environment", "═ Environment ═"),
@@ -2235,7 +2264,6 @@ mod tests {
         (true, "View > Zoom > Larger Text", ""),
         (true, "View > Zoom > Smaller Text", ""),
         (true, "View > Zoom > Smallest Text", ""),
-        (true, "View > Screen Setup", "═ Screen Setup ═"),
         (true, "Layout > Character", "═ Character Format ═"),
         (true, "Layout > Line", "═ Line Format ═"),
         (true, "Layout > Page", "═ Page Format ═"),
@@ -2284,27 +2312,27 @@ mod tests {
         (true, "Tools > Outline > Copy Family", "ERROR: No paragraph number found"),
         (true, "Tools > Outline > Delete Family", "ERROR: No paragraph number found"),
         (true, "Tools > Outline > Outline Style", "═ Outline Style List ═"),
-        (true, "Tools > Merge Codes", "═ Merge Codes ═"),
-        (true, "Tools > Merge", "═ Run Merge ═"),
+        (true, "Tools > Merge > Run", "═ Run Merge ═"),
+        (true, "Tools > Merge > Define", "═ Merge Codes ═"),
+        (true, "Tools > Index > Mark", "═ Index heading ═"),
+        (true, "Tools > Index > Define", "═ Concordance File ═"),
+        (true, "Tools > Table of Contents > Mark", "═ ToC Level ═"),
+        (true, "Tools > Table of Contents > Define", "Table of Contents Definition"),
+        (true, "Tools > List > Mark", "═ List Number ═"),
+        (true, "Tools > List > Define", "═ List Number (1-10) ═"),
+        (true, "Tools > Cross-Reference > Reference", "═ Tie Reference to ═"),
+        (true, "Tools > Cross-Reference > Target", "═ Target Name ═"),
+        (true, "Tools > Cross-Reference > Both", "═ Tie Reference to ═"),
+        (true, "Tools > Table of Authorities > Mark Short", "═ ToA Section Number (Press Enter for Short Form only) ═"),
+        (true, "Tools > Table of Authorities > Mark Full", "═ ToA Section Number (Press Enter for Short Form only) ═"),
+        (true, "Tools > Table of Authorities > Short Form", "═ Short Form ═"),
+        (true, "Tools > Table of Authorities > Define", "═ Section Number (1-16) ═"),
+        (true, "Tools > Generate", "╔═"),
+        (true, "File > Compare Documents > Track Changes", "═ Track (off, 0 changes) ═"),
         (true, "Tools > Sort", "═ Sort (Source and Destination) ═"),
         (true, "Tools > Date > Text", ""),
         (true, "Tools > Date > Code", "[Date:3 1, 4]"),
         (true, "Tools > Date > Format", "═ Date Format ═"),
-        (true, "Tools > Mark Text > Index", "═ Index heading ═"),
-        (true, "Tools > Mark Text > Table of Contents", "═ ToC Level ═"),
-        (true, "Tools > Mark Text > List", "═ List Number ═"),
-        (true, "Tools > Mark Text > Cross-Reference > Reference", "═ Tie Reference to ═"),
-        (true, "Tools > Mark Text > Cross-Reference > Target", "═ Target Name ═"),
-        (true, "Tools > Mark Text > Cross-Reference > Both", "═ Tie Reference to ═"),
-        (true, "Tools > Mark Text > Table of Authorities > Mark Short", "═ ToA Section Number (Press Enter for Short Form only) ═"),
-        (true, "Tools > Mark Text > Table of Authorities > Mark Full", "═ ToA Section Number (Press Enter for Short Form only) ═"),
-        (true, "Tools > Mark Text > Table of Authorities > Short Form", "═ Short Form ═"),
-        (true, "Tools > Mark Text > Define", "═ Define ═"),
-        (true, "Tools > Mark Text > Generate", "╔═"),
-        (true, "Tools > Mark Text > Bookmark", "═ Bookmark ═"),
-        (true, "Tools > Mark Text > Hypertext", "═ Hypertext ═"),
-        (true, "Tools > Mark Text > Hidden Text", "═ Hidden Text ═"),
-        (true, "Tools > Mark Text > Track Changes", "═ Track (off, 0 changes) ═"),
         (true, "Tools > Math > On", "[Math On]"),
         (true, "Tools > Math > Off", "[Math Off]"),
         (true, "Tools > Math > Define", "Math Definition           Use arrow keys"),
@@ -2317,7 +2345,6 @@ mod tests {
         (true, "Table > Edit", "ERROR: Not in a table"),
         (true, "Table > Insert", "═ Insert ═"),
         (true, "Table > Delete", "═ Delete ═"),
-        (true, "Table > Move/Copy", "═ Move ═"),
         (true, "Table > Join Cells", "═ Table_A ═"),
         (true, "Table > Split Cell(s)", "═ Table_A ═"),
         (true, "Table > Cell Format", "═ Cell Format ═"),
@@ -2325,9 +2352,11 @@ mod tests {
         (true, "Table > Row Format", "═ Row Format ═"),
         (true, "Table > Table Format", "═ Table Format ═"),
         (true, "Table > Lines/Fill", "═ Table Lines ═"),
-        (true, "Table > Calculate", "═ Table_A ═"),
+        (true, "Table > Calculate > Current Table", "═ Table_A ═"),
+        (true, "Table > Copy Cell", "═ Copy Cell ═"),
+        (true, "Table > AutoFill", "═ Table_A ═"),
+        (true, "Table > Size Column to Fit", "═ Table_A ═"),
         (true, "Table > Formula", "═ Table Formula ═"),
-        (true, "Table > Functions", "═ Functions ═"),
         (true, "Table > Names", "═ Names ═"),
         (true, "Graphics > Graphics Boxes > Create", "═ Create Graphics Box ═"),
         (true, "Graphics > Graphics Boxes > Edit", "═ Which Box to Edit ═"),
@@ -2541,7 +2570,8 @@ mod tests {
         let plain = fed(true, false, &[]);
         let table = fed(true, false, &[f(F::Enter), f(F::ColumnsTable), c('2'), c('1'), c('3'), f(F::Enter), c('3'), f(F::Enter), f(F::Enter), f(F::Exit)]);
         for m in TABLE62.iter().filter(|m| !matches!(m.act, Act::Sep)) {
-            let always = ["~Create Table...", "~Edit..."].contains(&m.label);
+            // (6.2: the submenus open outside a table too)
+            let always = ["~Create Table...", "~Edit...", "Multi~ple Tables", "Floatin~g Cell", "C~alculate"].contains(&m.label);
             assert_eq!(MenuBar::enabled(&plain, m), always, "{}", m.label);
             assert!(MenuBar::enabled(&table, m), "{}", m.label);
         }

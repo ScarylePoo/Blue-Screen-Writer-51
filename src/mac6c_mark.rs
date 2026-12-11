@@ -445,7 +445,13 @@ fn master_condense(wp: &mut Wp, only: Option<String>, save: bool) -> R {
     }
     let mut errs = vec![];
     for (f, sub) in subs.into_iter().filter(|_| save) {
-        let p = crate::marktext::path_for(wp, &f);
+        let p = match crate::mac6c::file_ok(crate::marktext::path_for(wp, &f)) {
+            Ok(p) => p,
+            Err(_) => {
+                errs.push(format!("{f}: not saved"));
+                continue;
+            }
+        };
         // the subdocument keeps its own page setup
         let mut d = crate::fileio::load(&p).unwrap_or_else(|_| {
             let mut d = Document::new();
@@ -985,7 +991,7 @@ fn sort(wp: &mut Wp, a: &Args) -> R {
         };
         (all[r.0..r.1].to_vec(), Some(r), table)
     } else {
-        match crate::fileio::load(&wp.resolve_path(&src)) {
+        match crate::fileio::load(&crate::mac6c::file_path(wp, &src)?) {
             Ok(d) => (d.els, None, false),
             Err(e) => return err(&format!("File not found — {src} ({e})")),
         }
@@ -1003,7 +1009,7 @@ fn sort(wp: &mut Wp, a: &Args) -> R {
         (false, _) => {
             let mut d = Document::new();
             d.els = sorted;
-            if let Err(e) = crate::fileio::save(&wp.resolve_path(&dst), &d) {
+            if let Err(e) = crate::fileio::save(&crate::mac6c::file_path(wp, &dst)?, &d) {
                 return err(&e.to_string());
             }
         }
@@ -1103,6 +1109,16 @@ fn merge_show(wp: &mut Wp, mode: u8) -> R {
 
 // ---------------------------------------------------------------- commands
 
+fn note_number_display(wp: &mut Wp, _: &Args) -> R {
+    // (the text of a footnote or endnote is being edited, nothing over it: the sub-editor
+    // on top is a note's, whoever opened it; a header or a box's text is no note)
+    let in_note = in_sub(wp) && crate::subedit::current(wp).is_some_and(|s| s.sub_kind() == crate::subedit::SubKind::Note);
+    if !in_note {
+        return err("Not in the text of a footnote or endnote");
+    }
+    ed(wp, |e| e.insert_els(&[crate::notes::num_code()]))
+}
+
 pub const CMDS: &[(&str, H)] = &[
     // ---- footnotes and endnotes
     ("FootnoteCreate", |wp, _| note_create(wp, NoteKind::Foot)),
@@ -1128,6 +1144,9 @@ pub const CMDS: &[(&str, H)] = &[
         let n = note_number(wp, true) as i64;
         note_new_number(wp, true, n.max(1))
     }),
+    // (in the text of a note: its number there, the `[Note Num]` code)
+    ("FootnoteNumberDisplay", note_number_display),
+    ("EndnoteNumberDisplay", note_number_display),
     ("FootnoteNumberMethod", |wp, a| note_method(wp, a, false)),
     ("EndnoteNumberMethod", |wp, a| note_method(wp, a, true)),
     ("FootnotePosition", |wp, a| {
@@ -1306,7 +1325,7 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     ("DocCompare", |wp, a| {
         // (the comparison is by words whatever the unit asked for)
-        let p = wp.resolve_path(&a.s(0));
+        let p = crate::mac6c::file_path(wp, &a.s(0))?;
         match crate::fileio::load(&p) {
             Ok(old) => crate::track::compare_into_current(wp, &old),
             Err(e) => return err(&format!("File not found — {} ({e})", a.s(0))),
@@ -1842,7 +1861,7 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     // the styles of a file come into the document (those of the same name are replaced)
     ("StyleRetrieve", |wp, a| {
-        let p = wp.resolve_path(a.s(0).trim());
+        let p = crate::mac6c::file_path(wp, &a.s(0))?;
         match crate::styles::load_library(&p) {
             Ok(lib) => {
                 crate::styles::merge_styles(&mut wp.ed().doc, lib, true);
@@ -1856,7 +1875,7 @@ pub const CMDS: &[(&str, H)] = &[
         if name.is_empty() {
             return err(INVALID);
         }
-        let p = wp.resolve_path(&name);
+        let p = crate::mac6c::file_path(wp, &name)?;
         match crate::styles::save_library(&p, &wp.ed_ref().doc.styles) {
             Ok(()) => ok(),
             Err(e) => err(&e.to_string()),
@@ -1985,14 +2004,18 @@ pub const CMDS: &[(&str, H)] = &[
             Some(k) => v[k] = d,
             None => v.push(d),
         }
-        crate::fmt::save_papers(&v);
+        if crate::mac6c::settings_files() {
+            crate::fmt::save_papers(&v);
+        }
         ok()
     }),
     ("LabelsDelete", |_, a| {
         let Some(k) = labels_named(&a.s(1)) else { return err("Labels not found") };
         let mut v = crate::fmt::load_papers();
         v.remove(k);
-        crate::fmt::save_papers(&v);
+        if crate::mac6c::settings_files() {
+            crate::fmt::save_papers(&v);
+        }
         ok()
     }),
     // ---- sort

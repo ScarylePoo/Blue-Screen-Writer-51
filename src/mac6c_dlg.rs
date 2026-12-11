@@ -225,7 +225,14 @@ pub const CMDS: &[(&str, H)] = &[
                     return None;
                 }
                 let els = wp.ed_ref().block_els().unwrap_or_else(|| wp.ed_ref().doc.els.clone());
-                let p = crate::fileio::with_default_ext(&wp.resolve_path(s.trim()));
+                let p = match crate::mac6c::file_path(wp, &s) {
+                    Ok(p) => crate::fileio::with_default_ext(&p),
+                    Err(Stop::Error(m)) => {
+                        wp.flash(&format!("ERROR: {m}"));
+                        return None;
+                    }
+                    Err(_) => return None,
+                };
                 if let Err(e) = crate::fileio::append(&p, &els) {
                     wp.flash(&format!("ERROR: {e}"));
                     return None;
@@ -724,7 +731,7 @@ mod tests {
             assert!(t.contains("Head") && t.matches('[').count() == 2 && t.contains('2'), "{ui}: {t}");
             // a screen opened and left again with ExitDlg; the macro goes on without a key
             assert_eq!(run("DLGINPUT(On!) FormatLineDlg ExitDlg DLGINPUT(Off!) Type(\"z\")"), "z", "{ui}");
-            // Exit leaves the whole Format menu at once (as the key does); Cancel closes one box
+            // ExitDlg leaves the whole Format menu at once (measured in the real 6.2; the F7 key comes back to Format); Cancel closes one box
             assert_eq!(run("DLGINPUT(On!) FormatDlg FormatOtherDlg ExitDlg DLGINPUT(Off!) Type(\"z\")"), "z", "{ui}");
             assert_eq!(run("DLGINPUT(On!) FormatDlg FormatOtherDlg CancelKey CancelKey DLGINPUT(Off!) Type(\"z\")"), "z", "{ui}");
             // a second Exit is the key in the document: it asks to save, and the macro's text goes there

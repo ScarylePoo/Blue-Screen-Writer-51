@@ -323,8 +323,7 @@ impl Screen for FieldNames {
         g.text(x + 4, y + 18, "Del: remove that name      Cancel: leave", st);
         let _ = hi;
         let at = self.focus.at;
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", at != 2, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", at == 2, Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, at != 2, at == 2, Input::Func(Func::Exit)) + 8;
         g.cursor = Some(match at {
             1 => (x + w - 19, y + h - 2),
             2 => (b + 3, y + h - 2),
@@ -387,16 +386,19 @@ const OUTPUTS: [&str; 4] = ["Current Document", "Unused Document", "Printer", "F
 const ON_SCREEN: &str = "(Document on Screen)";
 const NO_DATA: &str = "(None)";
 
-/// The Run Merge box (6.x): Ctrl-F9, 1 in the 6.x interface; Ctrl-F9, R in the 5.1 one.
-pub fn run_box(_wp: &mut Wp) -> Box<dyn Screen> {
+/// The items of the Run Merge box.
+fn run_items() -> Vec<Item> {
     fn item(key: char, label: &'static str, value: impl Fn(&RunOpts, &Wp) -> String + 'static, edit: Edit) -> Item {
         Item { key, labels: vec![label], value: Rc::new(move |wp: &Wp| vec![value(&opts(), wp)]), edit }
     }
     let name = |v: Vec<String>, none: &str| {
-        let s = v.into_iter().next().unwrap_or_default().trim().to_string();
+        // (6.2 shows the name in a field, `[ name   ↓]`: Enter keeps it)
+        let s = v.into_iter().next().unwrap_or_default();
+        let t = s.trim();
+        let s = t.strip_prefix('[').and_then(|t| t.strip_suffix("↓]")).unwrap_or(t).trim().to_string();
         if s == none { String::new() } else { s }
     };
-    let items = vec![
+    vec![
         item('1', "~Form File", |o, _| if o.form.is_empty() { ON_SCREEN.into() } else { o.form.clone() }, Edit::Fields(Rc::new(move |_, v| set_opts(|o| o.form = name(v, ON_SCREEN))))),
         item(
             '2',
@@ -515,9 +517,60 @@ pub fn run_box(_wp: &mut Wp) -> Box<dyn Screen> {
                 }
             })),
         ),
-    ];
+    ]
+}
+
+/// The Run Merge box (6.x): Ctrl-F9, 1 in the 6.x interface; Ctrl-F9, R in the 5.1 one.
+pub fn run_box(_wp: &mut Wp) -> Box<dyn Screen> {
+    let items = run_items();
     let mut f = Form::new("Run Merge", items);
     f.footer = "Selection: 0   (Enter = Merge; Cancel leaves)".into();
+    // (6.2: 1 to 5 in their places, the files in fields to the frame,
+    // the options of the data file and the envelopes behind buttons; OK
+    // and Cancel, which puts the choices back as they were)
+    if crate::dlg::on() {
+        let field = |s: String| {
+            let n = s.chars().count();
+            let s: String = if n > 40 { s.chars().skip(n - 40).collect() } else { s };
+            format!("[ {s:<40}↓]")
+        };
+        for it in f.items.iter_mut() {
+            match it.key {
+                '1' => {
+                    it.labels = vec!["~Form File:"];
+                    it.value = Rc::new(move |_| vec![field(opts().form)]);
+                }
+                '2' => {
+                    it.labels = vec!["~Data File:"];
+                    it.value = Rc::new(move |_| vec![field(opts().data)]);
+                }
+                '3' => {
+                    it.labels = vec!["~Output:"];
+                    let v = it.value.clone();
+                    it.value = Rc::new(move |wp| vec![crate::fmtbox62::dropdown(&v(wp).first().cloned().unwrap_or_default(), 17)]);
+                }
+                '4' => it.labels = vec!["~Repeat Merge for Each Data Record:"],
+                '5' => {
+                    let v = it.value.clone();
+                    it.value = Rc::new(move |wp| vec![crate::fmtbox62::dropdown(&v(wp).first().cloned().unwrap_or_default(), 28)]);
+                }
+                _ => {}
+            }
+        }
+        f.items.push(Item {
+            key: 'O',
+            labels: vec!["Data File ~Options..."],
+            value: Rc::new(|_| vec![]),
+            edit: Edit::Sub(Rc::new(|_| {
+                let items: Vec<Item> = run_items().into_iter().filter(|it| matches!(it.key, '6' | '7' | '8')).collect();
+                let items = crate::menus::rekey(items, &[('6', '1'), ('7', '2'), ('8', '3')]);
+                Form::new("Data File Options", items) as Box<dyn Screen>
+            })),
+        });
+        f.buttons = vec![('O', "Data File ~Options..."), ('E', "~Envelopes...")];
+        let was = opts();
+        f.cancel = Some(Rc::new(move |_| set_opts(|o| *o = was.clone())));
+    }
     Box::new(RunBox(f))
 }
 
@@ -532,17 +585,26 @@ impl Screen for RunBox {
         self.0.full_screen()
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        if !self.0.busy() && matches!(i, Input::Func(Func::Enter | Func::Exit)) {
+        // (6.2: Enter on an item or on Cancel is theirs)
+        let on_item = crate::dlg::on() && matches!(i, Input::Func(Func::Enter)) && (self.0.focus < self.0.items.len() || self.0.focus == usize::MAX - 1);
+        if !self.0.busy() && !on_item && matches!(i, Input::Func(Func::Enter | Func::Exit)) {
             wp.close_menus();
             if let Some(s) = start(wp) {
                 wp.push(s);
             }
             return Outcome::Close;
         }
-        if !self.0.busy() && matches!(i, Input::Func(Func::Esc)) {
+        if !self.0.busy() && matches!(i, Input::Func(Func::Esc)) && self.0.cancel.is_none() {
             return Outcome::Close;
         }
         self.0.input(wp, i)
+    }
+    /// (the buttons of the bottom row, the drop-downs)
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        self.0.mouse_select(wp, n, double)
+    }
+    fn ok_parent(&self) -> bool {
+        self.0.ok_parent()
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         self.0.draw(wp, g)
@@ -673,8 +735,7 @@ impl Screen for MarkBox {
         g.text(x + 52, y + 9, "*  (Un)mark", st);
         g.text(x + 3, y + h - 2, &format!("{} of {} marked", self.marks.iter().filter(|m| **m).count(), self.marks.len()), st);
         let ok = MARK_CHOICES.len() + 1;
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", at != ok + 1, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", at == ok + 1, Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, at != ok + 1, at == ok + 1, Input::Func(Func::Exit)) + 8;
         g.cursor = Some(match at {
             k if k > 0 && k < ok => (x + 51, y + 2 + k),
             k if k == ok => (x + w - 19, y + h - 2),
@@ -837,8 +898,7 @@ impl Screen for CondBox {
             g.text(x + 2, y + 12 + k, l, st);
         }
         let at = self.focus.at;
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", at != 2, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", at == 2, Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, at != 2, at == 2, Input::Func(Func::Exit)) + 8;
         if at == 2 {
             cursor = (b + 3, y + h - 2);
         } else if at == 0 && !self.edit && dlg::on() {
@@ -1793,9 +1853,17 @@ mod tests {
         assert!(screen(&wp).contains("1. Merge"), "{}", screen(&wp));
         keys(&mut wp, "1");
         let s = screen(&wp);
-        for want in ["Run Merge", "1. Form File", "2. Data File", "3. Output", "Unused Document", "4. Repeat Merge for Each Data Record", "5. Display of Merge Codes", "6. Blank Fields in Data File", "Leave Resulting Blank Line", "7. Page Break Between Merged Records", "8. Data Record Selection", "All Records", "E. Envelopes...", "M. Merge"] {
+        // (as 6.2 has it: 1 to 5, the options of the data file behind a button)
+        for want in ["Run Merge", "1. Form File:  [ ", "↓]", "2. Data File:  [ ", "3. Output:  [Unused Document  ↕]", "4. Repeat Merge for Each Data Record:  1", "5. Display of Merge Codes", " Data File Options... ", " Envelopes... "] {
             assert!(s.contains(want), "no {want} in\n{s}");
         }
+        keys(&mut wp, "o");
+        let s = screen(&wp);
+        for want in ["Data File Options", "1. Blank Fields in Data File", "Leave Resulting Blank Line", "2. Page Break Between Merged Records", "3. Data Record Selection", "All Records"] {
+            assert!(s.contains(want), "no {want} in\n{s}");
+        }
+        f(&mut wp, Func::Cancel);
+        assert!(screen(&wp).contains("═ Run Merge ═") && !screen(&wp).contains("Data File Options ═"), "{}", screen(&wp));
         // 1 and 2: the files
         keys(&mut wp, "1form.bsw\n2data.bsw\n");
         assert_eq!((opts().form, opts().data), ("form.bsw".to_string(), "data.bsw".to_string()));
@@ -1861,7 +1929,10 @@ mod tests {
         assert!(s.contains("5. name") && s.contains("j*") && s.contains("p*"), "{s}");
         f(&mut wp, Func::Enter);
         assert_eq!(opts().conds.rows[0][..2], ["j*".to_string(), "p*".to_string()]);
+        // (6.2: the selection is shown in Data File Options)
+        keys(&mut wp, "o");
         assert!(screen(&wp).contains("Marked Records (2 of 3) + Conditions"), "{}", screen(&wp));
+        f(&mut wp, Func::Cancel);
         // M: merge — the marked records that meet the conditions, twice each, into the file
         keys(&mut wp, "m");
         assert_eq!(text(&crate::fileio::load(&dir.join("out.bsw")).unwrap().els), "jones.jones.");

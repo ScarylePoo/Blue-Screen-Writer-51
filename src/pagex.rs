@@ -987,6 +987,8 @@ mod tests {
         keys(&mut wp, "22");
         wp.input(Input::Func(Func::Exit));
         keys(&mut wp, "83");
+        // (F7: back to the Format box, as in 6.2; F7 there leaves it)
+        wp.input(Input::Func(Func::Exit));
         wp.input(Input::Func(Func::Exit));
         crate::dlg::set(false);
         assert!(!wp.has_screens());

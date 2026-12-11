@@ -202,8 +202,7 @@ impl ColorSetup {
             let c = dlg::choice(wp, g, bx + 2, by + 2, '1', "First ~Choice", true);
             g.text(c + 1, by + 2, "[X]", dlg::BOX);
             dlg::choice(wp, g, bx + 2, by + 3, '2', "Second Choice", false);
-            let e = dlg::button(wp, g, bx + bw - 20, by + 5, "OK", true, Input::Func(Func::Exit));
-            dlg::button(wp, g, e + 2, by + 5, "Cancel", false, Input::Func(Func::Cancel));
+            dlg::ok_cancel(wp, g, bx, bw, by + 5, true, false, Input::Func(Func::Exit));
             // (the hits of the sample do nothing)
             wp.hits.borrow_mut().retain(|h| !(h.row >= by && h.row < by + 7 && h.c0 >= bx && h.c0 < bx + bw));
         } else {
@@ -247,8 +246,7 @@ impl ColorSetup {
         let cn = c + 3;
         dlg::choice(wp, g, cn, r2, 'N', "~Name Search", false);
         f_at(g, 6, cn, r2, "~Name Search");
-        let bx = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", self.focus.is(7), Input::Func(Func::Exit));
-        dlg::button(wp, g, bx + 2, y + h - 2, "Cancel", self.focus.is(8), Input::Func(Func::Cancel));
+        let bx = dlg::ok_cancel(wp, g, x, w, y + h - 2, self.focus.is(7), self.focus.is(8), Input::Func(Func::Exit)) + 8;
         g.cursor = Some(match self.focus.at {
             k @ 0..=1 => (x + 3, y + 3 + k),
             3 => (x + 6, r1),
@@ -287,8 +285,7 @@ impl ColorSetup {
             }
         }
         // (OK clicked takes the colours wherever the focus is: Exit)
-        let bx = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", self.pick_focus.is(1), Input::Func(Func::Exit));
-        dlg::button(wp, g, bx + 2, y + h - 2, "Cancel", self.pick_focus.is(2), Input::Func(Func::Cancel));
+        let bx = dlg::ok_cancel(wp, g, x, w, y + h - 2, self.pick_focus.is(1), self.pick_focus.is(2), Input::Func(Func::Exit)) + 8;
         match self.pick_focus.at {
             1 => g.cursor = Some((x + w - 19, y + h - 2)),
             2 => g.cursor = Some((bx + 3, y + h - 2)),

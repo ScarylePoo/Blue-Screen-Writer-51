@@ -288,6 +288,9 @@ pub fn menu(wp: &mut Wp) {
         &["~Track On/Off", "~Next Change", "~Accept", "~Reject", "Accept A~ll", "Reject All (~Undo)", "~Compare with Disk Document"],
         |wp, k| {
             match k {
+                // (the marks are made in the document's own text only: not
+                // switched in a footnote, header, style's codes …)
+                0 if wp.refuse_in_sub_editor() => {}
                 0 => {
                     let e = wp.ed();
                     e.doc.track = !e.doc.track;
@@ -441,6 +444,10 @@ fn diff(a: &[&[El]], b: &[&[El]]) -> Vec<(u8, usize)> {
 /// Compare `old` with the current text and mark the differences as tracked
 /// changes in the current document (WP's Document Compare, Word-style).
 pub fn compare_into_current(wp: &mut Wp, old: &Document) {
+    // (a note's text is not the document: it would get the whole other text)
+    if wp.refuse_in_sub_editor() {
+        return;
+    }
     let cur = wp.ed_ref().doc.els.clone();
     let strip = |els: &[El]| -> Vec<El> { els.iter().filter(|e| !matches!(e, El::Code(Code::RevOn { .. } | Code::RevOff { .. }))).cloned().collect() };
     let a_els = strip(&old.els);

@@ -921,10 +921,9 @@ impl Screen for Find {
         let c = dlg::button(wp, g, c, y + 18, "~Update Index", f.is(11), Input::Char('u')) + 2;
         put(12, c, y + 18);
         dlg::key_button(wp, g, c, y + 18, "QuickList...", "F6", f.is(12), hit(Input::Func(Func::Bold)));
-        put(13, x + w - 20, y + 18);
-        dlg::button(wp, g, x + w - 20, y + 18, "OK", f.is(FIND_OK), Input::Func(Func::Exit));
-        put(14, x + w - 12, y + 18);
-        dlg::button(wp, g, x + w - 12, y + 18, "Cancel", f.is(14), Input::Func(Func::Cancel));
+        let ok = dlg::ok_cancel(wp, g, x, w, y + 18, f.is(FIND_OK), f.is(14), Input::Func(Func::Exit));
+        put(13, ok + 2, y + 18);
+        put(14, ok + 10, y + 18);
         g.cursor = at;
     }
 }
@@ -1026,8 +1025,7 @@ impl Screen for Results {
             wp.hit(y + 2 + k, x + 3, x + w - 3, HitAction::Select(k));
         }
         let by = y + h - 2;
-        dlg::button(wp, g, x + w - 19, by, "OK", self.focus.at == 1, Input::Func(Func::Exit));
-        dlg::button(wp, g, x + w - 11, by, "Cancel", self.focus.at == 2, Input::Func(Func::Cancel));
+        dlg::ok_cancel(wp, g, x, w, by, self.focus.at == 1, self.focus.at == 2, Input::Func(Func::Exit));
         g.cursor = Some((x + 4, y + 2 + self.sel));
     }
 }

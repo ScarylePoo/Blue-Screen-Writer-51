@@ -272,6 +272,28 @@ fn find_paper(defs: &[PaperDef], name: &str, w: Option<i32>, h: Option<i32>, ty:
     if let Some(d) = defs.iter().filter(named).find(|d| size_ok(&d.paper)).or_else(|| defs.iter().find(named)) {
         return Some(d.paper.clone());
     }
+    // 6.2's names of the paper of its printers ("Letter (Portrait)", which
+    // its own sample macros select): the paper of that size here
+    let six = |n: &str| name.eq_ignore_ascii_case(n);
+    let size = if six("Letter (Portrait)") || six("Letter") {
+        Some((10200, 13200))
+    } else if six("Letter (Landscape)") {
+        Some((13200, 10200))
+    } else if six("Legal (Portrait)") || six("Legal") {
+        Some((10200, 16800))
+    } else if six("Legal (Landscape)") {
+        Some((16800, 10200))
+    } else if six("A4 (Portrait)") {
+        Some((9921, 14031))
+    } else if six("A4 (Landscape)") {
+        Some((14031, 9921))
+    } else {
+        None
+    };
+    if let Some((pw, ph)) = size {
+        let near = |p: &Paper| (p.w - pw).abs() <= 24 && (p.h - ph).abs() <= 24 && p.ty == "Standard";
+        return Some(defs.iter().map(|d| &d.paper).find(|p| near(p)).cloned().unwrap_or(Paper { w: pw, h: ph, ty: "Standard".into(), labels: None }));
+    }
     match (w, h) {
         (Some(w), Some(h)) if w > 0 && h > 0 => Some(Paper { w, h, ty: ty.unwrap_or("Standard").into(), labels: None }),
         _ => None,
@@ -626,14 +648,16 @@ pub const CMDS: &[(&str, H)] = &[
         let mut defs = crate::fmt::load_papers();
         let labels = (ty == "Labels").then(crate::fmt::Labels::default);
         put_paper(&mut defs, PaperDef { name, paper: Paper { w, h, ty: ty.into(), labels } });
-        crate::fmt::save_papers(&defs);
+        if crate::mac6c::settings_files() {
+            crate::fmt::save_papers(&defs);
+        }
         ok()
     }),
     ("PaperSizeDelete", |_, a| {
         let name = a.s(0);
         let mut defs = crate::fmt::load_papers();
         let Some(k) = defs.iter().position(|d| d.name.eq_ignore_ascii_case(name.trim())) else { return err("Paper size not found") };
-        if defs.len() > 1 {
+        if defs.len() > 1 && crate::mac6c::settings_files() {
             defs.remove(k);
             crate::fmt::save_papers(&defs);
         }

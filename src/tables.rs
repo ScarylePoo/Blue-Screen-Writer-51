@@ -22,6 +22,8 @@ mod tblui;
 pub(crate) mod tblops;
 #[path = "tblbox.rs"]
 pub(crate) mod tblbox;
+#[path = "fillsel62.rs"]
+pub(crate) mod fillsel62;
 pub(crate) use table_move::{PARTS, Part, move_copy, retrieve};
 
 /// Structure of one table: element indices.
@@ -1098,7 +1100,8 @@ fn option_items() -> Vec<crate::menus::Item> {
             labels: vec!["~Spacing Between Text and Lines", "         Left", "         Right", "         Top", "         Bottom"],
             value: Rc::new(|wp| {
                 let mut v = vec![String::new()];
-                v.extend(cur_opt(wp).pad.iter().map(|p| fmt_inches(*p)));
+                // (to the thousandth, as 5.1 shows 0.083")
+                v.extend(cur_opt(wp).pad.iter().map(|p| crate::doc::fmt_inches_fine(*p)));
                 v
             }),
             edit: Edit::Fields(Rc::new(|wp, vals| {
@@ -2749,8 +2752,9 @@ mod tests {
             let pages = crate::page::build_pages(&e.doc, &e.layout, &MonoMetrics);
             // what lies on B2's left line, beside its text
             let y = e.layout.lines[e.layout.line_of(e.cursor)].y + 100;
-            let on: Vec<_> = pages[0].rules.iter().filter(|r| r.0 > x[1] - 60 && r.0 + r.2 < x[1] + 60 && r.1 <= y && r.1 + r.3 > y).cloned().collect();
-            let all: Vec<_> = pages[0].rules.iter().filter(|r| r.0 > x[1] - 60 && r.0 + r.2 < x[1] + 60).cloned().collect();
+            // (a line lies right of the boundary, where the layout leaves room for it)
+            let on: Vec<_> = pages[0].rules.iter().filter(|r| r.0 >= x[1] && r.0 + r.2 <= x[1] + 160 && r.1 <= y && r.1 + r.3 > y).cloned().collect();
+            let all: Vec<_> = pages[0].rules.iter().filter(|r| r.0 >= x[1] && r.0 + r.2 <= x[1] + 160).cloned().collect();
             (on, all.len())
         };
         let (single, n_single) = rules("");
@@ -2812,7 +2816,7 @@ mod tests {
 
     #[test]
     fn header_rows_take_room_on_the_following_pages() {
-        let mut wp = long_table(120);
+        let mut wp = long_table(90);
         let plain = wp.ed_ref().layout.clone();
         assert_eq!(plain.pages, 3);
         assert!(plain.tbl_repeats.is_empty());
@@ -2822,8 +2826,9 @@ mod tests {
         f(&mut wp, Func::Exit);
         let e = wp.ed_ref();
         let lay = &e.layout;
-        // one header row: top line, text, the line below it
-        let h = 60 + plain.lines[0].height + 60;
+        // one header row: top line and spacing, text (and the line below
+        // it, in place of the line a page without header rows starts with)
+        let h = lay.tables[0].border_height(crate::layout::BorderKind::Top, 0) + plain.lines[0].height;
         let reps: Vec<_> = lay.tbl_repeats.iter().map(|r| (r.table, r.page, r.y)).collect();
         assert_eq!(reps, vec![(0, 2, e.doc.init.top), (0, 3, e.doc.init.top)]);
         // the first line of page 2 stands lower by that; the edit screen
@@ -2873,7 +2878,8 @@ mod tests {
         let text: Vec<String> = (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>().trim_end().to_string()).collect();
         assert_eq!(text[0], "Table Options");
         assert!(text[2].contains("1 - Spacing Between Text and Lines"), "{text:#?}");
-        assert!(text[3].contains("Left") && text[3].ends_with("0.1\""), "{text:#?}");
+        assert!(text[3].contains("Left") && text[3].ends_with("0.083\""), "{text:#?}");
+        assert!(text[5].contains("Top") && text[5].ends_with("0.1\""), "{text:#?}");
         assert!(text[6].contains("Bottom") && text[6].ends_with("0\""), "{text:#?}");
         assert!(text[8].contains("2 - Display Negative Results") && text[8].ends_with('1'), "{text:#?}");
         assert!(text[12].contains("3 - Position of Table") && text[12].ends_with("Left"), "{text:#?}");
@@ -2894,17 +2900,19 @@ mod tests {
         let lay = &wp.ed_ref().layout;
         let x = lay.tables[0].x.clone();
         assert_eq!(x, plain.tables[0].x);
-        // text starts 0.3" right of the line, and may reach the line on the right
+        // text starts 0.3" right of the line (behind the line, 0.013"),
+        // and may reach the line on the right
         let li = lay.line_of(wp.ed_ref().cursor);
-        assert_eq!(lay.lines[li].caret[0].1, x[1] + 360);
+        assert_eq!(lay.lines[li].caret[0].1, x[1] + 16 + 360);
         assert_eq!(lay.lines[li].right, x[2]);
-        assert_eq!(plain.lines[li].caret[0].1, x[1] + 120);
-        assert_eq!(plain.lines[li].right, x[2] - 120);
-        // rows stand 0.1" + 0.2" further apart; the first one 0.1" lower
-        assert_eq!(lay.lines[0].y, plain.lines[0].y + 120);
-        assert_eq!(lay.lines[li].y, plain.lines[li].y + 120 + 360);
+        assert_eq!(plain.lines[li].caret[0].1, x[1] + 16 + 100);
+        assert_eq!(plain.lines[li].right, x[2] - 100);
+        // rows stand 0.2" further apart (below the text); the first one
+        // where it was (0.1" above the text, as before)
+        assert_eq!(lay.lines[0].y, plain.lines[0].y);
+        assert_eq!(lay.lines[li].y, plain.lines[li].y + 240);
         // the defaults again: no code; undo
-        typed(&mut wp, "61.1\n.1\n0\n0\n");
+        typed(&mut wp, "61.083\n.083\n.1\n0\n");
         f(&mut wp, Func::Exit);
         assert_eq!(codes(&wp), before);
         wp.ed().undo();
@@ -2933,7 +2941,7 @@ mod tests {
         assert_eq!(geom(&wp).x, vec![c, c + 1200, c + 2400, c + 3600]);
         // the text moves with its cell
         let lay = &wp.ed_ref().layout;
-        assert_eq!(lay.lines[lay.line_of(wp.ed_ref().cursor)].caret[0].1, c + 1200 + 120);
+        assert_eq!(lay.lines[lay.line_of(wp.ed_ref().cursor)].caret[0].1, c + 1200 + 16 + 100);
         // Full: the columns share the room between the margins
         keys(&mut wp, "34");
         let w = (r - l) / 3;

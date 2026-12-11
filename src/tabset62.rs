@@ -218,8 +218,7 @@ impl TabRuler {
         wp.hit(by + 3, x + 30, c, HitAction::Input(Input::Char('o')));
         let c = dlg::label(g, x + 43, by + 3, "Clear ~All", f('a'));
         wp.hit(by + 3, x + 43, c, HitAction::Input(Input::Char('a')));
-        let b = dlg::button(wp, g, x + w - 19, by + 3, "OK", self.focus.is(OK_AT), Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, by + 3, "Cancel", self.focus.is(OK_AT + 1), Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, by + 3, self.focus.is(OK_AT), self.focus.is(OK_AT + 1), Input::Func(Func::Exit)) + 8;
         // (the cursor on the item with the focus, as 6.2 puts it)
         let place = match self.focus.at {
             0 => None,

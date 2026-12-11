@@ -153,8 +153,7 @@ impl DirPrompt {
             key_button_focus(wp, g, te + 4, by, "Redo F5", redo.then_some(Input::Func(Func::List)), f.is(4));
         }
         // (OK is what Enter does in the field)
-        let e2 = dlg::button(wp, g, x + w - 21, by, "OK", f.is(0) || f.is(5), Input::Char(DIR_OK));
-        dlg::button(wp, g, e2 + 4, by, "Cancel", f.is(6), Input::Func(Func::Cancel));
+        let e2 = dlg::ok_cancel(wp, g, x, w, by, f.is(0) || f.is(5), f.is(6), Input::Char(DIR_OK)) + 8;
         g.cursor = Some(match f.at {
             1 => (x + 3, y + 4),
             3 => (x + 3, by),

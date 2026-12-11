@@ -310,11 +310,10 @@ impl Thes {
                 }
             }
             let fo = self.hist_focus;
-            let b = dlg::button(wp, g, x + w - 21, py + hh - 2, "Select", !fo.is(2), Input::Char('s'));
-            dlg::button(wp, g, b + 1, py + hh - 2, "Cancel", fo.is(2), Input::Func(Func::Cancel));
+            let bs = dlg::buttons(wp, g, x + w - 1, py + hh - 2, &[dlg::Btn::key("Select", !fo.is(2), Input::Char('s')), dlg::Btn::key("Cancel", fo.is(2), Input::Func(Func::Cancel))]);
             match fo.at {
-                1 => cursor = Some((x + w - 20, py + hh - 2)),
-                2 => cursor = Some((b + 2, py + hh - 2)),
+                1 => cursor = Some((bs[0] + 1, py + hh - 2)),
+                2 => cursor = Some((bs[1] + 1, py + hh - 2)),
                 _ => {}
             }
         }

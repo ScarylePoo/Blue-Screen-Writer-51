@@ -471,6 +471,21 @@ pub fn col_form_in(wp: &Wp, nested: bool) -> Box<dyn Screen> {
     Box::new(ColBorderForm { form: Form::new("Column Border", items), st, off, nested })
 }
 
+impl ColBorderForm {
+    /// The box closed (`out`) other than by Cancel: the border in.
+    fn after(&mut self, wp: &mut Wp, out: Outcome, cancel: bool) -> Outcome {
+        if matches!(out, Outcome::Close | Outcome::CloseAll) && !cancel && !self.form.cancelled() && !self.off.get() {
+            let b = *self.st.borrow();
+            set_col(wp.ed(), Some(b));
+            wp.after_edit();
+        }
+        if self.nested && matches!(out, Outcome::CloseAll) {
+            return Outcome::Close;
+        }
+        out
+    }
+}
+
 const COL_SIDES: [&str; 3] = ["~Between Columns", "~Outside", "Outside ~and Between"];
 
 impl Screen for ColBorderForm {
@@ -482,15 +497,12 @@ impl Screen for ColBorderForm {
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let out = self.form.input(wp, i);
-        if matches!(out, Outcome::Close | Outcome::CloseAll) && !matches!(i, Input::Func(Func::Cancel | Func::Esc)) && !self.off.get() {
-            let b = *self.st.borrow();
-            set_col(wp.ed(), Some(b));
-            wp.after_edit();
-        }
-        if self.nested && matches!(out, Outcome::CloseAll) {
-            return Outcome::Close;
-        }
-        out
+        let cancel = matches!(i, Input::Func(Func::Cancel | Func::Esc));
+        self.after(wp, out, cancel)
+    }
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        let out = self.form.mouse_select(wp, n, double);
+        self.after(wp, out, false)
     }
     fn draw(&self, wp: &Wp, g: &mut crate::grid::Grid) {
         self.form.draw(wp, g)
@@ -875,14 +887,26 @@ impl Screen for BorderForm {
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let out = self.form.input(wp, i);
-        if matches!(out, Outcome::Close | Outcome::CloseAll) && !matches!(i, Input::Func(Func::Cancel | Func::Esc)) && !self.off.get() {
+        let cancel = matches!(i, Input::Func(Func::Cancel | Func::Esc));
+        self.after(wp, out, cancel)
+    }
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        let out = self.form.mouse_select(wp, n, double);
+        self.after(wp, out, false)
+    }
+    fn draw(&self, wp: &Wp, g: &mut crate::grid::Grid) {
+        self.form.draw(wp, g)
+    }
+}
+
+impl BorderForm {
+    /// The box closed (`out`) other than by Cancel: the border in.
+    fn after(&mut self, wp: &mut Wp, out: Outcome, cancel: bool) -> Outcome {
+        if matches!(out, Outcome::Close | Outcome::CloseAll) && !cancel && !self.form.cancelled() && !self.off.get() {
             let b = *self.st.borrow();
             apply(wp, self.page, Some(b));
         }
         out
-    }
-    fn draw(&self, wp: &Wp, g: &mut crate::grid::Grid) {
-        self.form.draw(wp, g)
     }
 }
 

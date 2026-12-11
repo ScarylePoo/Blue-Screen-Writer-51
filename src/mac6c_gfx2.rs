@@ -34,6 +34,9 @@ thread_local! {
     static FSTY: RefCell<Option<(Option<String>, String, Fill)>> = const { RefCell::new(None) };
 }
 
+/// (the border style being edited is a built-in one, for the box being made)
+const BOX_OWN: &str = "\u{1}box";
+
 fn show(wp: &mut Wp, s: Box<dyn Screen>) -> R {
     wp.push(s);
     ok()
@@ -282,7 +285,11 @@ fn own_palette(name: &str) -> Result<crate::palette::Pal, Stop> {
     crate::palette::load(name.trim()).ok_or(Stop::Error("Palette not found".into()))
 }
 
+/// (a file of the settings folder: not in a headless run, see `mac6c::settings_files`)
 fn save_palette(p: &crate::palette::Pal) -> R {
+    if !crate::mac6c::settings_files() {
+        return ok();
+    }
     crate::palette::save(p).map_err(|e| Stop::Error(format!("Palette not saved -- {e}")))?;
     ok()
 }
@@ -448,7 +455,14 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     ("BorderStyleEdit", |wp, a| {
         doc_lib(a, 1)?;
-        let Val::Str(name) = a.val(0) else { return err("The border styles built in cannot be changed") };
+        let Val::Str(name) = a.val(0) else {
+            // a style built in, while a box is being made: the border of that box alone, from that style (as 6.2)
+            let Some((d, _)) = crate::mac6c_gfx::border_deco(a.int(0)) else { return err(BAD) };
+            if crate::mac6c_gfx::with_gbox(|_| ok()).is_err() {
+                return err("The border styles built in cannot be changed");
+            }
+            return border_start(wp, Some(BOX_OWN.into()), BOX_OWN.into(), Some(d));
+        };
         let Some((n, d)) = wp.ed_ref().doc.deco_defs.iter().find(|x| x.0.eq_ignore_ascii_case(name.trim())).cloned() else { return err("Border style not found") };
         border_start(wp, Some(n.clone()), n, Some(d))
     }),
@@ -470,6 +484,12 @@ pub const CMDS: &[(&str, H)] = &[
         let d = d?;
         if a.int_or(0, 1) == 0 {
             return ok();
+        }
+        if target.as_deref() == Some(BOX_OWN) {
+            return crate::mac6c_gfx::with_gbox(|b| {
+                b.x.deco = Some(d);
+                ok()
+            });
         }
         store_named(wp, deco_list, crate::linefill::set_deco_def, target, name, d)
     }),
@@ -774,6 +794,9 @@ pub const CMDS: &[(&str, H)] = &[
             k if k.starts_with("scheme:") => wp.settings.scheme.clone(),
             k => crate::schemes::builtin(k).unwrap_or_default(),
         };
+        if !crate::mac6c::settings_files() {
+            return ok();
+        }
         let Some(n) = crate::schemes::make(wp, &a.s(0), &c) else { return err("The color scheme was not created") };
         crate::schemes::select(wp, &format!("scheme:{n}"));
         ok()
@@ -781,6 +804,9 @@ pub const CMDS: &[(&str, H)] = &[
     ("ColorSchemeCopy", |wp, a| {
         let (_, key) = scheme(&a.s(0))?;
         let c = scheme_colors(wp, &key);
+        if !crate::mac6c::settings_files() {
+            return ok();
+        }
         match crate::schemes::make(wp, &a.s(1), &c) {
             Some(_) => ok(),
             None => err("The color scheme was not copied"),

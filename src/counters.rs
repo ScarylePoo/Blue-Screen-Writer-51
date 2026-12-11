@@ -748,8 +748,7 @@ impl Screen for Counters {
         wp.hit(y + 15, rx + 1, e2, HitAction::Input(Input::Char('s')));
         let by = y + h - 2;
         dlg::button_hit(wp, g, x + 2, by, "Increment & Display F8", f(F8_AT), (!none).then_some(HitAction::Input(Input::Func(Func::Underline))));
-        let b = dlg::button(wp, g, x + w - 20, by, "OK", f(F8_AT + 1), Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, by, "Cancel", f(F8_AT + 2), Input::Func(Func::Cancel));
+        let b = dlg::ok_cancel(wp, g, x, w, by, f(F8_AT + 1), f(F8_AT + 2), Input::Func(Func::Exit)) + 8;
         g.cursor = Some(match self.focus.at {
             0 => (lx + 1, y + 3 + sel - top.min(sel)),
             k if k == F8_AT => (x + 3, by),
@@ -1010,6 +1009,11 @@ mod tests {
         let s = text_screen(&wp);
         assert!(s.contains("5. Set Value    4") && s.contains("6. [X] Increment") && s.contains("8. [X] Display in Document"), "{s}");
         wp.input(Input::Func(F::Exit));
+        // (6.2: F7 goes back to the box under it, Character Format, then Format)
+        for _ in 0..2 {
+            wp.input(Input::Func(F::Exit));
+        }
+        assert!(!wp.has_screens(), "{}", text_screen(&wp));
         assert_eq!(wp.ed_ref().doc.els, vec![c("Part", 1, CountOp::Set(4)), c("Part", 1, CountOp::Inc), c("Part", 1, CountOp::Disp)]);
         assert!(text_screen(&wp).lines().nth(1).unwrap_or("").trim_start().starts_with('5'), "{}", text_screen(&wp));
         // F8: Increment & Display of the system counter Figure Box

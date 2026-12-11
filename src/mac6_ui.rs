@@ -267,6 +267,7 @@ pub const CTL_NUMBER: i64 = 5;
 pub const CTL_MEASURE: i64 = 6;
 pub const CTL_TEXT: i64 = 7;
 pub const CTL_FILE: i64 = 8;
+pub const CTL_DROP: i64 = 10;
 
 const STY_OK: i64 = 1;
 const STY_CANCEL: i64 = 2;
@@ -345,43 +346,78 @@ pub struct DlgState {
     pub aborted: bool,
 }
 
+/// The lines of a control's title: a line break in the title of a field or
+/// a button shows as two spaces (6.2 keeps such a title on one line).
+fn title_lines(c: &Ctl) -> Vec<String> {
+    if c.kind == CTL_LABEL { c.title.split('\n').map(str::to_string).collect() } else { vec![c.title.replace('\n', "  ")] }
+}
+
+/// The width of an entry field: the macro's, or as 6.2 makes it (a number six columns).
+fn field_width(c: &Ctl) -> usize {
+    c.w.filter(|w| *w > 0).map(|w| w as usize).unwrap_or(if c.kind == CTL_NUMBER { 6 } else { 20 })
+}
+
+/// A title as 6.2 shows it: `^^` is one `^`.
+fn shown(s: &str) -> String {
+    s.replace("^^", "^")
+}
+
 fn is_entry(kind: i64) -> bool {
     matches!(kind, CTL_NUMBER | CTL_MEASURE | CTL_TEXT | CTL_FILE)
 }
 
 impl DlgState {
-    pub fn new(def: DlgDef) -> DlgState {
+    pub fn new(mut def: DlgDef) -> DlgState {
+        // (places and sizes a macro gives as it likes: within what a screen can hold, so
+        // that the arithmetic below never overflows)
+        let fit = |v: &mut Option<i64>| *v = v.map(|v| v.clamp(-1, 999));
+        for v in [&mut def.x, &mut def.y, &mut def.w, &mut def.h] {
+            fit(v);
+        }
+        for c in &mut def.controls {
+            for v in [&mut c.x, &mut c.y, &mut c.w, &mut c.h] {
+                fit(v);
+            }
+        }
         let mut places = Vec::new();
-        // (controls without a place of their own: one under the other, a blank line between, as in 6.2)
-        let (mut row, mut num) = (1usize, 0usize);
-        let (mut maxw, mut maxh) = (dlg::width(&def.title) + 4, 0usize);
+        // (the place of a control counts from the box's corner, as in 6.2:
+        // without a place of its own, a control stands at the column of the
+        // one before and below it, a blank line between unless it gives its
+        // height; the first one at 2,2)
+        let (mut cur_x, mut cur_y, mut num) = (2usize, 2usize, 0usize);
+        let (mut maxw, mut last) = (dlg::width(&def.title) + 4, 1usize);
         for c in &def.controls {
             let numbered = !matches!(c.kind, CTL_LABEL | CTL_BUTTON) && c.style & STY_NO_NUMBER == 0;
             if numbered {
                 num += 1;
             }
-            let y = c.y.filter(|y| *y >= 0).map(|y| y as usize).unwrap_or(row);
-            let x = c.x.filter(|x| *x >= 0).map(|x| x as usize).unwrap_or(1);
-            let lines = c.title.split('\n').count().max(1);
+            let x = c.x.filter(|x| *x > 0).map(|x| x as usize).unwrap_or(cur_x);
+            let y = c.y.filter(|y| *y > 0).map(|y| y as usize).unwrap_or(cur_y);
+            let lines = title_lines(c).len().max(1);
             let list_rows = match &c.value {
-                CtlVal::List(items, _) => c.h.map(|h| h.max(1) as usize).unwrap_or(items.len().min(6)),
+                CtlVal::List(items, _) if c.kind != CTL_DROP => c.h.map(|h| h.max(1) as usize).unwrap_or(items.len().min(6)),
                 _ => 0,
             };
-            let hh = c.h.filter(|h| *h > 0).map(|h| h as usize).unwrap_or(1).max(lines + list_rows);
-            row = y + hh + 1;
-            let label_w = c.title.split('\n').map(dlg::width).max().unwrap_or(0) + if numbered { 3 } else { 0 };
-            let field_w = if is_entry(c.kind) { c.w.filter(|w| *w > 0).map(|w| w as usize).unwrap_or(20) + 1 } else { 0 };
+            let rows = c.h.filter(|h| *h > 0).map(|h| h as usize).unwrap_or(lines + list_rows);
+            cur_y = y + c.h.filter(|h| *h > 0).map(|h| h as usize).unwrap_or(rows + 1);
+            cur_x = x;
+            let label_w = title_lines(c).iter().map(|l| dlg::width(&shown(l))).max().unwrap_or(0) + if numbered { 3 } else { 0 } + match &c.value {
+                CtlVal::Check(_) => 4,
+                _ => 0,
+            } + if c.kind == CTL_BUTTON { 2 } else { 0 };
+            let field_w = if c.kind == CTL_DROP { c.w.filter(|w| *w > 0).map(|w| w as usize).unwrap_or(20) } else if is_entry(c.kind) { field_width(c) + 2 } else { 0 };
             let list_w = match &c.value {
-                CtlVal::List(items, _) => items.iter().map(|s| s.chars().count()).max().unwrap_or(0) + 4,
+                CtlVal::List(items, _) if c.kind != CTL_DROP => items.iter().map(|s| s.chars().count()).max().unwrap_or(0) + 4,
                 _ => 0,
             };
-            maxw = maxw.max(x + (label_w + field_w).max(list_w) + 2);
-            maxh = maxh.max(y + hh);
+            let own_w = if c.kind == CTL_LABEL && c.h.is_some_and(|h| h >= 3) { c.w.unwrap_or(0).max(0) as usize } else { 0 };
+            maxw = maxw.max(x + (label_w + field_w).max(list_w).max(own_w));
+            last = last.max(y + rows - 1);
             places.push(Place { x, y, num: numbered.then_some(num) });
         }
         let buttons = def.style & (DLG_NO_OK | DLG_NO_CANCEL) != (DLG_NO_OK | DLG_NO_CANCEL);
         let w = def.w.filter(|w| *w > 0).map(|w| w as usize).unwrap_or(maxw + 2).max(if buttons { 24 } else { 8 });
-        let h = def.h.filter(|h| *h > 0).map(|h| h as usize).unwrap_or(maxh + 2 + if buttons { 2 } else { 0 }).max(3);
+        let h = def.h.filter(|h| *h > 0).map(|h| h as usize).unwrap_or(last + if buttons { 4 } else { 2 }).max(3);
         let fields = def.controls.iter().map(|c| match &c.value {
             CtlVal::Text(s) if is_entry(c.kind) => Some(Field::new(s, None)),
             _ => None,
@@ -588,20 +624,31 @@ impl Screen for MacroDialog {
         let (w, h) = (st.w.min(g.cols), st.h.min(g.rows.saturating_sub(1)));
         let (x, y) = match (st.def.x, st.def.y) {
             (Some(x), Some(y)) if x >= 0 && y >= 0 => ((x as usize).min(g.cols - w), (y as usize).min(g.rows - h)),
-            _ => dlg::place(g, w, h),
+            // (centred as 6.2 centres a macro's box: half a column to the left)
+            _ => ((g.cols.saturating_sub(w + 1)) / 2, (g.rows.saturating_sub(h) / 2).max(usize::from(g.rows > h))),
         };
         dlg::frame(g, x, y, w, h, &st.def.title);
         let n = st.def.controls.len();
         for (k, c) in st.def.controls.iter().enumerate() {
             let p = &st.places[k];
-            let (cx, cy) = (x + 1 + p.x, y + 1 + p.y);
-            if cy + 1 >= y + h || cx >= x + w {
+            let (cx, cy) = (x + p.x, y + p.y);
+            if cy + 1 >= y + h || cx + 1 >= x + w {
                 continue;
             }
             let focus = st.focus == k;
+            // a label with a height of three or more: a frame (its title in the top line)
+            if c.kind == CTL_LABEL && c.h.is_some_and(|h| h >= 3) {
+                let (fw, fh) = (c.w.unwrap_or(0).max(0) as usize, c.h.unwrap_or(0) as usize);
+                dlg::group(g, cx, cy, fw.min((x + w).saturating_sub(cx + 1)), fh.min((y + h).saturating_sub(cy + 1)), &shown(&c.title));
+                continue;
+            }
             let mut col = cx;
             if let Some(num) = p.num {
-                col = g.text(col, cy, &format!("{num}. "), dlg::MN);
+                // (from the tenth on, the control's letter stands in place of a number)
+                let tag = if num <= 9 { num.to_string() } else { dlg::mnemonic(&c.title).map(|m| m.to_ascii_uppercase().to_string()).unwrap_or_default() };
+                if !tag.is_empty() {
+                    col = g.text(col, cy, &format!("{tag}. "), dlg::MN);
+                }
             }
             let mark = match (&c.value, c.kind) {
                 (CtlVal::Check(on), CTL_CHECK) => Some(if *on { "[X] " } else { "[ ] " }),
@@ -612,25 +659,44 @@ impl Screen for MacroDialog {
                 col = g.text(col, cy, m, dlg::BOX);
             }
             let mut end = col;
-            for (j, line) in c.title.split('\n').enumerate() {
+            for (j, line) in title_lines(c).iter().enumerate() {
+                let line = shown(line);
                 end = end.max(if c.kind == CTL_BUTTON {
-                    dlg::button(wp, g, col, cy + j, line.trim(), focus, Input::Char('\0'))
+                    // (a button keeps the spaces of its title: 6.2 draws them)
+                    dlg::button(wp, g, col, cy + j, &line, focus, Input::Char('\0'))
                 } else {
                     g.text_mn(col, cy + j, line.trim_start_matches(' '), if focus { dlg::SEL } else { dlg::BOX }, dlg::MN)
                 });
             }
             if let Some(f) = &st.fields[k] {
-                let fw = c.w.filter(|w| *w > 0).map(|w| w as usize).unwrap_or(20).min((x + w).saturating_sub(end + 3));
+                let fw = field_width(c).min((x + w).saturating_sub(end + 3));
                 f.draw(g, end + 2, cy, fw, focus);
                 end += 2 + fw;
             }
-            if let CtlVal::List(items, sel) = &c.value {
-                let rows = c.h.map(|h| h.max(1) as usize).unwrap_or(items.len().min(6));
-                let first = (sel + 1).saturating_sub(rows);
-                for (r, it) in items.iter().enumerate().skip(first).take(rows) {
-                    let st_ = if r == *sel { if focus { dlg::SEL } else { dlg::BTN } } else { dlg::BOX };
-                    g.text(cx + 2, cy + 1 + r - first, &format!(" {it} "), st_);
+            match &c.value {
+                // a drop-down list: its chosen entry on one line (Up and Down choose)
+                CtlVal::List(items, sel) if c.kind == CTL_DROP => {
+                    // (`[ entry    ↓]`, one column less than the width the macro gives)
+                    let fw = c.w.filter(|w| *w > 0).map(|w| w as usize).unwrap_or(20).saturating_sub(1).min((x + w).saturating_sub(end + 3));
+                    if fw >= 5 {
+                        let it: String = items.get(*sel).map(|s| s.chars().take(fw - 5).collect()).unwrap_or_default();
+                        let pad = fw - 5 - it.chars().count();
+                        g.text(end + 1, cy, &format!("[ {it}{} ↓]", " ".repeat(pad)), if focus { dlg::SEL } else { dlg::BOX });
+                        end += 1 + fw;
+                    }
                 }
+                CtlVal::List(items, sel) => {
+                    let rows = c.h.map(|h| h.max(1) as usize).unwrap_or(items.len().min(6));
+                    let first = (sel + 1).saturating_sub(rows);
+                    for (r, it) in items.iter().enumerate().skip(first).take(rows) {
+                        if cy + 1 + r - first + 1 >= y + h {
+                            break;
+                        }
+                        let st_ = if r == *sel { if focus { dlg::SEL } else { dlg::BTN } } else { dlg::BOX };
+                        g.text(cx + 2, cy + 1 + r - first, &format!(" {it} "), st_);
+                    }
+                }
+                _ => {}
             }
             if c.kind != CTL_LABEL {
                 wp.hit(cy, cx, end.max(cx + 1), HitAction::Select(k));
@@ -642,8 +708,9 @@ impl Screen for MacroDialog {
         let mut bx = x + w.saturating_sub(19);
         if st.def.style & DLG_NO_OK == 0 {
             dlg::button_hit(wp, g, bx, by, "OK", st.focus == n, Some(HitAction::Select(n)));
-            bx += 8;
         }
+        // (Cancel alone keeps its place at the right)
+        bx += 8;
         if st.def.style & DLG_NO_CANCEL == 0 {
             dlg::button_hit(wp, g, bx, by, "Cancel", st.focus == n + 1, Some(HitAction::Select(n + 1)));
         }
@@ -819,6 +886,11 @@ pub fn stop_recording(wp: &mut Wp) -> bool {
     let src = recorded_source(&mut r);
     let path = crate::macros::macro_path(wp, &r.name);
     let file = path.file_name().map(|n| n.to_string_lossy().to_uppercase()).unwrap_or_default();
+    // (in tests only in the test's folder or the tests' settings folder)
+    if let Err(crate::mac6_vm::Stop::Error(m)) = crate::mac6c::file_ok(path.clone()) {
+        wp.flash(&format!("ERROR: {m}"));
+        return true;
+    }
     match std::fs::write(&path, crate::mac6::encode(&src)) {
         Ok(()) if r.skipped > 0 => wp.flash(&format!("{file} recorded; {} action(s) have no macro command and were left out", r.skipped)),
         Ok(()) => wp.flash(&format!("{file} recorded")),
@@ -985,6 +1057,9 @@ pub fn edit_file(wp: &mut Wp, path: std::path::PathBuf) {
 
 fn save_source(wp: &mut Wp, path: &std::path::Path, src: &str) {
     let file = path.file_name().map(|n| n.to_string_lossy().to_uppercase()).unwrap_or_default();
+    if let Err(crate::mac6_vm::Stop::Error(m)) = crate::mac6c::file_ok(path.to_path_buf()) {
+        return wp.flash(&format!("ERROR: {m}"));
+    }
     match std::fs::write(path, crate::mac6::encode(src)) {
         Ok(()) => wp.flash(&format!("{file} saved")),
         Err(e) => wp.flash(&format!("ERROR: Can't write {} -- {e}", path.display())),

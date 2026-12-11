@@ -333,8 +333,7 @@ impl Screen for SaveBox {
             wp.hit(y + 10, c, e, HitAction::Input(Input::Func(key)));
             c = e + 4;
         }
-        let b = dlg::button(wp, g, x + w - 18, y + 10, "OK", true, Input::Func(Func::Exit));
-        dlg::button(wp, g, b + 2, y + 10, "Cancel", false, Input::Func(Func::Cancel));
+        dlg::ok_cancel(wp, g, x, w, y + 10, true, false, Input::Func(Func::Exit));
         g.cursor = Some(if self.focus == 1 { (fx + 2, y + 6) } else { cursor });
         if let Some((list, sel)) = self.list {
             drop_list(wp, g, fx, y + 7, 45, &Self::items(list), sel, 0);

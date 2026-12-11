@@ -1838,8 +1838,11 @@ impl Parser<'_, '_> {
                     codes.push(Code::TblX(TblX::Col(colx)));
                 }
                 if c == 0 && tags.has_row {
-                    let mar = [tags.row_mar[0].unwrap_or(0) as i32, tags.row_mar[1].unwrap_or(0) as i32];
-                    let rx = RowX { height: (tags.row & 0x02 != 0 && tags.row_h > 0).then_some(tags.row_h as i32), single: tags.row & 0x01 != 0, mar: (mar != [0, 0]).then_some(mar) };
+                    // (a row with the table's margins above and below its
+                    // text, 6.2's 0.1" and 0" as 5.1's: none of its own)
+                    let def = crate::doc::TblOpt::default().pad;
+                    let mar = [tags.row_mar[0].map_or(def[2], i32::from), tags.row_mar[1].map_or(def[3], i32::from)];
+                    let rx = RowX { height: (tags.row & 0x02 != 0 && tags.row_h > 0).then_some(tags.row_h as i32), single: tags.row & 0x01 != 0, mar: (mar != [def[2], def[3]]).then_some(mar) };
                     if rx != RowX::default() {
                         codes.push(Code::TblX(TblX::Row(rx)));
                     }

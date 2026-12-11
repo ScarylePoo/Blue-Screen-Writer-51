@@ -114,10 +114,25 @@ pub trait Screen {
         Outcome::Keep
     }
     fn draw(&self, wp: &Wp, g: &mut Grid);
+    /// Part of the box under it (an open drop-down list): that box stays
+    /// active under it in the 6.2 interface.
+    fn part_of_box(&self) -> bool {
+        false
+    }
     /// Full-screen screens hide the document.
     fn full_screen(&self) -> bool {
         false
     }
+    /// A box of the 6.2 interface with OK (or Close): F7 in a box opened
+    /// over it is the OK of that box and comes back here, as in the real
+    /// 6.2 (Format, Line Format, F7: the Format box again).
+    fn ok_parent(&self) -> bool {
+        false
+    }
+    /// The 6.2 interface: the menus are closed over this box without it
+    /// being asked (a box over it left them all): what its OK does is done
+    /// (it never goes without its OK or Cancel).
+    fn closing(&mut self, _wp: &mut Wp) {}
     /// Graphical screens (View Document) draw pixels over the text grid.
     fn draw_pixels(&self, _wp: &Wp, _buf: &mut [u32], _w: usize, _h: usize, _cell_h: usize) -> bool {
         false
@@ -497,7 +512,7 @@ impl Wp {
         let r = self.ed_ref().reveal;
         if self.in_sub_editor() {
             if !self.may_suspend() {
-                self.flash(SUB_EDITOR_OPEN);
+                self.flash(crate::subedit::open_msg(self));
                 return false;
             }
             // (5.1: not from one note into a document with another one open)
@@ -615,7 +630,7 @@ impl Wp {
         if !self.in_sub_editor() {
             return false;
         }
-        self.flash(SUB_EDITOR_OPEN);
+        self.flash(crate::subedit::open_msg(self));
         true
     }
 
@@ -898,7 +913,22 @@ impl Wp {
     /// open — its screen holds the document and must stay.
     pub fn close_menus(&mut self) {
         let keep = self.screens.iter().rposition(|s| s.kind() == ScreenKind::SubEdit).map_or(0, |k| k + 1);
+        // (6.2: each box closed does what its OK does, the top one first)
+        if crate::dlg::on() && keep < self.screens.len() {
+            let gone: Vec<Box<dyn Screen>> = self.screens.drain(keep..).collect();
+            for mut s in gone.into_iter().rev() {
+                s.closing(self);
+            }
+            return;
+        }
         self.screens.truncate(keep);
+    }
+
+    /// `CloseAll` of a screen for key `i` that leaves the stack at `base`:
+    /// in the 6.2 interface F7 in a box over a box with OK comes back to
+    /// that box (`Screen::ok_parent`), as in the real 6.2.
+    fn exit_back(&self, i: &Input, base: usize) -> bool {
+        crate::dlg::on() && *i == Input::Func(Func::Exit) && base > 0 && self.screens.get(base - 1).is_some_and(|s| s.ok_parent())
     }
 
     /// The home directory (Setup → Location of Files → 7 Documents), if set
@@ -1040,6 +1070,7 @@ impl Wp {
             match out {
                 Outcome::Keep => self.screens.insert(base, top),
                 Outcome::Close => {}
+                Outcome::CloseAll if self.exit_back(&i, base) => {}
                 Outcome::CloseAll => self.close_menus(),
                 Outcome::Replace(n) => self.screens.insert(base, n),
                 Outcome::Push(n) => {
@@ -1462,14 +1493,47 @@ impl Wp {
         // sub-editor: it takes its place meanwhile, so that the copies are
         // of the document (a footnote waiting in another document keeps
         // only the note's text: `docs` has that document's own)
+        // (nothing is due: the open files are told, nothing traded)
+        if !self.backup_due() {
+            // (the current document's name: kept by the first sub-editor while one is open)
+            let held = self.screens.iter().find_map(|s| s.sub_edit()).map(|s| s.doc_path());
+            let paths = self.docs.iter().enumerate().filter_map(|(k, e)| if k == self.cur { held.clone().unwrap_or_else(|| e.path.clone()) } else { e.path.clone() }).collect();
+            crate::history::note_open_files(paths);
+            return;
+        }
         let cur = self.cur;
-        let traded = self.screens.iter_mut().find_map(|s| s.sub_edit_mut()).is_some_and(|s| s.trade_doc(&mut self.docs[cur]));
-        self.backup_copies(traded);
-        if traded {
-            if let Some(s) = self.screens.iter_mut().find_map(|s| s.sub_edit_mut()) {
-                s.trade_doc(&mut self.docs[cur]);
+        // The sub-editors on the stack, outermost first: the first keeps
+        // the document's editor, each other one the text of the one below
+        // it, and `docs[cur]` is the innermost one's.  What belongs to the
+        // whole document (styles, initial codes, summary, password …) is
+        // as the innermost of those that are part of the document has it,
+        // counting from the document up to the first that is apart (Setup's
+        // Initial Codes, an envelope, the macro editor hold none of it).
+        let subs: Vec<usize> = self.screens.iter().enumerate().filter(|(_, s)| s.sub_edit().is_some()).map(|(k, _)| k).collect();
+        let attached = subs.iter().take_while(|&&k| self.screens[k].sub_edit().is_some_and(|s| !s.is_apart())).count();
+        let traded = subs.first().is_some_and(|&k| self.screens[k].sub_edit_mut().is_some_and(|s| s.swap_saved(&mut self.docs[cur])));
+        if traded && attached > 0 {
+            // (the innermost attached one: the text kept by the next
+            // sub-editor; the innermost of all is now in the first one)
+            let at = if attached == subs.len() { subs[0] } else { subs[attached] };
+            if let Some(from) = self.screens[at].sub_edit().and_then(|s| s.saved_doc()) {
+                crate::subedit::share(from, &mut self.docs[cur].doc);
             }
         }
+        self.backup_copies(traded);
+        if traded {
+            if let Some(s) = self.screens[subs[0]].sub_edit_mut() {
+                s.swap_saved(&mut self.docs[cur]);
+            }
+        }
+    }
+
+    /// Is one of the timed copies due (crash recovery, autosave, backup)?
+    fn backup_due(&self) -> bool {
+        let (am, bm) = (self.settings.autosave_minutes, self.settings.backup_minutes);
+        self.timers.last_recovery.elapsed() >= crate::history::RECOVERY_EVERY
+            || (am > 0 && self.timers.last_autosave.elapsed() >= std::time::Duration::from_secs(am as u64 * 60))
+            || (bm > 0 && self.last_backup.elapsed() >= std::time::Duration::from_secs(bm as u64 * 60))
     }
 
     /// `maybe_backup`; `traded`: the current document is its own text
@@ -1920,6 +1984,8 @@ impl Wp {
                     e.settle();
                 }
             }
+            // (6.2: Home,F7 is Exit All Docs, as its File menu shows)
+            Exit if home > 0 && crate::dlg::on() => crate::menubar::exit_all(self),
             Exit => self.exit_flow(),
             CloseWindow => {
                 // Clicking the window's close button: same as F7 per doc,
@@ -3170,6 +3236,8 @@ impl Wp {
                 Fmt::InsertPgNum(_) | Fmt::Subdivide(_) | Fmt::Duplex(_) | Fmt::CenterPages(_) => self.push(crate::fmtmenu::format_page()),
                 Fmt::PgNum { .. } => self.push(crate::fmtmenu::page_numbering()),
                 Fmt::HfSep { .. } => self.push(crate::fmtmenu::hf_distance()),
+                // (6.x: Underline Spaces and Tabs are in the Font box)
+                Fmt::Undrln { .. } if crate::dlg::on() => crate::menus::font_menu(self),
                 Fmt::CndlEop(_) | Fmt::DecAlign { .. } | Fmt::Lang(_) | Fmt::Ovrstk(_) | Fmt::Undrln { .. } => self.push(crate::fmtmenu::format_other()),
                 Fmt::Adv(..) => self.push(crate::fmtmenu::advance_menu()),
                 // (6.x has Baseline Placement in Document Format)
