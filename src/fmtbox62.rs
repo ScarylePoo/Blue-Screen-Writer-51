@@ -536,10 +536,24 @@ pub fn center_items(items: &mut [Item]) {
                     }
                 }));
             }
-            '8' => it.value = Rc::new(|wp| vec![crate::pagex::DUPLEX[page_state(wp).duplex.min(2) as usize].into()]),
+            // (a drop-down, as 6.2 has it: `[Long Edge  ↕]`)
+            '8' => {
+                it.value = Rc::new(|wp| vec![dropdown(crate::pagex::DUPLEX[page_state(wp).duplex.min(2) as usize], 11)]);
+                it.edit = Edit::Choice(vec!["~None", "~Long Edge", "~Short Edge"], Rc::new(|wp, k| {
+                    if page_state(wp).duplex != k as u8 {
+                        crate::pagex::put_page_code(wp, crate::fmt::Fmt::Duplex(k as u8));
+                    }
+                }));
+            }
             _ => {}
         }
     }
+}
+
+/// The value of a drop-down list of a 6.2 box: `[None       ↕]`, the
+/// choice in `w` columns.
+pub fn dropdown(v: &str, w: usize) -> String {
+    format!("[{v:<w$}↕]")
 }
 
 /// Take away the Force code at `i`.
@@ -757,27 +771,28 @@ impl Screen for SubdivBox {
 
 // ========================================================= Columns/Tables
 
-/// Alt-F7 in the 6.2 interface outside a table: the box Columns/Tables as
-/// 6.2 has it, Tables with Create, Edit, Join, Split, Calculate All
-/// (Reformat All Numbers dim), Floating Cell with Create and Edit.  The
-/// work is done by the table functions of tables.rs and tblops.rs; in a
-/// table and in the 5.1 interface Alt-F7 is as before.
+/// Alt-F7 in the 6.2 interface: the box Columns/Tables as 6.2 has it,
+/// Tables with Create, Edit, Join, Split, Calculate All (Reformat All
+/// Numbers dim), Floating Cell with Create and Edit.  The work is done by
+/// the table functions of tables.rs and tblops.rs.  In a table too, as in
+/// 6.2 (the focus on OK; 2 opens Tables with the focus on Edit, so that
+/// Alt-F7, 2, Enter is Table Edit); the 5.1 interface is as before.
 pub fn columns_tables(wp: &mut Wp) {
-    if !dlg::on() || crate::tables::table_at(&wp.ed_ref().doc.els, wp.ed_ref().cursor).is_some() {
+    if !dlg::on() {
         crate::tables::columns_tables_menu(wp);
         return;
     }
     use crate::screens::MenuLine;
-    wp.push(
-        MenuLine::new(&["~Columns...", "~Tables", "~Math", "~Floating Cell...", "~Spreadsheet"], |wp, k| match k {
+    let in_table = crate::tables::table_at(&wp.ed_ref().doc.els, wp.ed_ref().cursor).is_some();
+    let m = MenuLine::new(&["~Columns...", "~Tables", "~Math", "~Floating Cell...", "~Spreadsheet"], |wp, k| match k {
             0 => Some(crate::columns::open(wp)),
             1 => Some(tables62()),
             2 => Some(crate::math::math_columns_menu()),
             3 => Some(crate::math::floating_cell(wp)),
             _ => Some(crate::sheet::spreadsheet_menu()),
         })
-        .title62("Columns/Tables"),
-    );
+        .title62("Columns/Tables");
+    wp.push(if in_table { m.start_in('2', 1) } else { m });
 }
 
 /// Columns/Tables, 2 Tables: 1 Create, 2 Edit, 3 Join, 4 Split, 5

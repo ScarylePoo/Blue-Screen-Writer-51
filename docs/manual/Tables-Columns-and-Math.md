@@ -6,7 +6,7 @@
 1 Columns; 2 Tables; 3 Math: 0
 ```
 
-When the cursor is already inside a table, Alt-F7 goes straight to **Table Edit**.
+When the cursor is already inside a table, Alt-F7 goes straight to **Table Edit**. *6.2 interface: Alt-F7 opens the Columns/Tables box in a table too, as WordPerfect 6.2 does, with the focus on OK (Enter closes it). **2** opens Tables with the focus on Edit, so **Alt-F7**, **2**, **Enter** (or **Alt-F7**, **2**, **2**) is Table Edit; **Alt-F11** goes straight to Table Edit.*
 
 The keys on this page are those of the 5.1 interface. Where the 6.2 interface differs, its keys are given as *6.2 interface: …*; the complete list is in [The 6.2 Interface](The-6.2-Interface).
 
@@ -59,7 +59,7 @@ Codes: **[Tbl Def:…]** starts the table, **[Row]** and **[Cell]** start rows a
 
 Table Edit is where you change the table itself: its size, its lines, the width of its columns, its formulas. You cannot type text there.
 
-Put the cursor in the table and press **Alt-F7**. With the cursor outside a table, **Alt-F7**, **2** Tables, **2** Edit goes into the last table before the cursor (or, before the first table, into the first one after it), in its cell A1, as 5.1 and 6.2 do; only a document without a table answers `ERROR: Not in a table`. The bottom lines show:
+Put the cursor in the table and press **Alt-F7** (*6.2 interface: **Alt-F11**, or **Alt-F7**, **2**, **2***). With the cursor outside a table, **Alt-F7**, **2** Tables, **2** Edit goes into the last table before the cursor (or, before the first table, into the first one after it), in its cell A1, as 5.1 and 6.2 do; only a document without a table answers `ERROR: Not in a table`. The bottom lines show:
 
 ```
 Ctrl-Arrows Column Widths; Ins Insert; Del Delete; Move Move/Copy;      Cell A1
@@ -83,7 +83,7 @@ Ctrl-Arrows Column Widths; Ins Insert; Del Delete; Move Move/Copy;      Cell A1
 | **7 Join**, **8 Split** | Join the blocked cells into one; split a joined cell again (see [Joining and splitting cells](#joining-and-splitting-cells)). |
 | **F7**, **Esc**, **Alt-F7** | Leave Table Edit. |
 
-**In the 6.2 interface** (**Alt-F7** in a table, or **Table**, **Edit** on the menu bar) Table Edit shows the column letters above the table and the row numbers beside it, and its commands stand in a frame at the bottom:
+**In the 6.2 interface** (**Alt-F11**, **Alt-F7**, **2**, **2**, or **Table**, **Edit** on the menu bar) Table Edit shows the table alone, as 6.2 does: the column letters in the top line (where the menu bar was), the table from the line below, its left line four columns from the left edge with the row numbers before it. The text above and below the table is not shown. In a long table the view moves no more than it must to keep the cursor's cell on the screen; when Table Edit closes, the document is shown as it was before. The commands stand in a frame at the bottom:
 
 ```
                                        Table_A.A1 Doc 1 Pg 1 Ln 1.08" Pos 1.08"
@@ -98,11 +98,11 @@ The status line stands above the frame and begins with the table and the cell, `
 | 6.2 key | Command | Opens |
 |---|---|---|
 | **1** or **C** | Cell | The Cell Format box: Appearance, Size, Normal, Justification, Vertical Alignment, Number Type, Use Column, Lock, Ignore When Calculating |
-| **2** or **O** | Column | The Column Format box: Appearance, Size, Normal, Justification, Decimal Align Position, Number Type, Width, Fixed Width, Size Column to Fit |
+| **2** or **O** | Column | The Column Format box: Appearance, Size, Normal, Justification, Decimal Align Position, Number Type, Width, Fixed Width, Size Column to Fit. Column Margins shows the margins of the table, dim: a column of its own margins is neither in this program's tables nor in a WordPerfect 5.1 file; Table Format (**4**, **7**) sets them for the whole table |
 | **3** or **R** | Row | The Row Format box: row margins, row height, lines of text, Header Row |
 | **4** or **T** | Table | The Table Format box: Appearance, Size, Normal, Justification, Decimal Align Position, Number Type, Column Margins, Width, Fixed Width (for every column), Position, Auto Row Insert; the buttons Join with Next Table and Split Table Here |
 | **5** or **F** | Formula | The Table Formula box: Formula, Formula Recognition at Document Level, the buttons Functions (F5), Point Mode (F4) and Names (F6) |
-| **6** or **L** | Lines/Fill | The Table Lines box: Entire Table (Default Line, Border/Fill), Current Cell or Block (Left, Right, Top, Bottom with what they are, Inside, Outside, Line Color, Fill) |
+| **6** or **L** | Lines/Fill | The Table Lines box: Entire Table (Default Line, Border/Fill), Current Cell or Block (Left, Right, Top, Bottom with what they are, Inside, Outside, Line Color, Fill). **F** Fill opens the box Fill Style and Color: **1** Fill Style (the list of fills: None, 10% to 100% shading, the patterns), **2** Foreground Color and **3** Background Color (dim while the cell has no fill). The focus starts on OK; what you choose shows at once, **OK** keeps it as one undo step, **Cancel** or **Esc** takes it back. Graphics Mode (a picture of the fill) is dim |
 | **7** or **J**, **8** or **S** | Join, Split | Join the blocked cells; split a joined cell |
 | **Ins** or **I**, **Del** or **D** | Ins, Del | The Insert box (Columns or Rows, How Many, Before or After the cursor) and the Delete box (Columns, Rows or Cell Contents, How Many; with Block on Block instead of Cell Contents) |
 | **Ctrl-F4** or **M** | Move/Copy | The Move box: Block, Row, Column or Cell, and the buttons Move, Copy, Retrieve, Cancel; Copy of a Cell opens Copy Cell (To Cell, or Down or Right How Many times, which also copies the formula) |
@@ -116,7 +116,7 @@ The boxes are laid out as in 6.2. Cell Format, Column Format and Table Format ha
 
 The Table Formula box opens typing the formula (the cell's formula is marked, the cursor before it: typing takes its place); **Enter** or **F7** ends the typing, **Enter** or **F7** once more (OK) puts the formula into the cell. **F5** lists the functions, **F6** the names of the document, and the one chosen goes into the formula; **F4** Point Mode moves the box out of the way and the frame says `Use arrow keys to define block.` / `Press Enter to exit.` with the buttons Start Block F4, OK and Cancel: move to a cell (**F4** or Block for several) and **Enter** puts it into the formula where the cursor stood. `+`, `=` and `*` typed as the formula are Subtotal, Total and Grand Total. The Table Lines box shows the line of each side of the cell; a side opens the list of line styles ([None], [Default] — the table's own line — and the line styles), Fill the list of fills (shadings of 10 to 100% and the patterns), Line Color gives the lines around the cell or block the current colour or one chosen, each keeping its style.
 
-The line above the frame shows the cell address, `Block on` and messages. The complete table of 5.1 keys beside 6.2 keys is in [The 6.2 Interface](The-6.2-Interface#table-edit-alt-f7-in-a-table); each feature below also gives both.
+The line above the frame shows the cell address, `Block on` and messages. The complete table of 5.1 keys beside 6.2 keys is in [The 6.2 Interface](The-6.2-Interface#table-edit-alt-f11-or-alt-f7-2-2); each feature below also gives both.
 
 **The extras.** Some choices inside these menus came from WordPerfect 6 and were not in the 5.1 menus. They disappear when **Shift-F1**, **2**, **X** (WordPerfect 6 Extras) is set to Hidden; Table Edit then looks as it did in 5.1.
 
@@ -207,7 +207,7 @@ You stay in Table Edit afterwards (in the 6.2 interface the Table Format box clo
 
 **In other programs and files:** the result is an ordinary table, or two.
 
-**Limits:** WordPerfect 6.2 has Join and Split under Alt-F7, Tables; here Alt-F7 in a table opens Table Edit at once, so they are buttons of the Table Format box. A formula of the first table that points into the rows that left keeps its address.
+**Limits:** in the 6.2 interface Join and Split are under **Alt-F7**, **2** Tables, **3** and **4**, as in WordPerfect 6.2, and also buttons of the Table Format box (which 6.2 does not have there). A formula of the first table that points into the rows that left keeps its address.
 
 ### A table from text
 
@@ -414,7 +414,7 @@ More line styles, colours and fill patterns: [Line colours and fill styles](#lin
 | Interface | Keys in Table Edit |
 |---|---|
 | 5.1 | **3** Lines, the side, **8** More; a fill: **3** Lines, **8** Shade, **3** Fill Style |
-| 6.2 | **6** Lines/Fill, the side (**3** to **8**, **A**), **8** More; a fill: **F** Fill, **4** Fill Style |
+| 6.2 | **6** Lines/Fill, the side (**3** to **8**, **A**), **8** More; a fill: **F** Fill, then **1** Fill Style, **2** Foreground Color, **3** Background Color |
 
 Use them to give a table coloured or patterned lines and cells, for a heading row in colour or a total row with a pattern.
 
@@ -486,6 +486,8 @@ A full screen with the settings of the whole table:
 | **L Default Line of the Table**, **B Border/Fill of the Table** | *From WordPerfect 6.* See [Default line, border and fill of the whole table](#default-line-border-and-fill-of-the-whole-table). | **6**, **1** / **2** |
 
 With the extras hidden (**Shift-F1**, **2**, **X**) the screen has only 1 to 4. The table's settings show as `[Tbl Opt:…]` after `[Tbl Def]` in Reveal Codes. F7 returns to Table Edit.
+
+The spacing between text and lines goes into a WordPerfect 5.1 file and comes back from it as it was set. This program's standard spacing (0.1" left and right, 0" above and below) is written as 5.1's own (0.083" left and right, 0.1" above, 0" below), so a table made by WordPerfect 5.1 with its standard spacing looks here as one made here, and a value changed in 5.1 changes the table here by just as much (0.1" left in 5.1 is 0.117" here; 0.2" above is 0.1" here). Files saved by earlier versions of this program keep their standard spacing. A spacing of less than 0.017" left or right cannot be written into a 5.1 file, and less than 0.1" above in a 5.1 file is 0" here. Auto Row Insert switched off is not kept in a 5.1 file; saving says so (also spacing that cannot be kept).
 
 ### Number types
 
@@ -991,7 +993,7 @@ Every column of the block is filled downwards; a block that is a single row is f
 
 A floating cell is a formula in ordinary text, outside of any table: *The total is 1,250.00*, with the figure calculated from a table. Use it in a letter that quotes a figure from a table further up.
 
-1. Put the cursor where the result should stand (not inside a table: there Alt-F7 opens Table Edit).
+1. Put the cursor where the result should stand (not inside a table: there Alt-F7 of 5.1 opens Table Edit).
 2. Press **Alt-F7**, **3**, **5** (6.2: **Alt-F7**, **4**, or the same keys as in 5.1).
 3. Type the formula at `Floating cell formula:`, for example `Table_A.C9`, `SUM(Sales)*19%` or `DATETEXT(TODAY()+14)`, and press **Enter**.
 

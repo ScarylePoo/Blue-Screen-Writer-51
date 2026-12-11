@@ -162,6 +162,13 @@ pub trait Screen {
     fn real_colors(&self) -> bool {
         false
     }
+    /// The sub-editor of a footnote, header, Initial Codes … (`ScreenKind::SubEdit`).
+    fn sub_edit(&self) -> Option<&crate::subedit::SubEdit> {
+        None
+    }
+    fn sub_edit_mut(&mut self) -> Option<&mut crate::subedit::SubEdit> {
+        None
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -367,6 +374,9 @@ pub struct Wp {
     /// Default directory (F5, "=").
     pub cwd: PathBuf,
     pub(crate) home_count: u8,
+    /// Keys handled by the edit screen so far (`edit_input`): a key taken
+    /// by a screen without reaching it ends a Home pressed before.
+    edit_keys: u32,
     /// Esc repeat value (WP default 8).
     pub repeat_value: u32,
     pub(crate) pending_repeat: Option<u32>,
@@ -408,6 +418,14 @@ pub struct Wp {
     pub screen_size: Option<(usize, usize)>,
     /// Help, Coaches: the lesson that is running (coach.rs).
     pub coach: Option<crate::coach::Run>,
+    /// Per document: the screens of a footnote, endnote, header, footer or
+    /// watermark switched away from (Shift-F3 in it), with the sub-editor
+    /// that holds the note's text; empty for the current document and for
+    /// every document without one.  Switching back puts them back.
+    pub(crate) suspended: Vec<Vec<Box<dyn Screen>>>,
+    /// Counts the times the screens were put aside or back by a switch: a
+    /// screen whose key did that belongs to the other document.
+    switch_gen: u32,
 }
 
 /// Does the document have formatting a Markdown file can't hold (fonts,
@@ -441,20 +459,32 @@ fn open_recovery_window(file: &Path) -> bool {
 /// footnote, header or other sub-editor is open.
 pub const SUB_EDITOR_OPEN: &str = "Exit the footnote or header first (F7)";
 
+/// 5.1: Switch from a footnote or header into a document whose own
+/// footnote or header is open (the message of 5.1).
+pub const BOTH_IN_EDIT: &str = "ERROR: Unable to switch documents while in edit mode";
+
 /// Number of documents that can be open in one window.
 pub const NDOCS: usize = 9;
 
 impl Wp {
-    /// Is document `k` in use (has text or a name)?
+    /// Is document `k` in use (has text or a name, or a footnote or header
+    /// of it waits to be finished)?
     pub fn doc_in_use(&self, k: usize) -> bool {
-        !self.docs[k].is_empty() || self.docs[k].path.is_some()
+        !self.docs[k].is_empty() || self.docs[k].path.is_some() || self.suspended.get(k).is_some_and(|s| !s.is_empty())
     }
 
     /// Make document `k` the current one (Shift-F3, Home 1-9, the list).
     /// True when `k` is now the current document (also when it already
-    /// was); false when it does not exist or a footnote, header or other
-    /// sub-editor is open (the message says so): the caller must then
+    /// was); false when it does not exist or it cannot be done from the
+    /// sub-editor that is open (the message says so): the caller must then
     /// leave the documents alone.
+    ///
+    /// From a footnote, endnote, header, footer or watermark (and nothing
+    /// else open over or under it but menus) the note stays open in its
+    /// document, as in 5.1 and 6.2: its screens are put aside with it, the
+    /// document's own text goes back to its place, and switching back to
+    /// the document opens the note again.  From any other sub-editor the
+    /// switch is refused.
     #[must_use = "the switch is refused while a sub-editor is open"]
     pub fn switch_to(&mut self, k: usize) -> bool {
         if k >= self.docs.len() {
@@ -463,18 +493,113 @@ impl Wp {
         if k == self.cur {
             return true;
         }
-        // not from a footnote, header or other sub-editor: it would put
-        // its text back into the document switched to
-        if self.refuse_in_sub_editor() {
-            return false;
-        }
+        // (Reveal Codes as on the screen: of the note, if one is open)
         let r = self.ed_ref().reveal;
+        if self.in_sub_editor() {
+            if !self.may_suspend() {
+                self.flash(SUB_EDITOR_OPEN);
+                return false;
+            }
+            // (5.1: not from one note into a document with another one open)
+            if !self.suspended[k].is_empty() && !crate::dlg::on() {
+                self.flash(BOTH_IN_EDIT);
+                return false;
+            }
+            // (a 5.1 macro's prompt on the screen: its canvas is no menu to drop)
+            if self.macro_vm.as_ref().is_some_and(|m| m.canvas_shown()) {
+                self.flash(SUB_EDITOR_OPEN);
+                return false;
+            }
+            self.suspend();
+        }
         self.prev = self.cur;
         self.cur = k;
         self.docs[k].reveal = r;
+        self.resume();
         self.apply_doc_theme();
         self.after_edit();
         true
+    }
+
+    /// Can the sub-editor that is open be put aside by a switch?  One
+    /// sub-editor only, of a note, header, footer or watermark, on the
+    /// stack (not one handing a key to the edit screen).
+    fn may_suspend(&self) -> bool {
+        if crate::subedit::handling_key() {
+            return false;
+        }
+        let mut subs = self.screens.iter().filter(|s| s.kind() == ScreenKind::SubEdit);
+        matches!((subs.next(), subs.next()), (Some(s), None) if s.sub_edit().is_some_and(|s| s.suspendable()))
+    }
+
+    /// Put the screens of the current document aside with its sub-editor;
+    /// the document's own text goes back into `docs` (the note's text into
+    /// the sub-editor).
+    fn suspend(&mut self) {
+        let cur = self.cur;
+        // (a menu or list over the note, which asked for the switch, goes)
+        self.close_menus();
+        let mut stack = std::mem::take(&mut self.screens);
+        if let Some(s) = stack.iter_mut().find_map(|s| s.sub_edit_mut()) {
+            s.trade_doc(&mut self.docs[cur]);
+        }
+        self.suspended[cur] = stack;
+        self.switch_gen = self.switch_gen.wrapping_add(1);
+    }
+
+    /// The current document has a sub-editor put aside: back on the screen
+    /// with its screens (the menus of the document left go).
+    fn resume(&mut self) {
+        let k = self.cur;
+        if self.suspended[k].is_empty() {
+            return;
+        }
+        let mut stack = std::mem::take(&mut self.suspended[k]);
+        if let Some(s) = stack.iter_mut().find_map(|s| s.sub_edit_mut()) {
+            s.trade_doc(&mut self.docs[k]);
+        }
+        self.screens = stack;
+        self.switch_gen = self.switch_gen.wrapping_add(1);
+    }
+
+    /// The document whose footnote, endnote, header … was switched away
+    /// from and waits (the first one), if any.
+    pub fn waiting_sub_editor(&self) -> Option<usize> {
+        self.suspended.iter().position(|s| !s.is_empty())
+    }
+
+    /// Does a footnote, header … of document `k` wait in it (switched away from)?
+    pub fn sub_editor_waits_in(&self, k: usize) -> bool {
+        self.suspended.get(k).is_some_and(|s| !s.is_empty())
+    }
+
+    /// The window's close button: may the program end at once, without a
+    /// question?  Not while a document is changed, nor while a footnote,
+    /// header or other sub-editor is open or waits in a document (its text
+    /// is not in the document yet: `Func::CloseWindow` goes back into it).
+    pub fn may_close_at_once(&self) -> bool {
+        !self.docs.iter().any(|d| d.modified) && !self.in_sub_editor() && self.waiting_sub_editor().is_none()
+    }
+
+    /// Before the program is left: a document whose note or header waits
+    /// is made current, the note on the screen, and the message says to
+    /// finish it first (true).  Nothing of it is lost or thrown away.
+    pub fn refuse_with_waiting_sub_editor(&mut self) -> bool {
+        let Some(k) = self.waiting_sub_editor() else { return false };
+        if !self.switch_to(k) {
+            return true;
+        }
+        self.flash(SUB_EDITOR_OPEN);
+        true
+    }
+
+    /// A screen's key did a switch that put screens aside or back: what it
+    /// gives back goes over the screens now in front; it itself goes.
+    fn after_switching_key(&mut self, out: Outcome) {
+        match out {
+            Outcome::Replace(n) | Outcome::Push(n) => self.screens.push(n),
+            Outcome::Keep | Outcome::Close | Outcome::CloseAll => {}
+        }
     }
 
     /// Is a footnote, header or other sub-editor open?  The current
@@ -521,6 +646,7 @@ impl Wp {
             theme: Theme::wp_blue(),
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             home_count: 0,
+            edit_keys: 0,
             repeat_value: 8,
             pending_repeat: None,
             last_search: Vec::new(),
@@ -546,6 +672,8 @@ impl Wp {
             last_list: None,
             screen_size: None,
             coach: None,
+            suspended: (0..NDOCS).map(|_| Vec::new()).collect(),
+            switch_gen: 0,
         }
     }
 
@@ -830,6 +958,8 @@ impl Wp {
         }
         crate::math::after_key(self, guard);
         crate::outline::after_key(self, moved);
+        // (Table Edit of 6.2 shows the table from the top of the screen)
+        crate::tables::table62::hold_view(self);
         // keep the view in place after anything (a retrieved file, a closed
         // screen, a font change…), not just after typing
         if self.screens.is_empty() {
@@ -880,12 +1010,32 @@ impl Wp {
     fn input_one(&mut self, i: Input) {
         // (Move or Copy waiting: Enter retrieves, Cancel ends it, on any editing screen)
         if crate::movepend::key(self, &i) {
+            self.home_count = 0;
             return;
         }
+        // (Switch in a footnote or header: the note stays open in its document)
+        if crate::subedit::switch_key(self, &i) {
+            self.home_count = 0;
+            return;
+        }
+        // a key a screen takes without the edit screen: a Home before it is
+        // over (Home, F10 in a note, then 2, is no Home 2)
+        let edits = self.edit_keys;
+        self.input_screen(i);
+        if self.edit_keys == edits {
+            self.home_count = 0;
+        }
+    }
+
+    fn input_screen(&mut self, i: Input) {
         if let Some(mut top) = self.screens.pop() {
             // Screens pushed by the handler itself stay on top of it.
             let base = self.screens.len();
+            let switches = self.switch_gen;
             let out = top.input(self, &i);
+            if switches != self.switch_gen {
+                return self.after_switching_key(out);
+            }
             let base = base.min(self.screens.len());
             match out {
                 Outcome::Keep => self.screens.insert(base, top),
@@ -951,7 +1101,8 @@ impl Wp {
             K62_TABLE_EDIT => {
                 let e = self.ed_ref();
                 if crate::tables::table_at(&e.doc.els, e.cursor).is_some() {
-                    keys(self, &[f(Func::ColumnsTable)]);
+                    // (Alt-F7 opens the box Columns/Tables in a table too)
+                    self.push(Box::new(crate::tables::TableEdit::default()));
                 } else {
                     keys(self, &[f(Func::ColumnsTable), c('2'), c('2')]);
                 }
@@ -967,6 +1118,10 @@ impl Wp {
     /// (asked first only when the file was changed elsewhere or cannot
     /// hold everything); without a name the box Save Document.
     pub fn save_now(&mut self) {
+        // (in a footnote or header: a block is saved, else nothing)
+        if crate::subedit::note_in_front(self) {
+            return self.save_flow(false);
+        }
         let Some(p) = self.ed_ref().path.clone() else { return self.save_flow(false) };
         if crate::summary62::before_save(self, false) {
             return;
@@ -1026,6 +1181,7 @@ impl Wp {
     }
 
     pub(crate) fn edit_input(&mut self, i: Input) {
+        self.edit_keys = self.edit_keys.wrapping_add(1);
         let Some(i) = crate::aids::before_input(self, i) else {
             self.after_edit();
             return;
@@ -1103,6 +1259,9 @@ impl Wp {
         let e = self.ed();
         e.ensure_layout();
         scroll_into_view(e, rows, cols);
+        // (Table Edit of 6.2 keeps its own view of the table, also after
+        // what is not a key: a macro step, a resize, a run with --keys)
+        crate::tables::table62::keep_view(self);
         crate::fmtmenu::maybe_ask_hyph(self);
     }
 
@@ -1279,7 +1438,9 @@ impl Wp {
 
     /// Setup → Display → Reveal Codes Window Size (WP default 10 on 25 lines).
     pub fn reveal_window_rows(&self) -> usize {
-        (self.settings.reveal_rows * self.rows / 25).clamp(1, self.rows.saturating_sub(6).max(1))
+        // (a Window Percentage typed in 6.2 as it was typed)
+        let n = if self.settings.reveal_pct > 0 { (self.settings.reveal_pct * self.rows + 50) / 100 } else { self.settings.reveal_rows * self.rows / 25 };
+        n.clamp(1, self.rows.saturating_sub(6).max(1))
     }
 
     /// A new, empty document with the default initial codes.
@@ -1296,11 +1457,27 @@ impl Wp {
     /// Timed backup (Setup → Environment → Backup): every N minutes write
     /// modified documents to the backup directory as WP{WP}.BK1 / .BK2.
     pub fn maybe_backup(&mut self) {
+        // while a footnote/header/comment is being edited, docs[cur] holds
+        // that text; the document's own text is kept by the (first)
+        // sub-editor: it takes its place meanwhile, so that the copies are
+        // of the document (a footnote waiting in another document keeps
+        // only the note's text: `docs` has that document's own)
+        let cur = self.cur;
+        let traded = self.screens.iter_mut().find_map(|s| s.sub_edit_mut()).is_some_and(|s| s.trade_doc(&mut self.docs[cur]));
+        self.backup_copies(traded);
+        if traded {
+            if let Some(s) = self.screens.iter_mut().find_map(|s| s.sub_edit_mut()) {
+                s.trade_doc(&mut self.docs[cur]);
+            }
+        }
+    }
+
+    /// `maybe_backup`; `traded`: the current document is its own text
+    /// although a sub-editor is open.
+    fn backup_copies(&mut self, traded: bool) {
         // tell other windows which files are open here
         crate::history::note_open_files(self.docs.iter().filter_map(|e| e.path.clone()).collect());
-        // while a footnote/header/comment is being edited, docs[cur] holds
-        // that text; the document itself waits in the sub-editor unchanged
-        let sub = self.screens.iter().any(|s| s.kind() == ScreenKind::SubEdit);
+        let sub = !traded && self.screens.iter().any(|s| s.kind() == ScreenKind::SubEdit);
         // crash-recovery copies every 30 s while there are unsaved changes
         if self.timers.last_recovery.elapsed() >= crate::history::RECOVERY_EVERY {
             self.timers.last_recovery = std::time::Instant::now();
@@ -1406,6 +1583,9 @@ impl Wp {
         let dir = self.settings.backup_dir();
         let _ = std::fs::create_dir_all(&dir);
         for (k, e) in self.docs.iter().enumerate() {
+            if sub && k == self.cur {
+                continue;
+            }
             if e.modified {
                 let p = dir.join(format!("BSW51.BK{}.docx", k + 1));
                 let _ = fileio::save(&p, &e.doc);
@@ -2059,6 +2239,12 @@ impl Wp {
 
     /// F10 (and the save step of F7).  `then_exit` continues the Exit flow.
     pub fn save_flow(&mut self, then_exit: bool) {
+        // In a footnote, endnote, header, footer or watermark: nothing (5.1
+        // and 6.2: its text is no document), by any way (F10, Ctrl-F12, the
+        // menus, macros); a block is saved as in the text
+        if crate::subedit::note_in_front(self) && self.ed_ref().block_anchor.is_none() {
+            return;
+        }
         if crate::summary62::before_save(self, then_exit) { return; } // (Document Summary Setup: Create Summary on Exit/Save)
         if self.ed_ref().block_anchor.is_some() {
             // Block save: "Block name:"
@@ -2132,6 +2318,10 @@ impl Wp {
     }
 
     pub fn do_save(&mut self, p: &Path) {
+        // (never the text of a footnote or header as the document)
+        if crate::subedit::note_in_front(self) {
+            return;
+        }
         crate::bookmarks::before_save(self);
         self.flash(&format!("Saving {}", p.display()));
         // Saved under another name: from now on a separate document with
@@ -2804,6 +2994,12 @@ impl Wp {
 
     /// Handle a mouse event at text cell (col, row).
     pub fn mouse(&mut self, kind: MouseKind, col: usize, row: usize) {
+        self.mouse_inner(kind, col, row);
+        // (Table Edit of 6.2 keeps its own view of the table)
+        crate::tables::table62::hold_view(self);
+    }
+
+    fn mouse_inner(&mut self, kind: MouseKind, col: usize, row: usize) {
         if let MouseKind::Wheel(n) = kind {
             if self.top_screen(|s, wp| s.wheel(wp, n)) {
                 return;
@@ -2848,7 +3044,11 @@ impl Wp {
             (MouseKind::Down | MouseKind::Double | MouseKind::Triple | MouseKind::Quad, Some(Hit { action: HitAction::Select(n), .. })) => {
                 if let Some(mut top) = self.screens.pop() {
                     let base = self.screens.len();
+                    let switches = self.switch_gen;
                     let out = top.mouse_select(self, n, kind == MouseKind::Double);
+                    if switches != self.switch_gen {
+                        return self.after_switching_key(out);
+                    }
                     let base = base.min(self.screens.len());
                     match out {
                         Outcome::Keep => self.screens.insert(base, top),
@@ -2913,8 +3113,8 @@ impl Wp {
         use crate::fmt::Fmt;
         const NO_DIALOG: &str = "This code has no dialog — delete it and insert it again to change it";
         // the text inside a code: edit it and put it back
-        let put_back = |wp: &mut Wp, make: Box<dyn FnOnce(Vec<El>) -> Code>, title: &str, els: Vec<El>| {
-            crate::subedit::open(wp, title, els, false, move |wp, new| {
+        let put_back = |wp: &mut Wp, make: Box<dyn FnOnce(Vec<El>) -> Code>, title: &str, kind: crate::subedit::SubKind, els: Vec<El>| {
+            crate::subedit::open_kind(wp, title, kind, els, false, move |wp, new| {
                 let e = wp.ed();
                 if i < e.doc.els.len() {
                     e.snapshot();
@@ -2927,7 +3127,7 @@ impl Wp {
         match code {
             Code::Note { kind, els } => {
                 let title = if matches!(kind, NoteKind::Foot) { "Footnote" } else { "Endnote" };
-                put_back(self, Box::new(move |els| Code::Note { kind, els }), title, els);
+                put_back(self, Box::new(move |els| Code::Note { kind, els }), title, crate::subedit::SubKind::Note, els);
             }
             Code::HeadFoot { which, occ, els } => {
                 let title = if which < 2 { "Header" } else if which < 4 { "Footer" } else { "Watermark" };
@@ -2939,7 +3139,7 @@ impl Wp {
                     self.push(crate::fmtmenu::format_page());
                     crate::doc::hf_name(which)
                 };
-                put_back(self, Box::new(move |els| Code::HeadFoot { which, occ, els }), title, els);
+                put_back(self, Box::new(move |els| Code::HeadFoot { which, occ, els }), title, crate::subedit::SubKind::HeadFoot, els);
             }
             Code::Comment(_) => {
                 self.ed().cursor = i;
@@ -3493,6 +3693,9 @@ impl Wp {
             "Math".into()
         } else if crate::styles::outline_mode(&e.doc, e.cursor) {
             "Outline".into()
+        } else if self.settings.status_font && crate::dlg::on() {
+            // (6.2, Screen Setup, Status Line: Font)
+            crate::setup::status_font_name(e)
         } else if self.settings.filename_on_status {
             self.doc_label()
         } else {

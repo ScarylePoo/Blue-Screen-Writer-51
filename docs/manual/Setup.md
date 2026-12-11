@@ -68,8 +68,8 @@ The items stand in this order on the screen. Kept in `settings.txt`: `ruler`, `b
 | **2** Text Mode Screen Type/Colors | **1** Screen Type, **2** Color Schemes, **F** Screen Font Attributes, **B** Bold on Screen |
 | **3** Screen Setup, **1** Screen Options | **1** Pull-Down Menus, **2** Alt Key Activates Menus, **4** Ribbon, **5** Outline Bar, **7** Button Bar, **8** Select Button Bar, **9** Button Bar Options |
 | **3**, **2** Display Characters | **H** Hard Return Character, **S** Space Character |
-| **3**, **4** Window Options | **1** Framed Window, **3** Hor. Scroll Bar, **5** Vert. Scroll Bar, **6** Ruler, **7** Display Comments, **8** Status Line Filename |
-| **3**, **5** and **3**, **6** | Reveal Codes Window Size; Zoom (the Screen Size of 5.1, also **4** in Display) |
+| **3**, **4** Window Options | **1** Framed Window, **3** Hor. Scroll Bar, **5** Vert. Scroll Bar, **6** Ruler, **7** Display Comments, **8** Status Line: Filename, Font or Nothing, as in 6.2 (Font shows the font in force at the cursor, for example `Courier New 12pt`; kept as `status_font`. The 5.1 interface keeps its own Filename on the Status Line.) |
+| **3**, **5** and **3**, **6** | Reveal Codes: **2** Window Percentage, the part of the screen the Reveal Codes window takes, as 6.2 gives it (`40` = the 10 lines of 5.1 on a screen of 25; typed in place, Up and Down change it by one; as in 6.2 from 5 to 95, less is taken as 5 and more as 95; kept as typed (`reveal_pct`) and in lines of a 25-line screen for 5.1's setting (`reveal_rows`), which, set in the 5.1 interface, takes over again); Zoom (the Screen Size of 5.1, also **4** in Display) |
 | **3**, **7** | Window Margin (not in 6.2) |
 | **6** | Window at Start (not in 6.2) |
 | **5** Interface | as in 5.1 |

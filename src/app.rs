@@ -406,11 +406,12 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
-                if !self.wp.docs.iter().any(|d| d.modified) {
+                if self.wp.may_close_at_once() {
                     el.exit();
                     return;
                 }
-                if !self.wp.has_screens() {
+                // (in a footnote or header itself: it says to finish it first)
+                if !self.wp.has_screens() || self.wp.screens.last().is_some_and(|s| s.kind() == crate::ui::ScreenKind::SubEdit) {
                     crate::ui_close_request(&mut self.wp);
                 }
                 if let Some(w) = &self.window {

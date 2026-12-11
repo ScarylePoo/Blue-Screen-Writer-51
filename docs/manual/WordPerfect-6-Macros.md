@@ -303,19 +303,36 @@ The parameters of DLGCONTROL are: kind; variable; title; style; column; row; wid
 
 ## Commands for the program's functions
 
-The language of WordPerfect 6.2 knows 1,489 commands. 1,392 of them are product commands (they work on the document or the program; the rest are programming commands), and there are 368 system variables, plus 12 that 6.2 knows without naming them in its manual (such as `?MouseX`, `?QuickFormatMode` and `?PathTemplatePersonal`). The table says how many this program carries out; Help, **5** Macros shows the same totals. Of the product commands carried out, 66 are accepted and change nothing, because what they set does not exist here (printer ports and cartridges, the mouse driver, font matching tables, fast save and the like). A command that is not carried out stops the macro with `Macro command … is not available`, a system variable with `System variable ?… is not available`; `ERROR(Off!)` or `ONERROR` let a macro go on.
+The language of WordPerfect 6.2 knows 1,489 commands. 1,392 of them are product commands (they work on the document or the program; the rest are programming commands), and there are 368 system variables, plus 12 that 6.2 knows without naming them in its manual (such as `?MouseX`, `?QuickFormatMode` and `?PathTemplatePersonal`). Help, **5** Macros shows the same totals.
 
-| Group | In 6.2 | Carried out |
-|---|---|---|
-| Typing, cursor, deleting, block, attributes, font, key commands | 111 | 111 |
-| Line, page and paragraph format, tabs, margins, page numbers, headers and footers | 100 | 93 |
-| Tables, columns, math, floating cells, spreadsheet import | 181 | 164 |
-| Files, windows, printing, search and replace, clipboard, writing tools, setup | 325 | 284 |
-| Notes, bookmarks, styles, outline, mark text and generate, merge, sort, envelopes, labels | 237 | 206 |
-| Graphics boxes and lines, borders, fills, drop caps, colour, watermarks | 229 | 149 |
-| The program's own menus (commands ending in Dlg) | 209 | 190 |
-| **All product commands** | **1392** | **1197** |
-| System variables | 380 | 207 |
+| Product commands | Number |
+|---|---|
+| Carried out | 1148 |
+| Accepted, change nothing (see below) | 114 |
+| Stop the macro with `Macro command … is not available` | 130 |
+| **All product commands of 6.2** | **1392** |
+| System variables available | 214 of 380 |
+
+**Accepted and change nothing.** A command is accepted without doing anything only when the rest of the macro works the same without it. These are: the sound card and the playing of sound clips (`SoundClipPlay`, `SoundSetMasterVolume`, `SoundStopPlay`…); DOS printer drivers, ports, cartridges, the print queue and colour printing of the driver (`PrinterAdd`, `PrinterSelectPrs`, `PrinterPause`, `PrintInkColor`…); the mouse driver, the text and graphics screen drivers and their colours, the ruler, the button bar style, Quick Table Lines, Reveal Codes details, Print Preview's own display (`GraphicsScreenSelect`, `DisplayGraphics`, `PrintPreviewInvert`…); font matching and graphics fonts; defaults of Setup this program keeps in the document only (`RedlineMethodSetup`, `BaselinePlacementSetup`, `ToAUnderlining`…); locations of files it does not keep apart (`LocationOfGraphicsFiles`, `LocationOfWritingTools`, the shared paths…); and ways of working this program has in one way only (`FastSave`, `FormatForDefaultPrinter`…). `PersonalInfoSelect` is accepted because the program keeps one set of personal information; `MergeDataFile` (the data file whose field names 6.2 offers while you type a form) because this program offers no such list and a merge names its data file itself.
+
+**Accepted for one value.** These are accepted when they ask for the way this program works, and stop the macro otherwise: `ClipboardSetNumber(0)` (there is one clipboard), `DuplicateCodesAllow(No!)` (a format code put right behind the same code replaces it), `Hypertext(Active!)` (Enter on a link follows it). `AutoCodePlacement` sets Auto Code Placement of Setup, Work Like.
+
+**What stops the macro**, by subject. These are functions the program does not have, or commands whose missing effect would leave the rest of the macro working on something that is not there:
+
+- **Menus and boxes of what is not here:** the boxes of sound (`SoundAddDlg`, `SoundPlayDlg`, `SoundRecordDlg`, `SoundSetupDlg`, `SoundRecordingQualityDlg`, `SoundClipPlayNextDlg`, `SoundClipRecordDlg`), `GraphicsScreenOptionsDlg`, `GraphicsFontsPathsDlg`, `Fax`, and Print Preview's `PrintPreviewSetup`, `PrintPreviewButtonBarEdit`, `PrintPreviewButtonBarOptions`, `PrintPreviewHelpMenu` (what the macro types after them would land in the document).
+- **Sound clips in the document:** `SoundClipCreate`, `SoundClipAddInstance`, `SoundClipDelete`, `SoundClipEditDescription`, `SoundClipSave`.
+- **Outline Edit** (`OutlineEditKey`): the keys after it would not work on the outline. The `Outline…` commands that move, cut and copy families work without it.
+- **Printing to a file** (`PrinterPortFilename`), the code page of a document (`ConvertCodePage`), selecting a labels file (`LabelsFileSelect`).
+- **Sending a fax:** `FaxFile`, `FaxRasterize`, `FaxRasterizeCover`, and every step of a fax (`FaxBegin`, `FaxDestination`, `FaxParameters`, `FaxEnd`, `FaxScheduleBegin`, `FaxScheduleEnd`, `FaxStatusBegin`, `FaxStatusEnd`, `FaxDialOutSelect`, `FaxError`): a macro must not go on as if a fax had been sent.
+- **Details of graphics boxes the program does not keep:** overlap, staying on the page, automatic position, line height, rotated text, caption styles, the image editor's dither, halftone, threshold, background and clipboard, the equation editor's fonts and settings, box styles made, named, saved or retrieved by macro, `BoxDlg`.
+- **Borders, fills and lines:** separator lines and spacing of borders, WPG2 patterns, saving and retrieving border, fill and line styles as files, the segments of a line style, `GraphicsLineDlg`, `LineStyleEditDlg`.
+- **Drop caps:** border, fill, kerning, descender and diacritic room, vertical adjustment.
+- **Tables:** per-column cell margins, hard row and column breaks, `TableUndelete`; the number formats of floating cells; renaming a counter level.
+- **Lists, Table of Authorities, outlines, notes:** the box type, style and page format of a list definition, combining and retrieving Table of Authorities sections, outline styles saved, retrieved, by level or numbers only, `OutlineRight`, `OutlineHideShowingBodyText`, the note number shown in the text (`FootnoteNumberDisplay`, `EndnoteNumberDisplay`), the numbering method of line numbers.
+- **Files:** label files made or described, templates made or described, a set of personal information deleted, printing the data file of a merge (`MergePrintText`), `SaveTempDoc`.
+- **Menus of functions that are not here:** `SpecialCodesDlg`, `PrintSetupDlg`, `DocSummarySelectDlg`.
+- **Others:** `GoToMail`, `GetProfileData`, `CtrlNumPlus`.
+- **System variables:** those about the mouse, printing, the shell and network, most fields of the document summary, and the settings named above. `?KeyAlt`, `?KeyCtrl` and `?KeyLeftShift` say which of these keys was held with the key pressed last (`?KeyRightShift` and the lock keys are 0).
 
 The programming commands of the language (variables, loops, procedures, handlers, prompts, dialogs) are all there, with the differences listed below.
 
@@ -328,17 +345,6 @@ The programming commands of the language (variables, loops, procedures, handlers
 | `ReplaceAll`, `ReplaceCurrent`, `SearchWrap`, `SearchInSelection`, the `Match…` and `ReplaceWith…` options | Not available |
 | `PasteSpecial`, `Append`, `TableCut`, `TableCutDlg`, `TableCopyDlg`, `TableCopyNoMode`, `LeaveTableBlockOn`, `PosSentenceNext`, `PosSentencePrevious` | Not available |
 | `FaxDialOut…`, `DropCapContourWrap`, `QuickCorrectListDlg`, `PrintJobGraphicallySetup` | Not available |
-
-**What is not carried out**, by subject:
-
-- **Sound and fax:** all `Sound…` and `Fax…` commands.
-- **Hardware and drivers of DOS:** adding, copying and updating printer drivers, cartridges and fonts, font matching, graphics fonts, screen and colour palettes.
-- **Files of graphics styles:** saving and retrieving border, fill, box and line styles as files (the styles themselves are made, changed, copied and deleted in the document), new box styles by macro, label files.
-- **Details the program does not keep:** dither, halftone and black-and-white options of a picture, line colour and spacing of the parts of a line style, number formats of floating cells, per-column cell margins, hard row and column breaks in a table, border, fill and kerning of a drop cap, combining Table of Authorities page numbers, the page format and style of list and Table of Authorities definitions.
-- **Setup that is not here:** printer drivers and the print queue of DOS, graphics screen drivers and colours, the locations of files the program does not keep apart, marking every QuickFinder index at once, button bar style.
-- **Parts of Print Preview** it has no menu or option for (Help menu, invert, button bar setup).
-- **Menus of functions that are not here.**
-- **System variables:** those about the hardware (keyboard lock keys, mouse), printing, the shell and network, most fields of the document summary, and the settings named above.
 
 ## Differences from WordPerfect 6.2
 

@@ -2203,7 +2203,8 @@ mod tests {
         func(&mut wp, Func::Home);
         func(&mut wp, Func::Up);
         func(&mut wp, Func::Right);
-        func(&mut wp, Func::ColumnsTable);
+        // (6.2: Alt-F11 is Table Edit; Alt-F7 opens Columns/Tables in a table too)
+        func(&mut wp, Func::Other(crate::keys::K62_TABLE_EDIT));
         keys(&mut wp, "5"); // (6.2: 5 Formula, F5 Functions)
         func(&mut wp, Func::List);
         func(&mut wp, Func::End);

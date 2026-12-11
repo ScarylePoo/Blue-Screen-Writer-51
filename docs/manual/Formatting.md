@@ -803,7 +803,7 @@ The code **[Delay:1]** now stands at the top of the current page. When the page 
 | Option | What it does |
 |---|---|
 | **1 Display Pitch** | How wide one screen column is (Automatic Yes/No, and the width). Only affects the screen. |
-| **2 Initial Codes** | Opens an editing screen (with Reveal Codes) for codes that apply to the whole document, for example margins, justification, line spacing or the footnote and endnote options (**Ctrl-F7**, **1** or **2**, **4** Options). Put your codes there and press F7: you are back in *Format: Document*, as in 5.1. These codes cannot be deleted by accident in the text. As in 5.1 these keys do nothing there: Style (**Alt-F8**), Screen (**Ctrl-F3**), Merge/Sort (**Ctrl-F9**), End Field (**F9**), Save (**F10**), Setup (**Shift-F1**), Switch (**Shift-F3**), Print (**Shift-F7**) and Merge Codes (**Shift-F9**); in the 6.2 interface Style and Screen work, as in 6.2. |
+| **2 Initial Codes** | Opens an editing screen (with Reveal Codes) for codes that apply to the whole document, for example margins, justification, line spacing or the footnote and endnote options (**Ctrl-F7**, **1** or **2**, **4** Options). Put your codes there and press F7: you are back in *Format: Document*, as in 5.1. These codes cannot be deleted by accident in the text. As in 5.1 these keys do nothing there: Style (**Alt-F8**), Screen (**Ctrl-F3**), Merge/Sort (**Ctrl-F9**), End Field (**F9**), Save (**F10**), Setup (**Shift-F1**), Switch (**Shift-F3**), Print (**Shift-F7**) and Merge Codes (**Shift-F9**); in the 6.2 interface Style and Screen work, as in 6.2. Headers and footers cannot be made there (**Shift-F8**, **2**, **3** and **4** do nothing, as in 5.1), nor in the 5.1 interface a graphics box (Graphics, Figure or another box, **1** Create); Force Odd/Even, Center Page, Page Numbering and Suppress work there. |
 | **3 Initial Base Font** | The font and size of the whole document. Choose from the font list, then type the point size. |
 | **4 Redline Method** | How redlined text is marked when printed: Printer Dependent, Left, Alternating or Right (a character in the margin). See [Redline Method](#redline-method) below. |
 | **5 Summary** | Descriptive Name, Subject/Account, Author, Typist and Comments. These are saved with the document (and appear in Word's document properties). |
@@ -1021,6 +1021,8 @@ Make It Fit changes the document so that it fills exactly the number of pages yo
 2. Press **1** Pages Wanted, type the number of pages you want and press **Enter**.
 3. Choose what may be changed. Each number switches one item between Yes and No: **2** Left Margin, **3** Right Margin, **4** Top Margin, **5** Bottom Margin, **6** Font Size, **7** Line Spacing. Font Size and Line Spacing start as Yes.
 4. Press **8** Make It Fit. (In the 6.2 box, Enter does the same.)
+
+*6.2 interface:* the box has the frames of 6.2, *Pages* (Current Number of Pages, **1** Desired Number of Filled Pages, also **D**) and *Items to Adjust* (the check boxes **2** to **7**), with the buttons Make It Fit and Cancel.
 
 The program tries settings until the text fills the pages, with the last page as full as it gets. The bottom line then says what it chose, for example `1 page: font 11.2pt, lines 0.94` (the new font size and line spacing).
 

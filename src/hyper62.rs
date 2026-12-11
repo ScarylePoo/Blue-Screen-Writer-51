@@ -132,6 +132,11 @@ fn open_other(wp: &mut Wp, p: &std::path::Path) -> bool {
     }
     let same = |q: &Option<PathBuf>| q.as_ref().is_some_and(|q| crate::history::same_path(q, p));
     if let Some(k) = (0..wp.docs.len()).find(|&k| same(&wp.docs[k].path)) {
+        // (a footnote or header waits in it: the jump would land in the note)
+        if k != wp.cur && wp.sub_editor_waits_in(k) {
+            wp.flash(crate::ui::SUB_EDITOR_OPEN);
+            return false;
+        }
         return wp.switch_to(k);
     }
     match (0..wp.docs.len()).find(|&k| !wp.doc_in_use(k)) {
@@ -157,6 +162,12 @@ pub fn back(wp: &mut Wp) {
     }
     match BACK.with(|b| b.borrow_mut().pop()) {
         Some((d, c)) => {
+            // (a footnote or header waits in it: not back into the note)
+            if d != wp.cur && wp.sub_editor_waits_in(d) {
+                BACK.with(|b| b.borrow_mut().push((d, c)));
+                wp.flash(crate::ui::SUB_EDITOR_OPEN);
+                return;
+            }
             if d < wp.docs.len() && wp.switch_to(d) {
                 let e = wp.ed();
                 e.block_anchor = None;
@@ -585,7 +596,7 @@ impl Screen for LinkBox {
         let mut cursor = None;
         for (n, (key, kind, f)) in FIELD_OF.iter().enumerate() {
             let r = y + 2 + n;
-            let label = if *f == 2 { format!("    ~{}", labels[n]) } else { format!("{} {}", if self.kind == *kind { "(•)" } else { "( )" }, labels[n]) };
+            let label = if *f == 2 { format!("    ~{}", labels[n]) } else { format!("{} {}", if self.kind == *kind { "(■)" } else { "( )" }, labels[n]) };
             dlg::choice(wp, g, x + 4, r, key.to_ascii_uppercase(), &label, false);
             if self.focus.is(n) && self.typing.is_none() {
                 dlg::label(g, x + 7, r, &label, true);
@@ -598,7 +609,7 @@ impl Screen for LinkBox {
             }
         }
         dlg::inner(g, x + 2, y + 8, 30, 4, "Hypertext Appearance");
-        let looks = [format!("{} ~Highlighted Text", if self.button { "( )" } else { "(•)" }), format!("{} B~utton (Graphic)", if self.button { "(•)" } else { "( )" })];
+        let looks = [format!("{} ~Highlighted Text", if self.button { "( )" } else { "(■)" }), format!("{} B~utton (Graphic)", if self.button { "(■)" } else { "( )" })];
         for (k, label) in looks.iter().enumerate() {
             dlg::choice(wp, g, x + 4, y + 9 + k, (b'5' + k as u8) as char, label, false);
             if self.focus.is(5 + k) {
@@ -717,7 +728,7 @@ mod tests {
         f(&mut wp, Func::Cancel);
         create_on_first_word(&mut wp);
         let s = screen(&wp);
-        for w in ["═ Create Hypertext Link ═", "Hypertext Action", "1. (•) Go to Bookmark:", "2. ( ) Go to Other Document:", "B.     Bookmark:", "3. ( ) Run Macro:", "4. ( ) Web or E-mail Address:", "Hypertext Appearance", "5. (•) Highlighted Text", "6. ( ) Button (Graphic)"] {
+        for w in ["═ Create Hypertext Link ═", "Hypertext Action", "1. (■) Go to Bookmark:", "2. ( ) Go to Other Document:", "B.     Bookmark:", "3. ( ) Run Macro:", "4. ( ) Web or E-mail Address:", "Hypertext Appearance", "5. (■) Highlighted Text", "6. ( ) Button (Graphic)"] {
             assert!(s.contains(w), "no \"{w}\" in\n{s}");
         }
         keys(&mut wp, "end");
@@ -755,7 +766,7 @@ mod tests {
         // Edit: another target, highlighted text
         wp.push(menu());
         keys(&mut wp, "2");
-        assert!(screen(&wp).contains("═ Edit Hypertext Link ═") && screen(&wp).contains("6. (•) Button"), "{}", screen(&wp));
+        assert!(screen(&wp).contains("═ Edit Hypertext Link ═") && screen(&wp).contains("6. (■) Button"), "{}", screen(&wp));
         keys(&mut wp, "3mymacro");
         f(&mut wp, Func::Enter);
         keys(&mut wp, "5");
@@ -807,7 +818,7 @@ mod tests {
         }
         assert_eq!(bg(&wp, "Button (Graphic)"), crate::dlg::SEL.bg, "{}", screen(&wp));
         keys(&mut wp, " ");
-        assert!(screen(&wp).contains("6. (•) Button"), "{}", screen(&wp));
+        assert!(screen(&wp).contains("6. (■) Button"), "{}", screen(&wp));
         // Tab Tab Tab: OK, Enter makes the link
         for _ in 0..3 {
             f(&mut wp, Func::Tab);

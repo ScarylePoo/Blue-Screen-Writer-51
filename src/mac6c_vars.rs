@@ -13,8 +13,7 @@
 //!   they show the thing being edited, which the commands of those groups keep;
 //! * `?Dialog`, `?DialogControl`, `?Entry`, `?List`: the numbers 6.2 gives
 //!   its own dialog boxes;
-//! * the keyboard and the mouse as hardware (`?KeyAlt` …, `?Mouse…`), the
-//!   shell, the network (`?Initials`, `?NetworkType`, `?ShellVersion…`);
+//! * the mouse as hardware (`?Mouse…`), the shell, the network (`?Initials`, `?NetworkType`, `?ShellVersion…`);
 //! * the print queue of 6.2 (`?Print…`): jobs go to the system at once;
 //! * the document summary fields a document here does not have;
 //! * `?PathPrinterPersonal`, `?PathGraphicsPersonal`, `?PathMacroShared`,
@@ -323,6 +322,15 @@ fn clock() -> (i64, i64) {
 }
 
 pub const VARS: &[(&str, SV)] = &[
+    // the keys held with the key pressed last (6.2 reads the keyboard itself: Shift, Ctrl and Alt
+    // held while the macro of a key runs are those of that key); the lock keys: off
+    ("KeyAlt", |wp| n(wp.last_key.is_some_and(|k| k.m.alt))),
+    ("KeyCtrl", |wp| n(wp.last_key.is_some_and(|k| k.m.ctrl))),
+    ("KeyLeftShift", |wp| n(wp.last_key.is_some_and(|k| k.m.shift))),
+    ("KeyRightShift", |_| n(0)),
+    ("KeyCapsLock", |_| n(0)),
+    ("KeyNumLock", |_| n(0)),
+    ("KeyScrollLock", |_| n(0)),
     // QuickCorrect's options (Writing Tools)
     ("CapBeginSentence", |wp| n(wp.settings.ext.qc.capitalize)),
     ("IrregularCap", |wp| n(wp.settings.ext.qc.two_caps(wp.settings.ext.autocorrect))),

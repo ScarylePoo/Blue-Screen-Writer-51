@@ -73,6 +73,9 @@ pub struct Editor {
     /// The outline shown collapsed (outline.rs): a way of looking at this
     /// open document, never saved.
     pub outline: crate::outline::View,
+    /// Table Edit of 6.2 shows the table at the top of the screen: the
+    /// view (top row, left column) it had before, given back at the end.
+    pub table_view: Option<(usize, i32)>,
 }
 
 impl Editor {
@@ -107,6 +110,7 @@ impl Editor {
             typed_at: None,
             layout_gen: crate::pagemode::next_gen(),
             outline: Default::default(),
+            table_view: None,
         }
     }
 

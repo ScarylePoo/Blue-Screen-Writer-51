@@ -434,6 +434,13 @@ pub(crate) fn headfoot_state(wp: &Wp, base: u8) -> String {
     occ.iter().zip(names).filter_map(|(o, n)| o.map(|o| format!("{n} {}", o.name()))).collect::<Vec<_>>().join(", ")
 }
 
+/// An item of a Format menu that does nothing where it was opened, as in
+/// 5.1: Headers and Footers (and Watermarks) of Format: Page in Initial
+/// Codes, in a footnote or endnote, in a header or footer.
+pub fn ignored_here(wp: &Wp, title: &str, key: char) -> bool {
+    title == "Format: Page" && matches!(key, '3' | '4' | 'W') && crate::subedit::current(wp).is_some_and(|s| s.takes_no_headers())
+}
+
 pub fn format_page() -> Box<dyn Screen> {
     let items = vec![
         item(
@@ -1563,6 +1570,14 @@ pub fn format_document() -> Box<dyn Screen> {
             items,
             &[('1', "Document Initial ~Codes..."), ('3', "Initial ~Font..."), ('4', "~Summary..."), ('7', "~Display Pitch - Automatic")],
         );
+        // (5 Redline Method: a drop-down with the four methods of 6.2)
+        let mut items = items;
+        for it in items.iter_mut().filter(|it| it.key == '5') {
+            it.value = Rc::new(|wp| vec![crate::fmtbox62::dropdown(wp.ed_ref().doc.opts.redline_name(), 18)]);
+            if let Edit::Choice(_, f) = &it.edit {
+                it.edit = Edit::Choice(vec!["~Printer Dependent", "~Left", "~Alternating", "~Right"], f.clone());
+            }
+        }
         return crate::fmtbox62::ok_cancel(Form::new("Document Format", items));
     }
     Form::new("Format: Document", items)
@@ -1714,11 +1729,17 @@ pub fn format_character() -> Box<dyn Screen> {
         item('V', "Con~vert Overstrike to a Character", |_| vec![], over(2)),
         item('8', "Dro~p Cap...", |_| vec![], Edit::Action(Rc::new(crate::extras::drop_cap))),
     ];
-    let form = Form::new("Character Format", items);
     if crate::dlg::on() {
+        // (the labels of 6.2: a colon after each; 3 a heading over its two values)
+        let mut items = crate::menus::relabel(items, &[('1', "~Decimal/Align Character:"), ('2', "~Thousands Separator:")]);
+        for it in items.iter_mut().filter(|it| it.key == '3') {
+            headed(it, vec!["Dot ~Leader Character", "   Character:", "   Spaces Between Dots:"]);
+        }
+        let mut form = Form::new("Character Format", items);
+        form.headings = true;
         return crate::fmtbox62::ok_cancel(form);
     }
-    form
+    Form::new("Character Format", items)
 }
 
 pub(crate) fn advance_menu() -> Box<dyn Screen> {

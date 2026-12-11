@@ -973,8 +973,6 @@ pub const CMDS: &[(&str, H)] = &[
             None => Err(Stop::NotFound),
         }
     }),
-    // (a choice of the Create Table box of 6.x; nothing to keep here)
-    ("TableGoToEdit", |_, _| ok()),
     ("TableBlockOn", |wp, _| {
         cur(wp)?;
         ed(wp, |e| {
@@ -1134,9 +1132,6 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     ("TableRowMarginTop", |wp, a| row_margin(wp, a, 0)),
     ("TableRowMarginBottom", |wp, a| row_margin(wp, a, 1)),
-    // (the ruler of 6.x: its changes need no bracket here)
-    ("TableAdjustBegin", |_, _| ok()),
-    ("TableAdjustEnd", |_, _| ok()),
     ("TableAdjustColumnWidth", |wp, a| {
         let (n, w) = (a.int(0), width_of(a, 1)?);
         if n < 1 || n as usize > cur(wp)?.0.cols.len() {
@@ -1192,6 +1187,24 @@ pub const CMDS: &[(&str, H)] = &[
         let (yes, (t, r, c)) = (a.on(0, true), cur(wp)?);
         let from = take_block(wp, &t);
         tblx::cell_attrs(wp, from, |b| (!yes).then_some(b));
+        go(wp, t.def, r, c)
+    }),
+    // (Yes: the justification of its column again, as Use Column of Cell Format; No: the cell
+    // keeps the one it has as its own)
+    ("TableCellUseColumnJust", |wp, a| {
+        let (yes, (t, r, c)) = (a.on(0, true), cur(wp)?);
+        let from = take_block(wp, &t);
+        if yes {
+            let info = tblx::Info::of(&wp.ed_ref().doc.els, &t);
+            let in_force = wp.ed_ref().format_state_at(t.def).just;
+            for (rr, cc) in targets(&t, 0, from, r, c) {
+                goto(wp, t.def, rr, cc);
+                tblx::cell_dec(wp, None, None);
+                if !info.col(cc).dec {
+                    tables::justify_cells(wp, 0, info.col(cc).just.unwrap_or(in_force));
+                }
+            }
+        }
         go(wp, t.def, r, c)
     }),
     ("TableCellLock", |wp, a| {

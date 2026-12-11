@@ -521,10 +521,12 @@ fn overstrike_attributes_have_the_focus() {
     dlg::set(false);
 }
 
-/// From a footnote (a sub-editor) no other document can be switched to:
-/// its text would go back into the wrong document (both interfaces).
+/// From a footnote another document can be switched to (2.0.8, as in 5.1
+/// and 6.2): the note stays open in its document, which is its own text
+/// meanwhile; back in it the note is finished into its own document, never
+/// into the other one (both interfaces).  (2.0.7 refused the switch.)
 #[test]
-fn no_switch_to_another_document_from_a_sub_editor() {
+fn switch_from_a_sub_editor_keeps_the_note_in_its_document() {
     for boxes in [false, true] {
         let mut wp = wp62();
         dlg::set(boxes);
@@ -537,8 +539,12 @@ fn no_switch_to_another_document_from_a_sub_editor() {
         let cur = wp.cur;
         wp.input(Input::Func(F::Footnote));
         typed(&mut wp, "11note");
-        assert!(!wp.switch_to(1 - cur));
-        assert_eq!(wp.message.as_deref(), Some(crate::ui::SUB_EDITOR_OPEN));
+        assert!(wp.switch_to(1 - cur));
+        assert_eq!(wp.cur, 1 - cur, "{boxes}");
+        assert!(!wp.in_sub_editor() && wp.waiting_sub_editor() == Some(cur), "{boxes}");
+        typed(&mut wp, "!");
+        assert!(wp.switch_to(cur));
+        assert!(wp.in_sub_editor(), "{boxes}");
         assert_eq!(wp.cur, cur, "{boxes}");
         while wp.has_screens() {
             wp.input(Input::Func(F::Exit));
@@ -546,7 +552,9 @@ fn no_switch_to_another_document_from_a_sub_editor() {
         let text = |k: usize| wp.docs[k].doc.els.iter().filter_map(|e| if let crate::doc::El::Ch(c) = e { Some(*c) } else { None }).collect::<String>();
         assert_eq!(wp.cur, cur, "{boxes}");
         assert!(text(cur).contains("doc one") && !text(cur).contains("doc two"), "{boxes}: {}", text(cur));
-        assert_eq!(text(1 - cur), "doc two", "{boxes}");
+        assert_eq!(text(1 - cur), "doc two!", "{boxes}");
+        assert!(wp.docs[cur].doc.els.iter().any(|e| matches!(e, crate::doc::El::Code(crate::doc::Code::Note { .. }))), "{boxes}");
+        assert!(!wp.docs[1 - cur].doc.els.iter().any(|e| matches!(e, crate::doc::El::Code(_))), "{boxes}");
     }
     dlg::set(false);
 }

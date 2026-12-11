@@ -161,7 +161,8 @@ fn setup_boxes_have_the_numbers_of_6_2() {
     shows(F::Setup, "4", &["Keyboard Layout"]);
     shows(F::Setup, "i", &["Initial Settings", "Date Format", "Repeat Value"]);
     // the numbers set what they name
-    let mut wp = open(true, F::Setup, "2s527");
+    // (Reveal Codes, Window Percentage: 28% of 25 lines)
+    let mut wp = open(true, F::Setup, "2s5228");
     wp.input(Input::Func(F::Enter));
     assert_eq!(wp.settings.reveal_rows, 7);
     // (a check box turns on and off in place)

@@ -51,7 +51,7 @@ Zoom asks `Zoom in percent (0 = page width):`. 100 is the true size; 0, the stan
 **Limits of Page Mode:**
 
 - Things that do not print are not shown: comments, the page-break line (you see the end of the paper instead), the red underline of the spelling check as you type. Codes are seen in Reveal Codes, as always.
-- In Table Edit (Alt-F7 inside a table) and Line Draw, the highlighted cell and the drawing cursor are shown only as the text cursor. Switch to the text screen for these if you find it easier.
+- In Table Edit (Alt-F7 inside a table; 6.2 interface: Alt-F11) and Line Draw, the highlighted cell and the drawing cursor are shown only as the text cursor. Switch to the text screen for these if you find it easier.
 - A split screen (Ctrl-F3, 1) and tiled windows show text, not pages.
 - While you edit a header, a footer or a note, its text is shown alone at the top of an empty page. You see it in its place when you leave it with Exit.
 - There are no rulers or scroll bars on the page itself. The Ruler and the Vertical Scroll Bar work as on the text screen.

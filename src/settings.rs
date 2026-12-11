@@ -23,6 +23,9 @@ pub struct Settings {
     pub printer: String,
     /// Reveal Codes window size (lines) on a 25-line screen.
     pub reveal_rows: usize,
+    /// The same as 6.2's Window Percentage of the screen, as it was typed
+    /// there (5 to 95; 0: none typed, `reveal_rows` holds).
+    pub reveal_pct: usize,
     /// Units of measure: entry/display and status line ('"', 'c', 'p', 'w', 'u').
     pub unit_entry: char,
     pub unit_status: char,
@@ -66,6 +69,9 @@ pub struct Settings {
     /// List Files / File Manager, Sort/Setup: the saved defaults (`filelist::Opts`).
     pub file_manager: String,
     pub filename_on_status: bool,
+    /// 6.2 interface, Screen Setup, Status Line: Font (the font in force at
+    /// the cursor instead of the file name; the 5.1 interface keeps `filename_on_status`).
+    pub status_font: bool,
     /// Save named .docx documents automatically every N minutes (0 = off).
     pub autosave_minutes: u32,
     /// Screen: "fit" = the grid grows with the window and shows the whole
@@ -174,6 +180,7 @@ impl Default for Settings {
             scheme: Default::default(),
             printer: String::new(),
             reveal_rows: 10,
+            reveal_pct: 0,
             unit_entry: '"',
             unit_status: '"',
             backup_minutes: 10,
@@ -194,6 +201,7 @@ impl Default for Settings {
             merge_display: 0,
             file_manager: String::new(),
             filename_on_status: true,
+            status_font: false,
             autosave_minutes: 5,
             screen_mode: "fit".into(),
             interface: "51".into(),
@@ -311,6 +319,7 @@ impl Settings {
                 "colors" => s.colors = v.to_string(),
                 "printer" => s.printer = v.to_string(),
                 "reveal_rows" => s.reveal_rows = v.parse().unwrap_or(10).clamp(1, 40),
+                "reveal_pct" => s.reveal_pct = v.parse().map_or(0, |p: usize| if p == 0 { 0 } else { p.clamp(5, 95) }),
                 "unit_entry" => s.unit_entry = v.chars().next().unwrap_or('"'),
                 "unit_status" => s.unit_status = v.chars().next().unwrap_or('"'),
                 "backup_minutes" => s.backup_minutes = v.parse().unwrap_or(10),
@@ -335,6 +344,7 @@ impl Settings {
                     }
                 }
                 "filename_on_status" => s.filename_on_status = v == "yes",
+                "status_font" => s.status_font = v == "yes",
                 "autosave_minutes" => s.autosave_minutes = v.parse().unwrap_or(5),
                 "screen_mode" => s.screen_mode = v.to_string(),
                 "interface" => s.interface = if v == "62" { "62".into() } else { "51".into() },
@@ -405,6 +415,9 @@ impl Settings {
         t.push_str(&format!("colors={}\n", self.colors));
         t.push_str(&format!("printer={}\n", self.printer));
         t.push_str(&format!("reveal_rows={}\n", self.reveal_rows));
+        if self.reveal_pct > 0 {
+            t.push_str(&format!("reveal_pct={}\n", self.reveal_pct));
+        }
         t.push_str(&format!("unit_entry={}\n", self.unit_entry));
         t.push_str(&format!("unit_status={}\n", self.unit_status));
         t.push_str(&format!("backup_minutes={}\n", self.backup_minutes));
@@ -435,6 +448,7 @@ impl Settings {
             t.push_str(&format!("like_{id}=62\n"));
         }
         t.push_str(&format!("filename_on_status={}\n", yes(self.filename_on_status)));
+        t.push_str(&format!("status_font={}\n", yes(self.status_font)));
         t.push_str(&format!("autosave_minutes={}\n", self.autosave_minutes));
         t.push_str(&format!("screen_mode={}\n", self.screen_mode));
         t.push_str(&format!("interface={interface}\n"));

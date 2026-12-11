@@ -9,21 +9,117 @@ use crate::keys::{Func, Input};
 use crate::screens::*;
 use crate::ui::{Outcome, Screen, Wp};
 
+/// What a sub-editor edits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SubKind {
+    /// A footnote or endnote.
+    Note,
+    /// A header, footer or watermark.
+    HeadFoot,
+    /// Initial Codes (of the document or of Setup): Ctrl-F7 gives the
+    /// note menu for New Number, Options and Endnote Placement.
+    Initial,
+    /// The codes of a style.
+    Style,
+    /// Anything else (a comment, a box's text, Delay Codes …).
+    Other,
+}
+
+impl SubKind {
+    /// The kind a title stands for (for the callers that give only a title).
+    pub fn of_title(title: &str) -> SubKind {
+        match title {
+            "Footnote" | "Endnote" => SubKind::Note,
+            "Header" | "Footer" | "Watermark" => SubKind::HeadFoot,
+            "Style" => SubKind::Style,
+            t if (0..crate::doc::HF_KINDS as u8).any(|w| crate::doc::hf_name(w) == t) => SubKind::HeadFoot,
+            _ => SubKind::Other,
+        }
+    }
+}
+
 pub struct SubEdit {
     saved: Option<Editor>,
     title: String,
     /// The text of a footnote or endnote (Ctrl-F7 puts its number in).
     note: bool,
-    /// Initial Codes (of the document or of Setup): Ctrl-F7 gives the
-    /// note menu for New Number, Options and Endnote Placement.
-    initial: bool,
+    /// A footnote, endnote, header, footer or watermark stays open in its
+    /// document when another one is switched to (`Wp::switch_to`).
+    kind: SubKind,
     on_done: Option<Box<dyn FnOnce(&mut Wp, Vec<El>)>>,
+}
+
+impl SubEdit {
+    /// Does it stay open in its document across a switch?
+    pub fn suspendable(&self) -> bool {
+        matches!(self.kind, SubKind::Note | SubKind::HeadFoot)
+    }
+
+    #[cfg(test)]
+    pub fn sub_kind(&self) -> SubKind {
+        self.kind
+    }
+
+    /// Exchange the text kept aside (the document's) with `e`: done when
+    /// the sub-editor is put aside by a switch and when it comes back (and
+    /// for the timed copies, `Wp::maybe_backup`).  True when exchanged.
+    pub fn trade_doc(&mut self, e: &mut Editor) -> bool {
+        match self.saved.as_mut() {
+            Some(s) => {
+                std::mem::swap(s, e);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Initial Codes, a footnote or endnote, a header, footer or
+    /// watermark: no header, footer or watermark can be made in it (5.1
+    /// ignores the items).
+    pub fn takes_no_headers(&self) -> bool {
+        self.kind == SubKind::Initial || self.suspendable()
+    }
+}
+
+/// Switch (Shift-F3), or Home and a digit, in a footnote, endnote,
+/// header, footer or watermark (the sub-editor in front, no block on): the
+/// note stays open in its document and the other document comes up, as in
+/// 5.1 and 6.2.  True: the key was taken (also when refused, with the
+/// message).
+pub fn switch_key(wp: &mut Wp, i: &Input) -> bool {
+    if !wp.screens.last().and_then(|s| s.sub_edit()).is_some_and(|s| s.suspendable()) || wp.ed_ref().block_anchor.is_some() {
+        return false;
+    }
+    let to = match i {
+        Input::Func(Func::Switch) if wp.home_count == 0 => wp.prev,
+        Input::Char(c @ '1'..='9') if wp.home_count > 0 => {
+            wp.home_count = 0;
+            *c as usize - '1' as usize
+        }
+        _ => return false,
+    };
+    let _ = wp.switch_to(to);
+    true
+}
+
+/// The sub-editor in front of the current document, if any (menus over it count).
+pub fn current(wp: &Wp) -> Option<&SubEdit> {
+    wp.screens.iter().rev().find_map(|s| s.sub_edit())
+}
+
+/// 5.1 interface, in Initial Codes (of the document or of Setup): the
+/// items 5.1 ignores there (Create of a graphics box, measured on the real
+/// 5.1) do nothing.
+pub fn ignores_in_initial_codes(wp: &Wp) -> bool {
+    !crate::dlg::on() && current(wp).is_some_and(|s| s.kind == SubKind::Initial)
 }
 
 thread_local! {
     /// A key of the sub-editor is being handled by the edit screen: the
     /// screen itself is off the stack meanwhile (`Wp::in_sub_editor`).
     static IN_KEY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The same, of a footnote, endnote, header, footer or watermark.
+    static IN_NOTE_KEY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Is a key of a sub-editor being handled right now?
@@ -31,28 +127,48 @@ pub fn handling_key() -> bool {
     IN_KEY.with(|c| c.get() > 0)
 }
 
+/// Is the text being edited a footnote, endnote, header, footer or
+/// watermark (or something opened inside one)?  What saves the document
+/// saves nothing then (5.1 and 6.2: the note's text is no document); a
+/// block is saved as in the text.
+pub fn note_in_front(wp: &Wp) -> bool {
+    IN_NOTE_KEY.with(|c| c.get() > 0) || wp.screens.iter().any(|s| s.sub_edit().is_some_and(|s| s.suspendable()))
+}
+
 /// What the edit screen does with a key of the sub-editor.
-fn edit_key(wp: &mut Wp, i: Input) {
-    struct Done;
+fn edit_key(wp: &mut Wp, i: Input, note: bool) {
+    struct Done(bool);
     impl Drop for Done {
         fn drop(&mut self) {
             IN_KEY.with(|c| c.set(c.get().saturating_sub(1)));
+            if self.0 {
+                IN_NOTE_KEY.with(|c| c.set(c.get().saturating_sub(1)));
+            }
         }
     }
     IN_KEY.with(|c| c.set(c.get() + 1));
-    let _done = Done;
+    if note {
+        IN_NOTE_KEY.with(|c| c.set(c.get() + 1));
+    }
+    let _done = Done(note);
     wp.edit_input(i);
 }
 
 /// Open the sub-editor with `els`; `on_done` receives the edited elements
-/// when the user presses Exit.
+/// when the user presses Exit.  What it edits follows from the title
+/// ("Footnote", "Header A" …); `open_kind` names it.
 pub fn open(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, on_done: impl FnOnce(&mut Wp, Vec<El>) + 'static) {
+    open_kind(wp, title, SubKind::of_title(title), els, reveal, on_done)
+}
+
+/// `open` with the kind of text named.
+pub fn open_kind(wp: &mut Wp, title: &str, kind: SubKind, els: Vec<El>, reveal: bool, on_done: impl FnOnce(&mut Wp, Vec<El>) + 'static) {
     let at = els.len();
-    open_at(wp, title, els, reveal, None, at, false, on_done);
+    open_at(wp, title, els, reveal, None, at, kind, on_done);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn open_at(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, note_label: Option<String>, cursor: usize, initial: bool, on_done: impl FnOnce(&mut Wp, Vec<El>) + 'static) {
+fn open_at(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, note_label: Option<String>, cursor: usize, kind: SubKind, on_done: impl FnOnce(&mut Wp, Vec<El>) + 'static) {
     let mut d = Document::new();
     d.init = wp.ed_ref().doc.init.clone();
     d.els = els;
@@ -64,14 +180,14 @@ fn open_at(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, note_label: Opt
     // (one Undelete for all: what was deleted in the text comes back here, and the other way)
     ed.undelete = wp.ed_ref().undelete.clone();
     let saved = std::mem::replace(&mut wp.docs[wp.cur], ed);
-    wp.push(Box::new(SubEdit { saved: Some(saved), title: title.to_string(), note, initial, on_done: Some(Box::new(on_done)) }));
+    wp.push(Box::new(SubEdit { saved: Some(saved), title: title.to_string(), note, kind, on_done: Some(Box::new(on_done)) }));
     wp.after_edit();
 }
 
 /// Open Initial Codes (Format: Document or Setup) in the sub-editor.
 pub fn open_initial(wp: &mut Wp, title: &str, els: Vec<El>, on_done: impl FnOnce(&mut Wp, Vec<El>) + 'static) {
     let at = els.len();
-    open_at(wp, title, els, true, None, at, true, on_done);
+    open_at(wp, title, els, true, None, at, SubKind::Initial, on_done);
 }
 
 /// Open a footnote or endnote on its editing screen, as 5.1 shows it: its
@@ -83,7 +199,7 @@ pub fn open_note(wp: &mut Wp, kind: NoteKind, at: usize, n: u32, els: Vec<El>, o
     let (shown, cursor) = crate::notes::for_editing(&o, &els);
     let title = if kind == NoteKind::Foot { "Footnote" } else { "Endnote" };
     let label = o.label(n);
-    open_at(wp, title, shown, false, Some(label), cursor, false, move |wp, els| on_done(wp, crate::notes::after_editing(&o, els)));
+    open_at(wp, title, shown, false, Some(label), cursor, SubKind::Note, move |wp, els| on_done(wp, crate::notes::after_editing(&o, els)));
 }
 
 /// The codes of a paired style (an empty `[Comment]` stands for the
@@ -116,6 +232,12 @@ impl Screen for SubEdit {
     fn kind(&self) -> crate::ui::ScreenKind {
         crate::ui::ScreenKind::SubEdit
     }
+    fn sub_edit(&self) -> Option<&SubEdit> {
+        Some(self)
+    }
+    fn sub_edit_mut(&mut self) -> Option<&mut SubEdit> {
+        Some(self)
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match i {
             Input::Func(Func::Exit) => {
@@ -147,25 +269,38 @@ impl Screen for SubEdit {
             }
             // In Initial Codes, as in 5.1: the note menu, for the options
             // ([Ftn Opt], [End Opt]), New Number and Endnote Placement
-            Input::Func(Func::Footnote) if self.initial => {
+            Input::Func(Func::Footnote) if self.kind == SubKind::Initial => {
                 footnote_menu_in(wp, true);
                 Outcome::Keep
             }
             // In Initial Codes 5.1 ignores Style, Screen, Merge/Sort, End
             // Field, Save, Setup, Switch, Print and Merge Codes; 6.2 the same
             // but Style and Screen (both checked)
-            Input::Func(Func::MergeSort | Func::EndField | Func::Save | Func::Setup | Func::Print | Func::MergeCodes) if self.initial => Outcome::Keep,
-            Input::Func(Func::Style | Func::Screen) if self.initial && !crate::dlg::on() => Outcome::Keep,
+            Input::Func(Func::MergeSort | Func::EndField | Func::Save | Func::Setup | Func::Print | Func::MergeCodes) if self.kind == SubKind::Initial => Outcome::Keep,
+            Input::Func(Func::Style | Func::Screen) if self.kind == SubKind::Initial && !crate::dlg::on() => Outcome::Keep,
+            // Switch in Initial Codes and in a style's codes: nothing (5.1)
+            Input::Func(Func::Switch) if matches!(self.kind, SubKind::Initial | SubKind::Style) => Outcome::Keep,
+            // Home, Shift-F3 in a note or header: the list of documents
+            // (one chosen there is switched to, the note stays open)
+            Input::Func(Func::Switch) if self.suspendable() && wp.home_count > 0 && wp.ed_ref().block_anchor.is_none() => {
+                edit_key(wp, i.clone(), true);
+                Outcome::Keep
+            }
+            // Save in a note or header: nothing (5.1 and 6.2; the note's
+            // text is no document); a block is saved as in the text.  The
+            // same for Save of 6.2 (Ctrl-F12; F10 is Save As there).
+            Input::Func(Func::Save | Func::Other(crate::keys::K62_SAVE)) if self.suspendable() && wp.ed_ref().block_anchor.is_none() => Outcome::Keep,
             // Nested notes/headers inside a note are not allowed in WP;
-            // another document cannot be switched to from here (the real
-            // 5.1 can; here it would mix up the texts): the message says so
+            // from the other sub-editors another document cannot be
+            // switched to (a note or header stays open in its document:
+            // `switch_key`): the message says so
             Input::Func(Func::Switch) if wp.ed_ref().block_anchor.is_none() => {
                 wp.flash(crate::ui::SUB_EDITOR_OPEN);
                 Outcome::Keep
             }
             Input::Func(Func::Footnote) | Input::Func(Func::Switch) => Outcome::Keep,
             other => {
-                edit_key(wp, other.clone());
+                edit_key(wp, other.clone(), self.suspendable());
                 Outcome::Keep
             }
         }
@@ -347,7 +482,7 @@ pub fn headfoot_menu(which_base: u8) -> Box<dyn Screen> {
                     };
                     // (5.1 leaves the cursor right behind the code it edited)
                     wp.ed().cursor = idx + 1;
-                    open(wp, name, els, false, move |wp, els| {
+                    open_kind(wp, name, SubKind::HeadFoot, els, false, move |wp, els| {
                         let e = wp.ed();
                         if let Some(El::Code(Code::HeadFoot { els: old, .. })) = e.doc.els.get_mut(idx) {
                             *old = els;
@@ -359,7 +494,7 @@ pub fn headfoot_menu(which_base: u8) -> Box<dyn Screen> {
                     return None;
                 }
             };
-            open(wp, name, vec![], false, move |wp, els| {
+            open_kind(wp, name, SubKind::HeadFoot, vec![], false, move |wp, els| {
                 wp.ed().insert_code(Code::HeadFoot { which, occ, els });
                 back_from_headfoot(wp);
             });
@@ -693,11 +828,12 @@ mod tests {
         assert_eq!((p[0].runs[0].x, p[0].runs[0].y, p[0].runs[0].gray), (p[0].runs[1].x, y, crate::page::WATERMARK_GRAY));
     }
 
-    /// From a footnote no other document is opened, made, closed or
-    /// switched to by any way (the message says so), and nothing of the
-    /// documents or the note changes: Open, Open as Copy, the File Manager's
-    /// Open into New Document, a merge into a new document, a template, a
-    /// dropped file, the macro commands, Home 2, Ctrl-Y, Exit All, closing the window.
+    /// From a footnote no other document is opened, made or closed by any
+    /// way (the message says so), and nothing of the documents or the note
+    /// changes: Open, Open as Copy, the File Manager's Open into New
+    /// Document, a merge into a new document, a template, a dropped file,
+    /// the macro commands, Ctrl-Y, Exit All, closing the window.  Home 2 and
+    /// Switch go to the other document, the note waiting in its own (2.0.8).
     #[test]
     fn nothing_opens_or_closes_another_document_from_a_footnote() {
         use crate::ui::SUB_EDITOR_OPEN;
@@ -806,16 +942,22 @@ mod tests {
             refused(&wp, "dropped file");
             check(&mut wp, "dropped file");
 
-            let mut wp = setup(boxes);
-            wp.input(Input::Func(Func::Home));
-            wp.input(Input::Char('2'));
-            refused(&wp, "Home, 2");
-            check(&mut wp, "Home, 2");
-
-            let mut wp = setup(boxes);
-            wp.input(Input::Func(Func::Switch));
-            refused(&wp, "Switch");
-            check(&mut wp, "Switch");
+            // (2.0.8: Home, 2 and Switch go to Doc 2, the note waits in
+            // Doc 1, which is its own text meanwhile; Switch comes back to it)
+            for what in ["Home, 2", "Switch"] {
+                let mut wp = setup(boxes);
+                if what == "Switch" {
+                    wp.input(Input::Func(Func::Switch));
+                } else {
+                    wp.input(Input::Func(Func::Home));
+                    wp.input(Input::Char('2'));
+                }
+                assert_eq!(wp.cur, 1, "{what}");
+                assert!(!wp.in_sub_editor(), "{what}");
+                assert_eq!((plain(&wp.docs[0]).as_str(), plain(&wp.docs[1]).as_str()), ("doc one", "doc two"), "{what}");
+                wp.input(Input::Func(Func::Switch));
+                check(&mut wp, what);
+            }
 
             let mut wp = setup(boxes);
             wp.input(Input::Func(Func::CtrlLetter('Y')));

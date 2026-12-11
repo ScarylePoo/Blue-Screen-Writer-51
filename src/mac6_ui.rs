@@ -64,7 +64,8 @@ impl Field {
     /// Draw in `w` cells; the cursor goes to the grid when `focus`.
     fn draw(&self, g: &mut Grid, x: usize, y: usize, w: usize, focus: bool) {
         let w = w.max(1);
-        let first = (self.cur + 1).saturating_sub(w);
+        // (a field not being typed in shows its text from the start: "999" in three cells)
+        let first = if focus { (self.cur + 1).saturating_sub(w) } else { 0 };
         g.fill_row(y, x, x + w, ' ', dlg::BTN);
         let s: String = self.text.iter().skip(first).take(w).collect();
         g.text(x, y, &s, dlg::BTN);
@@ -387,7 +388,10 @@ impl DlgState {
         }).collect();
         let mut st = DlgState { def, places, fields, focus: 0, w, h, closed_by: -1, aborted: false };
         let n = st.def.controls.len();
-        st.focus = st.def.controls.iter().position(|c| c.style & STY_INITIAL != 0).or_else(|| (0..n + 2).find(|k| st.focusable(*k))).unwrap_or(n);
+        // (as the real 6.2 opens such a box: on OK, no field being edited, so that Enter is OK;
+        // a number or a mnemonic goes to a control)
+        let ok = (st.def.style & DLG_NO_OK == 0).then_some(n);
+        st.focus = st.def.controls.iter().position(|c| c.style & STY_INITIAL != 0).or(ok).or_else(|| (0..n + 2).find(|k| st.focusable(*k))).unwrap_or(n);
         st
     }
 

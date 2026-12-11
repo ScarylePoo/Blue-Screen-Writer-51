@@ -22,6 +22,8 @@ enum When {
     Recording,
     /// while no macro is being recorded
     NotRecording,
+    /// no Block, and something cut or copied to paste (6.2: Paste is dim without)
+    Paste,
 }
 
 enum Act {
@@ -532,8 +534,9 @@ pub(crate) fn open_as_copy(wp: &mut Wp) {
 /// otherwise go to the first document with unsaved changes and ask for
 /// it as F7 does (nothing is ever dropped without being asked about).
 pub(crate) fn exit_all(wp: &mut Wp) {
-    // (in a footnote, header …: the document itself is kept aside, its changes unseen here)
-    if wp.refuse_in_sub_editor() {
+    // (in a footnote, header …: the document itself is kept aside, its changes unseen here;
+    // one left open in another document: back into it, to be finished first)
+    if wp.refuse_in_sub_editor() || wp.refuse_with_waiting_sub_editor() {
         return;
     }
     match (0..wp.docs.len()).find(|&k| wp.docs[k].modified && wp.doc_in_use(k)) {
@@ -604,18 +607,20 @@ const EDIT62: &[Mi] = &[
     blk("Cop~y and Paste", "Ctrl+Ins", &[f(F::Other(crate::keys::K62_COPY_PASTE))]),
     Mi { label: "Cu~t", key: "^Ctrl+X", act: Act::Call(crate::move62::cut), when: When::Block },
     Mi { label: "~Copy", key: "^Ctrl+C", act: Act::Call(crate::move62::copy), when: When::Block },
-    Mi { label: "~Paste", key: "^Ctrl+V", act: Act::Call(crate::move62::paste), when: When::NoBlock },
+    Mi { label: "~Paste", key: "^Ctrl+V", act: Act::Call(crate::move62::paste), when: When::Paste },
     sub("~Append", "", APPEND62),
     SEP,
     it("~Block", "Alt+F4", &[f(F::Block)]),
     sub("~Select", "", SELECT),
-    sub("Con~vert Case", "Shft+F3", CASE),
+    // (6.2: dim without a block)
+    Mi { label: "Con~vert Case", key: "Shft+F3", act: Act::Sub(CASE), when: When::Block },
     SEP,
     it("Searc~h...", "F2", &[f(F::SearchFwd)]),
     it("Rep~lace...", "Alt+F2", &[f(F::Replace)]),
+    SEP,
     it("Boo~kmark...", "Shft+F12", &[f(F::Other(crate::keys::K62_BOOKMARK))]),
-    it("Set ~QuickMark", "Ctrl+Q", &[f(F::CtrlLetter('Q'))]),
-    it("~Find QuickMark", "Ctrl+F", &[f(F::CtrlLetter('F'))]),
+    // (Set QuickMark and Find QuickMark: Ctrl+Q and Ctrl+F, and buttons of
+    // the box Bookmark, as in 6.2; the menu keeps 6.2's groups on 25 lines)
     it("~Go to...", "Ctrl+Home", &[f(F::GoTo)]),
 ];
 // View, Zoom: the Screen Size choices of Setup, Display
@@ -633,22 +638,26 @@ const BBAR_SETUP62: &[Mi] = &[
     call("~Select...", "", crate::bbar::open_select),
     call("~Options...", "", crate::bbar::open_options),
 ];
+// (the groups and order of 6.2; Split Window and Print Preview, which
+// 6.2 has elsewhere, with Zoom)
 const VIEW62: &[Mi] = &[
     call("~Text Mode", "Ctrl+F3", crate::pagemode::view_text),
     call("~Graphics Mode", "Ctrl+F3", crate::pagemode::view_graphics),
     call("Page ~Mode", "Ctrl+F3", crate::pagemode::view_page),
     SEP,
     it("Reveal ~Codes", "Alt+F3", &[f(F::RevealCodes)]),
-    call("Split ~Window", "Ctrl+F3", crate::frames::split_prompt),
-    it("~Print Preview...", "Shft+F7", &[f(F::Print), c('v')]),
+    call("Ri~bbon", "", toggle_ribbon),
+    call("~Ruler", "", toggle_ruler),
+    call("~Outline Bar", "", crate::outline::toggle_bar),
+    call("Pull-Down Men~us", "", |wp| crate::setup::change(wp, |s| s.pull_down62 = !s.pull_down62)),
     SEP,
     call("~Button Bar", "", toggle_button_bar),
     sub("Button Bar S~etup", "", BBAR_SETUP62),
+    SEP,
     sub("~Zoom", "", ZOOM62),
-    call("Ri~bbon", "", toggle_ribbon),
-    call("~Outline Bar", "", crate::outline::toggle_bar),
-    call("~Ruler", "", toggle_ruler),
-    call("Pull-Down Men~us", "", |wp| crate::setup::change(wp, |s| s.pull_down62 = !s.pull_down62)),
+    call("Split ~Window", "Ctrl+F3", crate::frames::split_prompt),
+    it("~Print Preview...", "Shft+F7", &[f(F::Print), c('v')]),
+    SEP,
     call("~Horizontal Scroll Bar", "", |wp| crate::setup::change(wp, |s| s.hscroll_bar = !s.hscroll_bar)),
     call("~Vertical Scroll Bar", "", toggle_scroll_bar),
     SEP,
@@ -772,6 +781,7 @@ const MARK62: &[Mi] = &[
 const TOOLS62: &[Mi] = &[
     // (Alt-F1 is the Writing Tools box in this interface)
     it("~Writing Tools...", "Alt+F1", &[f(F::Thesaurus)]),
+    SEP,
     sub("~Macro", "", MACRO62),
     sub("~Outline", "Ctrl+F5", OUTLINE62),
     it("Me~rge Codes...", "Shft+F9", &[f(F::MergeCodes)]),
@@ -783,32 +793,34 @@ const TOOLS62: &[Mi] = &[
     SEP,
     sub("Mat~h", "Alt+F7", MATH),
     it("S~preadsheet...", "Alt+F7", &[f(F::ColumnsTable), c('s'), c('s')]),
+    SEP,
     it("H~ypertext...", "Alt+F5", &[f(F::MarkText), c('h')]),
 ];
-// With the cursor in a table, Alt-F7 goes straight to Table Edit, and
-// these feed its keys.
+// With the cursor in a table, the key of Table Edit (Alt-F11) goes
+// straight to Table Edit, and these feed its keys.
+const TE: Input = f(F::Other(crate::keys::K62_TABLE_EDIT));
 const TABLE62: &[Mi] = &[
     it("~Create Table...", "Alt+F7", &[f(F::ColumnsTable), c('2'), c('1')]),
     it("~Edit...", "Alt+F7", &[f(F::ColumnsTable), c('2'), c('2')]),
     SEP,
-    tbl("~Insert...", "Ins", &[f(F::ColumnsTable), f(F::Typeover)]),
-    tbl("~Delete...", "Del", &[f(F::ColumnsTable), f(F::Del)]),
-    tbl("Mo~ve/Copy...", "Ctrl+F4", &[f(F::ColumnsTable), f(F::Move)]),
-    tbl("~Join Cells", "", &[f(F::ColumnsTable), c('7')]),
-    tbl("~Split Cell(s)", "", &[f(F::ColumnsTable), c('8')]),
+    tbl("~Insert...", "Ins", &[TE, f(F::Typeover)]),
+    tbl("~Delete...", "Del", &[TE, f(F::Del)]),
+    tbl("Mo~ve/Copy...", "Ctrl+F4", &[TE, f(F::Move)]),
+    tbl("~Join Cells", "", &[TE, c('7')]),
+    tbl("~Split Cell(s)", "", &[TE, c('8')]),
     SEP,
     // (Table Edit of 6.2: 1 Cell, 2 Column, 3 Row, 4 Table, 5 Formula, 6 Lines/Fill)
-    tbl("Cell ~Format...", "", &[f(F::ColumnsTable), c('1')]),
-    tbl("C~olumn Format...", "", &[f(F::ColumnsTable), c('2')]),
-    tbl("~Row Format...", "", &[f(F::ColumnsTable), c('3')]),
-    tbl("~Table Format...", "", &[f(F::ColumnsTable), c('4')]),
-    tbl("~Lines/Fill...", "", &[f(F::ColumnsTable), c('6')]),
+    tbl("Cell ~Format...", "", &[TE, c('1')]),
+    tbl("C~olumn Format...", "", &[TE, c('2')]),
+    tbl("~Row Format...", "", &[TE, c('3')]),
+    tbl("~Table Format...", "", &[TE, c('4')]),
+    tbl("~Lines/Fill...", "", &[TE, c('6')]),
     SEP,
-    tbl("C~alculate", "", &[f(F::ColumnsTable), c('a')]),
-    tbl("For~mula...", "", &[f(F::ColumnsTable), c('5')]),
+    tbl("C~alculate", "", &[TE, c('a')]),
+    tbl("For~mula...", "", &[TE, c('5')]),
     // (the box Table Formula: F5 Functions)
-    tbl("F~unctions...", "", &[f(F::ColumnsTable), c('5'), f(F::List)]),
-    tbl("~Names...", "", &[f(F::ColumnsTable), c('n')]),
+    tbl("F~unctions...", "", &[TE, c('5'), f(F::List)]),
+    tbl("~Names...", "", &[TE, c('n')]),
 ];
 /// Edit, Redo: what Undo took back last.
 fn redo(wp: &mut Wp) {
@@ -857,9 +869,9 @@ const SIZE_POS62: &[Mi] = &[
 ];
 const FONT62: &[Mi] = &[
     it("~Font...", "Ctrl+F8", &[f(F::Font)]),
+    SEP,
     Mi { label: "~Normal", key: "^Ctrl+N", act: Act::Call(crate::menus::normal_attrs), when: When::NoBlock },
     sub("Si~ze/Position", "Ctrl+F8", SIZE_POS62),
-    SEP,
     attr62!("~Bold", "F6", Bold),
     attr62!("~Underline", "F8", Underline),
     attr62!("~Double Underline", "", DblUnderline),
@@ -870,10 +882,11 @@ const FONT62: &[Mi] = &[
     attr62!("~Redline", "", Redline),
     attr62!("~Strikeout", "", Strikeout),
     SEP,
+    Mi { label: "Print Co~lor...", key: "Ctrl+F8", act: Act::Call(crate::pcolor::open), when: When::NoBlock },
+    SEP,
     it("C~haracters...", "Ctrl+V", &[f(F::Compose)]),
     call("Hidden ~Text...", "", crate::extras::hidden_text),
     Mi { label: "Dro~p Cap...", key: "", act: Act::Call(crate::extras::drop_cap), when: When::NoBlock },
-    Mi { label: "Print Co~lor...", key: "", act: Act::Call(crate::pcolor::open), when: When::NoBlock },
 ];
 // The Graphics box of 6.x: Graphics Boxes (Create, Edit, Numbering, Styles
 // as 6.2 has them, gboxdlg.rs; the box options of each kind after them),
@@ -901,12 +914,21 @@ const GLINE62: &[Mi] = &[
 const BORDERS62: &[Mi] = &[it("~Paragraph...", "", &[f(F::Graphics), c('o'), c('1')]), it("P~age...", "", &[f(F::Graphics), c('o'), c('2')])];
 const GRAPHICS62: &[Mi] = &[
     call("~Retrieve Image...", "", crate::gboxdlg::retrieve_image),
+    SEP,
     sub("Graphics ~Boxes", "Alt+F9", GBOXES62),
     sub("Graphics ~Lines", "Alt+F9", GLINE62),
     sub("B~orders", "Alt+F9", BORDERS62),
+    SEP,
+    call("~Fill Styles...", "Alt+F9", fill_styles),
     call("Line ~Styles...", "", crate::linefill::open_line_styles),
+    SEP,
     it("Line ~Draw...", "Ctrl+F3", &[f(F::Screen), c('5')]),
 ];
+/// Graphics, Fill Styles (6.2): the fills of the document (Alt-F9, 4).
+fn fill_styles(wp: &mut Wp) {
+    let s = crate::fmtbox62::fill_styles62(wp);
+    wp.push(s);
+}
 const HELP62: &[Mi] = &[
     it("~Contents...", "F3", &[f(F::Help)]),
     call("~Index...", "", |wp| crate::help::open_index(wp, 'A')),
@@ -1240,6 +1262,7 @@ impl MenuBar {
             When::NoBlock => !block,
             When::Recording => wp.recording.is_some(),
             When::NotRecording => wp.recording.is_none(),
+            When::Paste => !block && crate::move62::can_paste(wp),
             When::Table => {
                 let e = wp.ed_ref();
                 crate::tables::table_at(&e.doc.els, e.cursor).is_some()
@@ -1917,7 +1940,8 @@ mod tests {
                 let name = format!("{path} > {}", m.label.replace('~', ""));
                 match &m.act {
                     Act::Sub(s) => walk(boxes, s, &name, nowhere),
-                    Act::Keys(k) if k.len() >= 2 && k.last() != Some(&Input::Func(Func::Exit)) => {
+                    // (the table items need a table: table_menu_of_6_2_reaches_table_edit)
+                    Act::Keys(k) if k.len() >= 2 && k.last() != Some(&Input::Func(Func::Exit)) && m.when != When::Table => {
                         let block = m.when == When::Block;
                         let before = crate::ui::els_to_prompt(&fed(boxes, block, &[]).ed_ref().doc.els);
                         let wp = fed(boxes, block, k);
@@ -2202,8 +2226,6 @@ mod tests {
         (true, "Edit > Search", "═ Search ═"),
         (true, "Edit > Replace", "═ Search and Replace ═"),
         (true, "Edit > Bookmark", "═ Bookmark ═"),
-        (true, "Edit > Set QuickMark", "[Bookmark:QuickMark]"),
-        (true, "Edit > Find QuickMark", "No QuickMark in this document (Ctrl-Q se"),
         (true, "Edit > Go to", "Go to"),
         (true, "View > Reveal Codes", ""),
         (true, "View > Print Preview", "File  View  Pages"),
@@ -2475,7 +2497,7 @@ mod tests {
                     Act::Keys(k) if !shown.is_empty() && !m.key.starts_with('@') => match typed(wp, shown) {
                         Some(t) if k.starts_with(&t) => {}
                         // the Table menu: the key of Table Edit, where the item goes first
-                        Some(t) if m.when == When::Table && k[0] == f(F::ColumnsTable) && k[1..] == t[..] => {}
+                        Some(t) if m.when == When::Table && k[0] == TE && k[1..] == t[..] => {}
                         t => bad.push(format!("{name}: {shown} types {t:?}, the item feeds {k:?}")),
                     },
                     _ => {}

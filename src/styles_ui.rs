@@ -399,9 +399,19 @@ fn into_source(wp: &mut Wp, l: &Listed) -> usize {
 
 /// The style InitialCodes of the list: the document's initial codes.
 fn initial_codes(wp: &mut Wp) -> Outcome {
-    wp.screens.clear();
+    // (not from a footnote or header: its text is not the document)
+    if wp.in_sub_editor() {
+        wp.flash(crate::ui::SUB_EDITOR_OPEN);
+        return Outcome::Keep;
+    }
+    wp.close_menus();
     crate::subedit::edit_initial_codes(wp);
     Outcome::Close
+}
+
+#[cfg(test)]
+pub(crate) fn initial_codes_for_tests(wp: &mut Wp) -> Outcome {
+    initial_codes(wp)
 }
 
 struct StylesList {
@@ -457,6 +467,8 @@ impl StylesList {
                 style_off(wp);
                 Outcome::CloseAll
             }
+            // 5.1: in a footnote, header … Create and Edit do nothing (measured)
+            2 | 3 if !crate::dlg::on() && wp.in_sub_editor() => Outcome::Keep,
             2 if crate::dlg::on() => Outcome::Replace(styles62::create_box()),
             2 => {
                 let idx = change(wp, |v| {
@@ -906,7 +918,9 @@ impl StyleEdit {
     fn edit_codes(&self, wp: &mut Wp) {
         let idx = self.idx;
         let Some(st) = self.style(wp) else { return };
-        wp.screens.clear();
+        // (the menus go; a footnote's or header's screen, which holds the
+        // document, stays under the style's codes)
+        wp.close_menus();
         crate::subedit::open(wp, "Style", style_edit_els(&st), true, move |wp, els| {
             Self::set(wp, idx, |s| set_style_els(s, els));
             wp.push(list_at(wp, &st.name));

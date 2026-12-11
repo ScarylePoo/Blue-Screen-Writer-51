@@ -248,3 +248,78 @@ fn every_box_of_6_2_on_tiny_screens() {
 fn every_box_of_5_1_on_tiny_screens() {
     sweep_apart(false, true, 900);
 }
+
+/// The boxes of Table Edit in the 6.2 interface (round 2.0.8): from a
+/// table, Alt-F11 or Alt-F7 and the keys that open each box (Cell,
+/// Column, Row and Table Format, Formula, Lines with Fill Style and
+/// Color and its lists, Insert, Delete, Move), drawn on the small screens.
+#[test]
+fn the_boxes_of_table_edit_on_tiny_screens() {
+    let dir = scratch("tbl");
+    let c = Input::Char;
+    let f = Input::Func;
+    let te = f(Func::Other(crate::keys::K62_TABLE_EDIT));
+    let seqs: Vec<Vec<Input>> = vec![
+        vec![te.clone()],
+        vec![f(Func::ColumnsTable)],
+        vec![f(Func::ColumnsTable), c('2')],
+        vec![te.clone(), c('1')],
+        vec![te.clone(), c('2')],
+        vec![te.clone(), c('2'), c('7')],
+        vec![te.clone(), c('3')],
+        vec![te.clone(), c('4')],
+        vec![te.clone(), c('4'), c('7')],
+        vec![te.clone(), c('5')],
+        vec![te.clone(), c('6')],
+        vec![te.clone(), c('6'), c('f')],
+        vec![te.clone(), c('6'), c('f'), c('1')],
+        vec![te.clone(), c('6'), c('f'), c('1'), f(Func::Down), f(Func::Enter)],
+        vec![te.clone(), c('6'), c('f'), c('1'), f(Func::Down), f(Func::Enter), c('2')],
+        vec![te.clone(), c('6'), c('f'), c('1'), f(Func::Down), f(Func::Enter), c('3')],
+        vec![te.clone(), c('i')],
+        vec![te.clone(), c('d')],
+        vec![te.clone(), c('m')],
+    ];
+    let mut bad = vec![];
+    for keys in &seqs {
+        let name = format!("{keys:?}");
+        let wp = catch_unwind(AssertUnwindSafe(|| {
+            let mut wp = fresh(true, &dir);
+            crate::tables::create_table(&mut wp, 3, 4);
+            let e = wp.ed();
+            let def = e.doc.els.iter().position(|el| matches!(el, crate::doc::El::Code(crate::doc::Code::TblDef { .. }))).unwrap();
+            let t = crate::tables::parse(&e.doc.els, def).unwrap();
+            crate::tables::goto_cell(e, &t, 1, 1);
+            wp.after_edit();
+            for k in keys {
+                wp.input(k.clone());
+            }
+            wp
+        }));
+        let mut wp = match wp {
+            Ok(wp) => wp,
+            Err(e) => {
+                bad.push(format!("{name} at 80x25: {}", why(&e)));
+                continue;
+            }
+        };
+        for (cols, rows) in SIZES {
+            let ok = catch_unwind(AssertUnwindSafe(|| {
+                wp.resize(cols, rows);
+                let mut g = Grid::new(cols, rows, wp.theme.normal);
+                wp.draw(&mut g);
+                // (a key on the small screen too: the view of Table Edit follows)
+                wp.input(Input::Func(Func::Tab));
+                let mut g = Grid::new(cols, rows, wp.theme.normal);
+                wp.draw(&mut g);
+            }));
+            if let Err(e) = ok {
+                bad.push(format!("{name} at {cols}x{rows}: {}", why(&e)));
+                break;
+            }
+        }
+    }
+    crate::dlg::set(false);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(bad.is_empty(), "{} panics:\n{}", bad.len(), bad.join("\n"));
+}

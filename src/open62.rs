@@ -347,7 +347,7 @@ impl Screen for OpenBox {
         let fo = self.focus;
         let mut cursor = cursor;
         for (k, m) in METHODS.iter().enumerate() {
-            let c = g.text(x + 7, y + 7 + k, if k == self.method { "(•) " } else { "( ) " }, dlg::BOX);
+            let c = g.text(x + 7, y + 7 + k, if k == self.method { "(■) " } else { "( ) " }, dlg::BOX);
             dlg::label(g, c, y + 7 + k, m, fo.is(1) && k == self.method);
             wp.hit(y + 7 + k, x + 3, x + 42, HitAction::Select(100 + k));
             if fo.is(1) && k == self.method {
@@ -414,13 +414,13 @@ mod tests {
         let (mut wp, d) = wp62("parts");
         wp.input(Input::Func(F::Retrieve));
         let s = screen(&wp);
-        for w in ["═ Open Document ═", "Filename:", "Current Dir:", "Method (Shft+F10 to change)", "(•) Open into New Document", "( ) Retrieve into Current Document", "( ) Open as Copy", "Templates...    F4", "File Manager... F5", "QuickList...    F6", " OK ", " Cancel "] {
+        for w in ["═ Open Document ═", "Filename:", "Current Dir:", "Method (Shft+F10 to change)", "(■) Open into New Document", "( ) Retrieve into Current Document", "( ) Open as Copy", "Templates...    F4", "File Manager... F5", "QuickList...    F6", " OK ", " Cancel "] {
             assert!(s.contains(w), "no \"{w}\" in\n{s}");
         }
         // Shift-F10 again changes the method, and the title with it
         wp.input(Input::Func(F::Retrieve));
         let s = screen(&wp);
-        assert!(s.contains("═ Retrieve Document ═") && s.contains("(•) Retrieve into Current Document"), "{s}");
+        assert!(s.contains("═ Retrieve Document ═") && s.contains("(■) Retrieve into Current Document"), "{s}");
         wp.input(Input::Func(F::Retrieve));
         assert!(screen(&wp).contains("═ Open Document as Copy ═"));
         wp.input(Input::Func(F::Cancel));

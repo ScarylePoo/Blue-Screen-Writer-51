@@ -408,6 +408,9 @@ pub struct MenuLine {
     pub focus: usize,
     /// The 6.x box in bands: the group open in place (`dlg::Open`).
     open: Option<crate::dlg::Open>,
+    /// The 6.x box in bands: the group of this key opens with the focus
+    /// on this entry (6.2's Columns/Tables in a table: Tables on Edit).
+    start_in: Option<(char, usize)>,
 }
 
 impl MenuLine {
@@ -455,11 +458,18 @@ impl MenuLine {
             keys62: Vec::new(),
             focus: usize::MAX,
             open: None,
+            start_in: None,
         })
     }
     /// The box of the 6.x interface: its title.
     pub fn title62(mut self: Box<Self>, t: &str) -> Box<Self> {
         self.title62 = t.into();
+        self
+    }
+    /// The box of the 6.x interface in bands: the group of `key` opens
+    /// with the focus on its entry `at` (else on the first).
+    pub fn start_in(mut self: Box<Self>, key: char, at: usize) -> Box<Self> {
+        self.start_in = Some((key, at));
         self
     }
     /// The box of the 6.x interface: one key per item, in the order of
@@ -934,7 +944,9 @@ impl Screen for MenuLine {
             }
             // (6.x, a group of a box in bands: it opens in place)
             Some(k) if crate::dlg::on() && self.open.is_none() && !crate::dlg::entries(&self.title62, self.key_of(k)).is_empty() && self.draws_bands(wp) => {
-                self.open = Some(crate::dlg::Open { key: self.key_of(k), at: 0 });
+                let key = self.key_of(k);
+                let at = self.start_in.filter(|s| s.0 == key).map_or(0, |s| s.1);
+                self.open = Some(crate::dlg::Open { key, at });
                 self.focus = k;
                 Outcome::Keep
             }

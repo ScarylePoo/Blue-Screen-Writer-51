@@ -278,7 +278,7 @@ Each group gives the keys of both interfaces in its heading line.
 
 ### Tables, columns, math
 
-*Keys: **Alt-F7** in both interfaces (Table Edit inside a table); column borders 5.1: **Alt-F9**, **7**, **3**; 6.2: **Alt-F9**, **3**, **3**.*
+*Keys: **Alt-F7** in both interfaces (inside a table: 5.1 Table Edit; 6.2 the Columns/Tables box, **Alt-F11** Table Edit); column borders 5.1: **Alt-F9**, **7**, **3**; 6.2: **Alt-F9**, **3**, **3**.*
 
 | Code | Meaning |
 |---|---|

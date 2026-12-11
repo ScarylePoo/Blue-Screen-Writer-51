@@ -185,6 +185,8 @@ pub(crate) fn options_screen(wp: &Wp, kind: BoxKind) -> Box<dyn Screen> {
 pub(crate) fn box_menu(kind: BoxKind) -> Box<dyn Screen> {
     let name = kind.name();
     MenuLine::new(&["~Create", "~Edit", "~New Number", "~Options"], move |wp, k| match k {
+        // (no box in Initial Codes, as in 5.1)
+        0 if crate::subedit::ignores_in_initial_codes(wp) => None,
         0 => Some(crate::gboxdlg::editor(new_box(wp, kind), None)),
         1 => {
             let list = boxes_of(&wp.ed_ref().doc, kind);

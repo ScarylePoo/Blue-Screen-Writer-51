@@ -825,6 +825,10 @@ struct Env {
     mail: Vec<El>,
     omit_return: bool,
     save_return: bool,
+    /// EnvelopeBarcode: the digits of the POSTNET bar code.
+    bar: Option<String>,
+    /// EnvelopeAddressPosition: (return, mailing) across and down, 1/1200".
+    pos: Option<((i32, i32), (i32, i32))>,
 }
 
 thread_local! {
@@ -901,7 +905,13 @@ fn envelope_end(wp: &mut Wp, how: i64) -> R {
     }
     // the envelope is the last page of the document (Print: it is put
     // there too, to be printed as that page)
-    let page = crate::envelope::envelope_els(env.size, if env.omit_return { "" } else { &env.ret }, &mail);
+    let (_, w, h) = crate::envelope::SIZES[env.size.min(crate::envelope::SIZES.len() - 1)];
+    let mut shape = crate::envelope::Env::new(w, h);
+    if let Some((r, m)) = env.pos {
+        (shape.ret, shape.mail) = (r, m);
+    }
+    shape.bar = env.bar.clone();
+    let page = crate::envelope::page_els(&shape, if env.omit_return { "" } else { &env.ret }, &mail);
     let e = wp.ed();
     e.cursor = e.doc.els.len();
     e.insert_els(&page);
@@ -1549,9 +1559,6 @@ pub const CMDS: &[(&str, H)] = &[
         }
         ok()
     }),
-    // (what Generate and Sort do can always be undone here: nothing to set)
-    ("GenerateUndo", |_, _| ok()),
-    ("SortUndo", |_, _| ok()),
     ("SubdocInclude", |wp, a| {
         let f = a.s(0).trim().to_string();
         if f.is_empty() {
@@ -1714,8 +1721,6 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     ("OutlineParagraphDragUp", |wp, _| para_drag(wp, false)),
     ("OutlineParagraphDragDown", |wp, _| para_drag(wp, true)),
-    // (the outline commands work here without Outline Edit: nothing to switch)
-    ("OutlineEditKey", |_, _| ok()),
     // the number and its paragraph one line down
     ("OutlineParagraphNumberDrag", |wp, _| {
         let (s, _) = para(wp);
@@ -1917,8 +1922,6 @@ pub const CMDS: &[(&str, H)] = &[
         }
         ok()
     }),
-    // (the links of a document always work here: nothing to switch)
-    ("Hypertext", |_, _| ok()),
     // ---- envelope
     ("EnvelopeBegin", |wp, _| envelope_begin(wp, false)),
     ("EnvelopeSize", |_, a| envelope_size(a)),
@@ -1936,6 +1939,29 @@ pub const CMDS: &[(&str, H)] = &[
         ok()
     }),
     ("EnvelopeEnd", |wp, a| envelope_end(wp, a.int_or(0, 2))),
+    // (Setup's envelope of 6.2 is the size of this envelope here: the box starts with the size used last)
+    ("EnvelopeSizeSetup", |_, a| envelope_size(a)),
+    // the POSTNET bar code above the mailing address (5, 9 or 11 digits; one of a merge field is not made here)
+    ("EnvelopeBarcode", |_, a| {
+        env_on()?;
+        if a.int_or(1, 0) != 0 {
+            return err("A bar code from a merge field is not available");
+        }
+        let Some(d) = crate::barcode::digits(&a.s(0)) else { return err(INVALID) };
+        ENV.with(|e| e.borrow_mut().bar = Some(d));
+        ok()
+    }),
+    // where the return and the mailing address start, across and down from the top left corner
+    // (the envelope named is the one being made)
+    ("EnvelopeAddressPosition", |_, a| {
+        env_on()?;
+        let v: Vec<i32> = (0..4).map(|i| a.wpu(i)).collect();
+        if v.iter().any(|x| !(0..=24_000).contains(x)) {
+            return err(INVALID);
+        }
+        ENV.with(|e| e.borrow_mut().pos = Some(((v[0], v[1]), (v[2], v[3]))));
+        ok()
+    }),
     // ---- labels (the label definitions of Paper Size/Type; no label files)
     ("LabelsSelect", |wp, a| {
         let Some(k) = labels_named(&a.s(1)) else { return err("Labels not found") };
@@ -2251,7 +2277,8 @@ mod tests {
         assert_eq!(run(&format!("{src} PosDocTop OutlineFamilyDown OutlineFamilyDown Type(\">\")")), all.replacen("[Par Num:1]three", "[Par Num:1]>three", 1));
         let cut = run(&format!("{src} PosDocTop OutlineFamilyDown OutlineFamilyCut"));
         assert!(!cut.contains("two") && !cut.contains("sub") && cut.contains("three"), "{cut}");
-        assert_eq!(run("OutlineEditKey Type(\"a\")"), "a");
+        // (OutlineEditKey stops the macro: Outline Edit would change what the keys after it
+        // do; see mac6_tests::harmless_option_commands_go_on)
     }
 
     #[test]

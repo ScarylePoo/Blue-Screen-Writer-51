@@ -924,7 +924,7 @@ impl Screen for FitBox {
                 let mn = |l: &str| l.split_once('~').and_then(|(_, r)| r.chars().next()).map(|c| c.to_ascii_lowercase());
                 if let Some(k) = FIT_ITEMS.iter().position(|l| mn(l) == Some(lc)) {
                     self.items[k] = !self.items[k];
-                } else if lc == 'p' {
+                } else if lc == 'p' || (lc == 'd' && dlg::on()) {
                     self.typing = true;
                     self.fresh = true;
                 }
@@ -936,19 +936,21 @@ impl Screen for FitBox {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let key = |k: usize| char::from_digit(k as u32 + 2, 10).unwrap_or(' ');
         if dlg::on() {
-            let (w, h) = (52.min(g.cols), 14);
+            // (as 6.2: the frames Pages and Items to Adjust, the labels of 6.2)
+            let (w, h) = (50.min(g.cols), 16);
             let (x, y) = dlg::place(g, w, h);
             dlg::frame(g, x, y, w, h, "Make It Fit");
-            g.text(x + 6, y + 2, "Pages Now:", BOX);
-            g.text(x + 32, y + 2, &self.now.to_string(), BOX);
+            dlg::group(g, x + 2, y + 2, w.saturating_sub(4), 4, "Pages");
+            g.text(x + 7, y + 3, "Current Number of Pages:", BOX);
+            g.text(x + 39, y + 3, &self.now.to_string(), BOX);
             let at = self.focus.at;
-            let c = g.text(x + 3, y + 3, "1. ", MN);
-            dlg::label(g, c, y + 3, "~Pages Wanted:", at == 0 && !self.typing);
-            let e = g.text(x + 32, y + 3, &self.want, BOX);
-            wp.hit(y + 3, x + 1, x + w - 1, HitAction::Input(Input::Char('1')));
-            g.text(x + 3, y + 5, "May Be Changed", MN);
+            let c = g.text(x + 4, y + 4, "1. ", MN);
+            dlg::label(g, c, y + 4, "~Desired Number of Filled Pages:", at == 0 && !self.typing);
+            let e = g.text(x + 39, y + 4, &self.want, BOX);
+            wp.hit(y + 4, x + 3, x + w.saturating_sub(3), HitAction::Input(Input::Char('1')));
+            dlg::group(g, x + 2, y + 7, w.saturating_sub(4), 6, "Items to Adjust");
             for (k, label) in FIT_ITEMS.iter().enumerate() {
-                let (cx, row) = if k < 4 { (x + 3, y + 6 + k) } else { (x + 27, y + 6 + k - 4) };
+                let (cx, row) = if k < 4 { (x + 4, y + 8 + k) } else { (x + 26, y + 8 + k - 4) };
                 let c = g.text(cx, row, &format!("{}. ", key(k)), MN);
                 let c = g.text(c, row, if self.items[k] { "[X] " } else { "[ ] " }, BOX);
                 let c0 = c;
@@ -959,14 +961,15 @@ impl Screen for FitBox {
                 }
             }
             let by = y + h - 2;
-            let c = dlg::button(wp, g, x + w - 28, by, "Make It Fit", at != FIT_GO + 1, Input::Char('8'));
-            dlg::button(wp, g, c + 2, by, "Cancel", at == FIT_GO + 1, Input::Func(Func::Cancel));
+            dlg::button(wp, g, x + 2, by, "Make It Fit", at != FIT_GO + 1, Input::Char('8'));
+            let c = x + w.saturating_sub(11);
+            dlg::button(wp, g, c, by, "Cancel", at == FIT_GO + 1, Input::Func(Func::Cancel));
             g.cursor = match at {
-                _ if self.typing => Some((e, y + 3)),
-                0 => Some((x + 6, y + 3)),
+                _ if self.typing => Some((e, y + 4)),
+                0 => Some((x + 7, y + 4)),
                 k if k < FIT_GO => g.cursor,
-                FIT_GO => Some((x + w - 27, by)),
-                _ => Some((c + 3, by)),
+                FIT_GO => Some((x + 3, by)),
+                _ => Some((c + 1, by)),
             };
             return;
         }

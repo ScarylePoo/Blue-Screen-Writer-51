@@ -523,6 +523,7 @@ pub const CMDS: &[(&str, H)] = &[
     ("DisplaySetupDlg", |wp, _| show(wp, crate::setup::display())),
     ("MouseSetupDlg", |wp, _| show(wp, crate::envx::mouse())),
     ("EnvironmentSetupDlg", |wp, _| show(wp, crate::setup::environment())),
+    ("BeepOptionsDlg", |wp, _| show(wp, crate::setup::beep_options())),
     ("BackupDlg", |wp, _| show(wp, crate::setup::backup())),
     ("LocationOfFilesDlg", |wp, _| show(wp, crate::setup::locations())),
     // (the 5.1 menus have both in Setup, Display)

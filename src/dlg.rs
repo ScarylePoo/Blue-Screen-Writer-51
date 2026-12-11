@@ -491,7 +491,7 @@ const BANDS: [(&str, &[Band]); 9] = [
                             ('9', "~Quick Table Lines (Graphics)"),
                         ],
                     ),
-                    Gr('5', "Reveal Codes", &[('1', "~Display Details"), ('2', "~Window Size (Lines):")]),
+                    Gr('5', "Reveal Codes", &[('1', "~Display Details"), ('2', "~Window Percentage:")]),
                     Ra('6', "Zoom"),
                 ],
             ),

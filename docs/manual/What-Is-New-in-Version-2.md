@@ -12,6 +12,27 @@ In one paragraph: the last gaps against WordPerfect 5.1 were closed. Nearly ever
 
 Unless a line says otherwise, the keys on this page are those of the 5.1 interface. The 6.2 keys are on the page that is linked, and all together in [The 6.2 Interface](The-6.2-Interface).
 
+## New in 2.0.8
+
+The points left open after 2.0.7, and what a review of them found.
+
+**Both interfaces**
+
+- **A footnote or header stays open while you look at the other document.** **Shift-F3** (or **Home** and the document's number) from a footnote, endnote, header, footer or watermark goes to the other document, as in 5.1; the note waits in its own document, and switching back puts you in it again. 2.0.7 refused the switch. The program is not left while a note is open or waiting: Exit and the window's close button go back into the note ([Footnotes](Footnotes-Endnotes-Headers-and-Footers)).
+- **A fault put right: Style inside a footnote.** Editing a style's codes while a footnote or header was open replaced the document's text by the note's. In the 5.1 interface Create and Edit of the Styles list do nothing there now, as in 5.1; in the 6.2 interface the style's codes open over the note.
+- **A fault put right: the timed backup while a note is open** was a copy of the note, not of the document. It is the document now.
+- **Save does nothing in a footnote or header** (**F10**, and in 6.2 **Ctrl-F12** and File, Save), as in 5.1; with Block on the block is saved as before.
+- **Initial Codes (5.1 interface):** Headers, Footers, Tables and Create of a graphics box do nothing there, as in 5.1.
+- **Tables in 5.1 files:** the spacing between text and lines set in Table Edit, Options is kept in a 5.1 file and read from it.
+
+**6.2 interface**
+
+- **Alt-F7 in a table** opens Columns/Tables as outside one; **2** opens Tables with the bar on Edit. **Alt-F11** is Table Edit at once.
+- **Table Edit shows the table alone,** with the column letters above it and the row numbers at its left, as 6.2 does. Lines/Fill has Fill Style and Color; Table Format sets the table's margins ([Tables](Tables-Columns-and-Math)).
+- **Screen Setup:** Reveal Codes Window Percentage takes a number from 5 to 95; Status Line shows Filename, Font or Nothing. Double-sided Printing and Redline Method are drop-down lists ([Setup](Setup)).
+- **Pull-down menus:** the groups and lines of 6.2 in Edit, View, Font, Graphics and Tools; Paste and Convert Case are dim when there is nothing for them. Set and Find QuickMark are **Ctrl-Q** and **Ctrl-F** and in the Bookmark box.
+- **Macros of WordPerfect 6:** commands that only set what this program does not have (sound, printer and screen drivers, colours of the screen) no longer stop a macro; those whose absence would leave the macro working wrongly (a fax, a box of its own) still stop it and say so. `?NotFound`, `PRESSKEY` with a key's number and `CHAR` work as in 6.2; the key macros of the keyboards that come with 6.2 were compared with the real program ([WordPerfect 6 Macros](WordPerfect-6-Macros)).
+
 ## New in 2.0.7
 
 A round for both interfaces: the reports of a group that works in the 5.1 interface, more boxes of the 6.2 interface, and a review of the code that found a fault of its own.

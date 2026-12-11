@@ -631,16 +631,6 @@ pub const CMDS: &[(&str, H)] = &[
         }
         ok()
     }),
-    // ---- nothing to do here by nature: the fonts are those of the system (no font types to
-    // switch on, no automatic font changes to generate, no printer or screen font mapping
-    // tables), and the QuickList is read from its file each time it is shown; accepted so that
-    // a macro that uses them goes on
-    ("GraphicsFontsActivate", |_, _| ok()),
-    ("GraphicsFontsUpdate", |_, _| ok()),
-    ("FontMatchBegin", |_, _| ok()),
-    ("FontMatchTable", |_, _| ok()),
-    ("FontMatchEnd", |_, _| ok()),
-    ("QuickListUpdate", |_, _| ok()),
 ];
 
 /// A pull-down menu of Print Preview (it has them in the 6.2 interface).

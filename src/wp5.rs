@@ -71,6 +71,46 @@ fn u32_at(b: &[u8], o: usize) -> u32 {
     }
 }
 
+/// Spacing between the text of a table cell and its lines (left, right,
+/// top, bottom, 1/1200") as a 5.1 file holds it, and as this program
+/// keeps it (`TblOpt::pad`).  5.1 starts every table with 0.083", 0.083",
+/// 0.1", 0" (`[100, 100, 120, 0]`); this program's layout counts 5.1's
+/// top spacing of 0.1" in the height of the line between rows and draws
+/// that table with `[120, 120, 0, 0]`.  So the two differ by a fixed step
+/// (`PAD_STEP`, ours = file + step): 5.1's defaults are ours, and a value
+/// changed in 5.1 changes ours by just as much.  This version writes ours
+/// minus the step, which reads back exactly.
+///
+/// What cannot be told apart: earlier versions of this program wrote
+/// their own values as they were, default `[120, 120, 0, 0]`; that one
+/// pattern is read as the default (a real 5.1 table set to 0.1", 0.1",
+/// 0", 0" would be 0.017" wider at each side; this version never writes
+/// it, since its top is at least 0.1").  Other values of earlier versions
+/// (they read none of them back) are taken as 5.1's.  A top below 0.1" in
+/// a real 5.1 file is read as 0 (this layout has no less); left or right
+/// below 0.017" here cannot go into the file (`pad_to_file` says so).
+pub(crate) const PAD_STEP: [i32; 4] = [20, 20, -120, 0];
+
+pub(crate) fn pad_from_file(f: [i32; 4]) -> [i32; 4] {
+    let def = crate::doc::TblOpt::default().pad;
+    if f == [120, 120, 0, 0] {
+        return def;
+    }
+    let p: [i32; 4] = std::array::from_fn(|k| (f[k] + PAD_STEP[k]).max(0));
+    // nonsense (more than 2" of spacing): the default
+    if p.iter().any(|v| *v > 2400) {
+        def
+    } else {
+        p
+    }
+}
+
+/// The values for the file, and whether one of them had to be changed.
+pub(crate) fn pad_to_file(p: [i32; 4]) -> ([i32; 4], bool) {
+    let f: [i32; 4] = std::array::from_fn(|k| (p[k] - PAD_STEP[k]).clamp(0, 0xFFFF));
+    (f, pad_from_file(f) != p)
+}
+
 /// A variable-length function.  Offsets passed to the accessors are TK
 /// offsets, i.e. measured from the code byte; they read only the payload
 /// (never the trailing `len sub code`) and yield 0 / empty when out of range.
@@ -576,12 +616,16 @@ impl Parser<'_> {
                             }
                             out.push(code(Code::TblDef { cols }));
                             // position, header rows, shading % and negative
-                            // numbers; the cell margins stay ours
+                            // numbers; the cell margins (spacing between text
+                            // and lines) through `pad_from_file`; a definition
+                            // too short to hold them has the default ones
+                            let pads = if g.has(base + 15) { pad_from_file([0, 2, 4, 6].map(|k| g.w(base + 8 + k) as i32)) } else { TblOpt::default().pad };
                             let opt = TblOpt {
                                 pos,
                                 header_rows: g.w(base + 16).min(255),
                                 neg_paren: g.b(base) & 0x20 != 0,
                                 gray: if (1..=100).contains(&g.b(base + 1)) { g.b(base + 1) } else { 10 },
+                                pad: pads,
                                 ..Default::default()
                             };
                             if !opt.is_default() {

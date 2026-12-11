@@ -260,6 +260,7 @@ fn keystrokes(wp: &Wp) -> Vec<String> {
 fn macros() -> Vec<String> {
     let all = crate::mac6_table::CMDS;
     let (n, product, done, vars, vdone) = crate::mac6c::coverage();
+    let (_, noop, _) = crate::mac6c::coverage_groups();
     let mut v = vec![
         "Two kinds of macros play here.".to_string(),
         "    Keystroke macros of 5.1 (.WPM): Ctrl-F10 records, Alt-F10 plays,".into(),
@@ -270,9 +271,10 @@ fn macros() -> Vec<String> {
         "    chooses what Ctrl-F10 records.".into(),
         String::new(),
         format!("The command language knows {n} commands.  Of the {product} that work"),
-        format!("in the document, {done} are carried out here; of {vars} system"),
-        format!("variables, {vdone}.  A command that is not carried out stops the"),
-        "macro with a message.".into(),
+        format!("in the document, {done} are carried out here ({noop} of them are"),
+        "accepted and change nothing: the sound card, printer drivers, screen".into(),
+        format!("drivers and the like); of {vars} system variables, {vdone}.  A command"),
+        "that is not carried out stops the macro with a message.".into(),
         String::new(),
         "Programming commands".into(),
     ];

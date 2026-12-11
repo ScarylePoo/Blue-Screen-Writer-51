@@ -66,7 +66,8 @@ fn items(wp: &Wp) -> Vec<(&'static str, Act)> {
     }
     let mut v = vec![("~Paste", Act::Key(Func::Other(CLIP_PASTE))), ("~Block", Act::Key(Func::Block)), ("~Move...", Act::Key(Func::Move)), ("~Font...", Act::Key(Func::Font)), ("~Layout...", Act::Key(Func::Format))];
     if crate::tables::table_at(&e.doc.els, e.cursor).is_some() {
-        v.push(("~Table Edit", Act::Key(Func::ColumnsTable)));
+        // (Alt-F11: in a table Alt-F7 opens Columns/Tables in 6.2)
+        v.push(("~Table Edit", Act::Key(Func::Other(crate::keys::K62_TABLE_EDIT))));
     }
     v.extend([("S~peller...", Act::Key(Func::Spell)), ("~Reveal Codes", Act::Key(Func::RevealCodes)), ("Boo~kmark...", Act::Bookmark), ("~Characters...", Act::Characters), ("~Go to...", Act::Key(Func::GoTo))]);
     v

@@ -41,7 +41,12 @@ fn edit(boxes: bool, cells: &[&str], r: usize, c: usize) -> Wp {
     let t = parse(&e.doc.els, 0).unwrap();
     goto_cell(e, &t, r, c);
     wp.after_edit();
-    f(&mut wp, Func::ColumnsTable);
+    // (6.2: Alt-F7 opens the box Columns/Tables in a table too; Alt-F11 is Table Edit)
+    if boxes {
+        wp.input(Input::Func(Func::Other(crate::keys::K62_TABLE_EDIT)));
+    } else {
+        f(&mut wp, Func::ColumnsTable);
+    }
     wp
 }
 
@@ -605,7 +610,7 @@ fn join_and_split_in_table_edit() {
     f(&mut wp, Func::Exit);
     wp.ed().cursor = 3;
     wp.after_edit();
-    f(&mut wp, Func::ColumnsTable);
+    wp.input(Input::Func(Func::Other(crate::keys::K62_TABLE_EDIT)));
     keys(&mut wp, "4o");
     assert_eq!((defs(&wp), table(&wp).rows.len()), (1, 3));
     crate::dlg::set(false);
@@ -1217,7 +1222,11 @@ fn lines_box_of_6_2() {
     // the mouse: a click on Fill, then on 50% Shaded Fill
     keys(&mut wp, "6");
     click(&mut wp, "F. Fill...", 3);
+    // (the box Fill Style and Color: a click on Fill Style, the list)
+    click(&mut wp, "Fill Style...", 0);
     click(&mut wp, "50% Shaded Fill", 0);
+    f(&mut wp, Func::Enter);
+    assert!(screen(&wp).contains("Fill Style...           50% Shaded Fill"), "{}", screen(&wp));
     f(&mut wp, Func::Enter);
     assert!(screen(&wp).contains("F. Fill...    50% Shaded Fill"), "{}", screen(&wp));
     // 9 Line Color, 1 Use Current Color

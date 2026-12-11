@@ -80,7 +80,7 @@ Press **Ctrl-Home**, or choose **Alt-=**, **Search**, **Go to**. The status line
 | Interface | Keys |
 |---|---|
 | 5.1 | **Ctrl-Q** sets the QuickMark, **Ctrl-F** goes to it |
-| 6.2 | The same keys, or **Edit**, **Set QuickMark** and **Edit**, **Find QuickMark** |
+| 6.2 | The same keys, or the buttons **Set QuickMark** and **Find QuickMark** of the box Bookmark (**Edit**, **Bookmark**, or **Shift-F12**) |
 
 A QuickMark is a place marker: you leave it where you are working, look something up elsewhere in the document, and jump back with one key.
 
@@ -120,7 +120,7 @@ A QuickMenu is a short menu that opens where the mouse pointer is, with the thin
 | In the text | Paste, Block, Move..., Font..., Layout..., Table Edit (only in a table), Speller..., Reveal Codes, Bookmark..., Characters..., Go to... |
 | On a Block | Cut, Copy, Paste, Append to Clipboard, Delete, Font..., Convert Case..., Speller..., Block Off |
 
-The choices do the same as their keys: Move is **Ctrl-F4**, Font is **Ctrl-F8**, Layout is **Shift-F8**, Characters opens the [table of characters](#the-table-of-characters), Convert Case is **Shift-F3**. This is one of the rows of Work Like: see [Setup](Setup#l-work-like). The setting line is `like_rightclick=62`.
+The choices do the same as their keys: Move is **Ctrl-F4**, Font is **Ctrl-F8**, Layout is **Shift-F8**, Characters opens the [table of characters](#the-table-of-characters), Convert Case is **Shift-F3**, Table Edit is Table Edit itself (**Alt-F11** in the 6.2 interface). This is one of the rows of Work Like: see [Setup](Setup#l-work-like). The setting line is `like_rightclick=62`.
 
 **Limits:** WordPerfect 6.2 has QuickMenus in the margins, on graphics boxes and lines, in headers and footers and on the Ruler as well; here there are only the two menus above. Cut, Copy and Paste use the clipboard of your system (see [The Windows clipboard](#the-windows-clipboard)).
 

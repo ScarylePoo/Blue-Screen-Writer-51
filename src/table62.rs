@@ -344,6 +344,76 @@ pub(super) fn keep_clear(wp: &mut Wp) {
     }
 }
 
+/// Columns left of the table in Table Edit of 6.2: the row numbers stand
+/// there, the left line of the table in the column behind them.
+pub(crate) const ROW_NUMBERS: i32 = 4;
+
+/// Is Table Edit of 6.2 open (under boxes opened from it too), with the
+/// whole screen for the document?
+fn table_edit_open(wp: &Wp) -> bool {
+    crate::dlg::on() && wp.tiles().is_none() && wp.split.is_none() && wp.screens.iter().any(|s| s.kind() == crate::ui::ScreenKind::Menu(298))
+}
+
+/// The view of Table Edit in 6.2, after every key and click: the table
+/// from the top of the screen (the column letters in the line of the menu
+/// bar above it), its left line four columns from the left edge with the
+/// row numbers before it; the view moves no more than it must to keep the
+/// cursor's cell on the screen.  When Table Edit closes, the view of the
+/// document is what it was before.
+pub(crate) fn hold_view(wp: &mut Wp) {
+    use crate::layout::{BorderKind, COL_WPU, DRow, VRow};
+    if !table_edit_open(wp) {
+        if let Some((top, left)) = wp.ed().table_view.take() {
+            let e = wp.ed();
+            e.top_row = top;
+            e.left_col = left;
+        }
+        return;
+    }
+    let rows = wp.doc_rows().saturating_sub(FRAME - 1).max(1);
+    let cols = wp.doc_cols() as i32;
+    // (without the menu bar the letters take the line above the table)
+    let lead = usize::from(wp.doc_top() == 0);
+    let e = wp.ed();
+    e.ensure_layout();
+    let Some(t) = table_at(&e.doc.els, e.cursor) else { return };
+    let entering = e.table_view.is_none();
+    if entering {
+        e.table_view = Some((e.top_row, e.left_col));
+    }
+    let lay = &e.layout;
+    let ti = e.doc.els[..t.def.min(e.doc.els.len())].iter().filter(|el| matches!(el, El::Code(Code::TblDef { .. }))).count();
+    let Some(x0) = lay.tables.get(ti).and_then(|g| g.x.first()).copied() else { return };
+    let d0 = lay.drows.iter().position(|d| matches!(d, DRow::V(v) if matches!(lay.vrows.get(*v), Some(VRow::Border { table, kind: BorderKind::Top, .. }) if *table == ti)));
+    let li = lay.line_of(e.cursor);
+    let Some(d) = lay.line_vrow.get(li).and_then(|v| lay.vrow_drow.get(*v)).copied() else { return };
+    let caret = lay.lines.get(li).map_or(0, |l| l.caret_of(e.cursor).0);
+    let first = d0.map_or(d, |d0| d0.saturating_sub(lead));
+    let mut top = if entering { first } else { e.top_row.max(first.min(d)) };
+    if d < top {
+        top = d;
+    } else if d >= top + rows {
+        top = d + 1 - rows;
+    }
+    e.top_row = top;
+    // (a table wider than the screen: it moves left as far as the cursor needs)
+    let mut left = x0 / COL_WPU - ROW_NUMBERS;
+    if caret >= left + cols - 1 {
+        left = caret - cols + 10;
+    }
+    e.left_col = left;
+}
+
+/// The view of Table Edit of 6.2 held after what is not a key (`Wp::after_edit`:
+/// a macro step, a resize, a run with --keys).  Only while Table Edit is
+/// on the stack: in the middle of its own key it is not, and the key's
+/// end (`hold_view`) sets the view.
+pub(crate) fn keep_view(wp: &mut Wp) {
+    if wp.ed_ref().table_view.is_some() && table_edit_open(wp) {
+        hold_view(wp);
+    }
+}
+
 /// Column letters above the table and row numbers beside it, as far as
 /// the table is on the screen (rows `..below`).
 fn letters_and_numbers(wp: &Wp, g: &mut Grid, t: &Table, below: usize) {
@@ -362,10 +432,26 @@ fn letters_and_numbers(wp: &Wp, g: &mut Grid, t: &Table, below: usize) {
     // (the first row of the table on the screen, is it its top line)
     let mut first: Option<(usize, bool)> = None;
     let mut next: Option<usize> = None;
+    // (6.2 shows the table alone: what follows it is not on the screen)
+    let mut past = false;
+    // (the first line on the screen the first of a row whose line above
+    // it is scrolled away: its number all the same)
+    if let Some(DRow::V(v)) = e.top_row.checked_sub(1).and_then(|d| lay.drows.get(d)) {
+        if let Some(VRow::Border { table, kind, row: tr }) = lay.vrows.get(*v) {
+            if *table == ti && *kind != BorderKind::Bottom {
+                next = Some(*tr);
+            }
+        }
+    }
     for row in top..(top + wp.doc_rows()).min(below) {
+        if past {
+            g.fill_row(row, 0, g.cols, ' ', st);
+            continue;
+        }
         let Some(DRow::V(v)) = lay.drows.get(e.top_row + row - top) else { continue };
         match lay.vrows.get(*v) {
             Some(VRow::Border { table, kind, row: tr }) if *table == ti => {
+                past = *kind == BorderKind::Bottom;
                 first.get_or_insert((row, *kind == BorderKind::Top));
                 next = (*kind != BorderKind::Bottom).then_some(*tr);
             }
@@ -494,7 +580,12 @@ mod tests {
         let t = table_at(&e.doc.els, e.cursor).unwrap();
         goto_cell(e, &t, r, c);
         wp.after_edit();
-        f(&mut wp, Func::ColumnsTable);
+        // (6.2: Alt-F7 opens the box Columns/Tables in a table too; Alt-F11 is Table Edit)
+        if boxes {
+            wp.input(Input::Func(Func::Other(crate::keys::K62_TABLE_EDIT)));
+        } else {
+            f(&mut wp, Func::ColumnsTable);
+        }
         wp
     }
 
@@ -647,7 +738,7 @@ mod tests {
             shows(k, &["Cell Format", "Attributes", "1. Appearance", "2. Size", "[ ] Bold", "[ ] Extra Large", "3. Normal", "Alignment", "4. Justification", "( ) Decimal Align", "5. Vertical Alignment", "(■) Top", "6. Number Type...   General", "7. Use Column", "[X] Attributes", "[X] Justification", "[X] Number Type", "8. [ ] Lock", "9. [ ] Ignore When Calculating", " OK ", " Cancel "]);
         }
         for k in ["2", "o"] {
-            shows(k, &["Column Format", "1. Appearance", "3. Normal", "4. Justification", "5. Decimal Align Position", "(■) Digits:    2", "( ) Distance:", "6. Number Type...", "Columns", "7. Column Margins", "Left:   0.1\"", "8. Width:  2.17\"", "9. [ ] Fixed Width", "Size Column To Fit", " OK "]);
+            shows(k, &["Column Format", "1. Appearance", "3. Normal", "4. Justification", "5. Decimal Align Position", "(■) Digits:    2", "( ) Distance:", "6. Number Type...", "Columns", "   Column Margins", "Left:   0.1\"", "8. Width:  2.17\"", "9. [ ] Fixed Width", "Size Column To Fit", " OK "]);
         }
         for k in ["3", "r"] {
             shows(k, &["Row Format", "Row Margins", "1. Top:", "2. Bottom:", "3. ( ) Fixed:", "4. (•) Auto", "5. ( ) Single", "6. (•) Multiple", "7. [ ] Header Row"]);
@@ -667,7 +758,8 @@ mod tests {
             shows(k, &["Table Lines", "Entire Table", "1. Default Line...", "2. Border/Fill...", "Current Cell or Block", "3. Left...    [Default]", "4. Right...   [Default]", "5. Top...     [Default]", "6. Bottom...  [Default]", "7. Inside...", "8. Outside...", "9. Line Color", "(■) Use Current Color", "( ) Choose Color...", "F. Fill...    [None]", " Close "]);
         }
         shows("63", &["Line Styles", "[None]", "[Default]", "Double Line", "Extra Thick Line", "Thick Thin Line"]);
-        shows("6f", &["Fill Styles", "[None]", "10% Shaded Fill", "100% Shaded Fill", "Crosshatch"]);
+        shows("6f", &["Fill Style and Color", "1. Fill Style...           [None]", "2. Foreground Color...", "3. Background Color...", "Graphics Mode", " OK "]);
+        shows("6f1", &["Fill Styles", "[None]", "10% Shaded Fill", "100% Shaded Fill", "Crosshatch"]);
         shows("i", &["═ Insert ═", "1. (•) Columns", "2. ( ) Rows", "3. How Many?   1   ▲▼", "4. (•) Before Cursor Position", "5. ( ) After Cursor Position", " OK ", " Cancel "]);
         shows("d", &["═ Delete ═", "1. (■) Columns", "2. ( ) Rows", "3. ( ) Cell Contents", "4. How Many?   1    ▲▼", " OK ", " Cancel "]);
         shows("m", &["═ Move ═", "1. ( ) Block", "2. ( ) Row", "3. ( ) Column", "4. (■) Cell", " Move ", " Copy ", " Retrieve ", " Cancel "]);
@@ -779,7 +871,9 @@ mod tests {
         keys(&mut wp, "63");
         keys(&mut wp, "5");
         assert!(screen(&wp).contains("3. Left...    Dashed Line"), "{}", screen(&wp));
-        keys(&mut wp, "f4");
+        // (F: the box Fill Style and Color; 1 its list, 4 the fourth fill, Enter OK)
+        keys(&mut wp, "f14");
+        f(&mut wp, Func::Enter);
         assert!(screen(&wp).contains("F. Fill...    30% Shaded Fill"), "{}", screen(&wp));
         keys(&mut wp, "92");
         keys(&mut wp, "12");
@@ -810,7 +904,7 @@ mod tests {
         // 3 Cell Contents: the text goes, the cell stays
         f(&mut wp, Func::Exit);
         keys(&mut wp, "Maria");
-        f(&mut wp, Func::ColumnsTable);
+        wp.input(Input::Func(Func::Other(crate::keys::K62_TABLE_EDIT)));
         assert!(codes(&wp).contains("Maria") && screen(&wp).contains("1 Cell  2 Column"));
         keys(&mut wp, "d3");
         f(&mut wp, Func::Exit);

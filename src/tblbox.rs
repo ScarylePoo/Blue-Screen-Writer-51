@@ -31,6 +31,9 @@ fn radio(on: bool) -> &'static str {
 /// off the screen.
 fn place(g: &Grid, w: usize, h: usize) -> (usize, usize) {
     let (x, y) = dlg::place(g, w, h);
+    // (6.2 centres a box as high as the screen but one in the whole
+    // screen: Column and Table Format cover the line of the letters)
+    let y = if h + 1 >= g.rows { g.rows.saturating_sub(h) / 2 } else { y };
     (x.min(g.cols.saturating_sub(w + 2)), y)
 }
 
@@ -445,7 +448,14 @@ impl FormatBox {
             v.extend((0..3).map(P::Use));
             v.extend([P::Lock, P::Ignore]);
         } else {
-            v.extend([P::Digits, P::Dist, P::MarL, P::MarR, P::Width, P::Fixed]);
+            v.extend([P::Digits, P::Dist]);
+            // (the margins of one column: neither this program's tables
+            // nor a 5.1 file have them, so Column Format shows them dim;
+            // Table Format sets those of the whole table)
+            if self.scope == 2 {
+                v.extend([P::MarL, P::MarR]);
+            }
+            v.extend([P::Width, P::Fixed]);
             if self.scope == 2 {
                 v.extend([P::Pos, P::PosDist, P::AutoRow, P::Join, P::Split]);
             } else {
@@ -472,7 +482,7 @@ impl FormatBox {
             '5' | 'd' if !cell => Ok(Grp::Dec),
             '6' | 't' => Err(P::Num),
             '7' | 'u' if cell => Ok(Grp::Use),
-            '7' | 'c' if !cell => Err(P::MarL),
+            '7' | 'c' if self.scope == 2 => Err(P::MarL),
             '8' | 'l' if cell => Err(P::Lock),
             '8' | 'w' if !cell => Err(P::Width),
             '9' | 'i' if cell => Err(P::Ignore),
@@ -952,18 +962,24 @@ impl Screen for FormatBox {
             }
             // Columns
             dlg::group(g, x + 2, y + 16, 44, 5, "Columns");
-            num(g, 4, 17, "7");
-            g.text_mn(x + 7, y + 17, "~Column Margins", dlg::BOX, if nums { dlg::MN } else { dlg::BOX });
+            let margins = self.scope == 2;
+            if margins {
+                num(g, 4, 17, "7");
+                g.text_mn(x + 7, y + 17, "~Column Margins", dlg::BOX, if nums { dlg::MN } else { dlg::BOX });
+            } else {
+                g.text_mn(x + 7, y + 17, "~Column Margins", dlg::dim(), dlg::dim());
+            }
             let width = n.t.cols.get(n.c).copied().unwrap_or(0);
             for (p, f, row, label, v, vx) in [(P::MarL, Fld::MarL, 18, "Left:", n.opt.pad[0], 15), (P::MarR, Fld::MarR, 19, "Right:", n.opt.pad[1], 15), (P::Width, Fld::Width, 18, "~Width:", width, 37)] {
                 if p == P::Width {
                     num(g, 26, 18, "8");
                 }
-                entry(g, p, if p == P::Width { 29 } else { 7 }, row, None, label, false);
+                let dim = p != P::Width && !margins;
+                entry(g, p, if p == P::Width { 29 } else { 7 }, row, None, label, dim);
                 match &self.field {
                     Some((ff, field)) if *ff == f => cur.set(Some(field.draw(g, x + vx, y + row))),
                     _ => {
-                        g.text(x + vx, y + row, &fmt_inches(v), dlg::BOX);
+                        g.text(x + vx, y + row, &fmt_inches(v), if dim { dlg::dim() } else { dlg::BOX });
                     }
                 }
             }
@@ -1633,6 +1649,13 @@ fn set_color(wp: &mut Wp, from: Option<(usize, usize)>, color: Option<Rgb3>) {
     }
 }
 
+/// Where Table Lines stands (6.2: a line lower than the middle).
+fn lines_xy(g: &Grid) -> (usize, usize) {
+    let (w, h) = (47, 20);
+    let (x, y) = place(g, w, h);
+    (x, if h + 5 <= g.rows { y + 1 } else { y })
+}
+
 impl LinesBox {
     fn press(&mut self, wp: &mut Wp, k: usize) -> Outcome {
         self.color_group = false;
@@ -1658,28 +1681,7 @@ impl LinesBox {
                 let cur = cell_color(wp);
                 Outcome::Push(crate::linefill_ui::color_screen("Line Color", "Black", cur, Rc::new(move |wp, c| set_color(wp, from, c))))
             }
-            10 => {
-                let cur = now(wp).map_or(0, |n| {
-                    let f = n.info.look(n.r, n.c).fill;
-                    let shade = n.t.fmt_of(&wp.ed_ref().doc.els, n.r, n.c).is_some_and(|x| x.1.shade);
-                    match f.map(|f| f.kind) {
-                        Some(crate::linefill::FillKind::Shade) => f.map_or(0, |f| (f.pct as usize).div_ceil(10).clamp(1, 10)),
-                        Some(crate::linefill::FillKind::Pattern(p)) => 11 + p as usize,
-                        _ if shade => (n.opt.gray as usize).div_ceil(10).clamp(1, 10),
-                        _ => 0,
-                    }
-                });
-                Outcome::Push(crate::linefill_ui::list_screen(
-                    "Fill Styles",
-                    fill_list(),
-                    cur,
-                    Rc::new(move |wp, k| {
-                        let f = fill_at(k);
-                        set_lines(wp, from, Which::All, None, f.is_some(), None, f);
-                        wp.after_edit();
-                    }),
-                ))
-            }
+            10 => Outcome::Push(fill_box(from)),
             _ => Outcome::Close,
         }
     }
@@ -1740,7 +1742,7 @@ impl Screen for LinesBox {
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let (w, h) = (47, 20);
-        let (x, y) = place(g, w, h);
+        let (x, y) = lines_xy(g);
         dlg::frame(g, x, y, w, h, "Table Lines");
         let nums = !self.color_group;
         let n = now(wp);
@@ -1798,6 +1800,198 @@ impl Screen for LinesBox {
         let by = y + h - 2;
         dlg::button_hit(wp, g, x + w - 12, by, "Close", true, Some(HitAction::Select(LN_CLOSE)));
         g.cursor = cur.get().or(Some((x + w - 11, by)));
+    }
+}
+
+// ------------------------------------------------------ Fill Style and Color
+
+/// The fill of the cell at the cursor: its own, else the shading of 5.1
+/// (the table's shade of grey).
+fn cell_fill(wp: &Wp) -> Option<Fill> {
+    let n = now(wp)?;
+    let shade = n.t.fmt_of(&wp.ed_ref().doc.els, n.r, n.c).is_some_and(|x| x.1.shade);
+    match n.info.look(n.r, n.c).fill {
+        Some(f) if f.kind != crate::linefill::FillKind::None => Some(f),
+        _ if shade => Some(Fill::gray(n.opt.gray)),
+        _ => None,
+    }
+}
+
+/// The entry of `fill_list` a fill is.
+fn fill_index(f: Option<Fill>) -> usize {
+    match f.map(|f| (f.kind, f.pct)) {
+        Some((crate::linefill::FillKind::Shade, pct)) => (pct as usize).div_ceil(10).clamp(1, 10),
+        Some((crate::linefill::FillKind::Pattern(p), _)) => 11 + p as usize,
+        _ => 0,
+    }
+}
+
+/// The cells of the block (or the cell) get fill `f` (None: no fill).
+fn set_fill(wp: &mut Wp, from: Option<(usize, usize)>, f: Option<Fill>) {
+    set_lines(wp, from, Which::All, None, f.is_some(), None, f);
+    wp.after_edit();
+}
+
+/// The name of a fill as the box shows it.
+fn fill_name(f: Option<Fill>) -> String {
+    match f {
+        None => "[None]".into(),
+        Some(f) => match f.kind {
+            crate::linefill::FillKind::Shade => format!("{}% Shaded Fill", f.pct),
+            crate::linefill::FillKind::Pattern(p) => crate::linefill::PATTERN_NAMES.get(p as usize).map_or_else(|| tblx::fill_text(f), |s| s.to_string()),
+            _ => tblx::fill_text(Fill { fg: None, bg: None, ..f }),
+        },
+    }
+}
+
+/// Fill Style and Color (Table Lines, F Fill): the fill of the cell or
+/// the block, its foreground and background colour; what is chosen is in
+/// the table at once, OK keeps it (one step for Undo), Cancel and Esc take
+/// it back.  Graphics Mode (a picture of the fill) is not in this program.
+struct FillBox {
+    from: Option<(usize, usize)>,
+    txn: Option<Txn>,
+    /// 0 Fill Style, 1 Foreground Color, 2 Background Color, 3 OK, 4 Cancel
+    focus: dlg::Focus,
+}
+
+const FB_OK: usize = 3;
+
+pub(crate) fn fill_box(from: Option<(usize, usize)>) -> Box<dyn Screen> {
+    Box::new(FillBox { from, txn: None, focus: dlg::Focus::new(FB_OK) })
+}
+
+/// Where the box Fill Style and Color stands: over Table Lines, three
+/// columns to the left and three lines down of it, as in 6.2.
+fn fill_xy(g: &Grid, w: usize, h: usize) -> (usize, usize) {
+    let (lx, ly) = lines_xy(g);
+    let x = lx.saturating_sub(3).min(g.cols.saturating_sub(w + 2));
+    let y = (ly + 3).min(g.rows.saturating_sub(h + 1));
+    (x, y)
+}
+
+impl FillBox {
+    fn press(&mut self, wp: &mut Wp, k: usize) -> Outcome {
+        if self.txn.is_none() {
+            self.txn = Some(Txn::new(wp));
+        }
+        let from = self.from;
+        let cur = cell_fill(wp);
+        // (the colours: only with a fill to colour)
+        if matches!(k, 1 | 2) && cur.is_none() {
+            return Outcome::Keep;
+        }
+        // (a number leaves the focus where it was: Enter is still OK, as in 6.2)
+        match k {
+            0 => Outcome::Push(crate::linefill_ui::list_screen(
+                "Fill Styles",
+                fill_list(),
+                fill_index(cur),
+                Rc::new(move |wp, k| {
+                    // (a new style keeps the colours chosen)
+                    let f = fill_at(k).map(|f| Fill { fg: cur.and_then(|c| c.fg), bg: cur.and_then(|c| c.bg), ..f });
+                    set_fill(wp, from, f);
+                }),
+            )),
+            1 | 2 => {
+                let fg = k == 1;
+                let (title, dflt) = if fg { ("Foreground Color", "Black") } else { ("Background Color", "White") };
+                let now = cur.and_then(|f| if fg { f.fg } else { f.bg });
+                Outcome::Push(crate::linefill_ui::color_screen(
+                    title,
+                    dflt,
+                    now,
+                    Rc::new(move |wp, c| {
+                        let Some(f) = cell_fill(wp) else { return };
+                        let f = if fg { Fill { fg: c, ..f } } else { Fill { bg: c, ..f } };
+                        set_fill(wp, from, Some(f));
+                    }),
+                ))
+            }
+            FB_OK => {
+                if let Some(t) = &self.txn {
+                    t.commit(wp);
+                }
+                Outcome::Close
+            }
+            _ => {
+                if let Some(t) = &self.txn {
+                    t.cancel(wp);
+                }
+                Outcome::Close
+            }
+        }
+    }
+}
+
+impl Screen for FillBox {
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if self.txn.is_none() {
+            self.txn = Some(Txn::new(wp));
+        }
+        match i {
+            Input::Func(Func::Exit) => return self.press(wp, FB_OK),
+            Input::Func(Func::Cancel | Func::Esc) => return self.press(wp, FB_OK + 1),
+            _ => {}
+        }
+        if self.focus.key(i, FB_OK + 2) {
+            return Outcome::Keep;
+        }
+        match i {
+            Input::Func(Func::Enter) | Input::Char(' ') => {
+                let k = self.focus.at;
+                self.press(wp, k)
+            }
+            Input::Char(c) => match c.to_ascii_lowercase() {
+                '1' | 'y' => self.press(wp, 0),
+                '2' | 'c' => self.press(wp, 1),
+                '3' | 'l' => self.press(wp, 2),
+                _ => Outcome::Keep,
+            },
+            _ => Outcome::Keep,
+        }
+    }
+
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, _double: bool) -> Outcome {
+        self.press(wp, n)
+    }
+
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        let (w, h) = (59, 12);
+        let (x, y) = fill_xy(g, w, h);
+        dlg::frame(g, x, y, w, h, "Fill Style and Color");
+        let fill = cell_fill(wp);
+        let mut cur = None;
+        for (k, (label, value)) in [
+            ("Fill St~yle...", Some(fill_name(fill))),
+            ("Foreground ~Color...", fill.map(|f| crate::linefill::color_name(f.fg))),
+            ("Background Co~lor...", fill.map(|f| f.bg.map_or("White".into(), |c| crate::linefill::color_name(Some(c))))),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let row = y + 2 + 2 * k;
+            // (no fill: no colours to choose)
+            let dim = k > 0 && fill.is_none();
+            let st = if dim { dlg::dim() } else { dlg::MN };
+            g.text(x + 2, row, &format!("{}.", k + 1), st);
+            let on = self.focus.is(k);
+            let e = if dim { g.text_mn(x + 5, row, label, dlg::dim(), dlg::dim()) } else { dlg::label(g, x + 5, row, label, on) };
+            if !dim {
+                wp.hit(row, x + 2, e, HitAction::Select(k));
+            }
+            if on {
+                cur = Some((x + 5, row));
+            }
+            if let Some(v) = value {
+                g.text(x + 29, row, &v, dlg::BOX);
+            }
+        }
+        let by = y + h - 2;
+        // (Graphics Mode shows the fill in a picture: not in this program)
+        dlg::button_hit(wp, g, x + 2, by, "~Graphics Mode", false, None);
+        let (ok, cancel) = ok_cancel(wp, g, x, w, by, self.focus.is(FB_OK + 1));
+        g.cursor = cur.or(Some(if self.focus.is(FB_OK + 1) { (cancel, by) } else { (ok, by) }));
     }
 }
 

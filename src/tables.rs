@@ -743,6 +743,8 @@ pub fn columns_tables_menu(wp: &mut Wp) {
     wp.push(MenuLine::new(items, |wp, k| match k {
         3 => Some(crate::math::floating_cell(wp)),
         4 => Some(crate::sheet::spreadsheet_menu()),
+        // (5.1 ignores Tables in Initial Codes: measured on the real 5.1)
+        1 if crate::subedit::ignores_in_initial_codes(wp) => None,
         1 => Some(MenuLine::new(&["~Create", "~Edit"], |wp, k| {
             if k == 1 {
                 if to_table_for_edit(wp) {

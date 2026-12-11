@@ -803,7 +803,7 @@ impl Screen for SelectBox {
         let (w, h) = (58.min(g.cols), 14.min(g.rows));
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, "Which Box to Edit");
-        let mark = |m: usize| if self.mode == m { "(•)" } else { "( )" };
+        let mark = |m: usize| if self.mode == m { "(■)" } else { "( )" };
         let mut cursor = None;
         // (the place with the focus: its label in reverse)
         let at = self.focus.at;

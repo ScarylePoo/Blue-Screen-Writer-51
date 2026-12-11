@@ -90,11 +90,25 @@ pub(crate) fn set_test_root(p: PathBuf) {
     TEST_ROOT.with(|r| *r.borrow_mut() = Some(p));
 }
 
+/// Has this test a folder of its own for the lists?  (Outside tests: no.)
+pub(crate) fn has_test_root() -> bool {
+    #[cfg(test)]
+    return TEST_ROOT.with(|r| r.borrow().is_some());
+    #[cfg(not(test))]
+    false
+}
+
 pub(crate) fn root() -> PathBuf {
     #[cfg(test)]
-    if let Some(p) = TEST_ROOT.with(|r| r.borrow().clone()) {
-        return p;
+    {
+        // (a test never reaches the real settings folder: without a folder
+        // of its own, the tests' settings folder or the temp folder)
+        if let Some(p) = TEST_ROOT.with(|r| r.borrow().clone()) {
+            return p;
+        }
+        return crate::settings::CONFIG_OVERRIDE.get().cloned().unwrap_or_else(|| std::env::temp_dir().join("bsw51_test_config"));
     }
+    #[cfg(not(test))]
     crate::settings::config_dir()
 }
 

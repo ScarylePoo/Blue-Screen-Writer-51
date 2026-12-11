@@ -268,7 +268,7 @@ fn which_box_kind_key_and_letters() {
     f(&mut wp, Func::Cancel);
     keys(&mut wp, "22x");
     let s = shown(&wp);
-    assert!(s.contains("Number:  2 ") && s.contains("(•) Next Box"), "{s}");
+    assert!(s.contains("Number:  2 ") && s.contains("(■) Next Box"), "{s}");
     dlg::set(false);
 }
 
@@ -421,11 +421,11 @@ fn gboxdlg_focus_moves_with_tab_and_acts_with_enter() {
     assert_eq!(cell(&wp, " Edit    Cancel").bg, dlg::SEL.bg, "{}", shown(&wp));
     f(&mut wp, Func::Up);
     f(&mut wp, Func::Enter);
-    assert!(shown(&wp).contains("(•) Previous Box"), "{}", shown(&wp));
+    assert!(shown(&wp).contains("(■) Previous Box"), "{}", shown(&wp));
     // Tab: Edit, Enter edits it; the letters still choose
     f(&mut wp, Func::Tab);
     keys(&mut wp, "3");
-    assert!(shown(&wp).contains("(•) Next Box"), "{}", shown(&wp));
+    assert!(shown(&wp).contains("(■) Next Box"), "{}", shown(&wp));
     keys(&mut wp, "4");
     f(&mut wp, Func::Enter);
     assert!(shown(&wp).contains("Edit Graphics Box (1)"), "{}", shown(&wp));

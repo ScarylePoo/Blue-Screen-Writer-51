@@ -169,13 +169,13 @@ See the table under *The screen* above. **View**, **Screen Setup** (also Shift-F
 
 | In 6.2 | Here | Differences |
 |---|---|---|
-| Create, Edit | **Alt-F7**, **2**; **Alt-F7** in a table | Table Edit has the 6.2 frame and letters. |
-| Cell, Column, Row, Table Format | **1** to **4** in Table Edit | Appearance and size of the text of a cell or column, justification with decimal align and its position, vertical alignment, number type, lock, ignore when calculating, column width and fixed width, row height, single-line rows and row margins, header rows, position. The boxes are lists of numbered choices, not the panels of 6.2; Use Column is one choice. |
-| Lines/Fill | **6** in Table Edit | Seven line styles and a grey shading at once; every line style and a colour under **8** More, fill styles with colours under **F**, **4**. **1** Default Line and **2** Border/Fill for the whole table. |
+| Create, Edit | **Alt-F7**, **2** (in a table the focus is on Edit); **Alt-F11** | Table Edit has the 6.2 frame, the letters and the row numbers, with the table alone at the top of the screen. |
+| Cell, Column, Row, Table Format | **1** to **4** in Table Edit | Appearance and size of the text of a cell or column, justification with decimal align and its position, vertical alignment, number type, lock, ignore when calculating, column width and fixed width, row height, single-line rows and row margins, header rows, position. The boxes are laid out as in 6.2. Column Margins of one column are dim; Table Format sets them for the whole table. |
+| Lines/Fill | **6** in Table Edit | Seven line styles and a grey shading at once; every line style and a colour under **8** More, **F** Fill opens Fill Style and Color (the fill, its foreground and background colour). **1** Default Line and **2** Border/Fill for the whole table. |
 | Formulas, Functions, Names, Calculate | **5**, **N**, **A** in Table Edit | 109 functions. In the 6.2 way of calculating, multiplication comes before addition, and a result is shown as it is (5, not 5.00). The Work Like preset sets both; alone they are **Shift-F1**, **L**, **F** and **D**. |
 | Data Fill | **U** AutoFill in Table Edit | |
 | Floating Cell | **Alt-F7**, **4** | |
-| Join, Split | **7**, **8** in Table Edit | Cells. Whole tables: **4** Table, **J** Join with Next Table and **H** Split Table Here (6.2 has them under Alt-F7, Tables). After these two you are back in the document. |
+| Join, Split | **7**, **8** in Table Edit | Cells. Whole tables: **Alt-F7**, **2** Tables, **3** Join or **4** Split, as in 6.2; also **4** Table, **J** Join with Next Table and **H** Split Table Here in Table Edit. After these two you are back in the document. |
 | Insert, Delete, Move/Copy | **Ins**, **Del**, **Ctrl-F4** in Table Edit | Insert asks how many, and before or after the cursor. Formulas follow their cells. |
 | Column widths | **Ctrl-Left**, **Ctrl-Right** in Table Edit; **2** Column, **8** Width | A wider column takes its room from the columns to its right. |
 
@@ -263,6 +263,8 @@ What the keys of such a file do:
 - Keys the file leaves alone are those of 6.2: F1 Help, Esc Cancel, F3 Switch To (with the original keyboard of Setup: F1 Cancel, F3 Help, Esc Repeat).
 
 When the file binds keys to commands this program does not have, Select names those keys with the command's number; they keep their usual action.
+
+The keyboards that come with 6.2 (CUA, Macros, Macro Editor, Equation) were played key by key here and in 6.2 from the same text, with the same result: in the CUA keyboard Ctrl-J, Ctrl-R, Ctrl-L and Ctrl-F (justification), Shift-F7, F7, Ctrl-F7 and Alt-F7 (center, indent, hanging indent, flush right), Enter, Ctrl-Left and Ctrl-Right, End, Ctrl-End, Insert, F8 with the arrows and Del (Del deletes the block); in the Macro Editor keyboard Alt-C (comment on and off), Alt-I (the Variable Incrementor box) and Alt-K (the number of a key); in the Macros keyboard Alt-S (Spaces to Tabs). A key macro that waits for a key with `CHAR` gets the next key itself, even when the keyboard binds that key to a macro too. Not the same: the CUA keyboard's Home and Ctrl-Home followed by a key that is not Home (6.2 leaves out the following key in some cases this program carries out).
 
 **Edit, Copy, Rename, Delete and Map** work on keyboards of 6.2 too. Edit lists the keys the file changes, with what they do: a character or a text, the name of a command of 6.2 (for example `GoToDlg`), or `MACRO` with the macro's description. You can change, add and remove keys as in a keyboard of 5.1, give a key a macro of 6.x (**Retrieve Macro**) and save a key's macro as a file. A key that does more than type a text becomes a small macro of 6.x. When you leave Edit with OK, the file is written again **as a keyboard of WordPerfect 6** that WordPerfect 6.2 can read; the macros of the keyboard are kept byte for byte. What the file holds that this program does not show (its other key tables, button bar and other parts, the keys you did not change) stays as it was. The new file is written beside the old one and only then put in its place. The first time a keyboard of 6.2 is saved, the file as it was is kept beside it as `NAME.WPK.original` (rename it to `NAME.WPK` to get it back); the message line says whether a copy was kept. A key whose action cannot be held by a keyboard of 6.x, or a text with characters a keyboard of 6.x cannot hold, is named, and nothing is written.
 
@@ -371,9 +373,7 @@ So that you do not search for them. This list was made again for version 2.0 by 
 
 | Feature | Not here |
 |---|---|
-| Table Edit boxes | The panels of 6.2: Cell, Column, Row and Table Format are lists of numbered choices. Some numbers of Column Format and Table Format are free. |
-| Copy Cell | Copying one cell a number of times down or right. Use Move/Copy (**Ctrl-F4**) or AutoFill. |
-| Join, Split of tables | Their place under Alt-F7, Tables. They are in Table Edit: **4** Table, **J** and **H**. |
+| Table Edit boxes | Column Margins of a single column (dim in Column Format). Graphics Mode in Fill Style and Color (dim); the colours there are chosen from a list and a mixture, not from 6.2's Color Selection box, and Fill Style is a plain list, not the Fill Styles box with its libraries. |
 | Joined cells | Text of a cell joined downwards does not flow into the rows below; the first row grows. |
 | Header rows | Repeating inside text columns. |
 | Lines and fills | Colours on the text screen. Corners, shadow and spacing of a border style for the whole table. |
@@ -419,7 +419,7 @@ Some things of 6.2 served the computers of its time. Your system does that work 
 - **Save** (Ctrl-F12) writes a document that has a name at once; it asks first only when the file was changed by another program, or when its format cannot hold everything. A document without a name gets the box Save Document, as with **F10** (Save As).
 - **Revisions** (every saved version of a document, kept by the program) are under **File**, **Compare Documents**.
 - **In the Print box, O is Output Options.** Booklet printing is choice **7** of Multiple Pages.
-- **Table Edit** is **Alt-F7** or **Alt-F11** in a table; outside a table Alt-F11 asks for the table to edit, as Table, Edit does.
+- **Table Edit** is **Alt-F11** (or **Alt-F7**, **2**, **2**); outside a table Alt-F11 asks for the table to edit, as Table, Edit does. **Alt-F7** in a table opens the Columns/Tables box, as in 6.2.
 - **A number of screens look as in 5.1** in both interfaces, among them the definition screens of Mark Text and Math and the editor for keystroke macros. They are listed at the end of [The 6.2 Interface](The-6.2-Interface#what-stays-as-in-51).
 - **Help is written around 5.1.** The Help box looks like that of 6.2, and the Index gives the 6.2 keystrokes. But the text of the pages describes the 5.1 menus and their numbers, and F1 in a box opens the page of the key or feature of that box, not a page about the box itself. How Do I and the Coaches name and press the keys of the interface you use.
 - **The Coaches are the program's own.** They are not the coaches of 6.2, and there are fewer.

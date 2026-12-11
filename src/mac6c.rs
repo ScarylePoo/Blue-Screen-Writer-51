@@ -39,6 +39,9 @@ fn map() -> &'static HashMap<String, H> {
                 m.entry(n.to_lowercase()).or_insert(*h);
             }
         }
+        for n in NOOPS {
+            m.entry(n.to_lowercase()).or_insert(nothing as H);
+        }
         // the abbreviations of the language name the same handlers
         for c in crate::mac6_table::CMDS {
             if let (false, Some(h)) = (c.abbr.is_empty(), m.get(&c.name.to_lowercase()).copied()) {
@@ -80,12 +83,96 @@ pub fn sysvar(name: &str) -> Option<SV> {
     .copied()
 }
 
+/// Accepted with nothing to do.
+pub fn nothing(_: &mut Wp, _: &crate::mac6_vm::Args) -> R {
+    ok()
+}
+
+/// The commands accepted with nothing to do: what they set has no meaning
+/// here, or this program works in one way only, the way they ask for.  The
+/// rule: a command is here only if the rest of a macro behaves the same
+/// without it.  A command that opens a box or a menu (keys or `Type` after
+/// it would land in the document), that changes the document's codes,
+/// that makes or sends something (a fax, a file) or that changes how later
+/// commands work in a way this program cannot follow is not here: it stops
+/// the macro with "not available".  Commands accepted for one value only
+/// (`UndoAllow(Yes!)`, `ClipboardSetNumber(0)`, `WP51CursorMovement(On!)`
+/// ...) have handlers of their own (`mac6c_files`).
+const NOOPS: &[&str] = &[
+    // ---- the DOS machine and DOS printer drivers, which Windows, macOS and Linux look after
+    // themselves: mouse driver and port, text screen driver, CGA, key repeat rate, printer ports
+    // (not printing to a file: PrinterPortFilename stops), cartridges and soft fonts, automatic
+    // font changes and screen fonts of a .PRS file, sheet feeders and output bins, network print queues
+    "MouseAccelerationFactor", "MouseAutoselect", "MouseDoubleClick", "MouseInitialize", "MouseLeftHanded", "MousePort",
+    "MouseSelect", "MouseUnselect", "TextScreenAutoselect", "TextScreenSelect", "CGAFastText", "CursorSpeed",
+    "PrinterPortCOM", "PrinterPortLPT", "PrinterPortHardware", "PrinterPortNetworkQueue",
+    "PrinterControlNetworkQueue", "PrinterInitialize", "PrinterSheetFeeder", "PrinterFontDirectory", "PrinterOtherDirectory",
+    "PrinterColorConfigured", "PrinterVectorConfigured", "PrintPCL4PointSize", "PrintNetworkBanner", "PrintNetworkBannerSetup",
+    "PrintNetworkForm", "PrintNetworkFormSetup", "OutputOption", "OutputOptionsOffsetJogger", "CartridgesAndFontsBegin",
+    "CartridgesAndFontsEnd", "CartridgesAndFontsMarkFont", "CartridgesAndFontsQuantity", "AFCEditBegin", "AFCEditEnd",
+    "AFCEditFont", "ScreenMatchBegin", "ScreenMatchEnd", "ScreenMatchTable", "LocationOfPrinterFiles",
+    "LocationOfSharedPrinterFiles", "LocationOfDRSFile", "LocationOfGraphicsFontsFiles",
+    // printer drivers (.PRS files) and the print queue of DOS, colour printing of the driver
+    "PrinterAdd", "PrinterCopy", "PrinterDelete", "PrinterDescription", "PrinterSelectPrs", "PrinterUpdate",
+    "PrinterControlRush", "PrinterControlRushImmediate", "PrinterPause", "PrintInkColor", "PrintInkColorSetup",
+    // the fonts are those of the system (no font types to switch on, no automatic font changes
+    // to generate, no font mapping tables); the QuickList is read from its file each time
+    "GraphicsFontsActivate", "GraphicsFontsUpdate", "FontMatchBegin", "FontMatchTable", "FontMatchEnd", "QuickListUpdate",
+    // ---- ways of working this program has in one way only, whatever these settings say and
+    // without a difference a macro could see: a save is always complete, a document is always
+    // formatted for the printer in use, the file list reads the folders directly (no speed-up
+    // file), the table ruler and the Create Table box need no brackets
+    "FastSave", "FormatForDefaultPrinter", "FileManagerUseSpeedupFile", "TableGoToEdit", "TableAdjustBegin", "TableAdjustEnd",
+    // ---- the sound card and the playing of sound clips (not those that open a box or change
+    // the clips of the document: they stop the macro)
+    "SoundClipPlay", "SoundFilePlay", "SoundRecordingQuality", "SoundSelect", "SoundSetInterrupt", "SoundSetIOAddress",
+    "SoundSetMasterVolume", "SoundSetSynthesizerPort", "SoundStopPlay", "SoundUnselect",
+    // graphics screen drivers, their colours, the ruler and button bar, display details, Print Preview's own display
+    "GraphicsScreenAutoselect", "GraphicsScreenSelect", "GraphicsColorsAssign", "GraphicsColorsCopy",
+    "GraphicsColorsCreate", "GraphicsColorsDelete", "GraphicsColorsSelect", "ColorSchemeAssign", "DisplayGraphics",
+    "ButtonBarStyle", "RulerNewTabType", "QuickTableLines", "RevealCodesDisplayDetail",
+    "PreviewGraphicsInBlackWhite", "PreviewTextInBlackWhite", "PrintPreviewInvert",
+    // defaults of Setup this program keeps in the document only, choices of what a list shows,
+    // the one set of personal information; the data file whose field names 6.x lists when a
+    // FIELD code is typed into a form (this program lists none; a merge names its data file itself)
+    "BaselinePlacementSetup", "RedlineMethodSetup", "RedlineCharacterSetup", "ToAUnderlining", "ToACombinePageNumbers",
+    "LabelsDisplay", "EnvelopeBarcodePosition", "SpreadsheetShowLinkCode", "SpreadsheetUpdateOnRetrieve",
+    "MergeDataFile", "PersonalInfoSelect", "DocSummaryFieldOrder",
+    // locations of files the program does not keep apart
+    "LocationOfGraphicsFiles", "LocationOfSharedGraphicsFiles", "LocationOfSharedMacroKbdFiles", "LocationOfSharedSprFiles",
+    "LocationOfSharedStyleFiles", "LocationOfSharedTemplateFiles", "LocationOfSprFiles", "LocationOfSupWritingTools",
+    "LocationOfWritingTools",
+];
+
+/// Is this product command (or its abbreviation) accepted with nothing to do?
+pub fn is_noop(name: &str) -> bool {
+    let n = crate::mac6::cmd_index(name).map_or(name, |k| crate::mac6_table::CMDS[k].name);
+    NOOPS.iter().any(|x| x.eq_ignore_ascii_case(n)) && !tables().iter().any(|t| t.iter().any(|(x, _)| x.eq_ignore_ascii_case(n)))
+}
+
+/// The product commands in three groups: (carried out, accepted with
+/// nothing to do, stopping the macro with "not available").
+pub fn coverage_groups() -> (usize, usize, usize) {
+    let (mut done, mut noop, mut stop) = (0, 0, 0);
+    for c in crate::mac6_table::CMDS.iter().filter(|c| c.name.chars().any(|ch| ch.is_lowercase())) {
+        if is_noop(c.name) {
+            noop += 1;
+        } else if has(c.name) || c.name == "Error" {
+            done += 1;
+        } else {
+            stop += 1;
+        }
+    }
+    (done, noop, stop)
+}
+
 /// Coverage: (commands of the language, of them product commands, product
 /// commands with a handler, system variables, of them available).
 pub fn coverage() -> (usize, usize, usize, usize, usize) {
     let all = crate::mac6_table::CMDS;
     let product: Vec<_> = all.iter().filter(|c| c.name.chars().any(|ch| ch.is_lowercase())).collect();
-    let done = product.iter().filter(|c| has(c.name)).count();
+    // (Error is ERROR, which the interpreter carries out itself)
+    let done = product.iter().filter(|c| has(c.name) || c.name == "Error").count();
     let vars = crate::mac6_table::SYSVARS;
     let vdone = vars.iter().filter(|v| sysvar(&v.to_lowercase()).is_some() || ["keypressed", "originalkey", "notfound", "macrospeed", "initials", "dialogcontrol", "dialog", "entry", "list"].contains(&v.to_lowercase().as_str())).count();
     (all.len(), product.len(), done, vars.len(), vdone)
@@ -189,10 +276,11 @@ pub fn key_value(i: &Input) -> i64 {
 
 /// PRESSKEY: the key of a number.
 pub fn value_input(v: i64) -> Option<Input> {
-    if let Some(c) = value_char(v) {
-        return Some(Input::Char(c));
+    // (a key's own number first: what NTOC makes of it is no character to type)
+    if let Some(k) = KEYS.iter().find(|k| k.2 == v && v < 0) {
+        return Some(Input::Func(k.1));
     }
-    KEYS.iter().find(|k| k.2 == v).map(|k| Input::Func(k.1))
+    value_char(v).filter(|c| !('\u{e000}'..='\u{f8ff}').contains(c) || v >= 0).map(Input::Char)
 }
 
 // ----------------------------------------------------------------- helpers
@@ -639,8 +727,11 @@ pub const CMDS: &[(&str, H)] = &[
         }
     }),
     // ---- deleting
+    // (with a block on, the block goes, as the real 6.2 does it for the Del key of its CUA keyboard)
     ("DeleteCharNext", |wp, _| if in_dialog(wp) { key(wp, Func::Del) } else { ed(wp, |e| {
-        if let Some(t) = e.del_target() {
+        if e.block_anchor.is_some() {
+            e.delete_block();
+        } else if let Some(t) = e.del_target() {
             e.delete_at(t);
         }
     }) }),

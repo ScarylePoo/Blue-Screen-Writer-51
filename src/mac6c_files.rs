@@ -74,7 +74,8 @@ fn io<T>(r: std::io::Result<T>) -> Result<T, Stop> {
 /// Another document cannot be opened, made, closed or switched to while a
 /// footnote, header or other sub-editor is open (its document is kept aside).
 fn no_sub_editor(wp: &Wp) -> R {
-    if wp.in_sub_editor() {
+    // (also not while a note or header of another document waits)
+    if wp.in_sub_editor() || wp.waiting_sub_editor().is_some() {
         return err(crate::ui::SUB_EDITOR_OPEN);
     }
     ok()
@@ -107,6 +108,17 @@ fn setting(wp: &mut Wp, f: impl FnOnce(&mut Settings)) -> R {
     }
     wp.after_edit();
     ok()
+}
+
+/// A setting this program has in one way only: accepted when the macro
+/// asks for that way (`want`, also when the parameter is left out); any
+/// other value stops the macro.
+fn only(a: &Args, k: usize, want: i64, what: &str) -> R {
+    if a.int_or(k, want) == want {
+        ok()
+    } else {
+        err(&format!("Macro command {what} is not available"))
+    }
 }
 
 fn flag(wp: &mut Wp, a: &Args, f: fn(&mut Settings, bool)) -> R {
@@ -212,6 +224,10 @@ fn in_format(doc: &Document, format: i64) -> Option<Vec<u8>> {
 }
 
 fn file_save(wp: &mut Wp, a: &Args) -> R {
+    // (in a footnote or header nothing is saved, as with Save)
+    if crate::subedit::note_in_front(wp) {
+        return ok();
+    }
     let p = if a.s(0).trim().is_empty() {
         match wp.ed_ref().path.clone() {
             Some(p) => p,
@@ -671,6 +687,27 @@ fn qf_def(name: &str) -> Result<crate::quickfinder::Def, Stop> {
     }
 }
 
+/// The path of the Personal or Shared list of QuickFinder indexes (empty: the standard one).
+fn qf_location(a: &Args, shared: bool) -> R {
+    let t = a.s(0).trim().to_string();
+    let p = if t.is_empty() { None } else { Some(PathBuf::from(t)) };
+    if p.as_ref().is_some_and(|d| !d.is_dir()) {
+        return err("Directory not found");
+    }
+    // (a headless run writes no settings; a test only into a folder of its own)
+    if headless() && !crate::quickfinder::has_test_root() {
+        return ok();
+    }
+    let mut l = crate::quickfinder::locations();
+    if shared {
+        l.shared = p;
+    } else {
+        l.personal = p;
+    }
+    io(crate::quickfinder::save_locations(&l))?;
+    ok()
+}
+
 fn qf_generate(wp: &mut Wp, name: &str, regenerate: bool) -> R {
     let d = qf_def(name)?;
     let cwd = wp.cwd.clone();
@@ -768,8 +805,12 @@ fn reveal_size(wp: &mut Wp, a: &Args) -> R {
     if !a.has(0) {
         return ok();
     }
-    let rows = ((a.n(0) * 25.0 / 100.0).round() as usize).clamp(1, 20);
-    setting(wp, |s| s.reveal_rows = rows)
+    // (kept as given, 5 to 95 as 6.2 takes it, and in lines for 5.1's setting)
+    let p = a.n(0).round().clamp(5.0, 95.0) as usize;
+    setting(wp, |s| {
+        s.reveal_pct = p;
+        s.reveal_rows = ((p * 25 + 50) / 100).clamp(1, 20);
+    })
 }
 
 fn display_mode(wp: &mut Wp, a: &Args) -> R {
@@ -793,10 +834,6 @@ fn default_format(wp: &mut Wp, a: &Args) -> R {
     setting(wp, |s| s.default_format = ext.into())
 }
 
-/// Accepted with nothing to do.
-fn nothing(_: &mut Wp, _: &Args) -> R {
-    ok()
-}
 
 /// A 6.x key of Print Preview (those are there when Setup shows the 6.x extras).
 fn pvx(wp: &mut Wp, keys: &[Input]) -> R {
@@ -1156,8 +1193,27 @@ pub const CMDS: &[(&str, H)] = &[
         wp.after_edit();
         ok()
     }),
-    // (there is one clipboard here)
-    ("ClipboardSetNumber", nothing),
+    // (one clipboard, the Shell's clipboard 0: another number stops the macro, since what
+    // the macro saves there and retrieves would be the one clipboard)
+    ("ClipboardSetNumber", |_, a| only(a, 0, 0, "ClipboardSetNumber")),
+    // ---- ways of working this program has in one way only: accepted for that way, any other
+    // stops the macro (what follows would not work as it expects)
+    // (the cursor always moves as in 5.1; Off is the default of 6.2 and recorded macros set
+    // it, so either value is accepted, as before 2.0.8)
+    ("WP51CursorMovement", |_, _| ok()),
+    // (Undo is always there, also for Generate and Sort: a macro goes on the same either way)
+    ("UndoAllow", |_, _| ok()),
+    ("GenerateUndo", |_, _| ok()),
+    ("SortUndo", |_, _| ok()),
+    // (a format code put right behind the same code replaces it)
+    ("DuplicateCodesAllow", |_, a| only(a, 0, 0, "DuplicateCodesAllow(Yes!)")),
+    // (Enter on a link always follows it)
+    ("Hypertext", |_, a| only(a, 0, 1, "Hypertext(Inactive!)")),
+    // (Setup, Work Like, Auto Code Placement)
+    ("AutoCodePlacement", |wp, a| {
+        let on = a.on(0, true);
+        setting(wp, |s| crate::compat::set(s, "codes", on))
+    }),
     // ---- printing
     ("PrintFullDoc", |wp, _| print(wp, |_, all| all)),
     ("PrintPage", |wp, _| {
@@ -1398,6 +1454,30 @@ pub const CMDS: &[(&str, H)] = &[
         0 => qf_def(&a.s(1)).map(|_| Val::Nil),
         m => qf_generate(wp, &a.s(1), m == 1),
     }),
+    // every index of the Personal (1) or Shared (2) list: generated (1), updated (2), or only
+    // those not kept for updating by hand updated (3); 0 marks them and does nothing
+    ("QuickFinderMarkAll", |wp, a| {
+        let shared = match a.int(0) {
+            1 => false,
+            2 => true,
+            _ => return err("Invalid parameter"),
+        };
+        let m = a.int_or(1, 0);
+        if !(0..=3).contains(&m) {
+            return err("Invalid parameter");
+        }
+        if m == 0 {
+            return ok();
+        }
+        let cwd = wp.cwd.clone();
+        let jobs = crate::quickfinder::load_defs_of(shared).0.into_iter().filter(|d| m != 3 || !d.manual).map(|d| (d, m == 1)).collect();
+        // (one after the other, then the list of indexes with what was done, as for one index)
+        wp.push(crate::quickfinder::start_jobs(jobs, Box::new(move |msg| crate::quickfinder::indexes_with(None, cwd, &msg))));
+        ok()
+    }),
+    // Location of Files, QuickFinder Files: Personal Path, Shared Path
+    ("LocationOfQuickFinderFiles", |_, a| qf_location(a, false)),
+    ("LocationOfSharedQFinderFiles", |_, a| qf_location(a, true)),
     // QuickFormat: the format at the cursor (or at the start of the block) is taken; …StyleOn gives it
     // to the block or to the paragraph of the cursor; …End switches it off
     ("QuickFormat", |wp, _| {
@@ -1542,8 +1622,6 @@ pub const CMDS: &[(&str, H)] = &[
         let t = crate::filelist::more::opts().text();
         setting(wp, |s| s.file_manager = t)
     }),
-    // (nothing to do here by nature: the speed-up file was a cache of DOS directories; the list reads them directly)
-    ("FileManagerUseSpeedupFile", nothing),
     ("DisplayMode", display_mode),
     ("DisplayOnStatusLine", |wp, a| match a.int(0) {
         0 => setting(wp, |s| s.filename_on_status = false),
@@ -1567,67 +1645,6 @@ pub const CMDS: &[(&str, H)] = &[
         }
         ok()
     }),
-    // ---- nothing to do here by nature: settings of the DOS machine and of DOS printer
-    // drivers (mouse driver and port, text screen driver, CGA, key repeat rate,
-    // printer ports, cartridges and soft fonts, automatic font changes and
-    // screen fonts of a .PRS file, sheet feeders and output bins, network print queues),
-    // which Windows, macOS and Linux look after themselves; accepted so that a macro
-    // that sets them goes on
-    ("MouseAccelerationFactor", nothing),
-    ("MouseAutoselect", nothing),
-    ("MouseDoubleClick", nothing),
-    ("MouseInitialize", nothing),
-    ("MouseLeftHanded", nothing),
-    ("MousePort", nothing),
-    ("MouseSelect", nothing),
-    ("MouseUnselect", nothing),
-    ("TextScreenAutoselect", nothing),
-    ("TextScreenSelect", nothing),
-    ("CGAFastText", nothing),
-    ("CursorSpeed", nothing),
-    ("PrinterPortCOM", nothing),
-    ("PrinterPortLPT", nothing),
-    ("PrinterPortHardware", nothing),
-    ("PrinterPortFilename", nothing),
-    ("PrinterPortNetworkQueue", nothing),
-    ("PrinterControlNetworkQueue", nothing),
-    ("PrinterInitialize", nothing),
-    ("PrinterSheetFeeder", nothing),
-    ("PrinterFontDirectory", nothing),
-    ("PrinterOtherDirectory", nothing),
-    ("PrinterColorConfigured", nothing),
-    ("PrinterVectorConfigured", nothing),
-    ("PrintPCL4PointSize", nothing),
-    ("PrintNetworkBanner", nothing),
-    ("PrintNetworkBannerSetup", nothing),
-    ("PrintNetworkForm", nothing),
-    ("PrintNetworkFormSetup", nothing),
-    ("OutputOption", nothing),
-    ("OutputOptionsOffsetJogger", nothing),
-    ("CartridgesAndFontsBegin", nothing),
-    ("CartridgesAndFontsEnd", nothing),
-    ("CartridgesAndFontsMarkFont", nothing),
-    ("CartridgesAndFontsQuantity", nothing),
-    ("AFCEditBegin", nothing),
-    ("AFCEditEnd", nothing),
-    ("AFCEditFont", nothing),
-    ("ScreenMatchBegin", nothing),
-    ("ScreenMatchEnd", nothing),
-    ("ScreenMatchTable", nothing),
-    ("LocationOfPrinterFiles", nothing),
-    ("LocationOfSharedPrinterFiles", nothing),
-    ("LocationOfDRSFile", nothing),
-    ("LocationOfGraphicsFontsFiles", nothing),
-    // ---- nothing to do here either: ways of working that this program has in one way
-    // only, the way these settings stand for at their defaults or better (a save is
-    // always complete, Undo is always there, a document is always formatted for the
-    // printer in use, codes are placed where they are put)
-    ("FastSave", nothing),
-    ("UndoAllow", nothing),
-    ("FormatForDefaultPrinter", nothing),
-    ("AutoCodePlacement", nothing),
-    ("DuplicateCodesAllow", nothing),
-    ("WP51CursorMovement", nothing),
 ];
 
 #[cfg(test)]
@@ -1833,7 +1850,7 @@ mod tests {
         let src = "Type(\"a\") Tab Type(\"b\") Tab Type(\"c\") HardReturn Type(\"d\") Tab Type(\"e\") Tab Type(\"f\") PosDocTop PosWordNext BlockOn(CharMode!) PosLineDown BlockTabularColumn Cut PosDocTop Paste";
         assert_eq!(run(src), "b[Tab]a[Tab]c\ne[Tab]d[Tab]f");
         // the clipboard (the tests have one of their own)
-        assert_eq!(run("Type(\"abc\") ClipboardSaveTo Type(\"-\") ClipboardRetrieve BlockOn(CharMode!) PosCharPrevious ClipboardAppendTo PosDocBottom Type(\"=\") ClipboardRetrieve ClipboardSetNumber(2)"), "abc-abc=abcc");
+        assert_eq!(run("Type(\"abc\") ClipboardSaveTo Type(\"-\") ClipboardRetrieve BlockOn(CharMode!) PosCharPrevious ClipboardAppendTo PosDocBottom Type(\"=\") ClipboardRetrieve ClipboardSetNumber(0)"), "abc-abc=abcc");
     }
 
     /// As the real 6.2 (test-out/mac6/c_f.txt): the cursor stays in front of what is pasted.
@@ -1981,7 +1998,7 @@ mod tests {
         let s = &w.settings;
         assert_eq!((s.backup_minutes, s.block_stays, s.typing_replaces_block, s.repeat_value, w.repeat_value), (7, true, true, 5, 5));
         assert!(s.button_bar && s.ribbon && s.ruler && s.scroll_bar && s.menu_bar_visible && !s.filename_on_status && !s.alternate_keys && !s.ext.autocorrect);
-        assert_eq!((s.screen_view.as_str(), s.reveal_rows, s.default_format.as_str()), ("page", 10, "wpd"));
+        assert_eq!((s.screen_view.as_str(), s.reveal_rows, s.reveal_pct, s.default_format.as_str()), ("page", 10, 40, "wpd"));
         assert_eq!((s.backup_dir.clone(), s.template_dir.clone(), s.style_dir.clone()), (Some(d.clone()), Some(d.clone()), Some(d.clone())));
         assert_eq!(text(&w), "ab");
         let w = played("ButtonBar(On!) ButtonBar(Off!) Backup(Off!) DisplayMode(Text!)");

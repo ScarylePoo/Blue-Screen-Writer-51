@@ -249,6 +249,12 @@ mod review207_tests;
 #[cfg(test)]
 mod tiny207_tests;
 #[cfg(test)]
+mod tbl208_tests;
+#[cfg(test)]
+mod boxes208_tests;
+#[cfg(test)]
+mod subswitch_tests;
+#[cfg(test)]
 mod fmtbox62_tests;
 
 use keys::{Func, Input, K, KeyIn, Mods};
@@ -263,6 +269,8 @@ pub fn dispatch_key(wp: &mut Wp, ki: KeyIn) {
     }
     let input = if let Some(kb) = &wp.keyboard {
         match kb.map.get(&ki) {
+            // a macro waiting in CHAR reads the key, not the keyboard's macro of the key
+            Some(wpk::KeyAction::Macro { .. } | wpk::KeyAction::Macro6 { .. }) if mac6_vm::waits_for_char(wp) => kb.base(wp.alternate_keys, ki),
             Some(wpk::KeyAction::Input(i)) => Some(i.clone()),
             Some(wpk::KeyAction::Macro { name, body }) => {
                 let (name, body) = (name.clone(), body.clone());
@@ -333,6 +341,12 @@ pub fn window_title(wp: &Wp) -> String {
 enum Act {
     Key(KeyIn),
     Mouse(ui::MouseKind, usize, usize),
+}
+
+/// The keys of a test script (its mouse actions left out).
+#[cfg(test)]
+pub(crate) fn script_keys(s: &str) -> Vec<KeyIn> {
+    parse_script(s).into_iter().filter_map(|a| if let Act::Key(k) = a { Some(k) } else { None }).collect()
 }
 
 fn parse_script(s: &str) -> Vec<Act> {

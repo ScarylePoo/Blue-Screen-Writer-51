@@ -283,7 +283,7 @@ const COACHES: &[Coach] = &[
             ),
             menu("This is Table Edit: Ctrl-Left and Ctrl-Right change the width of a column, Ins and Del add and remove rows and columns. F7 leaves it.", &[k(F::Exit)], Some(closed)),
             edit("Type in the cells. Tab goes to the next cell, Shift-Tab back.", &[T("one"), k(F::Tab), T("two")], None),
-            read("Alt-F7 with the cursor in the table opens Table Edit again: lines, joined cells, formulas."),
+            read("Alt-F7 with the cursor in the table opens Table Edit again: lines, joined cells, formulas.|Alt-F11 with the cursor in the table opens Table Edit again (or Alt-F7, 2 Tables, 2 Edit): lines, joined cells, formulas."),
         ],
     },
     Coach {

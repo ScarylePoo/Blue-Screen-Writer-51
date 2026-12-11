@@ -249,12 +249,12 @@ fn handlers() {
 #[test]
 fn a_command_without_a_feature_says_so() {
     let mut w = wp();
-    start(&mut w, "Type(\"a\")\nSoundClipPlay(\"x\")\nType(\"b\")");
+    start(&mut w, "Type(\"a\")\nFaxFile(\"x\";FaxOnly!;No!;FXFine!)\nType(\"b\")");
     assert_eq!(text(&w), "a");
-    assert_eq!(last_error(&w).as_deref(), Some("Macro command SoundClipPlay is not available"));
+    assert_eq!(last_error(&w).as_deref(), Some("Macro command FaxFile is not available"));
     // ONERROR takes it, ERROR(Off!) ignores it
-    assert_eq!(run("ONERROR(E) SoundClipPlay(\"x\") Type(\"b\")\nLABEL(E) Type(\"e\")"), "e");
-    assert_eq!(run("ERROR(Off!) SoundClipPlay(\"x\") Type(\"b\")"), "b");
+    assert_eq!(run("ONERROR(E) GoToMail Type(\"b\")\nLABEL(E) Type(\"e\")"), "e");
+    assert_eq!(run("ERROR(Off!) GoToMail Type(\"b\")"), "b");
 }
 
 #[test]
@@ -700,7 +700,8 @@ fn coverage_is_counted() {
     if std::env::var("BSW_MAC6_REAL").is_ok() {
         let mut out = format!("commands {all}: product {product}, with a handler {done}; system variables {vars}, available {vdone}\n");
         for c in crate::mac6_table::CMDS.iter().filter(|c| c.name.chars().any(|ch| ch.is_lowercase())) {
-            out.push_str(&format!("{} {}\n", if crate::mac6c::has(c.name) { "+" } else { "-" }, c.name));
+            let mark = if crate::mac6c::is_noop(c.name) { "0" } else if crate::mac6c::has(c.name) || c.name == "Error" { "+" } else { "-" };
+            out.push_str(&format!("{mark} {}\n", c.name));
         }
         for v in crate::mac6_table::SYSVARS {
             out.push_str(&format!("{} ?{v}\n", if crate::mac6c::sysvar(&v.to_lowercase()).is_some() { "+" } else { "-" }));
@@ -936,9 +937,9 @@ fn shipped_macros_compile() {
 #[test]
 fn a_stopped_macro_says_why_and_where() {
     let mut w = wp();
-    start(&mut w, "Type(\"a\")\nSoundStopPlay\nType(\"b\")");
-    assert_eq!(last_error(&w).as_deref(), Some("Macro command SoundStopPlay is not available"));
-    assert!(w.message.as_deref().is_some_and(|m| m.contains("line 2") && m.contains("SoundStopPlay")), "{:?}", w.message);
+    start(&mut w, "Type(\"a\")\nSaveTempDoc\nType(\"b\")");
+    assert_eq!(last_error(&w).as_deref(), Some("Macro command SaveTempDoc is not available"));
+    assert!(w.message.as_deref().is_some_and(|m| m.contains("line 2") && m.contains("SaveTempDoc")), "{:?}", w.message);
     assert_eq!(text(&w), "a");
     let mut w = wp();
     start(&mut w, "EndOfSentenceSpacing(7)");
@@ -1067,4 +1068,339 @@ fn macro_boxes_look_as_in_6_2() {
     assert!(s[at + 1] == "║                                 ║" || s[at + 1].trim_matches(['║', ' ']).is_empty(), "{s:?}");
     assert!(s[at + 2].starts_with("║ How shall it be printed?") && s[at + 4].starts_with("║ 1. [X] Draft quality") && s[at + 6].starts_with("║ 2. Copies  2"), "{s:?}");
     assert!(s[at + 8].ends_with("OK      Cancel   ║"), "{s:?}");
+}
+
+/// Round 2.0.8, review: a box of DLGCREATE opens with the focus on OK, as
+/// in the real 6.2 (run f2dlg1, the same macro): also when its first
+/// control is a text field.  A letter that is no mnemonic does nothing
+/// (nothing goes into the field), a mnemonic or a number changes its
+/// check box and the box stays, Enter is OK.
+#[test]
+fn a_macro_box_opens_on_ok_as_6_2() {
+    let src = "\
+        c1:=0 t1:=\"\" c3:=0 t3:=\"\"\n\
+        DLGCREATE(r1;\"One\")\n\
+        DLGCONTROL(CtrlCheckbox!;c1;\"~Draft\")\n\
+        DLGCONTROL(CtrlText!;t1;\"~Name\";;;;10)\n\
+        DLGEND\n\
+        Type(\"A\"+r1+\"/\"+c1+\"/\"+t1+\"!\") HardReturn\n\
+        c1:=0 t1:=\"\"\n\
+        DLGCREATE(r2;\"Two\")\n\
+        DLGCONTROL(CtrlCheckbox!;c1;\"~Draft\")\n\
+        DLGCONTROL(CtrlText!;t1;\"~Name\";;;;10)\n\
+        DLGEND\n\
+        Type(\"B\"+r2+\"/\"+c1+\"/\"+t1+\"!\") HardReturn\n\
+        DLGCREATE(r3;\"Three\")\n\
+        DLGCONTROL(CtrlText!;t3;\"~Name\";;;;10)\n\
+        DLGCONTROL(CtrlCheckbox!;c3;\"~Draft\")\n\
+        DLGEND\n\
+        Type(\"C\"+r3+\"/\"+c3+\"/\"+t3+\"!\") HardReturn\n\
+        c3:=0 t3:=\"\"\n\
+        DLGCREATE(r4;\"Four\")\n\
+        DLGCONTROL(CtrlText!;t3;\"~Name\";;;;10)\n\
+        DLGCONTROL(CtrlCheckbox!;c3;\"~Draft\")\n\
+        DLGEND\n\
+        Type(\"D\"+r4+\"/\"+c3+\"/\"+t3+\"!\") HardReturn\n\
+";
+    let mut w = wp();
+    start(&mut w, src);
+    for (k, ch) in ['d', 'q', 'q', '2'].into_iter().enumerate() {
+        assert!(w.has_screens(), "box {k}");
+        keys(&mut w, &ch.to_string());
+        assert!(w.has_screens(), "box {k} after {ch}");
+        press(&mut w, Input::Func(Func::Enter));
+    }
+    assert_eq!((text(&w).as_str(), last_error(&w)), ("A0/1/!\nB0/0/!\nC0/0/!\nD0/1/!\n", None));
+}
+
+/// Round 2.0.8: the commands of what has no meaning here (sound, the fax
+/// board's settings, printer and screen drivers, defaults of Setup this
+/// program does not keep) are accepted and change nothing, so that a
+/// macro goes on; those that would leave the macro working on something
+/// that is not there still stop it; the counts add up.
+#[test]
+fn harmless_option_commands_go_on() {
+    let src = "Type(\"a\") SoundSetMasterVolume(50;50) SoundClipPlay(\"x\";0;50;50) SndStopPlay \
+               PrinterSelectPrs(\"HPLASER.PRS\") PrintInkColor(Black!) MergeDataFile(\"list\") \
+               UndoAllow(No!) GenerateUndo(NoUndo!) SortUndo(Undo!) WP51CursorMovement(Off!) WP51CursorMovement(On!) ClipboardSetNumber(0) \
+               DuplicateCodesAllow(No!) Hypertext(Active!) \
+               GraphicsScreenAutoselect DisplayGraphics(Never!) QuickTableLines(On!) RevealCodesDisplayDetail(Yes!) \
+               RedlineMethodSetup(LeftMargin!) BaselinePlacementSetup(On!) LocationOfWritingTools(\"nowhere\") \
+               PrintPreviewInvert LabelsDisplay(Laser!) PersonalInfoSelect(\"Maria\") Type(\"b\")";
+    let mut w = wp();
+    let before = (w.settings.macro_dirs.clone(), w.settings.colors.clone(), w.ed_ref().doc.opts.redline);
+    start(&mut w, src);
+    assert_eq!((text(&w).as_str(), last_error(&w)), ("ab", None));
+    assert_eq!((w.settings.macro_dirs.clone(), w.settings.colors.clone(), w.ed_ref().doc.opts.redline), before);
+    // what would leave the macro working on what is not there stops it
+    // (round 2.0.8, review: also what opens a box or a menu of its own, the fax sequence, what
+    // changes the sound clips of the document, printing to a file, Outline Edit, and the ways
+    // of working asked for that this program does not have)
+    for c in [
+        "FaxFile(\"x\";FaxOnly!;No!;FXFine!)", "FaxRasterize(\"a\";\"b\";FXFine!)", "TableUndelete", "TableHardRow", "BoxDlg", "PersonalInfoDelete(\"x\")", "TemplateCreate", "GoToMail", "SaveTempDoc",
+        "SoundAddDlg", "SoundPlayDlg", "SoundRecordDlg", "SoundSetupDlg", "SoundRecordingQualityDlg", "SoundClipPlayNextDlg", "SoundClipRecordDlg",
+        "GraphicsScreenOptionsDlg", "GraphicsFontsPathsDlg", "Fax", "PrintPreviewSetup", "PrintPreviewButtonBarEdit", "PrintPreviewButtonBarOptions", "PrintPreviewHelpMenu",
+        "FaxBegin", "FaxDestination(\"1\";\"2\";\"Maria\";\"\";\"\")", "FaxParameters", "FaxEnd", "FaxScheduleBegin", "FaxScheduleEnd", "FaxStatusBegin", "FaxStatusEnd", "FaxDialOutSelect(1)", "FaxError",
+        "SoundClipAddInstance", "SoundClipCreate", "SoundClipDelete", "SoundClipSave", "SoundClipEditDescription",
+        "ConvertCodePage(862)", "LabelsFileSelect(\"x.lab\")", "PrinterPortFilename(\"p\";\"\";\"out.prn\")", "OutlineEditKey",
+        "ClipboardSetNumber(10)", "DuplicateCodesAllow(Yes!)", "Hypertext(Inactive!)",
+    ] {
+        let mut w = wp();
+        start(&mut w, &format!("Type(\"a\") {c} Type(\"b\")"));
+        assert_eq!(text(&w), "a", "{c}");
+        assert!(last_error(&w).is_some_and(|m| m.ends_with("is not available")), "{c}: {:?}", last_error(&w));
+    }
+    // the counts: every product command is in one of the three groups
+    let (_, product, done, _, _) = crate::mac6c::coverage();
+    let (working, noop, stop) = crate::mac6c::coverage_groups();
+    println!("product commands {product}: carried out {working}, accepted with nothing to do {noop}, stopping {stop}");
+    assert_eq!((working + noop + stop, working + noop), (product, done));
+    assert!(noop >= 110 && stop <= 135, "{noop} {stop}");
+    assert!(crate::mac6c::is_noop("SoundStopPlay") && crate::mac6c::is_noop("FastSave") && !crate::mac6c::is_noop("GenerateUndo"));
+    assert!(!crate::mac6c::is_noop("Type") && !crate::mac6c::is_noop("FaxFile") && !crate::mac6c::is_noop("FaxBegin"));
+    // Auto Code Placement is the setting of Work Like
+    let mut w = wp();
+    start(&mut w, "AutoCodePlacement(On!)");
+    assert!(crate::compat::is62("codes") && crate::compat::get(&w.settings, "codes"));
+    start(&mut w, "AutoCodePlacement(Off!)");
+    assert!(!crate::compat::is62("codes"));
+}
+
+/// Round 2.0.8: commands that were "not available" though the program has
+/// the function: Beep Options, the envelope's bar code, address positions
+/// and size, Use Column for a cell's justification, the QuickFinder paths
+/// and Mark All.
+#[test]
+fn commands_mapped_in_2_0_8() {
+    // Beep Options: the box of Setup; the macro waits until it is closed
+    let mut w = wp();
+    start(&mut w, "BeepOptionsDlg Type(\"z\")");
+    assert!(w.has_screens() && is_running(&w) && screen(&w).contains("Beep"), "{}", screen(&w));
+    press(&mut w, Input::Func(Func::Cancel));
+    while w.has_screens() {
+        press(&mut w, Input::Func(Func::Cancel));
+    }
+    assert_eq!(text(&w), "z");
+    // the envelope: size, bar code above the mailing address, the addresses where they were put
+    let mut w = wp();
+    start(&mut w, "Type(\"x\") EnvelopeBegin EnvelopeSizeSetup(\"DL\") EnvelopeBarcode(\"12345-6789\") EnvelopeAddressPosition(1\";0.5\";4\";2\";\"DL\") EnvelopeMailingAddressBegin Type(\"Maria\") EnvelopeAddressEnd EnvelopeOmitReturnAddress(Yes!) EnvelopeEnd(EnvelopeInsert!)");
+    assert_eq!(last_error(&w), None);
+    let els = &w.ed_ref().doc.els;
+    let has = |f: &dyn Fn(&Code) -> bool| els.iter().any(|e| matches!(e, El::Code(c) if f(c)));
+    assert!(has(&|c| matches!(c, Code::Fmt(crate::fmt::Fmt::BarCode(d)) if d == "123456789")), "{}", text(&w));
+    assert!(has(&|c| matches!(c, Code::LRMargin { left: 4800, .. })) && has(&|c| matches!(c, Code::LRMargin { left: 1200, .. })), "{}", text(&w));
+    assert!(has(&|c| matches!(c, Code::Fmt(crate::fmt::Fmt::Paper(p)) if p.w == crate::envelope::SIZES[3].1)), "{}", text(&w));
+    assert!(text(&w).ends_with("Maria"), "{}", text(&w));
+    // (an envelope a macro left unfinished stays begun: the one without EnvelopeBegin first)
+    for bad in ["EnvelopeBarcode(\"12345\")", "EnvelopeBegin EnvelopeBarcode(\"12a\")", "EnvelopeBegin EnvelopeBarcode(\"Zip\";MergeFieldAllowed!)"] {
+        let mut w = wp();
+        start(&mut w, bad);
+        assert!(last_error(&w).is_some(), "{bad}");
+    }
+    // a cell set by hand takes its column's justification again
+    let just = |w: &Wp| w.ed_ref().format_state_at(w.ed_ref().cursor).just;
+    let mut w = wp();
+    start(&mut w, "TableCreate(2;2) TableColumnJustification(Center!) TableCellJustification(Right!)");
+    assert_eq!(just(&w), crate::doc::Justify::Right);
+    start(&mut w, "TableCellUseColumnJust(No!)");
+    assert_eq!(just(&w), crate::doc::Justify::Right);
+    start(&mut w, "TableCellUseColumnJust(Yes!)");
+    assert_eq!((just(&w), last_error(&w)), (crate::doc::Justify::Center, None));
+    let mut w = wp();
+    start(&mut w, "TableCellUseColumnJust(Yes!)");
+    assert_eq!(last_error(&w).as_deref(), Some("Not in a table"));
+    // QuickFinder: the paths of the two lists; Mark All.  A test without a
+    // folder of its own for the lists writes nothing (never into the real
+    // settings folder)
+    let d = temp_dir("qf208none");
+    let q = d.display().to_string().replace('"', "");
+    let mut w = wp();
+    start(&mut w, &format!("LocationOfQuickFinderFiles(\"{q}\") LocationOfSharedQFinderFiles(\"{q}\")"));
+    assert_eq!(last_error(&w), None);
+    assert!(!crate::quickfinder::has_test_root());
+    let l = crate::quickfinder::locations();
+    assert!(l.personal.as_deref() != Some(d.as_path()) && l.shared.as_deref() != Some(d.as_path()), "{l:?}");
+    let real = [std::env::var_os("APPDATA"), std::env::var_os("HOME")].into_iter().flatten().map(std::path::PathBuf::from).collect::<Vec<_>>();
+    assert!(real.iter().all(|r| !crate::quickfinder::root().starts_with(r) || crate::quickfinder::root().starts_with(std::env::temp_dir())), "{:?}", crate::quickfinder::root());
+    let _ = std::fs::remove_dir_all(&d);
+    let d = temp_dir("qf208");
+    crate::quickfinder::set_test_root(d.join("cfg"));
+    let q = d.display().to_string().replace('"', "");
+    let mut w = wp();
+    start(&mut w, &format!("LocationOfQuickFinderFiles(\"{q}\") LocationOfSharedQFinderFiles(\"{q}\") QuickFinderMarkAll(Personal!;NoGen!)"));
+    assert_eq!(last_error(&w), None);
+    let l = crate::quickfinder::locations();
+    assert_eq!((l.personal.as_deref(), l.shared.as_deref()), (Some(d.as_path()), Some(d.as_path())));
+    for bad in ["LocationOfQuickFinderFiles(\"/no/such/folder/at/all\")", "QuickFinderMarkAll(3)", "QuickFinderMarkAll(Personal!;7)"] {
+        let mut w = wp();
+        start(&mut w, bad);
+        assert!(last_error(&w).is_some(), "{bad}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The directory of the private copy of 6.2's macros and keyboards (read only), if it is there.
+pub fn shipped_dir() -> Option<std::path::PathBuf> {
+    ["/mnt/i/Claude Space/wp62/COREL/WP62/MACROS", "I:\\Claude Space\\wp62\\COREL\\WP62\\MACROS", "test-out/wp62/run5/c/WP62/MACROS"].iter().map(std::path::PathBuf::from).find(|p| p.is_dir())
+}
+
+/// Keys of a test script for a keyboard: `{Ctrl-j}`, `{F7}`, `"text"` as in --keys.
+pub fn kb_keys(w: &mut Wp, script: &str) {
+    for k in crate::script_keys(script) {
+        crate::dispatch_key(w, k);
+        pump(w);
+        crate::pump(w);
+        w.after_edit();
+    }
+}
+
+/// A session like 6.2 with a keyboard of the private copy, its macros in reach.
+pub fn with_keyboard(file: &str) -> Option<Wp> {
+    let dir = shipped_dir()?;
+    let mut w = wp();
+    let mut s = w.settings.clone();
+    crate::compat::start_session(&mut s, true);
+    s.apply(&mut w);
+    w.keyboard = Some(crate::wpk::load(&dir.join(file)).ok()?);
+    w.macro_dirs = vec![dir];
+    Some(w)
+}
+
+/// Offline: what the keys of 6.2's keyboards do here, to set beside the
+/// real 6.2 (`--ignored --nocapture`).
+#[test]
+#[ignore]
+fn shipped_keyboards_probe() {
+    let cases: Vec<(&str, &str)> = std::env::var("BSW_KB_CASES").ok().map(|s| Box::leak(s.into_boxed_str()) as &str).map(|s| s.split('|').filter_map(|c| c.split_once('=')).collect()).unwrap_or_default();
+    for (file, keys) in cases {
+        let Some(mut w) = with_keyboard(file) else { return };
+        kb_keys(&mut w, keys);
+        println!("KB {file} {keys} => {:?} cursor {} err {:?} msg {:?} screens {}", text(&w), w.ed_ref().cursor, last_error(&w), w.message, w.screens.len());
+        if std::env::var("BSW_KB_SCREEN").is_ok() {
+            println!("{}", screen(&w));
+        }
+    }
+    crate::dlg::set(false);
+}
+
+/// LOCAL, GLOBAL, PERSIST and DISCARD take INDIRECT("name") as the
+/// variable it names (the libraries of 6.2's own macros declare so).
+#[test]
+fn declarations_take_indirect_names() {
+    assert_eq!(
+        run("Init(\"VarStr\";\"Count\") Init(\"Inc\";1) Type(VarStr+\",\"+Inc)\nPROCEDURE Init(Var;Cont)\nIF(NOT EXISTS(INDIRECT(Var)))\n  PERSIST(INDIRECT(Var))\n  ASSIGN(INDIRECT(Var);Cont)\nENDIF\nENDPROC"),
+        "Count,1"
+    );
+    assert_eq!(run("GLOBAL(INDIRECT(\"A\"+\"b\")) Ab=2 DISCARD(INDIRECT(\"AB\")) Type(EXISTS(Ab))"), "0");
+}
+
+/// The keys of 6.2's own keyboards, played here as the real 6.2 played
+/// them from the same text (round 2.0.8; only when the private copy of
+/// the keyboards is there).
+#[test]
+fn shipped_keyboards_play_as_in_6_2() {
+    if shipped_dir().is_none() {
+        return;
+    }
+    // (keyboard, keys, the text after them, the cursor)
+    let cases: &[(&str, &str, &str, usize)] = &[
+        ("CUAWPW52.WPK", "\"abcdef\"{Left}{Left}{Left}\"X\"", "abcXdef", 4),
+        ("CUAWPW52.WPK", "\"sel\"{Left}{Left}{Left}{F8}{Right}{Right}{Del}", "l", 0),
+        ("CUAWPW52.WPK", "\"hello\"{End}\"Z\"", "helloZ", 6),
+        ("CUAWPW52.WPK", "\"ab\"{Left}{Ins}\"zz\"", "azz", 3),
+        ("MACRO_ED.WPK", "\"hello\"{Alt-c}", "//hello", 2),
+        ("MACRO_ED.WPK", "\"hello\"{Alt-c}{Alt-c}", "hello", 0),
+        ("MACRO_ED.WPK", "\"hello\"{Alt-c}{Alt-c}{Enter}{Alt-i}{Enter}", "\nCount=Count+1\nhello", 15),
+        ("MACROS.WPK", "\"a      b\"{Home}{Home}{Left}{Alt-s}{Enter}", "a[Tab]b", 1),
+    ];
+    for (file, keys, want, cur) in cases {
+        let mut w = with_keyboard(file).unwrap();
+        kb_keys(&mut w, keys);
+        assert_eq!((text(&w).as_str(), w.ed_ref().cursor), (*want, *cur), "{file} {keys}\n{}", screen(&w));
+        assert!(!is_running(&w) && last_error(&w).is_none(), "{file} {keys}: {:?}", last_error(&w));
+        assert!(w.message.is_none(), "{file} {keys}: {:?}", w.message);
+    }
+    // a key whose macro waits: its box, then what it says
+    let mut w = with_keyboard("MACRO_ED.WPK").unwrap();
+    kb_keys(&mut w, "{Alt-k}\"a\"");
+    assert!(screen(&w).contains("Key number = 97"), "{}", screen(&w));
+    let mut w = with_keyboard("MACROS.WPK").unwrap();
+    kb_keys(&mut w, "\"a      b\"{Home}{Home}{Left}{Alt-s}");
+    assert!(screen(&w).contains("999"), "{}", screen(&w));
+    crate::dlg::set(false);
+}
+
+/// Issue 10: the reporter's two macros of 6.2 (played only when the
+/// private copy of the files is there), as the real 6.2 plays them (run
+/// side by side in round 2.0.8): ALTB blanks the screen until Enter and
+/// puts it back; ALTN shows its menu, waits for the second key, and a key
+/// with no macro behind it ends it with "not found", naming the file.
+#[test]
+fn issue_10_macros_play_as_in_6_2() {
+    let dir = std::path::Path::new("test-out/i10/x");
+    if !dir.join("ALTB.WPM").is_file() || !dir.join("ALTN.WPM").is_file() {
+        return;
+    }
+    // (a macro that waits for a key in a loop: a few steps, not until it ends)
+    fn steps(w: &mut Wp) {
+        for _ in 0..2_000 {
+            if !step(w) {
+                match next_deadline(w) {
+                    Some(t) => std::thread::sleep(t.saturating_duration_since(std::time::Instant::now()).min(std::time::Duration::from_millis(5))),
+                    None => break,
+                }
+            }
+        }
+    }
+    fn give(w: &mut Wp, i: Input) {
+        if !feed_key(w, &i) {
+            w.input(i);
+        }
+        steps(w);
+    }
+    let mut w = wp();
+    keys(&mut w, "Hello");
+    run_file(&mut w, &dir.join("ALTB.WPM"));
+    steps(&mut w);
+    assert!(is_running(&w) && !screen(&w).contains("Hello"), "{}", screen(&w));
+    give(&mut w, Input::Char('q'));
+    assert!(is_running(&w) && !screen(&w).contains("Hello"), "{}", screen(&w));
+    give(&mut w, Input::Func(Func::Enter));
+    assert!(!is_running(&w) && last_error(&w).is_none(), "{:?}", last_error(&w));
+    assert!(screen(&w).contains("Hello") && text(&w) == "Hello", "{}", screen(&w));
+    // ALTN
+    run_file(&mut w, &dir.join("ALTN.WPM"));
+    steps(&mut w);
+    let s = screen(&w);
+    assert!(is_running(&w) && s.contains("Time:") && s.contains("Calculate Table") && !s.contains("Hello"), "{s}");
+    give(&mut w, Input::Char('q'));
+    assert!(!is_running(&w), "{}", screen(&w));
+    let e = last_error(&w).unwrap_or_default();
+    assert!(e.to_uppercase().contains("WQ.WPM") && e.to_lowercase().contains("not found"), "{e}");
+    assert_eq!(text(&w), "Hello");
+}
+
+/// ?NotFound says whether the last search found nothing (not whether
+/// NOTFOUND is on): 6.2's own Spaces-to-Tabs macro ends its loop by it.
+#[test]
+fn not_found_is_the_last_search() {
+    let mut w = wp();
+    keys(&mut w, "a  b");
+    press(&mut w, Input::Func(Func::Home));
+    press(&mut w, Input::Func(Func::Home));
+    press(&mut w, Input::Func(Func::Left));
+    start(&mut w, "NOTFOUND(Off!) SearchString(\"  \") SearchNext IF(?NotFound) Type(\"1\") ELSE Type(\"0\") ENDIF\nSearchNext IF(?NotFound) Type(\"1\") ELSE Type(\"0\") ENDIF");
+    assert_eq!(text(&w), "a  01b");
+    assert!(last_error(&w).is_none());
+}
+
+/// PRESSKEY of a key's number presses the key (it types no character);
+/// DeleteCharNext with a block on deletes the block; the key state
+/// variables are there (the keyboards of 6.2 ask them in every key macro).
+#[test]
+fn presskey_numbers_and_key_states() {
+    assert_eq!(run("Type(\"abc\") PRESSKEY(-8167) PRESSKEY(-8167) Type(\"X\")"), "aXbc");
+    assert_eq!(run("Type(\"abc\") PRESSKEY(-8111) Type(\"X\")"), "abcX");
+    assert_eq!(run("Type(\"abcd\") PosCharPrevious PosCharPrevious PosCharPrevious BlockOn PosCharNext PosCharNext DeleteCharNext"), "ad");
+    assert_eq!(run("Type(?KeyAlt+?KeyCtrl+?KeyLeftShift+?KeyRightShift+?KeyCapsLock+?KeyNumLock+?KeyScrollLock)"), "0");
 }

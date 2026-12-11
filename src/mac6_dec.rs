@@ -810,16 +810,16 @@ pub(crate) mod tests {
         crate::mac6_vm::run_file(&mut w, &p);
         pump(&mut w);
         assert!(text(&w).contains("Maria"), "{} / {:?}", text(&w), w.message);
-        // SoundStopPlay: decoded, not available here
-        let q = dir.join("SOUND.WPM");
+        // GoToMail: decoded, not available here
+        let q = dir.join("MAIL.WPM");
         let mut recs: Vec<&[u16]> = typ.iter().map(|r| r.as_slice()).collect();
-        recs.extend([&[0x2E, 0, 0x4C6][..], &[0x12][..]]);
+        recs.extend([&[0x2E, 0, 0x15A][..], &[0x12][..]]);
         std::fs::write(&q, compiled(&recs, &[])).unwrap();
         let mut w = wp();
         crate::mac6_vm::run_file(&mut w, &q);
         pump(&mut w);
         let msg = crate::mac6_vm::last_error(&w).unwrap_or_default();
-        assert!(msg.contains("SoundStopPlay"), "{msg}");
+        assert!(msg.contains("GoToMail"), "{msg}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

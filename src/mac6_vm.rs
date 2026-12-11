@@ -200,6 +200,8 @@ pub struct Vm {
     pub rec: Option<crate::mac6_ui::Recorder>,
     /// ?KeyPressed: the last key CHAR or LOOK took.
     pub key_pressed: i64,
+    /// ?NotFound: the last search of the macro found nothing.
+    not_found: bool,
     /// ?DialogControl: the control that closed the macro's last dialog (-1: none).
     dialog_control: i64,
     /// SAVESTATE: reveal codes, typeover.
@@ -230,6 +232,7 @@ impl Default for Vm {
             since_look: 0,
             rec: None,
             key_pressed: 0,
+            not_found: false,
             dialog_control: -1,
             saved: None,
         }
@@ -425,7 +428,7 @@ impl Vm {
         let low = n.to_lowercase();
         match low.as_str() {
             "keypressed" | "originalkey" => return Ok(Val::Num(self.key_pressed as f64)),
-            "notfound" => return Ok(b(self.heed[2])),
+            "notfound" => return Ok(b(self.not_found)),
             // (no initials are kept here; no dialog of the program reports its number)
             "initials" => return Ok(Val::Str(String::new())),
             "dialogcontrol" => return Ok(Val::Num(self.dialog_control as f64)),
@@ -710,6 +713,19 @@ impl Vm {
             .collect()
     }
 
+    /// The names of LOCAL, GLOBAL, PERSIST and DISCARD: INDIRECT("name")
+    /// names the variable its text names (6.2's own macros declare so).
+    fn decl_names(&mut self, wp: &mut Wp, args: &[Option<Expr>]) -> E<Vec<String>> {
+        let mut v = vec![];
+        for e in args.iter().flatten() {
+            match e {
+                Expr::Call(f, _) if f.eq_ignore_ascii_case("INDIRECT") => v.push(self.target(wp, e)?.name),
+                e => v.extend(Self::names(std::slice::from_ref(&Some(e.clone())))),
+            }
+        }
+        Ok(v)
+    }
+
     fn arg_target(&mut self, wp: &mut Wp, args: &[Option<Expr>], i: usize) -> E<Target> {
         match args.get(i) {
             Some(Some(e)) => self.target(wp, e),
@@ -729,13 +745,13 @@ impl Vm {
                     "GLOBAL" => 2,
                     _ => 3,
                 };
-                for n in Self::names(args) {
+                for n in self.decl_names(wp, args)? {
                     self.declare(table, &up(&n));
                 }
                 return Ok(());
             }
             "DISCARD" => {
-                for n in Self::names(args) {
+                for n in self.decl_names(wp, args)? {
                     let n = up(&n);
                     let t = self.table_of(&n);
                     if t != 0 {
@@ -874,6 +890,8 @@ impl Vm {
                     // DlgInactive!: the macro goes on; its text on the status line
                     let text: Vec<String> = def.controls.iter().filter(|c| c.kind == 0 && !c.title.is_empty()).map(|c| c.title.clone()).collect();
                     wp.message = Some(text.join(" "));
+                    // (gone with the end of the macro, as the real 6.2's box)
+                    self.status = wp.message.clone();
                     return Ok(());
                 }
                 let result = def.result.clone();
@@ -976,7 +994,16 @@ impl Vm {
                     }
                     return Err(Stop::Error(format!("Macro command {name} is not available")).into());
                 };
-                self.product_done(wp, |wp| h(wp, &a))?;
+                // (?NotFound: whether the last search found nothing)
+                let searches = u.starts_with("SEARCH") || u.starts_with("REPLACE");
+                if searches {
+                    self.not_found = false;
+                }
+                let r = self.product_done(wp, |wp| h(wp, &a));
+                if searches && matches!(&r, Err(Ev::Stop(Stop::NotFound))) {
+                    self.not_found = true;
+                }
+                r?;
             }
         }
         Ok(())
@@ -1521,6 +1548,13 @@ pub fn next_deadline(wp: &Wp) -> Option<Instant> {
         Wait::Until(t) if wp.mac6.as_ref()?.running() => Some(t),
         _ => None,
     }
+}
+
+/// Is a macro waiting in CHAR for a key?  (Such a key is read as the key
+/// itself, whatever a keyboard layout makes of it: the macro of a key that
+/// waits for a second press of its key compares it with that key.)
+pub fn waits_for_char(wp: &Wp) -> bool {
+    wp.mac6.as_ref().is_some_and(|v| v.running() && matches!(v.wait, Wait::Char(_)))
 }
 
 pub fn is_running(wp: &Wp) -> bool {

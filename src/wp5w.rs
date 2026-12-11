@@ -1010,6 +1010,9 @@ impl Writer {
         if fx.table != tblx::TableX::default() {
             self.lose("default line, border and fill of a whole table");
         }
+        if opt.no_auto_row {
+            self.lose("Auto Row Insert switched off in a table");
+        }
         let attr_word = |bits: u32| ATTRS.iter().enumerate().filter(|(_, a)| bits & a.bit() != 0).fold(0i32, |m, (k, _)| m | 1 << k);
         let digits = |c: usize| match fx.col(c).pos {
             tblx::DecPos::Digits(n) => n.clamp(1, 15),
@@ -1041,6 +1044,11 @@ impl Writer {
             TblPos::Set(x) => (4, x),
         };
         let base = 4 + 24 + 15;
+        // the cell margins as 5.1 counts them (see `wp5::pad_from_file`)
+        let (pad, changed) = crate::wp5::pad_to_file(opt.pad);
+        if changed {
+            self.lose("spacing of table cells below 0.017\" at the left or right, or more than 2\"");
+        }
         let mut p = Pay::new(base + 24 + 5 * n + 2)
             .b(5, 10)
             .w(6, 3)
@@ -1052,10 +1060,10 @@ impl Writer {
             .w(base + 2, n as i32)
             .w(base + 4, self.tables.min(2047) << 5 | 1)
             .w(base + 6, edge.max(0))
-            .w(base + 8, opt.pad[0])
-            .w(base + 10, opt.pad[1])
-            .w(base + 12, opt.pad[2])
-            .w(base + 14, opt.pad[3])
+            .w(base + 8, pad[0])
+            .w(base + 10, pad[1])
+            .w(base + 12, pad[2])
+            .w(base + 14, pad[3])
             .w(base + 16, opt.header_rows as i32)
             .w(base + 20, 1)
             .w(base + 22, if pos == 4 { edge } else { 0 });

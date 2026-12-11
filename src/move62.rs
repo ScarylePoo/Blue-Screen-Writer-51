@@ -83,6 +83,11 @@ fn paste_kind(wp: &Wp) -> Option<usize> {
     (0..3).find(|&k| has(k))
 }
 
+/// Is there something to paste (Edit, Paste of 6.2 is dim without)?
+pub fn can_paste(wp: &Wp) -> bool {
+    paste_kind(wp).is_some()
+}
+
 /// The Paste button: what was cut or copied last, at the cursor.
 pub fn paste(wp: &mut Wp) {
     match paste_kind(wp) {

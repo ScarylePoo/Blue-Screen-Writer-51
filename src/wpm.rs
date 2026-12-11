@@ -954,7 +954,8 @@ impl Screen for Overlay {
                 Outcome::Keep => wp.screens.insert(base, top),
                 Outcome::Close => {}
                 Outcome::CloseAll => {
-                    wp.screens.clear();
+                    // (the menus go; a footnote's or header's screen holds its document and stays)
+                    wp.close_menus();
                     return Outcome::Close;
                 }
                 Outcome::Replace(n) => wp.screens.insert(base, n),
@@ -1043,9 +1044,16 @@ impl MacroVm {
         }
     }
 
+    /// Is the canvas of a prompt on the screen (its layer on the stack)?
+    pub fn canvas_shown(&self) -> bool {
+        self.shown.is_some()
+    }
+
     fn hide(&mut self, wp: &mut Wp) {
         if let Some(n) = self.shown.take() {
-            if wp.screens.len() == n {
+            // (only its own layer: another screen may stand at that place
+            // when the layer went with the menus, e.g. by a switch)
+            if wp.screens.len() == n && wp.screens.last().is_some_and(|s| s.kind() == crate::ui::ScreenKind::Overlay) {
                 wp.screens.pop();
             } else {
                 // Something got pushed above it: orphan that instance.
@@ -1056,6 +1064,11 @@ impl MacroVm {
 
     fn sync_overlay(&mut self, wp: &mut Wp) {
         let want = !self.frames.is_empty() && self.canvas.borrow().active();
+        // (its layer went with the menus: shown again)
+        if self.shown.is_some_and(|n| n == 0 || wp.screens.get(n - 1).is_none_or(|s| s.kind() != crate::ui::ScreenKind::Overlay)) {
+            self.shown = None;
+            self.canvas.borrow_mut().generation += 1;
+        }
         if want && self.shown.is_none() {
             let generation = self.canvas.borrow().generation;
             wp.push(Box::new(Overlay { canvas: self.canvas.clone(), generation }));
@@ -2492,6 +2505,33 @@ mod tests {
         let mut wp = Wp::new(80, 25);
         play(&mut wp, "{ON ERROR}{GO}e~~{GO}nowhere~X{LABEL}e~E");
         assert_eq!(text(&wp), "E");
+    }
+
+    /// A prompt of a macro on the screen in a footnote: no switch to
+    /// another document meanwhile (its layer is no menu to drop); a layer
+    /// gone with the menus is never confused with the screen at its place.
+    #[test]
+    fn the_prompt_of_a_macro_in_a_footnote() {
+        let mut wp = Wp::new(80, 25);
+        crate::subedit::open_note(&mut wp, crate::doc::NoteKind::Foot, 0, 1, vec![], |wp, els| wp.ed().insert_code(crate::doc::Code::Note { kind: crate::doc::NoteKind::Foot, els }));
+        run_body(&mut wp, "t", body("{CHAR}c~Key? ~"));
+        run(&mut wp);
+        assert!(wp.macro_vm.as_ref().is_some_and(|m| m.canvas_shown()));
+        assert_eq!(wp.screens.len(), 2);
+        assert!(!wp.switch_to(1));
+        assert_eq!((wp.cur, wp.message.as_deref()), (0, Some(crate::ui::SUB_EDITOR_OPEN)));
+        assert_eq!(wp.screens.len(), 2);
+        // the layer gone (as by a switch before 2.0.8), a menu where it was
+        wp.close_menus();
+        wp.push(crate::screens::MenuLine::new(&["~A"], |_, _| None));
+        feed_key(&mut wp, &Input::Char('k'));
+        run(&mut wp);
+        assert!(!is_running(&wp));
+        assert_eq!(wp.screens.len(), 2, "the menu stays");
+        assert!(wp.screens.last().is_some_and(|s| s.kind() != crate::ui::ScreenKind::Overlay && s.kind() != crate::ui::ScreenKind::SubEdit));
+        wp.screens.pop();
+        assert!(wp.in_sub_editor());
+        assert!(wp.switch_to(1));
     }
 
     #[test]

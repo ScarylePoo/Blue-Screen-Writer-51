@@ -436,8 +436,9 @@ impl Form {
                 let v = (it.value)(wp).first().cloned().unwrap_or_default();
                 match it.edit {
                     Edit::YesNo(_) => (Some(v == "Yes"), String::new(), false),
-                    // (dim; a check box 6.2 has there: its value No)
-                    Edit::None => (if v == "No" { Some(false) } else { None }, String::new(), true),
+                    // (dim; a check box 6.2 has there: its value No; a
+                    // drop-down, `[Always ↕]`: its value, dim too)
+                    Edit::None => (if v == "No" { Some(false) } else { None }, if v.contains('↕') { v } else { String::new() }, true),
                     // (the value of what is typed or chosen in place; a
                     // button that opens a box shows none, as in 6.2)
                     Edit::Fields(_) | Edit::Choice(..) => (None, v, false),
@@ -797,7 +798,8 @@ impl Form {
                 Edit::None => return Outcome::Keep,
                 // (a value: typed in place, as 6.2 has it)
                 Edit::Fields(_) if self.inline_typed => {
-                    let v = (it.value)(wp).first().cloned().unwrap_or_default();
+                    // (a spinner's arrows are not part of what is typed)
+                    let v = (it.value)(wp).first().map(|v| v.trim_end_matches("▲▼").trim().to_string()).unwrap_or_default();
                     self.inline_edit = Some((c, e.0, v, true));
                     return Outcome::Keep;
                 }
@@ -845,6 +847,10 @@ impl Form {
     fn choose(&mut self, wp: &mut Wp, k: usize) -> Outcome {
         // (6.x, a group of a box in bands: it opens in place)
         let key = self.items[k].key;
+        // (an item that does nothing where the menu was opened: Headers in Initial Codes …)
+        if crate::fmtmenu::ignored_here(wp, &self.title, key) {
+            return Outcome::Keep;
+        }
         if crate::dlg::on() && self.open.is_none() && !crate::dlg::entries(&self.title, key).is_empty() && self.banded(wp) {
             self.open = Some(crate::dlg::Open { key, at: 0 });
             self.focus = k;
@@ -881,6 +887,13 @@ impl Form {
                 let key = self.items[k].key;
                 if crate::dlg::on() && crate::dlg::bands(&self.title).iter().flat_map(|b| b.0.iter().chain(b.1.iter())).any(|p| matches!(p, crate::dlg::Part::Radio(c, _) if *c == key)) {
                     self.choice_focus = self.radio_at(wp, k).unwrap_or(0);
+                }
+                // (a drop-down, `[Long Edge ↕]`: the bar starts on the choice shown)
+                if let (Edit::Choice(opts, _), Some(v)) = (&self.items[k].edit, (self.items[k].value)(wp).first().filter(|v| v.contains('↕'))) {
+                    let v = v.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('↕').trim().to_lowercase();
+                    if let Some(n) = opts.iter().position(|o| o.replace('~', "").to_lowercase() == v) {
+                        self.choice_focus = n;
+                    }
                 }
             }
             Edit::Sub(f) => {
@@ -1041,6 +1054,16 @@ impl Screen for Form {
                     }
                 }
                 Input::Func(Func::Cancel | Func::Esc) => self.inline_edit = None,
+                // (a spinner, `25  ▲▼`: Up one more, Down one less)
+                Input::Func(f @ (Func::Up | Func::Down)) => {
+                    let spinner = self.inline_item(c, e).is_some_and(|it| (it.value)(wp).first().is_some_and(|v| v.contains("▲▼")));
+                    if let (true, Some((_, _, buf, fresh))) = (spinner, self.inline_edit.as_mut()) {
+                        if let Ok(n) = buf.trim().parse::<u32>() {
+                            *buf = if *f == Func::Up { n.saturating_add(1) } else { n.saturating_sub(1).max(1) }.to_string();
+                            *fresh = true;
+                        }
+                    }
+                }
                 _ => {}
             }
             return Outcome::Keep;

@@ -224,13 +224,9 @@ pub(crate) fn screen_setup62() -> Box<dyn Screen> {
 /// Screen Setup, 3 Display of Merge Codes (the choices of 6.2).
 const MERGE62: [&str; 3] = ["Show ~Full Codes", "Show Codes as ~Icons", "~Hide Codes"];
 
-/// A choice of 6.2's Screen Setup this program does not have (a setting of
-/// Graphics Mode alone): shown dim, as 6.2 shows what is not available.
-fn not_here(key: char, label: &'static str) -> Item {
-    item(key, label, |_| vec![], Edit::None)
-}
-
-/// The same for a check box (shown dim, `[ ]`).
+/// A check box of 6.2's Screen Setup this program does not have (a setting
+/// of Graphics Mode alone): shown dim, `[ ]`, as 6.2 shows what is not
+/// available.
 fn not_here_box(key: char, label: &'static str) -> Item {
     item(key, label, |_| vec!["No".into()], Edit::None)
 }
@@ -249,7 +245,9 @@ fn screen_options62() -> Box<Form> {
     items.extend(pick(display_items(), &[('B', '7', "B~utton Bar (Text)")]));
     items.push(item('8', "~Select Button Bar...", |wp| vec![crate::bbar::name_shown(wp)], Edit::Sub(Rc::new(|_| crate::bbar::select_screen()))));
     items.push(item('9', "Bu~tton Bar Options...", |_| vec![], Edit::Sub(Rc::new(|wp| crate::bbar::options_screen(wp)))));
-    items.push(not_here('G', "Show ~Graphics"));
+    // (a drop-down of Graphics Mode alone: dim, with the choice 6.2 shows;
+    // a column narrower than 6.2's, so that the box keeps its width)
+    items.push(item('G', "Show ~Graphics", |_| vec![" [Always   ↕]".into()], Edit::None));
     Form::new("Screen Options", items)
 }
 
@@ -264,18 +262,94 @@ fn window_options62() -> Box<Form> {
     items.push(item(
         '8',
         "~Status Line",
-        |wp| vec![format!("[{:<9}↕]", if wp.settings.filename_on_status { "Filename" } else { "Nothing" })],
-        Edit::Choice(vec!["~Filename", "~Nothing"], Rc::new(|wp, k| set(wp, |s| s.filename_on_status = k == 0))),
+        |wp| vec![format!(" [{:<9}↕]", STATUS62[status_line62(&wp.settings)].replace('~', ""))],
+        Edit::Choice(
+            STATUS62.to_vec(),
+            Rc::new(|wp, k| {
+                set(wp, |s| {
+                    // (Font: the 5.1 interface keeps its own Filename Yes/No)
+                    s.status_font = k == 1;
+                    if k != 1 {
+                        s.filename_on_status = k == 0;
+                    }
+                })
+            }),
+        ),
     ));
     items.push(not_here_box('9', "~Quick Table Lines (Graphics)"));
     Form::new("Window Options", items)
 }
 
+/// Screen Setup, Window Options, Status Line: the choices of 6.2.
+const STATUS62: [&str; 3] = ["~Filename", "F~ont", "~Nothing"];
+
+/// The choice of `STATUS62` the settings make.
+fn status_line62(s: &crate::settings::Settings) -> usize {
+    if s.status_font {
+        1
+    } else if s.filename_on_status {
+        0
+    } else {
+        2
+    }
+}
+
+/// The font in force at the cursor, as the status line of 6.2 shows it
+/// (Screen Setup, Status Line: Font): the last font code before the
+/// cursor, else of the Document Initial Codes, else the Initial Font.
+pub(crate) fn status_font_name(e: &crate::editor::Editor) -> String {
+    use crate::doc::{Code, El};
+    fn font(x: &El) -> Option<&crate::doc::FontSpec> {
+        match x {
+            El::Code(Code::Font(f)) => Some(f),
+            _ => None,
+        }
+    }
+    let d = &e.doc;
+    let f = d.els[..e.cursor.min(d.els.len())].iter().rev().find_map(font).or_else(|| d.initial_codes.iter().rev().find_map(font)).unwrap_or(&d.init.font);
+    format!("{} {}pt", f.name, f.size_cpt as f64 / 100.0)
+}
+
+/// Reveal Codes, Window Percentage (6.2): the share of the screen the
+/// window of Reveal Codes takes: as typed there, else from its size in
+/// lines of a screen of 25 (5.1's setting).
+pub(crate) fn reveal_pct(s: &crate::settings::Settings) -> usize {
+    if s.reveal_pct > 0 {
+        s.reveal_pct
+    } else {
+        s.reveal_rows * 4
+    }
+}
+
+/// A Window Percentage typed or given by a macro: 5 to 95, as 6.2 takes
+/// it (less is 5, more is 95, however many digits); kept as it is, and
+/// in lines for 5.1's setting.  Not a number: nothing changes.
+pub(crate) fn set_reveal_pct(wp: &mut Wp, t: &str) {
+    let t = t.trim().trim_end_matches('%').trim();
+    let digits = t.strip_prefix('-').unwrap_or(t);
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return;
+    }
+    let p = if t.starts_with('-') { 5 } else { digits.parse::<u64>().map_or(95, |n| n.clamp(5, 95) as usize) };
+    set(wp, |s| {
+        s.reveal_pct = p;
+        s.reveal_rows = ((p * 25 + 50) / 100).clamp(1, 20);
+    });
+}
+
 /// Screen Setup, 5 Reveal Codes: Display Details (dim: Reveal Codes shows
-/// the codes in full) and the size of its window, in lines.
+/// the codes in full) and the size of its window as 6.2 gives it, in
+/// percent of the screen (`reveal_pct`).
 fn reveal62() -> Box<Form> {
-    let mut items = vec![not_here_box('1', "~Display Details")];
-    items.extend(pick(display_items(), &[('6', '2', "~Window Size (Lines):")]));
+    let items = vec![
+        not_here_box('1', "~Display Details"),
+        item(
+            '2',
+            "~Window Percentage:",
+            |wp| vec![format!(" {:<3} ▲▼", reveal_pct(&wp.settings))],
+            Edit::Fields(Rc::new(|wp, v| set_reveal_pct(wp, &v[0]))),
+        ),
+    ];
     Form::new("Reveal Codes", items)
 }
 
@@ -418,7 +492,11 @@ fn display_items() -> Vec<Item> {
             |wp| vec![wp.settings.reveal_rows.to_string()],
             Edit::Fields(Rc::new(|wp, v| {
                 if let Ok(n) = v[0].trim().parse::<usize>() {
-                    set(wp, |s| s.reveal_rows = n.clamp(1, 20));
+                    // (in lines: the percentage typed in 6.2 no longer holds)
+                    set(wp, |s| {
+                        s.reveal_rows = n.clamp(1, 20);
+                        s.reveal_pct = 0;
+                    });
                 }
             })),
         ),
@@ -550,7 +628,7 @@ pub(crate) fn environment() -> Box<dyn Screen> {
 
 /// Beep Options: the system's sound on an error message, when the
 /// hyphenation prompt comes up, when a search finds nothing.
-fn beep_options() -> Box<dyn Screen> {
+pub(crate) fn beep_options() -> Box<dyn Screen> {
     let row = |key, label, k: usize| item(key, label, move |wp| vec![yn(wp.settings.beep[k])], Edit::YesNo(Rc::new(move |wp, y| set(wp, |s| s.beep[k] = y))));
     let items = vec![row('1', "Beep on ~Error", 0), row('2', "Beep on ~Hyphenation", 1), row('3', "Beep on ~Search Failure", 2)];
     Form::new(if crate::dlg::on() { "Beep Options" } else { "Setup: Beep Options" }, items)

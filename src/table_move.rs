@@ -524,7 +524,12 @@ mod tests {
             keys(&mut wp, cell);
         }
         go(&mut wp, r, c);
-        f(&mut wp, Func::ColumnsTable);
+        // (6.2: Alt-F11 is Table Edit; Alt-F7 opens Columns/Tables in a table too)
+        if boxes {
+            wp.input(Input::Func(Func::Other(crate::keys::K62_TABLE_EDIT)));
+        } else {
+            f(&mut wp, Func::ColumnsTable);
+        }
         wp
     }
 

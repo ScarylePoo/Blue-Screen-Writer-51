@@ -176,7 +176,7 @@ fn frames_in_black_and_white() {
 fn screen_setup_has_its_groups_side_by_side() {
     for rows in [25, 43] {
         let s = screen(&open_at(rows, F::Setup, "23"));
-        has_all(&s, &["┌─1. Screen Options", "Pull-Down Menus", "┌─2. Display Characters", "┌─3. Display of Merge Codes", "┌─4. Window Options", "Status Line [Filename ↕]", "┌─5. Reveal Codes", "Window Size (Lines):", "┌─6. Zoom", "( ) Full Page"]);
+        has_all(&s, &["┌─1. Screen Options", "Pull-Down Menus", "┌─2. Display Characters", "┌─3. Display of Merge Codes", "┌─4. Window Options", "Status Line  [Filename ↕]", "┌─5. Reveal Codes", "Window Percentage:  40  ▲▼", "┌─6. Zoom", "( ) Full Page"]);
         assert_eq!(row_of(&s, "┌─1. Screen Options"), row_of(&s, "┌─4. Window Options"), "{s}");
     }
     // the number opens the group in place: its settings as check boxes

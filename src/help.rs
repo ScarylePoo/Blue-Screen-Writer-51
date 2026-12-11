@@ -737,7 +737,9 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
             &[
                 "1 Columns; 2 Tables; 3 Math.  Tables: 1 Create asks for the",
                 "number of columns and rows.  Inside a table the key opens Table",
-                "Edit, where columns can be widened, rows inserted and deleted.",
+                "Edit, where columns can be widened, rows inserted and deleted",
+                "(in the 6.2 interface it opens Columns/Tables there too, and",
+                "Alt-F11 is Table Edit).",
                 "",
                 "Table Edit: 1 Size; 2 Format (cell or column: justification,",
                 "5 Number Type; for a cell also 6 Lock, 7 Ignore When Calculating,",
@@ -1002,7 +1004,8 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
             "Table Edit",
             &[
                 "With the cursor in a table: Table Edit, whose keys change the",
-                "columns, rows, lines and formulas of the table (as Alt-F7 there).",
+                "columns, rows, lines and formulas of the table (Alt-F7 there in",
+                "the 5.1 interface; in 6.2 Alt-F7 opens Columns/Tables).",
                 "Outside a table it asks for one.  Alt-F11 in the 6.2 interface.",
             ],
         ),
