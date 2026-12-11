@@ -504,6 +504,10 @@ pub struct Layout {
     /// Screen columns needed by the widest line that contains double-width
     /// (CJK) characters; 0 when there are none.
     pub wide_cols: i32,
+    /// Where the codes that change the page number stand (element
+    /// indices, `fmt::page_num_at`), found the first time it is asked
+    /// for this layout.
+    pub num_codes: std::cell::OnceCell<Vec<usize>>,
 }
 
 impl Layout {
@@ -1915,6 +1919,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         boxes: std::mem::take(&mut gx.boxes),
         tbl_repeats: vec![],
         wide_cols: 0,
+        num_codes: Default::default(),
     };
     let mut l = l;
     l.wide_cols = l

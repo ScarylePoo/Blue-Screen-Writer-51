@@ -244,18 +244,21 @@ const COACHES: &[Coach] = &[
         steps: &[
             edit("A header starts on the page of the cursor. For all pages go to the start: Home, Home, Up.", TOP, None),
             edit2(
-                "Shift-F8, 2 Page, 3 Headers, 1 Header A, 2 Every Page.|Shift-F8, 5 Header/Footer/Watermark, 1 Headers, 1 Header A, 1 All Pages.",
+                "Shift-F8, 2 Page, 3 Headers, 1 Header A, 2 Every Page.|Shift-F8, 5 Header/Footer/Watermark, 1 Headers, 1 Header A, 1 All Pages, C Create.",
                 &[k(F::Format), T("2312")],
-                &[k(F::Format), T("5111")],
+                &[k(F::Format), T("5111c")],
                 Some(sub),
             ),
-            menu("Type the header; Shift-F8, 2, 6, 3 puts the page number in it. F7 when it is ready.|Type the header; Shift-F8, 3, 1, 7 puts the page number in it. F7 when it is ready.", &[T("My header"), k(F::Exit)], Some(|wp| has(wp, |c| matches!(c, Code::HeadFoot { which: 0, .. })))),
-            menu2(
-                "Page numbers without a header: 6 Page Numbering, 4 Position, and a place. 6 is bottom centre.|Page numbers without a header: F7, then Shift-F8, 3 Page, 1 Page Numbering, 1 Position, and a place. 6 is bottom centre.",
-                &[T("646")],
-                &[k(F::Exit), k(F::Format), T("3116")],
-                Some(|wp| has(wp, |c| matches!(c, Code::PageNumberPos(_)))),
-            ),
+            menu("Type the header; Shift-F8, 2, 6, 3 puts the page number in it. F7 when it is ready: back in Format: Page.|Type the header; Shift-F8, 3, 1, 7 puts the page number in it. F7 when it is ready: back in the text.", &[T("My header"), k(F::Exit)], Some(|wp| has(wp, |c| matches!(c, Code::HeadFoot { which: 0, .. })))),
+            // (5.1 is back in Format: Page, 6.2 in the text)
+            Step {
+                text: "Page numbers without a header: 6 Page Numbering, 4 Position, and a place. 6 is bottom centre.|Page numbers without a header: Shift-F8, 3 Page, 1 Page Numbering, 1 Position, and a place. 6 is bottom centre.",
+                need: Need::Any,
+                keys: &[T("646")],
+                keys62: &[k(F::Format), T("3116")],
+                act: None,
+                done: Some(|wp| has(wp, |c| matches!(c, Code::PageNumberPos(_)))),
+            },
             menu("F7 goes back to the text. Shift-F7, 6 View Document shows the pages.|F7 goes back to the text. Shift-F7, 7 Print Preview shows the pages.", &[k(F::Exit)], Some(closed)),
         ],
     },
@@ -272,7 +275,12 @@ const COACHES: &[Coach] = &[
         name: "A table",
         steps: &[
             act("A table starts on a line of its own. Home, Home, Down goes to the end; Enter makes a new line.", Need::Text, new_last_line, None),
-            edit("Alt-F7, 2 Tables, 1 Create. Then the number of columns, Enter, and of rows, Enter.", &[k(F::ColumnsTable), T("213"), k(F::Enter), T("2"), k(F::Enter)], Some(|wp| open(wp) && has(wp, |c| matches!(c, Code::TblDef { .. })))),
+            edit2(
+                "Alt-F7, 2 Tables, 1 Create. Then the number of columns, Enter, and of rows, Enter.|Alt-F7, 2 Tables, 1 Create. Type the number of columns, Enter, and of rows, Enter; Enter again is OK.",
+                &[k(F::ColumnsTable), T("213"), k(F::Enter), T("2"), k(F::Enter)],
+                &[k(F::ColumnsTable), T("213"), k(F::Enter), T("2"), k(F::Enter), k(F::Enter)],
+                Some(|wp| open(wp) && has(wp, |c| matches!(c, Code::TblDef { .. }))),
+            ),
             menu("This is Table Edit: Ctrl-Left and Ctrl-Right change the width of a column, Ins and Del add and remove rows and columns. F7 leaves it.", &[k(F::Exit)], Some(closed)),
             edit("Type in the cells. Tab goes to the next cell, Shift-Tab back.", &[T("one"), k(F::Tab), T("two")], None),
             read("Alt-F7 with the cursor in the table opens Table Edit again: lines, joined cells, formulas."),
@@ -327,13 +335,25 @@ const COACHES: &[Coach] = &[
         name: "A watermark behind the text",
         steps: &[
             edit2(
-                "A watermark is pale text behind every page, such as DRAFT. Shift-F8, 2 Page, W Watermarks, 1 Watermark A, 2 Every Page.|A watermark is pale text behind every page, such as DRAFT. Shift-F8, 5 Header/Footer/Watermark, 3 Watermarks, 1 Watermark A, 1 All Pages.",
+                "A watermark is pale text behind every page, such as DRAFT. Shift-F8, 2 Page, W Watermarks, 1 Watermark A, 2 Every Page.|A watermark is pale text behind every page, such as DRAFT. Shift-F8, 5 Header/Footer/Watermark, 3 Watermarks, 1 Watermark A, 1 All Pages, C Create.",
                 &[k(F::Format), T("2w12")],
-                &[k(F::Format), T("5311")],
+                &[k(F::Format), T("5311c")],
                 Some(sub),
             ),
             menu("Type its text, as large as you like (Ctrl-F8, Size), then F7.", &[T("DRAFT"), k(F::Exit)], Some(|wp| has(wp, |c| matches!(c, Code::HeadFoot { which: 4, .. })))),
-            menu("F7 again goes back to the text. Shift-F7, 6 View Document shows the watermark.|F7 again goes back to the text. Page Mode and Print Preview show the watermark.", &[k(F::Exit)], Some(closed)),
+            // (5.1 is back in Format: Page, 6.2 in the text)
+            Step {
+                text: "F7 again goes back to the text. Shift-F7, 6 View Document shows the watermark.|You are back in the text. Page Mode and Print Preview show the watermark.",
+                need: Need::Any,
+                keys: &[],
+                keys62: &[],
+                act: Some(|wp| {
+                    if wp.has_screens() {
+                        wp.input(Input::Func(F::Exit));
+                    }
+                }),
+                done: Some(closed),
+            },
             read("To take it away: Alt-F3 Reveal Codes, put the cursor on [Watermark A] and press Del."),
         ],
     },

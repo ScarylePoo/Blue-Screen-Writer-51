@@ -44,12 +44,12 @@ The table is created across the full width between the margins, with equal colum
 
 With **Block** on, Create makes the table from the blocked text instead: see [A table from text](#a-table-from-text).
 
-*6.2 interface: the same keys, or **Table**, **Create Table** on the menu bar.*
+*6.2 interface: the same keys, or **Table**, **Create Table** on the menu bar, open the box **Create Table**: `1. Columns ▲▼`, `2. Rows ▲▼` and `3. [X] Edit Table`. It opens typing the number of columns (3 is marked; what you type takes its place); **Enter** goes on to the rows, **Enter** once more to OK, and **Enter** on OK (or **F7**) creates the table. ▲ and ▼ (or a click on them) count up and down; without Edit Table the table is made and you stay in the document instead of Table Edit.*
 
 ### Typing in a table
 
 - Type into a cell as usual. Text wraps inside the cell; Enter starts a new line inside the cell.
-- **Tab** moves to the next cell; in the last cell of a row it goes to the first cell of the next row, and in the very last cell it leaves the table. *6.2 interface:* in the very last cell **Tab** adds a new row at the end of the table, with the lines, fill, attributes and number types of the row above, and puts the cursor into its first cell (as in WordPerfect 6.2; **Ctrl-Z** takes the row back). Table Format (**Alt-F7**, **4**), **R** Auto Row Insert = No makes Tab leave the table instead; Reveal Codes then shows `No Auto Row` in the `[Tbl Opt]` code. **Shift-Tab** moves to the previous cell.
+- **Tab** moves to the next cell; in the last cell of a row it goes to the first cell of the next row, and in the very last cell it leaves the table. *6.2 interface:* in the very last cell **Tab** adds a new row at the end of the table, with the lines, fill, attributes, justification and number types of the row above, and puts the cursor into its first cell (as in WordPerfect 6.2; **Ctrl-Z** takes the row back). Table Format (**Alt-F7**, **4**), **R** Auto Row Insert = No makes Tab leave the table instead; Reveal Codes then shows `No Auto Row` in the `[Tbl Opt]` code. **Shift-Tab** moves to the previous cell.
 - **Alt + arrow keys** move to the neighbouring cell in that direction.
 - In Table Edit the cell address is shown at the right above the menu, for example *Cell B3*.
 
@@ -59,7 +59,7 @@ Codes: **[Tbl Def:…]** starts the table, **[Row]** and **[Cell]** start rows a
 
 Table Edit is where you change the table itself: its size, its lines, the width of its columns, its formulas. You cannot type text there.
 
-Put the cursor in the table and press **Alt-F7**. (With the cursor outside a table, Alt-F7, 2, 2 Edit answers `ERROR: Not in a table`.) The bottom lines show:
+Put the cursor in the table and press **Alt-F7**. With the cursor outside a table, **Alt-F7**, **2** Tables, **2** Edit goes into the last table before the cursor (or, before the first table, into the first one after it), in its cell A1, as 5.1 and 6.2 do; only a document without a table answers `ERROR: Not in a table`. The bottom lines show:
 
 ```
 Ctrl-Arrows Column Widths; Ins Insert; Del Delete; Move Move/Copy;      Cell A1
@@ -70,9 +70,9 @@ Ctrl-Arrows Column Widths; Ins Insert; Del Delete; Move Move/Copy;      Cell A1
 |---|---|
 | **Arrow keys**, **Tab**, **Shift-Tab** | Move from cell to cell. |
 | **Ctrl-Right** / **Ctrl-Left** | Make the current column wider / narrower by 0.1" (see [Column widths](#column-widths)). |
-| **Ins** | Insert rows or columns: `Insert: 1 Rows; 2 Columns`, then type how many. They are inserted at the cursor. |
+| **Ins** | Insert rows or columns: `Insert: 1 Rows; 2 Columns`, then type how many. They are inserted at the cursor: rows above its row, columns to the left of its column. New rows take the settings of the cells of the cursor's row (lines, shading, attributes, justification, number type, lock), new columns those of the cursor's column and its cells; the text is not copied. New columns take their width from the cursor's column, as WordPerfect 5.1 does: each new column halves the one beside it, so one new column and the cursor's column get half each; two new ones a quarter each and the cursor's column half. (In the 6.2 interface a new column is as wide as the cursor's column while the table still fits between the margins; otherwise they share its width.) The cursor stays in its column, in the first new row (as in WordPerfect 5.1 and 6.2). |
 | **Del** | Delete rows or columns: `Delete: 1 Rows; 2 Columns`, then type how many, starting at the cursor. |
-| **1 Size** | `1 Rows; 2 Columns`: set the total number of rows or columns. Rows and columns are added or removed at the end of the table. Behind them: **3 Join with Next Table** and **4 Split Table Here** (see [Joining and splitting tables](#joining-and-splitting-tables)). |
+| **1 Size** | `1 Rows; 2 Columns`: set the total number of rows or columns. Rows and columns are added or removed at the end of the table; new ones take the settings of the last row or the last column (as in 5.1). The cursor goes into the last new row (column A) or the last new column (first row), as in 5.1; new columns take their width from the last column, each halving the one before it. Behind them: **3 Join with Next Table** and **4 Split Table Here** (see [Joining and splitting tables](#joining-and-splitting-tables)). |
 | **2 Format** | **1 Cell**, **2 Column** or **3 Row Height** (see [Justification and the Format menu](#justification-and-the-format-menu)). |
 | **3 Lines** | The lines and shading of the cell or the block (see [Lines and shading](#lines-and-shading)). |
 | **4 Header** | `Number of header rows:` (see [Header rows](#header-rows)). |
@@ -86,29 +86,35 @@ Ctrl-Arrows Column Widths; Ins Insert; Del Delete; Move Move/Copy;      Cell A1
 **In the 6.2 interface** (**Alt-F7** in a table, or **Table**, **Edit** on the menu bar) Table Edit shows the column letters above the table and the row numbers beside it, and its commands stand in a frame at the bottom:
 
 ```
-╔═════════════════════════════════ Table Edit ═════════════════════════════════╗
+                                       Table_A.A1 Doc 1 Pg 1 Ln 1.08" Pos 1.08"
+╔═══ Table_A ═════════════════════ Table Edit ═════════════════════════════════╗
 ║ Col Width Ctrl ->   Ins   Del   Move/Copy   AutoFill   Calc   Names   Close  ║
 ║  1 Cell  2 Column  3 Row  4 Table  5 Formula  6 Lines/Fill  7 Join  8 Split  ║
 ╚══════════════════════════════════════════════════════════════════════════════╝
 ```
 
-A number, the highlighted letter or a mouse click chooses a command:
+The status line stands above the frame and begins with the table and the cell, `Table_A.A1` (also outside Table Edit while the cursor is in a table); the name of the table stands in the frame. A table that has a name of its own (Names, 4 Table) shows that name. A number, the highlighted letter or a mouse click chooses a command:
 
 | 6.2 key | Command | Opens |
 |---|---|---|
 | **1** or **C** | Cell | The Cell Format box: Appearance, Size, Normal, Justification, Vertical Alignment, Number Type, Use Column, Lock, Ignore When Calculating |
 | **2** or **O** | Column | The Column Format box: Appearance, Size, Normal, Justification, Decimal Align Position, Number Type, Width, Fixed Width, Size Column to Fit |
-| **3** or **R** | Row | The Row Format box: row margins, row height, lines of text, header rows |
-| **4** or **T** | Table | The Table Format box: Justification, Number Type, Column Margins, Position, Display Negative Results, Auto Row Insert, Table Size, Join with Next Table, Split Table Here |
-| **5** or **F** | Formula | The Table Formula box: Formula, Formula Recognition while Typing, Copy Formula, Subtotal, Total, Grand Total, Functions |
-| **6** or **L** | Lines/Fill | The Table Lines box: Default Line, Border/Fill, the sides, Fill |
+| **3** or **R** | Row | The Row Format box: row margins, row height, lines of text, Header Row |
+| **4** or **T** | Table | The Table Format box: Appearance, Size, Normal, Justification, Decimal Align Position, Number Type, Column Margins, Width, Fixed Width (for every column), Position, Auto Row Insert; the buttons Join with Next Table and Split Table Here |
+| **5** or **F** | Formula | The Table Formula box: Formula, Formula Recognition at Document Level, the buttons Functions (F5), Point Mode (F4) and Names (F6) |
+| **6** or **L** | Lines/Fill | The Table Lines box: Entire Table (Default Line, Border/Fill), Current Cell or Block (Left, Right, Top, Bottom with what they are, Inside, Outside, Line Color, Fill) |
 | **7** or **J**, **8** or **S** | Join, Split | Join the blocked cells; split a joined cell |
-| **Ins** or **I**, **Del** or **D** | Ins, Del | The Insert box (Columns or Rows, How Many, Before or After the cursor) and the Delete box (Columns or Rows) |
-| **Ctrl-F4** or **M** | Move/Copy | Block, Row, Column, Cell or Retrieve |
+| **Ins** or **I**, **Del** or **D** | Ins, Del | The Insert box (Columns or Rows, How Many, Before or After the cursor) and the Delete box (Columns, Rows or Cell Contents, How Many; with Block on Block instead of Cell Contents) |
+| **Ctrl-F4** or **M** | Move/Copy | The Move box: Block, Row, Column or Cell, and the buttons Move, Copy, Retrieve, Cancel; Copy of a Cell opens Copy Cell (To Cell, or Down or Right How Many times, which also copies the formula) |
 | **U** | AutoFill | Fills a block (see [Data Fill](#data-fill)) |
 | **A** | Calc | Calculates all formulas |
 | **N** | Names | Cell, Column, Row, Table, Block, List |
 | **F7**, **Esc**, **Alt-F7** | Close | Leaves Table Edit; in a box, F7 returns to Table Edit |
+| **Ctrl-Del**, **Ctrl-Ins** | | Without a block: Ctrl-Del asks `Delete Row?` (Enter is No; **Y** deletes the row of the cursor), Ctrl-Ins inserts a row before the cursor's row at once. They do the same in a table outside Table Edit. |
+
+The boxes are laid out as in 6.2. Cell Format, Column Format and Table Format have the frames *Attributes* (Appearance and Size as check boxes, Normal), *Alignment* (Justification, and Vertical Alignment or Decimal Align Position), Number Type, and *Use Column* (Cell Format) or *Columns* and *Table Position* (Column and Table Format). A number opens its group: its entries get the numbers 1, 2, 3…, and the number of one sets it at once (**1**, **1** is Bold); a value such as Width or Digits is typed in its place and **Enter** sets it. What a box changes shows in the table at once; **OK** (or **F7**) keeps it as one undo step, **Cancel** (or **Esc**) takes it all back (the document is then not marked as changed). A box opened with Block on and cancelled leaves the block on; Move or Copy in the Move box ends the block (the cells wait for Enter where they go). While a box is open the frame of Table Edit is drawn single-lined and without its titles, as 6.2 draws it.
+
+The Table Formula box opens typing the formula (the cell's formula is marked, the cursor before it: typing takes its place); **Enter** or **F7** ends the typing, **Enter** or **F7** once more (OK) puts the formula into the cell. **F5** lists the functions, **F6** the names of the document, and the one chosen goes into the formula; **F4** Point Mode moves the box out of the way and the frame says `Use arrow keys to define block.` / `Press Enter to exit.` with the buttons Start Block F4, OK and Cancel: move to a cell (**F4** or Block for several) and **Enter** puts it into the formula where the cursor stood. `+`, `=` and `*` typed as the formula are Subtotal, Total and Grand Total. The Table Lines box shows the line of each side of the cell; a side opens the list of line styles ([None], [Default] — the table's own line — and the line styles), Fill the list of fills (shadings of 10 to 100% and the patterns), Line Color gives the lines around the cell or block the current colour or one chosen, each keeping its style.
 
 The line above the frame shows the cell address, `Block on` and messages. The complete table of 5.1 keys beside 6.2 keys is in [The 6.2 Interface](The-6.2-Interface#table-edit-alt-f7-in-a-table); each feature below also gives both.
 
@@ -189,7 +195,7 @@ A joined cell shows `[Join:2x1]` (columns x rows) in Reveal Codes. The cursor, T
 | Interface | Keys in Table Edit |
 |---|---|
 | 5.1 | **1** Size, **3** Join with Next Table or **4** Split Table Here |
-| 6.2 | **4** Table, **J** Join with Next Table or **H** Split Table Here |
+| 6.2 | **4** Table, the buttons **O** Join with Next Table or **H** Split Table Here |
 
 **Split** cuts the table in front of the row of the cursor. The rows from there on become a table of their own, with the same columns, options, number types and column formats, one empty line below the first table. The cursor is in the new table. A table cannot be split in its first row.
 
@@ -197,11 +203,11 @@ A joined cell shows `[Join:2x1]` (columns x rows) in Reveal Codes. The cursor, T
 
 Formulas keep counting their own cells: the rows of the second table are numbered on from the first when the tables are joined, and from 1 again after a split.
 
-In the 5.1 interface you stay in Table Edit afterwards; in the 6.2 interface Join and Split close Table Edit and you are back in the document.
+You stay in Table Edit afterwards (in the 6.2 interface the Table Format box closes).
 
 **In other programs and files:** the result is an ordinary table, or two.
 
-**Limits:** WordPerfect 6.2 has Join and Split under Alt-F7, Tables; here Alt-F7 in a table opens Table Edit at once, so they stand there. A formula of the first table that points into the rows that left keeps its address.
+**Limits:** WordPerfect 6.2 has Join and Split under Alt-F7, Tables; here Alt-F7 in a table opens Table Edit at once, so they are buttons of the Table Format box. A formula of the first table that points into the rows that left keeps its address.
 
 ### A table from text
 
@@ -260,7 +266,7 @@ Each step is one step for Ctrl-Z.
 | 5.1 | **2** Format, **1** Cell or **2** Column, then **1** Left, **2** Center, **3** Right or **4** Full |
 | 6.2 | **1** Cell or **2** Column, **4** Justification, then **1** Left, **2** Center, **3** Right, **4** Full, **5** Full, All Lines or **6** Decimal Align; the whole table: **4** Table, **4** Justification |
 
-**2 Format** in Table Edit holds the justification of cells and columns and all the other settings of how cells look. In the 6.2 interface the same settings are in the Cell Format and Column Format boxes.
+**2 Format** in Table Edit holds the justification of cells and columns and all the other settings of how cells look. A justification for the column changes the cells of the column that have the column's justification; a cell given a justification of its own keeps it (as in 5.1). Until a column has a justification of its own, its justification is the one in force where the table starts. In the 6.2 interface the same settings are in the Cell Format and Column Format boxes.
 
 ```
 Format: 1 Cell; 2 Column; 3 Row Height: 0
@@ -280,7 +286,9 @@ Cell: 1 Left; 2 Center; 3 Right; 4 Full; 5 Number Type; 6 Lock;
 | **9 Fixed Width** (Column) | The column keeps its width: see [Fixed column width](#fixed-column-width). |
 | **3 Row Height** | One line or several, as high as the text or a fixed height: see [Row height and row margins](#row-height-and-row-margins). |
 
-With Block on (Alt-F4), **1 Cell** applies to all the blocked cells, **2 Column** to the columns of the block and **3 Row Height** to its rows. **2 Column** shows `Column: 1 Left; 2 Center; 3 Right; 4 Full; 5 Number Type; 6 Attributes; 7 Decimal Align; 8 Decimal Position; 9 Fixed Width: 0`.
+With Block on (Alt-F4), **1 Cell** applies to all the blocked cells, **2 Column** to the columns of the block and **3 Row Height** to its rows.
+
+A column's justification goes to the cells of the column that follow the column; a cell given a justification of its own (**1 Cell**) keeps it, as in 5.1, until it is set like the column again. The column remembers its justification (Reveal Codes shows it in `[Col Fmt]`), and it is read from and written to WordPerfect 5.1 files with the column. **2 Column** shows `Column: 1 Left; 2 Center; 3 Right; 4 Full; 5 Number Type; 6 Attributes; 7 Decimal Align; 8 Decimal Position; 9 Fixed Width: 0`.
 
 ### Text attributes of cells and columns
 
@@ -298,7 +306,7 @@ A cell or a whole column can be bold, underlined, double underlined, italic, out
 
 Each choice adds one attribute. One size and one of superscript and subscript count at a time. **3 Normal** takes all of them away. In the 6.2 boxes the attributes are check boxes: a number or the first letter marks and unmarks one, Enter closes the list.
 
-A column's attributes are those of every cell of the column. Setting them makes all its cells follow, also a cell that had attributes of its own. A cell that is then given its own keeps them until **4 Reset** (6.2: **7** Use Column, **1** Attributes) makes it follow its column again.
+A column's attributes are those of every cell of the column that has none of its own. A cell that has its own (also **3 Normal**: none at all) keeps them when the column's change, until **4 Reset** (6.2: **7** Use Column, **1** Attributes) makes it follow its column again — as WordPerfect 5.1 and 6.2 do. The two differ in where a cell's choice starts: in the 5.1 interface from the cell's own attributes (none while it follows its column: Bold for a cell of an italic column makes it bold only), in the 6.2 interface from what the cell shows (the same Bold makes it bold and italic).
 
 The cell shows `[Cell Attr:Bold, Large]` in Reveal Codes, the column `[Col Fmt:Italic]` in its first cell. The attributes show on the text screen in the attribute colours, and in Page Mode, View Document, print and PDF as real bold, italics and sizes.
 
@@ -354,7 +362,7 @@ A cell that is not aligned at the top shows `[Cell Opt:Center]` or `[Cell Opt:Bo
 | Interface | Keys in Table Edit |
 |---|---|
 | 5.1 | **2** Format, **3** Row Height, then **1** Single Fixed, **2** Single Auto, **3** Multi-line Fixed or **4** Multi-line Auto |
-| 6.2 | **3** Row: **1** Top and **2** Bottom margin, **3** Fixed height or **4** Auto, **5** Single or **6** Multiple lines of text, **7** Header Rows; Enter or OK |
+| 6.2 | **3** Row: **1** Top and **2** Bottom margin, **3** Fixed height or **4** Auto, **5** Single or **6** Multiple lines of text, **7** Header Row; Enter or OK |
 
 A row is normally as high as the cell with the most lines (Multi-line Auto). The other three:
 
@@ -376,9 +384,9 @@ In the 6.2 box the margins above and below the text can be set for this row alon
 | Interface | Keys in Table Edit |
 |---|---|
 | 5.1 | **4** Header |
-| 6.2 | **3** Row, **7** Header Rows |
+| 6.2 | **3** Row, **7** Header Row |
 
-Type the `Number of header rows:`. These first rows of the table are repeated at the top of every following page when the table runs over a page break, in print, View Document and PDF; the edit screen does not show the repeated rows. 0 switches it off.
+Type the `Number of header rows:` (5.1). In the 6.2 box **7** marks the row of the cursor as a header row; as the header rows are the first rows of the table, the rows above it become header rows too, and unmarking a row ends the header rows above it. These first rows of the table are repeated at the top of every following page when the table runs over a page break, in print, View Document and PDF; the edit screen does not show the repeated rows. 0 switches it off.
 
 **Limits:** header rows are not repeated for a table inside text columns.
 
@@ -546,7 +554,7 @@ How number types work in the cells:
 - **The number itself is not changed** by the type: a cell showing `$1,234.57` still holds 1234.567, formulas calculate with 1234.567, and choosing General shows all its digits again. The exact number is kept in a `[Value:1234.567]` code in the cell. Typing another number over the shown one replaces it.
 - In a **Percent** cell a typed number is a percentage: `45` means 45 % (the number 0.45). Applying Percent to numbers that are already in the table shows them times a hundred, as in a spreadsheet.
 - In a **Date** cell you can type a date (`3/5/94`, `March 5, 1994`) or its day number.
-- Without any number type a table behaves as in 5.1: typed text is left alone, plain formulas show two decimals, and **6 Options, 2 Display Negative Results** applies.
+- Without any number type a table behaves as in 5.1: typed text is left alone, plain formulas show two decimals, and **6 Options, 2 Display Negative Results** applies. The 6.2 interface has no Display Negative Results of its own: **4** Table, **6** Number Type, **4** Negative Numbers sets it too (Parentheses on, Minus Sign off), so every setting is reachable from either interface.
 
 Reveal Codes shows `[Num Type:Currency]` in the cell, `[Col Num Type:…]` in the first cell of the column, `[Tbl Num Type:…]` in the first cell of the table; options that differ from the type's usual ones are listed (`[Num Type:Fixed 3;Neg CR/DR]`). Deleting the code removes the number type.
 
@@ -595,7 +603,7 @@ The cell adds nothing to subtotals, totals and functions like `SUM(B1:B9)`, and 
 | Interface | Keys in Table Edit |
 |---|---|
 | 5.1 | **5** Math, then **1** Calculate, **2** Formula, **3** Copy Formula, **4** +, **5** =, **6** \* |
-| 6.2 | **5** Formula, then **1** Formula, **P** Copy Formula, **+** Subtotal, **=** Total, **\*** Grand Total; **A** Calc; or **Table**, **Formula** / **Calculate** |
+| 6.2 | **5** Formula opens the box Table Formula: type the formula (or **+** Subtotal, **=** Total, **\*** Grand Total), **Enter**, **Enter** on OK; Copy Formula is **Ctrl-F4** (Move), **4** Cell, Copy: the box Copy Cell (Down or Right, How Many); **A** Calc; or **Table**, **Formula** / **Calculate** |
 
 A cell can hold a **formula**: a calculation whose result the program writes into the cell, for example the sum of the cells above it. In Table Edit, put the cursor on the cell and press **5** (Math):
 
@@ -616,7 +624,7 @@ Math: 1 Calculate; 2 Formula; 3 Copy Formula; 4 +; 5 =; 6 *; 7 Functions;
 | **8 Names** | *From WordPerfect 6.* Names for cells, columns, rows, blocks and tables: see [Names](#names). |
 | **9 Fill** | *From WordPerfect 6.* Continues a series over a block: see [Data Fill](#data-fill). |
 
-In the 6.2 interface **5** Formula opens the Table Formula box (**1** Formula, **2** Formula Recognition while Typing, **P** Copy Formula, **+**, **=**, **\***, **U** Functions); Calc, Names and AutoFill are **A**, **N** and **U** in the Table Edit frame.
+In the 6.2 interface **5** Formula opens the Table Formula box (**1** Formula, **2** Formula Recognition at Document Level, the buttons Functions **F5**, Point Mode **F4** and Names **F6**); Copy Formula is the box Copy Cell (Move, 4 Cell, Copy); Calc, Names and AutoFill are **A**, **N** and **U** in the Table Edit frame.
 
 After you change numbers in the cells, calculate again: the results do not follow by themselves. Outside Table Edit, **Alt-F7**, **3**, **4** calculates too (with the cursor outside a table).
 
@@ -693,7 +701,7 @@ While you type a formula, **F4** lets the cursor walk through the table to show 
 | Interface | Keys in Table Edit |
 |---|---|
 | 5.1 | **6** Options, **6** Formula Recognition while Typing, **Y** |
-| 6.2 | **5** Formula, **2** Formula Recognition while Typing, **Y** Yes |
+| 6.2 | **5** Formula, **2** Formula Recognition at Document Level, **Y** Yes |
 
 Normally a formula is given to a cell in Table Edit (5 Math, 2 Formula), and what you type into a cell in the document is text, as in 5.1. With this setting on, you type the formula straight into the cell, as in a spreadsheet.
 

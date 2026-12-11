@@ -309,7 +309,9 @@ fn arrange(wp: &mut Wp, how: u8) {
 pub fn next(wp: &mut Wp, back: bool) {
     let n = wp.docs.len();
     match (1..n).map(|d| if back { (wp.cur + n - d) % n } else { (wp.cur + d) % n }).find(|&k| wp.doc_in_use(k)) {
-        Some(k) => wp.switch_to(k),
+        Some(k) => {
+            let _ = wp.switch_to(k);
+        }
         None => wp.flash("No other document is open"),
     }
 }
@@ -408,7 +410,8 @@ fn split_screen(wp: &Wp) -> Box<dyn Screen> {
 
 /// Ctrl-F3, 1 in the 6.2 interface: the box Window.
 pub fn window_box() -> Box<dyn Screen> {
-    let items = ["~Minimize", "~Frame", "Ma~ximize", "~Tile", "~Cascade", "~Next", "~Previous", "S~witch to...", "Mo~ve", "~Size", "Sp~lit Screen..."];
+    // (Split Screen is not in 6.2's box: the View and Window menus have it)
+    let items = ["~Minimize", "~Frame", "Ma~ximize", "~Tile", "~Cascade", "~Next", "~Previous", "S~witch to...", "Mo~ve", "~Size"];
     MenuLine::new(&items, |wp, k| {
         match k {
             0 => minimize(wp),
@@ -420,13 +423,12 @@ pub fn window_box() -> Box<dyn Screen> {
             6 => next(wp, true),
             7 => crate::doclist::open(wp),
             8 => move_keys(wp),
-            9 => size_keys(wp),
-            _ => return Some(split_screen(wp)),
+            _ => size_keys(wp),
         }
         None
     })
     .title62("Window")
-    .keys62("123456789SL")
+    .keys62("123456789S")
 }
 
 /// The mouse on the desktop of frames; true = the click is used up.
@@ -469,8 +471,9 @@ pub fn mouse(wp: &mut Wp, kind: MouseKind, col: usize, row: usize) -> bool {
     if k == wp.cur && wp.settings.scroll_bar && col == x1 && row > y && row < y1 {
         return false;
     }
-    if k != wp.cur {
-        wp.switch_to(k);
+    // (refused from a footnote, header …: the click does nothing more)
+    if k != wp.cur && !wp.switch_to(k) {
+        return true;
     }
     let m = mode(wp, k);
     if row == y && col == x + 1 {
@@ -517,7 +520,7 @@ mod tests {
         let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
         let mut wp = Wp::new(80, 25);
         typed(&mut wp, "first document");
-        wp.switch_to(1);
+        assert!(wp.switch_to(1));
         typed(&mut wp, "second document");
         wp
     }
@@ -534,11 +537,11 @@ mod tests {
         let r = ruler(&wp);
         assert!(r.contains('▼') && !r.contains('▲'), "{r}");
         // in the upper window (Doc 1): up
-        wp.switch_to(0);
+        assert!(wp.switch_to(0));
         let r = ruler(&wp);
         assert!(r.contains('▲') && !r.contains('▼'), "{r}");
         // Reveal Codes: up, also in Doc 2
-        wp.switch_to(1);
+        assert!(wp.switch_to(1));
         wp.input(Input::Func(Func::RevealCodes));
         let r = ruler(&wp);
         assert!(r.contains('▲') && !r.contains('▼'), "{r}");
@@ -646,7 +649,7 @@ mod tests {
         wp.mouse(MouseKind::Down, 4 + 48, 2);
         assert_eq!(mode(&wp, 0), Mode::Max);
         assert!(lines(&wp)[0].contains("first document"));
-        wp.switch_to(1);
+        assert!(wp.switch_to(1));
         let _ = lines(&wp);
         wp.mouse(MouseKind::Double, 30, 12);
         assert_eq!((mode(&wp, 1), wp.tile_mode), (Mode::Max, 0));
@@ -665,7 +668,7 @@ mod tests {
         wp.input(Input::Func(Func::Screen));
         typed(&mut wp, "1");
         let t = lines(&wp).join("\n");
-        for w in ["═ Window ═", "1. Minimize", "2. Frame", "3. Maximize", "4. Tile", "5. Cascade", "6. Next", "7. Previous", "8. Switch to...", "9. Move", "S. Size", "L. Split Screen..."] {
+        for w in ["═ Window ═", "1. Minimize", "2. Frame", "3. Maximize", "4. Tile", "5. Cascade", "6. Next", "7. Previous", "8. Switch to...", "9. Move", "S. Size"] {
             assert!(t.contains(w), "no {w} in\n{t}");
         }
         typed(&mut wp, "2");

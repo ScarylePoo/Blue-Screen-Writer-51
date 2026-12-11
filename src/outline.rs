@@ -1131,7 +1131,7 @@ mod tests {
         // the state belongs to the open document and is not saved: the
         // file opens whole, another document is whole
         assert!(wp.ed_ref().outline.on());
-        wp.switch_to(1);
+        assert!(wp.switch_to(1));
         assert!(!wp.ed_ref().outline.on());
         // undo and redo of an edit made while folded
         let mut wp = outline_wp(OUTLINE);

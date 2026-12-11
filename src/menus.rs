@@ -159,21 +159,64 @@ pub struct Form {
     /// The 6.x box has OK and Cancel (as 6.2's Mouse box) instead of
     /// Close: Cancel (Esc) calls this to put back what the box changed.
     pub cancel: Option<Rc<dyn Fn(&mut Wp)>>,
+    /// The 6.x box in bands: for an item drawn as a group (`dlg::Part::
+    /// Group`), the form it opens, whose items are the group's entries
+    /// (their values shown in place, a Yes/No one as a check box).
+    pub inline: Vec<(char, Box<Form>)>,
+    /// The 6.x box in bands: the group open in place (`dlg::Open`).
+    open: Option<crate::dlg::Open>,
+    /// The 6.x box in bands: a value of an entry of a group being typed
+    /// in place (group key, entry key, what is typed, first key replaces).
+    inline_edit: Option<(char, char, String, bool)>,
+    /// The 6.x box: items with a spinner (`1.0  ▲▼`): key and the step
+    /// the arrows (a click, Up and Down while the value is typed) add.
+    pub spin: Vec<(char, f64)>,
+    /// The 6.x box in bands: a value among the entries of a group is
+    /// typed in place (else the box of the group opens for it).
+    pub inline_typed: bool,
 }
 
 impl Form {
     pub fn new(title: &str, items: Vec<Item>) -> Box<Form> {
         // Setup, Display: the 5.1 menus without the choices from 6.x
         let items: Vec<Item> = items.into_iter().filter(|it| !crate::dlg::hidden(title, it.key)).collect();
-        Box::new(Form { title: title.into(), items, editing: None, choice: None, footer: "Selection: 0".into(), value_col: 44, headings: false, focus: usize::MAX, choice_focus: 0, cancel: None })
+        Box::new(Form { title: title.into(), items, editing: None, choice: None, footer: "Selection: 0".into(), value_col: 44, headings: false, focus: usize::MAX, choice_focus: 0, cancel: None, inline: Vec::new(), open: None, inline_edit: None, spin: Vec::new(), inline_typed: false })
     }
 }
 
 impl Form {
     /// A value is being typed or a choice is open (Enter belongs to it).
     pub fn busy(&self) -> bool {
-        self.editing.is_some() || self.choice.is_some()
+        self.editing.is_some() || self.choice.is_some() || self.inline_edit.is_some()
     }
+
+    /// The step of the spinner of item `k`, if it has one.
+    fn spin_of(&self, k: usize) -> Option<f64> {
+        self.spin.iter().find(|s| s.0 == self.items[k].key).map(|s| s.1)
+    }
+}
+
+/// A spinner's value `v` (`1.0`, `0.5"`) moved by `step`: the number with
+/// as many decimals as the step has (at least one), what follows it kept.
+fn spun(v: &str, step: f64) -> String {
+    let t = v.trim();
+    let end = t.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',' || c == '-')).unwrap_or(t.len());
+    let n: f64 = t[..end].replace(',', ".").parse().unwrap_or(0.0);
+    let n = ((n + step) * 100.0).round() / 100.0;
+    let n = n.max(step.abs().min(1.0));
+    let dec = if (step * 10.0).fract().abs() > 1e-9 { 2 } else { 1 };
+    format!("{n:.dec$}{}", &t[end..])
+}
+
+/// `HitAction::Select` of the arrows of a spinner (item × 2, + 1 for ▼).
+const SPIN_HIT: usize = 1 << 19;
+
+/// The option of a list of radio buttons a typed letter takes in the 6.2
+/// interface: the one whose mnemonic (the letter after `~`) it is, else
+/// the first whose label (without `~`) starts with it.
+pub fn choice_by_letter(opts: &[&str], c: char) -> Option<usize> {
+    let lc = c.to_ascii_lowercase();
+    opts.iter().position(|o| crate::dlg::mnemonic(o) == Some(lc)).or_else(|| opts.iter().position(|o| o.chars().find(|&ch| ch != '~').map(|f| f.to_ascii_lowercase()) == Some(lc)))
 }
 
 /// The 6.x numbering of a menu: `pairs` gives old key → new key; items
@@ -204,6 +247,11 @@ pub fn relabel(mut items: Vec<Item>, labels: &[(char, &'static str)]) -> Vec<Ite
     items
 }
 
+/// `v` as it is when it fits its `room`, else as `fit_value` cuts it.
+fn fit_in(v: &str, room: usize) -> String {
+    if v.chars().count() <= room { v.to_string() } else { fit_value(v, room) }
+}
+
 /// A value longer than its `room`: its start and "…"; a path loses its
 /// middle instead, so that its end (the file name) stays.
 fn fit_value(v: &str, room: usize) -> String {
@@ -221,20 +269,7 @@ impl Form {
     fn draw_box(&self, wp: &Wp, g: &mut Grid) {
         use crate::dlg;
         let under = if self.choice.is_some() { g.cells.clone() } else { Vec::new() };
-        // one line per label: (item, sub-row, value)
-        let mut lines: Vec<(usize, usize, String)> = Vec::new();
-        for (k, it) in self.items.iter().enumerate() {
-            let vals = (it.value)(wp);
-            for s in 0..it.labels.len() {
-                let mut v = vals.get(s).cloned().unwrap_or_default();
-                if let Some((ei, _, bufs, _)) = &self.editing {
-                    if *ei == k {
-                        v = bufs[s].clone();
-                    }
-                }
-                lines.push((k, s, v));
-            }
-        }
+        let lines = self.lines(wp);
         // (6.2: groups side by side, `dlg::bands`, when the screen has room)
         if let Some(radios) = self.draw_bands(wp, g, &lines) {
             if self.choice.is_some_and(|ci| !radios.contains(&self.items[ci].key)) {
@@ -285,7 +320,7 @@ impl Form {
                     g.text(x + 2, row, &format!("{}. ", it.key), st);
                 }
                 g.text_mn(x + 5, row, it.labels[*s], st, st);
-                g.text(vcol, row, &fit_value(v, (x + w).saturating_sub(2 + vcol)), st);
+                g.text(vcol, row, &fit_in(v, (x + w).saturating_sub(2 + vcol)), st);
                 continue;
             }
             if *s == 0 {
@@ -318,13 +353,31 @@ impl Form {
         let by = y + h - 2;
         if self.cancel.is_some() {
             // OK and Cancel (the focus on OK, where Enter takes it)
-            dlg::button(wp, g, x + w - 17, by, "OK", self.focus >= self.items.len() && self.focus != CANCEL_FOCUS, Input::Func(crate::keys::Func::Exit));
+            dlg::button(wp, g, x + w - 19, by, "OK", self.focus >= self.items.len() && self.focus != CANCEL_FOCUS, Input::Func(crate::keys::Func::Exit));
             dlg::button(wp, g, x + w - 11, by, "Cancel", self.focus == CANCEL_FOCUS, Input::Func(crate::keys::Func::Cancel));
         } else {
             dlg::button(wp, g, x + w - 10, by, "Close", self.focus >= self.items.len(), Input::Func(crate::keys::Func::Exit));
         }
         g.cursor = cursor.or(focus_at).or(Some((x + w - 9, by)));
         self.draw_choice(wp, g, &under);
+    }
+
+    /// One line per label: (item, sub-row, value), the value as it is being typed.
+    fn lines(&self, wp: &Wp) -> Vec<(usize, usize, String)> {
+        let mut lines: Vec<(usize, usize, String)> = Vec::new();
+        for (k, it) in self.items.iter().enumerate() {
+            let vals = (it.value)(wp);
+            for s in 0..it.labels.len() {
+                let mut v = vals.get(s).cloned().unwrap_or_default();
+                if let Some((ei, _, bufs, _)) = &self.editing {
+                    if *ei == k {
+                        v = bufs[s].clone();
+                    }
+                }
+                lines.push((k, s, v));
+            }
+        }
+        lines
     }
 
     /// The choices of one item: a small list on top, the box under it inactive.
@@ -363,89 +416,273 @@ impl Form {
         opts.iter().position(|o| plain(o) == v.trim().to_lowercase()).or(Some(opts.len().saturating_sub(1)))
     }
 
-    /// The 6.x box laid out in bands as 6.2 has it (`dlg::bands`): groups
-    /// side by side in titled frames, the choices of a `Radio` item as
-    /// radio buttons.  None when the box has no bands or the screen no
-    /// room for them (then the single column is drawn); else the keys of
-    /// the items drawn as radio buttons.
-    fn draw_bands(&self, wp: &Wp, g: &mut Grid, lines: &[(usize, usize, String)]) -> Option<Vec<char>> {
+    /// Item `k` is a Yes/No item, shown in the 6.x box in bands as a
+    /// check box (`[X]`) and turned on and off in place.
+    fn check(&self, k: usize) -> bool {
+        matches!(self.items[k].edit, Edit::YesNo(_))
+    }
+
+    /// The item of key `e` of the form an item `c` drawn as a group opens
+    /// (`inline`).
+    fn inline_item(&self, c: char, e: char) -> Option<&Item> {
+        self.inline.iter().find(|f| f.0 == c).and_then(|f| f.1.items.iter().find(|it| it.key == e))
+    }
+
+    /// An entry of the group `c` as the box shows it: whether it is a check
+    /// box and on, its value, whether it can do nothing (dim).
+    fn entry_state(&self, wp: &Wp, c: char, e: &crate::dlg::Entry) -> (Option<bool>, String, bool) {
+        match self.inline_item(c, e.0) {
+            Some(it) => {
+                let v = (it.value)(wp).first().cloned().unwrap_or_default();
+                match it.edit {
+                    Edit::YesNo(_) => (Some(v == "Yes"), String::new(), false),
+                    // (dim; a check box 6.2 has there: its value No)
+                    Edit::None => (if v == "No" { Some(false) } else { None }, String::new(), true),
+                    // (the value of what is typed or chosen in place; a
+                    // button that opens a box shows none, as in 6.2)
+                    Edit::Fields(_) | Edit::Choice(..) => (None, v, false),
+                    _ => (None, String::new(), false),
+                }
+            }
+            None => (None, String::new(), false),
+        }
+    }
+
+    /// The columns of the labels of item `k` in the 6.x box in bands (a
+    /// heading, `headings`, left out: its line has no value).
+    fn label_w(&self, k: usize) -> usize {
+        let l = &self.items[k].labels;
+        let from = usize::from(self.headings && l.len() > 1);
+        l[from..].iter().map(|l| crate::dlg::width(l)).max().unwrap_or(0)
+    }
+
+    /// The columns an entry of the group `c` takes.
+    fn entry_w(&self, wp: &Wp, c: char, e: &crate::dlg::Entry) -> usize {
+        let (chk, v, _) = self.entry_state(wp, c, e);
+        let v = v.chars().count().min(24);
+        dlg_w(e.1) + if chk.is_some() { 4 } else { 0 } + if v > 0 { 1 + v } else { 0 }
+    }
+
+    /// The parts of the 6.x box in bands placed (`dlg::lay_bands`), the
+    /// width of the box and the lines of its bands: none when the box has
+    /// no bands or a screen of `cols` x `rows` no room for them.
+    fn lay(&self, wp: &Wp, lines: &[(usize, usize, String)], cols: usize, rows: usize) -> Option<(Vec<crate::dlg::Placed>, usize, usize)> {
         use crate::dlg::{self, Part};
-        use crate::ui::HitAction;
         let bands = dlg::bands(&self.title);
         if bands.is_empty() {
             return None;
         }
         let find = |c: char| self.items.iter().position(|it| it.key == c);
-        // (an item: `N. Label  value`, the values of its lines one under the other)
-        let label_w = |k: usize| self.items[k].labels.iter().map(|l| dlg::width(l)).max().unwrap_or(0);
+        // (an item: `N. Label  value`, the values of its lines one under
+        // the other; a Yes/No item `N. [X] Label`)
+        let label_w = |k: usize| self.label_w(k);
         let value_w = |k: usize| lines.iter().filter(|l| l.0 == k).map(|l| l.2.chars().count()).max().unwrap_or(0).min(30);
         let radio = |c: char| find(c).filter(|&k| matches!(self.items[k].edit, Edit::Choice(..)));
         let size = |p: &Part| -> (usize, usize) {
             match *p {
                 Part::Item(c) => find(c).map_or((0, 0), |k| {
-                    let v = value_w(k);
-                    (self.items[k].labels.len(), 3 + label_w(k) + if v > 0 { 2 + v } else { 0 })
+                    if self.check(k) {
+                        return (self.items[k].labels.len(), 3 + 4 + label_w(k));
+                    }
+                    // (a spinner: its arrows ten columns after the value's start)
+                    let v = if self.spin_of(k).is_some() { 12 } else { value_w(k) };
+                    (self.items[k].labels.len(), 3 + (label_w(k) + if v > 0 { 2 + v } else { 0 }).max(dlg::width(self.items[k].labels[0])))
                 }),
                 Part::Radio(c, _) => radio(c).map_or((0, 0), |k| {
                     let Edit::Choice(opts, _) = &self.items[k].edit else { return (0, 0) };
                     let w = opts.iter().map(|o| dlg::width(o)).max().unwrap_or(0);
-                    let v = (self.items[k].value)(wp).first().map_or(0, |v| v.chars().count());
+                    // (in two columns: `( ) Odd      ( ) New`)
+                    if dlg::radio_two(&self.title, c) {
+                        return (opts.len().div_ceil(2), 2 * w + 8);
+                    }
+                    // (a value that names a choice takes no room of its own)
+                    let val = (self.items[k].value)(wp).first().cloned().unwrap_or_default();
+                    let named = opts.iter().any(|o| o.replace('~', "").eq_ignore_ascii_case(val.trim()));
+                    let v = if named { 0 } else { val.chars().count() };
                     (opts.len(), w.max(opts.last().map_or(0, |o| dlg::width(o)) + 2 + v))
                 }),
-                Part::Group(c, _, subs) => find(c).map_or((0, 0), |_| (subs.len(), subs.iter().map(|s| dlg::width(s)).max().unwrap_or(0))),
+                Part::Group(c, _, subs) => find(c).map_or((0, 0), |_| (subs.len(), subs.iter().map(|e| self.entry_w(wp, c, e)).max().unwrap_or(0))),
+                // (the values of a list stand one under the other)
+                Part::List(c, subs) => find(c).map_or((0, 0), |_| {
+                    let lw = subs.iter().map(|e| dlg_w(e.1)).max().unwrap_or(0);
+                    let vw = subs.iter().map(|e| self.entry_state(wp, c, e).1.chars().count().min(24)).max().unwrap_or(0);
+                    (subs.len(), lw + if vw > 0 { 3 + vw } else { 0 })
+                }),
                 _ => (0, 0),
             }
         };
         // (a Radio part whose item is not a choice is left out)
         let (placed, w, body) = dlg::lay_bands(bands, &size);
         let w = w.max(dlg::width(&self.title) + 8).max(24);
-        let room = g.rows.saturating_sub(2);
-        if w + 2 > g.cols || body + 3 > room {
+        // (6.2's Screen Setup covers the menu bar: a line more for it)
+        let room = rows.saturating_sub(if self.title == "Screen Setup" { 1 } else { 2 });
+        if w + 2 > cols || body + 3 > room {
             return None;
         }
+        Some((placed, w, body))
+    }
+
+    /// Is the 6.x box drawn in bands on the screen of `wp`?
+    fn banded(&self, wp: &Wp) -> bool {
+        crate::dlg::on() && self.lay(wp, &self.lines(wp), wp.cols, wp.rows).is_some()
+    }
+
+    /// The 6.x box laid out in bands as 6.2 has it (`dlg::bands`): groups
+    /// side by side in titled frames, the choices of a `Radio` item as
+    /// radio buttons, a Yes/No item as a check box.  None when the box has
+    /// no bands or the screen no room for them (then the single column is
+    /// drawn); else the keys of the items drawn as radio buttons.
+    fn draw_bands(&self, wp: &Wp, g: &mut Grid, lines: &[(usize, usize, String)]) -> Option<Vec<char>> {
+        use crate::dlg::{self, Part};
+        use crate::ui::HitAction;
+        let (placed, w, body) = self.lay(wp, lines, g.cols, g.rows)?;
+        let find = |c: char| self.items.iter().position(|it| it.key == c);
+        let label_w = |k: usize| self.label_w(k);
+        let radio = |c: char| find(c).filter(|&k| matches!(self.items[k].edit, Edit::Choice(..)));
+        let room = g.rows.saturating_sub(2);
         let top = usize::from(body + 4 <= room);
         let h = top + body + 3;
         let (x, y) = dlg::place(g, w, h);
+        // (a box as tall as the screen without the status line starts on
+        // the line of the menu bar)
+        let y = y.min(g.rows.saturating_sub(1 + h));
         dlg::frame(g, x, y, w, h, &self.title);
         let y0 = y + 1 + top;
         let mut focus_at = None;
         let mut cursor = None;
         let mut radios = Vec::new();
+        // (a group open in place: the numbers of the rest of the box hidden)
+        let open = self.open;
+        let numbered = |c: char, t: &str| if open.is_none() { format!("{c}. {t}") } else { dlg::unnumbered(t) };
         for p in placed.iter().filter(|p| p.h > 0) {
             let (px, py) = (x + p.x, y0 + p.y);
             match p.part {
-                Part::Gap | Part::List(..) => {}
+                Part::Gap => {}
                 Part::Rule => {
                     g.fill_row(py, px, px + p.w.saturating_sub(1), '─', dlg::BOX);
                 }
                 Part::Frame(t, _) => dlg::group(g, px, py, p.w, p.h, t),
                 Part::Group(c, t, subs) => {
-                    dlg::group(g, px, py, p.w, p.h, &format!("{c}. {t}"));
-                    if find(c) == Some(self.focus) {
+                    let Some(k) = find(c) else { continue };
+                    dlg::group(g, px, py, p.w, p.h, &numbered(c, t));
+                    if k == self.focus && open.is_none() {
                         dlg::label(g, px + 5, py, t, true);
                         focus_at = Some((px + 5, py));
                     }
-                    wp.hit(py, px + 1, px + p.w - 1, HitAction::Input(Input::Char(c)));
-                    for (n, s) in subs.iter().enumerate() {
-                        g.text(px + 5, py + 1 + n, s, dlg::BOX);
-                        wp.hit(py + 1 + n, px + 1, px + p.w - 1, HitAction::Input(Input::Char(c)));
+                    wp.hit(py, px + 1, px + p.w - 1, HitAction::Select(ITEM_HIT + k));
+                    let here = open.filter(|o| o.key == c);
+                    for (n, e) in subs.iter().enumerate() {
+                        let r = py + 1 + n;
+                        let (chk, v, dim) = self.entry_state(wp, c, e);
+                        let typed = self.inline_edit.as_ref().filter(|t| t.0 == c && t.1 == e.0).map(|t| t.2.clone());
+                        let v = typed.clone().unwrap_or(v);
+                        let (st, mn) = if dim { (dlg::dim(), dlg::dim()) } else { (dlg::BOX, dlg::MN) };
+                        if here.is_some() {
+                            g.text(px + 2, r, &format!("{}. ", n + 1), mn);
+                        }
+                        let lit = here.is_some_and(|o| o.at == n);
+                        let mut c0 = px + 5;
+                        if let Some(on) = chk {
+                            // (the cross in the colour of the letters, as 6.2
+                            // has it; the focus covers the box and the label)
+                            g.text(c0, r, "[ ] ", if lit { dlg::SEL } else { st });
+                            if on {
+                                g.put(c0 + 1, r, 'X', if lit { dlg::SEL } else { mn });
+                            }
+                            c0 += 4;
+                        }
+                        let e_end = if lit {
+                            focus_at = Some((px + 5, r));
+                            dlg::label(g, c0, r, e.1, true)
+                        } else if here.is_some() {
+                            g.text_mn(c0, r, e.1, st, mn)
+                        } else {
+                            g.text_mn(c0, r, e.1, st, st)
+                        };
+                        if !v.is_empty() || typed.is_some() {
+                            let ve = g.text(e_end + 1, r, &fit_in(&v, (px + p.w).saturating_sub(e_end + 3)), st);
+                            if typed.is_some() {
+                                cursor = Some((ve, r));
+                            }
+                        }
+                        if !dim {
+                            wp.hit(r, px + 1, px + p.w - 1, HitAction::Select(ENTRY_HIT + k * 64 + n));
+                        }
+                    }
+                }
+                // (an item with its entries under it, without a frame, as
+                // 6.2's Header/Footer/Watermark box: `1. Headers`, then
+                // `Header A...` indented; open, the entries numbered)
+                Part::List(c, subs) => {
+                    let Some(k) = find(c) else { continue };
+                    let here = open.filter(|o| o.key == c);
+                    let lx = px + 3;
+                    if open.is_none() {
+                        g.text(px, py, &format!("{c}. "), dlg::MN);
+                        dlg::label(g, lx, py, self.items[k].labels[0], k == self.focus);
+                        if k == self.focus {
+                            focus_at = Some((lx, py));
+                        }
+                    } else {
+                        g.text_mn(lx, py, self.items[k].labels[0], dlg::BOX, dlg::BOX);
+                    }
+                    wp.hit(py, px, px + p.w - 1, HitAction::Select(ITEM_HIT + k));
+                    // (the values of the entries one under the other)
+                    let vcol = lx + 3 + subs.iter().filter(|e| !self.entry_state(wp, c, e).1.is_empty()).map(|e| dlg_w(e.1)).max().unwrap_or(0) + 3;
+                    for (n, e) in subs.iter().enumerate() {
+                        let r = py + 1 + n;
+                        let (_, v, dim) = self.entry_state(wp, c, e);
+                        let typed = self.inline_edit.as_ref().filter(|t| t.0 == c && t.1 == e.0).map(|t| t.2.clone());
+                        let v = typed.clone().unwrap_or(v);
+                        let (st, mn) = if dim { (dlg::dim(), dlg::dim()) } else { (dlg::BOX, dlg::MN) };
+                        let ex = lx + 3;
+                        if here.is_some() {
+                            g.text(lx, r, &format!("{}. ", n + 1), mn);
+                        }
+                        let lit = here.is_some_and(|o| o.at == n) && typed.is_none();
+                        if lit {
+                            focus_at = Some((ex, r));
+                            dlg::label(g, ex, r, e.1, true);
+                        } else if here.is_some() {
+                            g.text_mn(ex, r, e.1, st, mn);
+                        } else {
+                            g.text_mn(ex, r, e.1, st, st);
+                        }
+                        if !v.is_empty() || typed.is_some() {
+                            let ve = g.text(vcol, r, &fit_in(&v, (px + p.w).saturating_sub(vcol + 1)), st);
+                            if typed.is_some() {
+                                cursor = Some((ve, r));
+                            }
+                        }
+                        if !dim {
+                            wp.hit(r, px, px + p.w - 1, HitAction::Select(ENTRY_HIT + k * 64 + n));
+                        }
                     }
                 }
                 Part::Radio(c, t) => {
                     let Some(k) = radio(c) else { continue };
                     let Edit::Choice(opts, _) = &self.items[k].edit else { continue };
                     radios.push(c);
-                    dlg::group(g, px, py, p.w, p.h, &format!("{c}. {t}"));
+                    dlg::group(g, px, py, p.w, p.h, &numbered(c, t));
                     let on = self.radio_at(wp, k);
                     // (the list open on it: its bar on the choice with the focus)
-                    let open = self.choice == Some(k);
+                    let is_open = self.choice == Some(k);
+                    // (two columns: the first half under each other, then the rest)
+                    let two = dlg::radio_two(&self.title, c);
+                    let rows = if two { opts.len().div_ceil(2) } else { opts.len() };
+                    let cw = opts.iter().map(|o| dlg::width(o)).max().unwrap_or(0) + 9;
                     for (n, o) in opts.iter().enumerate() {
-                        let r = py + 1 + n;
-                        let c0 = g.text(px + 6, r, if on == Some(n) { "(■) " } else { "( ) " }, dlg::BOX);
-                        let lit = if open { n == self.choice_focus } else { self.focus == k && on.map_or(n == 0, |a| a == n) };
+                        let r = py + 1 + n % rows.max(1);
+                        let x0 = if two { px + 5 + (n / rows.max(1)) * cw } else { px + 6 };
+                        let c0 = g.text(x0, r, if on == Some(n) { "(■) " } else { "( ) " }, dlg::BOX);
+                        let lit = if is_open { n == self.choice_focus } else { self.focus == k && open.is_none() && on.map_or(n == 0, |a| a == n) };
                         let e = dlg::label(g, c0, r, o, lit);
                         if lit {
-                            focus_at = Some((px + 7, r));
+                            focus_at = Some((x0 + 1, r));
+                        }
+                        if two {
+                            wp.hit(r, x0, x0 + cw - 1, HitAction::Select(RADIO_HIT + k * 64 + n));
+                            continue;
                         }
                         // (a value no choice names stands after the last: `Fixed: 0.2"`)
                         if on == Some(n) && n + 1 == opts.len() {
@@ -461,25 +698,47 @@ impl Form {
                     let Some(k) = find(c) else { continue };
                     let it = &self.items[k];
                     let lx = px + 2;
-                    let vcol = lx + 3 + label_w(k) + 2;
+                    let chk = self.check(k);
+                    // (a check box stands between the number and the label)
+                    let tx = lx + 3 + if chk { 4 } else { 0 };
+                    let vcol = tx + label_w(k) + 2;
                     let end = px + p.w - 1;
                     let dim = matches!(it.edit, Edit::None);
-                    let (st, mn) = if dim { (dlg::dim(), dlg::dim()) } else { (dlg::BOX, dlg::MN) };
+                    let (st, mn) = if dim {
+                        (dlg::dim(), dlg::dim())
+                    } else if open.is_some() {
+                        (dlg::BOX, dlg::BOX)
+                    } else {
+                        (dlg::BOX, dlg::MN)
+                    };
+                    let vals = lines.iter().filter(|l| l.0 == k).map(|l| l.2.clone()).collect::<Vec<_>>();
                     for (s, label) in it.labels.iter().enumerate() {
                         let r = py + s;
                         if s == 0 {
-                            g.text(lx, r, &format!("{}. ", it.key), mn);
+                            if open.is_none() {
+                                g.text(lx, r, &format!("{}. ", it.key), mn);
+                            }
                             if !dim {
-                                wp.hit(r, px + 1, end, HitAction::Input(Input::Char(it.key)));
+                                wp.hit(r, px + 1, end, HitAction::Select(ITEM_HIT + k));
+                            }
+                            if chk {
+                                let on = vals.first().is_some_and(|v| v == "Yes");
+                                g.text(lx + 3, r, "[ ] ", st);
+                                if on {
+                                    g.put(lx + 4, r, 'X', mn);
+                                }
                             }
                         }
-                        if s == 0 && self.focus == k && !dim {
-                            dlg::label(g, lx + 3, r, label, true);
-                            focus_at = Some((lx + 3, r));
+                        if s == 0 && self.focus == k && !dim && open.is_none() {
+                            dlg::label(g, tx, r, label, true);
+                            focus_at = Some((tx, r));
                         } else {
-                            g.text_mn(lx + 3, r, label, st, mn);
+                            g.text_mn(tx, r, label, st, mn);
                         }
-                        let v = lines.iter().find(|l| l.0 == k && l.1 == s).map(|l| l.2.clone()).unwrap_or_default();
+                        if chk {
+                            continue;
+                        }
+                        let v = vals.get(s).cloned().unwrap_or_default();
                         let room = end.saturating_sub(vcol + 1);
                         let editing = matches!(&self.editing, Some((ei, es, _, _)) if *ei == k && *es == s);
                         let n = v.chars().count();
@@ -494,21 +753,73 @@ impl Form {
                         if editing {
                             cursor = Some((e.min(end.saturating_sub(1)), r));
                         }
+                        // (a spinner: ▲ one step more, ▼ one less)
+                        if s == 0 && self.spin_of(k).is_some() && vcol + 12 <= end {
+                            g.text(vcol + 10, r, "▲▼", st);
+                            if !dim {
+                                wp.hit(r, vcol + 10, vcol + 11, HitAction::Select(SPIN_HIT + 2 * k));
+                                wp.hit(r, vcol + 11, vcol + 12, HitAction::Select(SPIN_HIT + 2 * k + 1));
+                            }
+                        }
                     }
                 }
             }
         }
         let by = y + h - 2;
         if self.cancel.is_some() {
-            dlg::button(wp, g, x + w - 17, by, "OK", self.focus >= self.items.len() && self.focus != CANCEL_FOCUS, Input::Func(crate::keys::Func::Exit));
-            dlg::button(wp, g, x + w - 11, by, "Cancel", self.focus == CANCEL_FOCUS, Input::Func(crate::keys::Func::Cancel));
+            dlg::button(wp, g, x + w - 19, by, "OK", self.focus >= self.items.len() && self.focus != CANCEL_FOCUS && open.is_none(), Input::Func(crate::keys::Func::Exit));
+            dlg::button(wp, g, x + w - 11, by, "Cancel", self.focus == CANCEL_FOCUS && open.is_none(), Input::Func(crate::keys::Func::Cancel));
         } else {
-            dlg::button(wp, g, x + w - 10, by, "Close", self.focus >= self.items.len(), Input::Func(crate::keys::Func::Exit));
+            dlg::button(wp, g, x + w - 10, by, "Close", self.focus >= self.items.len() && open.is_none(), Input::Func(crate::keys::Func::Exit));
         }
         g.cursor = cursor.or(focus_at).or(Some((x + w - 9, by)));
         Some(radios)
     }
+
+    /// The 6.x box in bands: entry `n` of the group of item `k` chosen
+    /// (`dlg::Open`).  A check box of the form the item opens (`inline`)
+    /// turns on or off in place; anything else: the form the item opens,
+    /// over this box, with the entry's key pressed in it.
+    fn choose_entry(&mut self, wp: &mut Wp, k: usize, n: usize) -> Outcome {
+        let c = self.items[k].key;
+        let Some(&e) = crate::dlg::entries(&self.title, c).get(n) else { return Outcome::Keep };
+        self.open = Some(crate::dlg::Open { key: c, at: n });
+        self.focus = k;
+        if let Some(it) = self.inline_item(c, e.0) {
+            match &it.edit {
+                Edit::YesNo(f) => {
+                    let f = f.clone();
+                    let now = (it.value)(wp).first().is_some_and(|v| v == "Yes");
+                    f(wp, !now);
+                    wp.after_edit();
+                    return Outcome::Keep;
+                }
+                Edit::None => return Outcome::Keep,
+                // (a value: typed in place, as 6.2 has it)
+                Edit::Fields(_) if self.inline_typed => {
+                    let v = (it.value)(wp).first().cloned().unwrap_or_default();
+                    self.inline_edit = Some((c, e.0, v, true));
+                    return Outcome::Keep;
+                }
+                _ => {}
+            }
+        }
+        let Edit::Sub(f) = &self.items[k].edit else { return Outcome::Keep };
+        let f = f.clone();
+        let s = f(wp);
+        crate::dlg::run_entry(wp, s, e.0, true)
+    }
 }
+
+/// The width of a label (`dlg::width`).
+fn dlg_w(s: &str) -> usize {
+    crate::dlg::width(s)
+}
+
+/// `HitAction::Select` of an entry of a group of a `Form` in bands (item
+/// × 64 + entry), and of an item there (+ item).
+const ENTRY_HIT: usize = 1 << 21;
+const ITEM_HIT: usize = 1 << 22;
 
 /// `HitAction::Select` of a radio button of a `Form` (item × 64 + choice).
 const RADIO_HIT: usize = 1 << 20;
@@ -532,7 +843,22 @@ impl Form {
 
     /// Item `k` chosen (its key, or Enter on it in the 6.x box).
     fn choose(&mut self, wp: &mut Wp, k: usize) -> Outcome {
+        // (6.x, a group of a box in bands: it opens in place)
+        let key = self.items[k].key;
+        if crate::dlg::on() && self.open.is_none() && !crate::dlg::entries(&self.title, key).is_empty() && self.banded(wp) {
+            self.open = Some(crate::dlg::Open { key, at: 0 });
+            self.focus = k;
+            return Outcome::Keep;
+        }
         match &self.items[k].edit {
+            // (6.x, a check box of a box in bands: on or off in place)
+            Edit::YesNo(f) if self.banded(wp) => {
+                let f = f.clone();
+                let now = (self.items[k].value)(wp).first().is_some_and(|v| v == "Yes");
+                f(wp, !now);
+                wp.after_edit();
+                self.focus = k;
+            }
             Edit::Fields(_) => {
                 let vals = (self.items[k].value)(wp);
                 let first = (self.headings && vals.len() > 1) as usize;
@@ -583,6 +909,45 @@ impl Screen for Form {
 
     /// A click on a radio button of the 6.x box (`draw_bands`): that choice.
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, _double: bool) -> Outcome {
+        // (an item of the box in bands, an entry of one of its groups)
+        if let Some(k) = n.checked_sub(ITEM_HIT) {
+            if k >= self.items.len() || self.busy() {
+                return Outcome::Keep;
+            }
+            self.open = None;
+            self.focus = k;
+            return self.choose(wp, k);
+        }
+        if let Some(n) = n.checked_sub(ENTRY_HIT) {
+            if n / 64 >= self.items.len() || self.busy() {
+                return Outcome::Keep;
+            }
+            return self.choose_entry(wp, n / 64, n % 64);
+        }
+        // (the arrows of a spinner: the value one step on, at once)
+        if let Some(s) = n.checked_sub(SPIN_HIT).filter(|&s| s < RADIO_HIT - SPIN_HIT) {
+            let k = s / 2;
+            if k >= self.items.len() || self.choice.is_some() || self.inline_edit.is_some() {
+                return Outcome::Keep;
+            }
+            let (Some(step), Edit::Fields(f)) = (self.spin_of(k), &self.items[k].edit) else { return Outcome::Keep };
+            let f = f.clone();
+            let step = if s % 2 == 0 { step } else { -step };
+            // (while the value is typed, the arrows move what is typed)
+            if let Some((ei, _, bufs, fresh)) = &mut self.editing {
+                if *ei == k {
+                    bufs[0] = spun(&bufs[0], step);
+                    *fresh = true;
+                    return Outcome::Keep;
+                }
+            }
+            self.editing = None;
+            let v = (self.items[k].value)(wp).first().cloned().unwrap_or_default();
+            self.focus = k;
+            f(wp, vec![spun(&v, step)]);
+            wp.after_edit();
+            return Outcome::Keep;
+        }
         let Some(n) = n.checked_sub(RADIO_HIT) else { return Outcome::Keep };
         let (k, c) = (n / 64, n % 64);
         if let Some(Edit::Choice(opts, f)) = self.items.get(k).map(|it| &it.edit) {
@@ -627,7 +992,8 @@ impl Screen for Form {
                     }
                     Input::Char(c) => {
                         let lc = c.to_ascii_lowercase();
-                        if let Some(k) = opts.iter().position(|o| o.to_ascii_lowercase().starts_with(lc)) {
+                        let found = if crate::dlg::on() { choice_by_letter(opts, *c) } else { opts.iter().position(|o| o.to_ascii_lowercase().starts_with(lc)) };
+                        if let Some(k) = found {
                             let f = f.clone();
                             f(wp, k);
                             wp.after_edit();
@@ -636,6 +1002,46 @@ impl Screen for Form {
                     }
                     _ => self.choice = None,
                 }
+            }
+            return Outcome::Keep;
+        }
+        // (a spinner being typed: Up and Down one step more or less)
+        if let Some((k, _, _, _)) = &self.editing {
+            if let (Some(step), Input::Func(f @ (Func::Up | Func::Down))) = (self.spin_of(*k), i) {
+                let step = if *f == Func::Up { step } else { -step };
+                if let Some((_, _, bufs, fresh)) = &mut self.editing {
+                    bufs[0] = spun(&bufs[0], step);
+                    *fresh = true;
+                }
+                return Outcome::Keep;
+            }
+        }
+        // (a value of an entry of an open group typed in place)
+        if let Some((c, e, buf, fresh)) = &mut self.inline_edit {
+            let (c, e) = (*c, *e);
+            match i {
+                Input::Char(ch) => {
+                    if *fresh {
+                        buf.clear();
+                        *fresh = false;
+                    }
+                    buf.push(*ch);
+                }
+                Input::Func(Func::Backspace) => {
+                    *fresh = false;
+                    buf.pop();
+                }
+                Input::Func(Func::Enter | Func::Tab | Func::Exit) => {
+                    let v = buf.clone();
+                    self.inline_edit = None;
+                    if let Some(Edit::Fields(f)) = self.inline_item(c, e).map(|it| &it.edit) {
+                        let f = f.clone();
+                        f(wp, vec![v]);
+                        wp.after_edit();
+                    }
+                }
+                Input::Func(Func::Cancel | Func::Esc) => self.inline_edit = None,
+                _ => {}
             }
             return Outcome::Keep;
         }
@@ -692,6 +1098,25 @@ impl Screen for Form {
                 _ => {}
             }
             return Outcome::Keep;
+        }
+        // the 6.x box in bands: a group open in place takes the keys of its entries
+        if let Some(mut o) = self.open.filter(|_| crate::dlg::on()) {
+            match o.input(i, crate::dlg::entries(&self.title, o.key)) {
+                crate::dlg::InGroup::Keep => {
+                    self.open = Some(o);
+                    return Outcome::Keep;
+                }
+                crate::dlg::InGroup::Choose(n) => {
+                    let Some(k) = self.items.iter().position(|it| it.key == o.key) else { return Outcome::Keep };
+                    return self.choose_entry(wp, k, n);
+                }
+                crate::dlg::InGroup::Leave(_) => self.open = None,
+                crate::dlg::InGroup::Shut => {
+                    self.open = None;
+                    return Outcome::Keep;
+                }
+                crate::dlg::InGroup::Pass => {}
+            }
         }
         // the 6.x box: Tab and the arrows move the focus, Enter acts on it
         if crate::dlg::on() {

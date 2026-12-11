@@ -47,7 +47,7 @@ Ctrl + minus is the soft hyphen, as in WordPerfect 5.1. Use **Ctrl + Shift + min
 Add the keyboard layout in Windows (Settings, *Time & Language*, *Language & region*) and switch with **Windows key + Space**. Or use Compose: **Ctrl-V**, then for example **a** and **"** for ä.
 
 **How do I type a character that is not on my keyboard, such as Ṣ?**
-Press **Ctrl-V** (or **Ctrl-2**), type `U+1E62` and press **Enter**. Any Unicode character works this way: the number is the one Word shows in *Insert Symbol* as the character code. Or press **Ctrl-V** twice and pick the character from the table: **1** Set, the Unicode blocks below the line `— Unicode —` (Ṣ and Ṯ are in Latin Extended Additional). In the 6.2 interface one **Ctrl-V** opens the table; type `U+1E62` there and **Enter**. Word keeps such characters; `.wp5` and `.wpd` files cannot (see [Editing Basics](Editing-Basics#the-table-of-characters)).
+Press **Ctrl-V** (or **Ctrl-2**), type `U+1E62` (or `U,1E62`, with a comma as in `1,23`) and press **Enter**. Any Unicode character works this way: the number is the one Word shows in *Insert Symbol* as the character code. Or press **Ctrl-V** twice and pick the character from the table: **1** Set, the Unicode blocks below the line `— Unicode —` (Ṣ and Ṯ are in Latin Extended Additional). In the 6.2 interface one **Ctrl-V** opens the table; type `U+1E62` there and **Enter**. Word keeps such characters; `.wp5` and `.wpd` files cannot (see [Editing Basics](Editing-Basics#the-table-of-characters)).
 
 **AltGr does not work.**
 AltGr characters (for example @ or € on European keyboards) are typed normally; the program treats AltGr as text, not as Ctrl+Alt.

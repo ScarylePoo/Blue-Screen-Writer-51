@@ -48,7 +48,7 @@ fn the_function_keys_of_6_2_open_what_the_template_names() {
         (key(K::F(5), false, true, false), "Move Family"),
         (key(K::F(5), true, false, false), "═ Date ═"),
         (key(K::F(1), false, false, true), "═ Writing Tools ═"),
-        (key(K::F(3), false, false, false), "Documents"),
+        (key(K::F(3), false, false, false), "═ Switch to Document ═"),
         (key(K::Char('r'), false, true, false), "Repeat Value"),
     ] {
         let wp = press(true, k);
@@ -223,15 +223,96 @@ fn a_keyboard_of_6_2_is_selected_shown_and_used() {
     wp2.macro_dirs = vec![dir.clone()];
     s.apply(&mut wp2);
     assert!(wp2.keyboard.as_ref().is_some_and(|k| k.v6 && k.name == "MINE.wpk"));
-    // Edit says why it cannot open it
+    // Edit opens it: its keys with what they do
     crate::setup::keyboard_layout(&mut wp);
     wp.input(Input::Char('3'));
-    assert!(wp.message.as_deref().unwrap_or("").contains("not edited here"), "{:?}", wp.message);
+    let s = screen(&wp);
+    assert!(s.contains("═ Edit Keyboard ═") && s.contains("Alt-K") && s.contains("MACRO") && s.contains("Greeting"), "{s}");
     wp.close_menus();
     // the built-in keyboard again
     crate::setup::keyboard_layout(&mut wp);
     wp.input(Input::Char('a'));
     assert!(wp.keyboard.is_none() && wp.settings.keyboard.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+    crate::dlg::set(false);
+}
+
+/// A keyboard of 6.2 edited: a key added, the file stays a keyboard of
+/// 6.2 with its macro, the file as it was is kept as MINE.wpk.original (once).
+#[test]
+fn a_keyboard_of_6_2_is_edited_and_stays_one() {
+    let (mut wp, dir) = keyboards("edit");
+    let p = dir.join("MINE.wpk");
+    let before = std::fs::read(&p).unwrap();
+    crate::setup::keyboard_layout(&mut wp);
+    wp.input(Input::Func(F::Down));
+    wp.input(Input::Char('3'));
+    assert!(screen(&wp).contains("═ Edit Keyboard ═"), "{}", screen(&wp));
+    // 1 Create, the key Ctrl-J, its action "hi"
+    wp.input(Input::Char('1'));
+    crate::dispatch_key(&mut wp, key(K::Char('j'), false, true, false));
+    for c in "hi".chars() {
+        wp.input(Input::Char(c));
+    }
+    wp.input(Input::Func(F::Exit));
+    let s = screen(&wp);
+    assert!(s.contains("Ctrl-J") && s.contains("hi") && s.contains("MACRO"), "{s}");
+    // OK: written as a keyboard of 6.2, the old file kept
+    wp.input(Input::Func(F::Exit));
+    let msg = wp.message.clone().unwrap_or_default();
+    assert!(msg.contains("saved as a keyboard of WordPerfect 6") && msg.contains("MINE.wpk.original"), "{msg}");
+    let after = std::fs::read(&p).unwrap();
+    assert!(crate::wpk::is_v6(&after));
+    assert_eq!(std::fs::read(crate::wpk::original_copy(&p)).unwrap(), before);
+    let kb = crate::wpk::parse(&after, "MINE.wpk").unwrap();
+    let alt_k = key(K::Char('k'), false, false, true);
+    assert!(matches!(kb.map.get(&alt_k), Some(crate::wpk::KeyAction::Macro6 { name, src: Ok(s) }) if name == "Greeting" && s.contains("hello")), "{:?}", kb.map.get(&alt_k));
+    assert!(matches!(kb.map.get(&key(K::Char('j'), false, true, false)), Some(crate::wpk::KeyAction::Macro { body, .. }) if body.len() == 2));
+    // used: Ctrl-J types its text
+    wp.close_menus();
+    crate::setup::change(&mut wp, |s| s.keyboard = Some(p.clone()));
+    wp.macro_dirs = vec![dir.clone()];
+    crate::dispatch_key(&mut wp, key(K::Char('j'), false, true, false));
+    crate::pump(&mut wp);
+    assert!(crate::ui::els_to_prompt(&wp.ed_ref().doc.els).ends_with("hi"));
+    // a second change: the copy of the first file stays as it was
+    wp.close_menus();
+    crate::setup::keyboard_layout(&mut wp);
+    wp.input(Input::Char('3'));
+    wp.input(Input::Char('3'));
+    wp.input(Input::Func(F::Exit));
+    assert_eq!(std::fs::read(crate::wpk::original_copy(&p)).unwrap(), before);
+    assert!(crate::wpk::is_v6(&std::fs::read(&p).unwrap()));
+    // Copy takes it as it is (saving the keyboard in use applied the settings again: this folder)
+    wp.close_menus();
+    wp.macro_dirs = vec![dir.clone()];
+    crate::setup::keyboard_layout(&mut wp);
+    wp.input(Input::Char('5'));
+    for c in "OTHER".chars() {
+        wp.input(Input::Char(c));
+    }
+    wp.input(Input::Func(F::Enter));
+    assert!(dir.join("OTHER.WPK").exists(), "{}\n{:?}", screen(&wp), wp.message);
+    assert_eq!(std::fs::read(dir.join("OTHER.WPK")).unwrap(), std::fs::read(&p).unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+    crate::dlg::set(false);
+}
+
+/// The map of a keyboard of 6.2: M under a key with a macro, C under a
+/// command; the 6.2 keys the file leaves alone as 6.2 has them.
+#[test]
+fn the_map_of_a_keyboard_of_6_2() {
+    let (mut wp, dir) = keyboards("map");
+    crate::setup::keyboard_layout(&mut wp);
+    wp.input(Input::Func(F::Down));
+    wp.input(Input::Char('7'));
+    let s = screen(&wp);
+    assert!(s.contains("═ Keyboard Map ═"), "{s}");
+    // the Alt row: K (the 11th key) has M under it
+    let lines: Vec<&str> = s.lines().collect();
+    let row = lines.iter().position(|l| l.contains("Alt Key")).unwrap();
+    let col = lines[row].find("ABCDEFGHIJK").unwrap() + 10;
+    assert_eq!(lines[row + 1].chars().nth(lines[row][..col].chars().count()), Some('M'), "{s}");
     let _ = std::fs::remove_dir_all(&dir);
     crate::dlg::set(false);
 }

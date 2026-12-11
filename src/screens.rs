@@ -406,6 +406,8 @@ pub struct MenuLine {
     /// The 6.x box: the item with the focus (`usize::MAX`: the Cancel
     /// button, where 6.2 starts); Tab and the arrows move it.
     pub focus: usize,
+    /// The 6.x box in bands: the group open in place (`dlg::Open`).
+    open: Option<crate::dlg::Open>,
 }
 
 impl MenuLine {
@@ -452,6 +454,7 @@ impl MenuLine {
             title62: String::new(),
             keys62: Vec::new(),
             focus: usize::MAX,
+            open: None,
         })
     }
     /// The box of the 6.x interface: its title.
@@ -495,22 +498,48 @@ impl MenuLine {
         self
     }
 
-    /// The 6.x box laid out in bands as 6.2 has it (`dlg::bands`): an item
-    /// that opens more choices as a titled frame listing them, groups side
-    /// by side, lines between groups.  False when the box has no bands or
-    /// the screen no room for them.
-    fn draw_bands(&self, wp: &Wp, g: &mut Grid) -> bool {
+    /// The layout of the 6.x box in bands (`draw_bands`): the parts placed,
+    /// the width of the box, the lines of the bands, whether nothing is
+    /// framed.  None when the box has no bands or a screen of `cols` x
+    /// `rows` no room for them.
+    fn lay(&self, cols: usize, rows: usize) -> Option<(Vec<crate::dlg::Placed>, usize, usize, bool)> {
         use crate::dlg::{self, Part};
         let title = self.title62.as_str();
         let bands = dlg::bands(title);
         if bands.is_empty() {
-            return false;
+            return None;
         }
         let find = |c: char| (0..self.items.len()).find(|&k| self.key_of(k) == c);
+        // (a box with the title of one in bands but not its groups, as
+        // Notes in a note with Footnote and Endnote only: one column)
+        fn groups(ps: &[Part], out: &mut Vec<char>) {
+            for p in ps {
+                match p {
+                    Part::Group(c, ..) | Part::List(c, _) => out.push(*c),
+                    Part::Frame(_, inner) => groups(inner, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut keys = Vec::new();
+        for b in bands {
+            groups(b.0, &mut keys);
+            groups(b.1, &mut keys);
+        }
+        if keys.iter().any(|&c| find(c).is_none()) {
+            return None;
+        }
         let size = |p: &Part| -> (usize, usize) {
             match *p {
                 Part::Item(c) => find(c).map_or((0, 0), |k| (1, 3 + dlg::width(&self.items[k]))),
-                Part::Group(c, _, subs) | Part::List(c, subs) => find(c).map_or((0, 0), |_| (subs.len(), subs.iter().map(|s| dlg::width(s)).max().unwrap_or(0))),
+                Part::Group(c, _, subs) | Part::List(c, subs) => find(c).map_or((0, 0), |_| match split62(title, c).filter(|&s| s < subs.len()) {
+                    // (two columns of entries)
+                    Some(s) => {
+                        let w = |e: &[crate::dlg::Entry]| e.iter().map(|e| dlg::width(e.1)).max().unwrap_or(0);
+                        (s.max(subs.len() - s), w(&subs[..s]) + 5 + w(&subs[s..]))
+                    }
+                    None => (subs.len(), subs.iter().map(|s| dlg::width(s.1)).max().unwrap_or(0)),
+                }),
                 _ => (0, 0),
             }
         };
@@ -520,10 +549,27 @@ impl MenuLine {
         let flat = !placed.iter().any(|p| matches!(p.part, Part::Frame(..) | Part::Group(..) | Part::Radio(..)));
         let w = if flat { w - 2 } else { w };
         let w = w.max(dlg::width(title) + 8).max(20);
-        let room = g.rows.saturating_sub(2);
-        if w + 2 > g.cols || body + 3 > room {
-            return false;
+        if w + 2 > cols || body + 3 > rows.saturating_sub(2) {
+            return None;
         }
+        Some((placed, w, body, flat))
+    }
+
+    /// Is the 6.x box drawn in bands on the screen of `wp`?
+    fn draws_bands(&self, wp: &Wp) -> bool {
+        self.lay(wp.cols, wp.rows).is_some()
+    }
+
+    /// The 6.x box laid out in bands as 6.2 has it (`dlg::bands`): an item
+    /// that opens more choices as a titled frame listing them, groups side
+    /// by side, lines between groups.  False when the box has no bands or
+    /// the screen no room for them.
+    fn draw_bands(&self, wp: &Wp, g: &mut Grid) -> bool {
+        use crate::dlg::{self, Part};
+        let title = self.title62.as_str();
+        let Some((placed, w, body, flat)) = self.lay(g.cols, g.rows) else { return false };
+        let room = g.rows.saturating_sub(2);
+        let find = |c: char| (0..self.items.len()).find(|&k| self.key_of(k) == c);
         // (a blank line above the items and above the button, when there is room)
         let last_frame = placed.iter().filter(|p| p.h > 0).max_by_key(|p| p.y + p.h).is_some_and(|p| matches!(p.part, Part::Frame(..) | Part::Group(..)));
         let bottom = usize::from(!last_frame && body + 4 <= room);
@@ -534,6 +580,7 @@ impl MenuLine {
         let y0 = y + 1 + top;
         let (bx, x) = (x, if flat { x - 2 } else { x });
         let mut focus_at = None;
+        let open = self.open;
         // (the line between the columns: in the column left free between them)
         if dlg::parted(title) {
             let right = placed.iter().filter(|p| p.x > 2 && p.h > 0);
@@ -551,49 +598,181 @@ impl MenuLine {
                 Part::Rule => g.fill_row(py, px, px + p.w.saturating_sub(1), '─', dlg::BOX),
                 Part::List(c, subs) => {
                     let Some(k) = find(c) else { continue };
-                    let cx = g.text(px + 2, py, &format!("{c}. "), dlg::MN);
-                    dlg::label(g, cx, py, &self.items[k], k == self.focus);
-                    if k == self.focus {
+                    let cx = px + 5;
+                    if open.is_none() {
+                        g.text(px + 2, py, &format!("{c}. "), dlg::MN);
+                        dlg::label(g, cx, py, &self.items[k], k == self.focus);
+                    } else {
+                        g.text_mn(cx, py, &self.items[k], dlg::BOX, dlg::BOX);
+                    }
+                    if k == self.focus && open.is_none() {
                         focus_at = Some((cx, py));
                     }
-                    for (n, s) in subs.iter().enumerate() {
-                        g.text(px + 7, py + 1 + n, s, dlg::BOX);
-                    }
-                    for r in py..py + p.h {
-                        wp.hit(r, px + 1, px + p.w - 1, crate::ui::HitAction::Input(Input::Char(c)));
+                    wp.hit(py, px + 1, px + p.w - 1, crate::ui::HitAction::Select(ITEM_HIT + k));
+                    if let Some(at) = self.entries_at(wp, g, c, subs, px + 7, py + 1, px + p.w - 1) {
+                        focus_at = Some(at);
                     }
                 }
                 Part::Frame(t, _) => dlg::group(g, px, py, p.w, p.h, t),
                 Part::Group(c, t, subs) => {
                     let Some(k) = find(c) else { continue };
-                    dlg::group(g, px, py, p.w, p.h, &format!("{c}. {t}"));
+                    dlg::group(g, px, py, p.w, p.h, &if open.is_none() { format!("{c}. {t}") } else { dlg::unnumbered(t) });
                     // (the focus: on the title of the frame)
-                    if k == self.focus {
+                    if k == self.focus && open.is_none() {
                         dlg::label(g, px + 5, py, t, true);
                         focus_at = Some((px + 5, py));
                     }
-                    wp.hit(py, px + 1, px + p.w - 1, crate::ui::HitAction::Input(Input::Char(c)));
-                    for (n, s) in subs.iter().enumerate() {
-                        g.text(px + 5, py + 1 + n, s, dlg::BOX);
-                        wp.hit(py + 1 + n, px + 1, px + p.w - 1, crate::ui::HitAction::Input(Input::Char(c)));
+                    wp.hit(py, px + 1, px + p.w - 1, crate::ui::HitAction::Select(ITEM_HIT + k));
+                    if let Some(at) = self.entries_at(wp, g, c, subs, px + 5, py + 1, px + p.w - 1) {
+                        focus_at = Some(at);
                     }
                 }
                 Part::Item(c) => {
                     let Some(k) = find(c) else { continue };
-                    let cx = g.text(px + 2, py, &format!("{c}. "), dlg::MN);
-                    dlg::label(g, cx, py, &self.items[k], k == self.focus);
-                    if k == self.focus {
+                    let cx = px + 5;
+                    if open.is_none() {
+                        g.text(px + 2, py, &format!("{c}. "), dlg::MN);
+                        dlg::label(g, cx, py, &self.items[k], k == self.focus);
+                    } else {
+                        g.text_mn(cx, py, &self.items[k], dlg::BOX, dlg::BOX);
+                    }
+                    if k == self.focus && open.is_none() {
                         focus_at = Some((cx, py));
                     }
-                    wp.hit(py, px + 1, px + p.w - 1, crate::ui::HitAction::Input(Input::Char(c)));
+                    wp.hit(py, px + 1, px + p.w - 1, crate::ui::HitAction::Select(ITEM_HIT + k));
                 }
                 _ => {}
             }
         }
         let by = y + h - 2;
-        crate::dlg::button(wp, g, bx + w - 11, by, "Cancel", self.focus >= self.items.len(), Input::Func(crate::keys::Func::Cancel));
-        g.cursor = focus_at.or(Some((bx + w - 10, by)));
+        // (the buttons of the real box: OK and Cancel, Close, or Cancel)
+        let on_button = self.focus >= self.items.len() && open.is_none();
+        let mut at = (bx + w - 10, by);
+        match buttons62(title) {
+            Buttons::OkCancel => {
+                crate::dlg::button(wp, g, bx + w - 19, by, "OK", on_button && self.focus != CANCEL_FOCUS, Input::Func(crate::keys::Func::Exit));
+                crate::dlg::button(wp, g, bx + w - 11, by, "Cancel", on_button && self.focus == CANCEL_FOCUS, Input::Func(crate::keys::Func::Cancel));
+                if self.focus != CANCEL_FOCUS {
+                    at = (bx + w - 18, by);
+                }
+            }
+            Buttons::Close => {
+                crate::dlg::button(wp, g, bx + w - 10, by, "Close", on_button, Input::Func(crate::keys::Func::Exit));
+                at = (bx + w - 9, by);
+            }
+            Buttons::Cancel => {
+                crate::dlg::button(wp, g, bx + w - 11, by, "Cancel", on_button, Input::Func(crate::keys::Func::Cancel));
+            }
+        }
+        // (6.2's Graphics box: Retrieve Image, Shift-F10, at the left)
+        if title == "Graphics" {
+            crate::dlg::key_button(wp, g, bx + 1, by, "Retrieve ~Image...", "Shft+F10", false, Some(crate::ui::HitAction::Input(Input::Func(Func::Retrieve))));
+        }
+        g.cursor = focus_at.or(Some(at));
         true
+    }
+
+    /// The entries of the group or list of key `c`, from column `x`, line
+    /// `y` on (`end`: the column of its right frame line).  Open, each with
+    /// its number and letter, the one with the focus in reverse (its place
+    /// returned); else plain.  A click on an entry chooses it.
+    #[allow(clippy::too_many_arguments)]
+    fn entries_at(&self, wp: &Wp, g: &mut Grid, c: char, subs: &[crate::dlg::Entry], x: usize, y: usize, end: usize) -> Option<(usize, usize)> {
+        use crate::dlg;
+        let open = self.open.filter(|o| o.key == c);
+        let mut at = None;
+        // (entries in two columns: the second from `split` on)
+        let split = split62(&self.title62, c).filter(|&s| s < subs.len());
+        let cw = split.map_or(0, |s| subs[..s].iter().map(|e| dlg::width(e.1)).max().unwrap_or(0) + 5);
+        for (n, e) in subs.iter().enumerate() {
+            let (x, r, end) = match split {
+                Some(s) if n >= s => (x + cw, y + n - s, end),
+                Some(_) => (x, y + n, (x + cw).saturating_sub(4)),
+                None => (x, y + n, end),
+            };
+            // (what this program does not have: dim, without the mouse)
+            if e.0 == '-' {
+                let st = dlg::dim();
+                if open.is_some() {
+                    g.text(x - 3, r, &format!("{}. ", n + 1), st);
+                }
+                g.text_mn(x, r, e.1, st, st);
+                continue;
+            }
+            if let Some(o) = open {
+                g.text(x - 3, r, &format!("{}. ", n + 1), dlg::MN);
+                dlg::label(g, x, r, e.1, o.at == n);
+                if o.at == n {
+                    at = Some((x, r));
+                }
+            } else {
+                g.text_mn(x, r, e.1, dlg::BOX, dlg::BOX);
+            }
+            wp.hit(r, x.saturating_sub(4), end, crate::ui::HitAction::Select(ENTRY_HIT + Self::group_index(c) * 64 + n));
+        }
+        at
+    }
+
+    /// A number for the group of key `c` in `HitAction::Select` (its key
+    /// as a digit or letter, 0..36).
+    fn group_index(c: char) -> usize {
+        c.to_digit(36).unwrap_or(0) as usize
+    }
+
+    /// The 6.x box: entry `n` of the group of key `c` chosen (`dlg::Open`):
+    /// the box of the group's item, with the entry's key pressed in it.
+    fn choose_entry(&mut self, wp: &mut Wp, c: char, n: usize) -> Outcome {
+        let Some(e) = crate::dlg::entries(&self.title62, c).get(n).copied() else { return Outcome::Keep };
+        if e.0 == '-' {
+            return Outcome::Keep;
+        }
+        // (an entry that presses several keys in the box of its group)
+        if let Some(keys) = crate::dlg::chain(&self.title62, n).filter(|_| e.0 == '+') {
+            let Some(k) = (0..self.items.len()).find(|&k| self.key_of(k) == c) else { return Outcome::Keep };
+            let Some(cb) = self.on_pick.take() else { return Outcome::Close };
+            let Some(mut s) = cb(wp, k) else { return Outcome::Close };
+            let mut keys: Vec<char> = keys.chars().collect();
+            let last = keys.pop().unwrap_or(' ');
+            for ch in keys {
+                match s.input(wp, &Input::Char(ch)) {
+                    Outcome::Replace(n) => s = n,
+                    Outcome::Push(n) => {
+                        wp.push(s);
+                        s = n;
+                    }
+                    Outcome::Keep => {}
+                    o => return o,
+                }
+            }
+            return match s.input(wp, &Input::Char(last)) {
+                Outcome::Keep => {
+                    wp.push(s);
+                    Outcome::Close
+                }
+                Outcome::Push(n) => {
+                    wp.push(s);
+                    wp.push(n);
+                    Outcome::Close
+                }
+                Outcome::Replace(n) => {
+                    wp.push(n);
+                    Outcome::Close
+                }
+                o => o,
+            };
+        }
+        self.open_box(wp, c, e.0)
+    }
+
+    /// The box the item of key `c` opens, with `key` pressed in it (`' '`:
+    /// none), in place of this one (`dlg::run_entry`).
+    fn open_box(&mut self, wp: &mut Wp, c: char, key: char) -> Outcome {
+        let Some(k) = (0..self.items.len()).find(|&k| self.key_of(k) == c) else { return Outcome::Keep };
+        let Some(cb) = self.on_pick.take() else { return Outcome::Close };
+        match cb(wp, k) {
+            Some(s) => crate::dlg::run_entry(wp, s, key, false),
+            None => Outcome::Close,
+        }
     }
 
     fn mnemonic(item: &str) -> Option<char> {
@@ -607,16 +786,105 @@ impl MenuLine {
     }
 }
 
+/// `HitAction::Select` of an entry of a group of a `MenuLine` in bands
+/// (group × 64 + entry), and of an item there (+ item).
+const ENTRY_HIT: usize = 1 << 21;
+const ITEM_HIT: usize = 1 << 22;
+
+/// The groups of a 6.2 box whose entries stand in two columns (box
+/// title, group key, the first entry of the second column): Mark, 1 Mark
+/// Text (Index, ToA | Cross-Reference).
+const SPLIT62: [(&str, char, usize); 1] = [("Mark", '1', 3)];
+
+fn split62(title: &str, c: char) -> Option<usize> {
+    SPLIT62.iter().find(|s| s.0 == title && s.1 == c).map(|s| s.2)
+}
+
+/// `MenuLine::focus` on the Cancel button of a box with OK and Cancel.
+const CANCEL_FOCUS: usize = usize::MAX - 1;
+
+/// The buttons of a box in bands, as the real 6.2 box has them.
+#[derive(Clone, Copy, PartialEq)]
+enum Buttons {
+    OkCancel,
+    Close,
+    Cancel,
+}
+
+/// The buttons of the 6.2 box `title`: Columns/Tables, Notes and Mark have
+/// OK and Cancel, Graphics Close, the rest (Window) Cancel.  Nothing is
+/// changed in these boxes themselves (what they open does the work), so
+/// OK and Cancel both close them.
+fn buttons62(title: &str) -> Buttons {
+    match title {
+        "Columns/Tables" | "Notes" | "Mark" => Buttons::OkCancel,
+        "Graphics" => Buttons::Close,
+        _ => Buttons::Cancel,
+    }
+}
+
 impl Screen for MenuLine {
     fn kind(&self) -> ScreenKind {
         ScreenKind::Menu(0)
     }
+
+    /// The 6.x box in bands: a click on an item (as its key, the open
+    /// group closed) or on an entry of a group (chosen).
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, _double: bool) -> Outcome {
+        if let Some(k) = n.checked_sub(ITEM_HIT) {
+            if k < self.items.len() {
+                self.open = None;
+                let key = self.key_of(k);
+                return self.input(wp, &Input::Char(key));
+            }
+            return Outcome::Keep;
+        }
+        let Some(n) = n.checked_sub(ENTRY_HIT) else { return Outcome::Keep };
+        match (0..self.items.len()).map(|k| self.key_of(k)).find(|&c| Self::group_index(c) == n / 64) {
+            Some(c) => self.choose_entry(wp, c, n % 64),
+            None => Outcome::Keep,
+        }
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the 6.x box in bands: a group open in place takes the keys of its entries
+        if let Some(mut o) = self.open.filter(|_| crate::dlg::on()) {
+            let entries = crate::dlg::entries(&self.title62, o.key);
+            // (the letter of the group again, where no entry has it: the
+            // box of the group, as the menu bar opens it)
+            if let Input::Char(ch) = i {
+                let lc = ch.to_ascii_lowercase();
+                let item = (0..self.items.len()).find(|&k| self.key_of(k) == o.key);
+                if lc.is_alphabetic() && item.is_some_and(|k| Self::mnemonic(&self.items[k]) == Some(lc)) && !entries.iter().any(|e| crate::dlg::mnemonic(e.1) == Some(lc)) {
+                    return self.open_box(wp, o.key, ' ');
+                }
+            }
+            match o.input(i, entries) {
+                crate::dlg::InGroup::Keep => {
+                    self.open = Some(o);
+                    return Outcome::Keep;
+                }
+                crate::dlg::InGroup::Choose(n) => return self.choose_entry(wp, o.key, n),
+                crate::dlg::InGroup::Leave(_) => self.open = None,
+                crate::dlg::InGroup::Shut => {
+                    self.open = None;
+                    return Outcome::Keep;
+                }
+                crate::dlg::InGroup::Pass => {}
+            }
+        }
         // the 6.x box: Tab and the arrows move the focus, Enter acts on it
         if crate::dlg::on() {
+            // (6.2's Graphics box: Shift-F10 Retrieve Image)
+            if *i == Input::Func(Func::Retrieve) && self.title62 == "Graphics" && self.draws_bands(wp) {
+                crate::gboxdlg::retrieve_image(wp);
+                return Outcome::Close;
+            }
             if let Some(fwd) = crate::dlg::focus_step(i) {
                 let mut places = self.order62();
                 places.push(usize::MAX);
+                if buttons62(&self.title62) == Buttons::OkCancel && self.draws_bands(wp) {
+                    places.push(CANCEL_FOCUS);
+                }
                 let at = places.iter().position(|&p| p == self.focus).unwrap_or(places.len() - 1);
                 self.focus = places[crate::dlg::step(at, places.len(), fwd)];
                 return Outcome::Keep;
@@ -663,6 +931,12 @@ impl Screen for MenuLine {
                     };
                 }
                 Outcome::Close
+            }
+            // (6.x, a group of a box in bands: it opens in place)
+            Some(k) if crate::dlg::on() && self.open.is_none() && !crate::dlg::entries(&self.title62, self.key_of(k)).is_empty() && self.draws_bands(wp) => {
+                self.open = Some(crate::dlg::Open { key: self.key_of(k), at: 0 });
+                self.focus = k;
+                Outcome::Keep
             }
             Some(k) => {
                 let cb = self.on_pick.take().unwrap();

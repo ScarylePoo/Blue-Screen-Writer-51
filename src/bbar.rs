@@ -518,9 +518,9 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, rows: &[String], k: usize, choi
     let (w, h) = (66.min(g.cols), 18.min(g.rows));
     let (x, y) = dlg::place(g, w, h);
     dlg::frame(g, x, y, w, h, title);
-    let (lx, lw, lh) = (x + 2, 40, h - 5);
+    let (lx, lw, lh) = (x + 2, 40, h.saturating_sub(5));
     dlg::inner(g, lx, y + 2, lw, lh, "Button Bars");
-    let vis = lh - 2;
+    let vis = lh.saturating_sub(2);
     let top = if k >= vis { k + 1 - vis } else { 0 };
     for (r, (i, row)) in rows.iter().enumerate().skip(top).take(vis).enumerate() {
         let st = if i == k { dlg::SEL } else { dlg::BOX };
@@ -890,9 +890,9 @@ impl Screen for BarEdit {
             let (bw, bh) = (78.min(g.cols), 18.min(g.rows));
             let (x, y) = dlg::place(g, bw, bh);
             dlg::frame(g, x, y, bw, bh, &title);
-            let (lx, lw, lh) = (x + 2, 52, bh - 5);
+            let (lx, lw, lh) = (x + 2, 52, bh.saturating_sub(5));
             dlg::inner(g, lx, y + 2, lw, lh, "Buttons");
-            let vis = lh - 2;
+            let vis = lh.saturating_sub(2);
             let top = if k >= vis { k + 1 - vis } else { 0 };
             for (r, (i, row)) in rows.iter().enumerate().skip(top).take(vis).enumerate() {
                 let st = if i == k { dlg::SEL } else { dlg::BOX };
@@ -1025,7 +1025,7 @@ impl Screen for Pick {
             let (w, h) = (64.min(g.cols), 21.min(g.rows));
             let (x, y) = dlg::place(g, w, h);
             dlg::frame(g, x, y, w, h, self.title);
-            dlg::inner(g, x + 2, y + 2, w - 4, h - 6, "");
+            dlg::inner(g, x + 2, y + 2, w.saturating_sub(4), h.saturating_sub(6), "");
             (x + 3, y + 3, w - 6, h - 8)
         } else {
             g.clear(st);

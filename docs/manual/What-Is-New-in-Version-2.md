@@ -12,6 +12,31 @@ In one paragraph: the last gaps against WordPerfect 5.1 were closed. Nearly ever
 
 Unless a line says otherwise, the keys on this page are those of the 5.1 interface. The 6.2 keys are on the page that is linked, and all together in [The 6.2 Interface](The-6.2-Interface).
 
+## New in 2.0.7
+
+A round for both interfaces: the reports of a group that works in the 5.1 interface, more boxes of the 6.2 interface, and a review of the code that found a fault of its own.
+
+**Both interfaces**
+
+- **A fault put right: switching documents from a footnote or header.** Switching to the other document while a footnote, endnote, header or other such screen was open put its text into the wrong document. Nothing switches, opens or closes a document from there now: a line says to leave the note first (**F7**).
+- **The page number is the document's.** With a New Page Number code the status line shows `Pg 30`, **Ctrl-Home** Go To takes that number, and so does Multiple Pages when printing (Roman numbers as they print, `2:5` for page 5 of the second numbering), as 5.1 does ([Printing](Printing-View-Document-and-PDF)).
+- **View Document:** leaving it puts the cursor on the page you were looking at; the bottom line shows the document's page number; **Ctrl-+** and **Ctrl--** (or Ctrl and the mouse wheel) zoom step by step, and Up and Down on the Zoom line do the same; the arrows and the wheel scroll down a page and on to the next ([Printing](Printing-View-Document-and-PDF)).
+- **Footnote and endnote options in Initial Codes:** **Ctrl-F7** works in Document Initial Codes and in Setup, Initial Codes. **F7** there goes back to the menu it came from, and the keys 5.1 ignores there are ignored ([Footnotes](Footnotes-Endnotes-Headers-and-Footers)).
+- **Headers and footers:** Edit finds the header or footer after the cursor when there is none before it. Format: Page shows which ones are in force (`HA Every page`). A header opened by a double click on its code returns to Format: Page.
+- **Unicode numbers with a comma:** Reveal Codes shows `[Ḥ:U,1E24]`, like `[Ā:1,92]`, and Compose takes `U,1E24` as well as `U+1E24` ([Reveal Codes](Reveal-Codes)).
+- **Tables:** a row or column inserted in Table Edit, or added with Size, takes the format of the one it is made from (lines, shading, attributes, justification), as in 5.1. A column keeps its own justification, and its attributes no longer clear those a cell was given. Tables, Edit finds the table before the cursor, or the first one after it ([Tables](Tables-Columns-and-Math)).
+
+**6.2 interface**
+
+- **Move (Ctrl-F4)** is the box of 6.2, with Paste Block; the Edit menu has Cut and Paste (**Ctrl-Del**) and Copy and Paste (**Ctrl-Ins**), and Cut and Copy go to the clipboard at once.
+- **Switch to Document (F3)** lists the nine documents; **=** at Specify File Manager List opens Change Default Directory.
+- **Format boxes:** on and off settings are check boxes, the entries of a group are chosen one by one, OK keeps and Cancel takes back what was changed in the box. Header/Footer/Watermark is one box; Screen Setup has its six groups; Line Spacing has its arrows.
+- **Table Edit:** Create Table, Cell, Column and Table Format, Delete, Move/Copy, Table Lines and Table Formula are the boxes of 6.2; the status line names the table and cell (`Table_A.B2`); **Ctrl-Del** deletes and **Ctrl-Ins** inserts a row.
+- **Every box has the Tab focus** now, the small ones too (Directory Tree, Open, Control Printer, the Speller's boxes and others), and no box fails on a very small window.
+- **Keyboards of WordPerfect 6 can be edited** and are written back as keyboards of 6.x; the file as it was is kept beside it as `NAME.WPK.original` ([For WordPerfect 6 Users](For-WordPerfect-6-Users)).
+- **Macros of WordPerfect 6:** macros that exist only in compiled form play; more commands are carried out; the boxes a macro shows look as in 6.2; a macro that cannot go on says which command and which line ([WordPerfect 6 Macros](WordPerfect-6-Macros)).
+- **QuickFinder:** Personal and Shared lists of indexes with their Location of Files, all of Search Setup, and the index defaults of 6.2 ([QuickFinder](QuickFinder-QuickList-and-Templates)).
+
 ## New in 2.0.6
 
 Most of this round is in the 6.2 interface. Two things reach the 5.1 interface too: bold on the screen, and **F5** at a file name.

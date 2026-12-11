@@ -71,6 +71,24 @@ fn io<T>(r: std::io::Result<T>) -> Result<T, Stop> {
     r.map_err(|e| Stop::Error(e.to_string()))
 }
 
+/// Another document cannot be opened, made, closed or switched to while a
+/// footnote, header or other sub-editor is open (its document is kept aside).
+fn no_sub_editor(wp: &Wp) -> R {
+    if wp.in_sub_editor() {
+        return err(crate::ui::SUB_EDITOR_OPEN);
+    }
+    ok()
+}
+
+/// Switch to document `k`; an error when it cannot be done.
+fn switch(wp: &mut Wp, k: usize) -> R {
+    no_sub_editor(wp)?;
+    if !wp.switch_to(k) {
+        return err("Invalid parameter");
+    }
+    ok()
+}
+
 fn free_doc(wp: &Wp) -> Result<usize, Stop> {
     match (0..wp.docs.len()).find(|&k| !wp.doc_in_use(k)) {
         Some(k) => Ok(k),
@@ -122,12 +140,13 @@ fn discard(wp: &mut Wp, k: usize) {
 }
 
 fn close(wp: &mut Wp) -> R {
+    no_sub_editor(wp)?;
     let old = wp.cur;
     discard(wp, old);
     // on to the document Switch would go to, or the next one in use
     let next = Some(wp.prev).filter(|&k| k != old && wp.doc_in_use(k)).or_else(|| (0..wp.docs.len()).find(|&k| k != old && wp.doc_in_use(k)));
     if let Some(k) = next {
-        wp.switch_to(k);
+        switch(wp, k)?;
         wp.prev = (0..wp.docs.len()).find(|&j| j != k && wp.doc_in_use(j)).unwrap_or(old);
     }
     wp.after_edit();
@@ -139,9 +158,10 @@ fn open_file(wp: &mut Wp, name: &str, copy: bool) -> R {
     if !p.is_file() {
         return err(&format!("File not found — {}", p.display()));
     }
+    no_sub_editor(wp)?;
     if wp.doc_in_use(wp.cur) {
         let k = free_doc(wp)?;
-        wp.switch_to(k);
+        switch(wp, k)?;
     }
     // (the format parameter is not needed: the program sees what a file is)
     wp.retrieve(&p);
@@ -244,12 +264,13 @@ fn exit_program(wp: &mut Wp) -> R {
     if headless() {
         return ok();
     }
+    no_sub_editor(wp)?;
     // nothing unsaved: leave; else the program asks for the first unsaved document, as Exit All does
     match (0..wp.docs.len()).find(|&k| wp.docs[k].modified && wp.doc_in_use(k)) {
         None => wp.quit = true,
         Some(k) => {
             if k != wp.cur {
-                wp.switch_to(k);
+                switch(wp, k)?;
             }
             wp.exit_flow();
         }
@@ -262,7 +283,7 @@ fn window_step(wp: &mut Wp, back: bool) -> R {
     let n = wp.docs.len();
     let k = (1..n).map(|d| if back { (wp.cur + n - d) % n } else { (wp.cur + d) % n }).find(|&k| wp.doc_in_use(k));
     if let Some(k) = k {
-        wp.switch_to(k);
+        switch(wp, k)?;
     }
     ok()
 }
@@ -452,6 +473,7 @@ fn replace(wp: &mut Wp, forward: bool) -> R {
 /// Specific Codes: the commands up to SpecificStringEnd put their codes
 /// into a document that is not in use, from where they become the string.
 fn specific_begin(wp: &mut Wp, kind: u8) -> R {
+    no_sub_editor(wp)?;
     if st(|s| s.spec.is_some()) {
         return err("SpecificStringEnd is missing");
     }
@@ -880,9 +902,9 @@ fn personal_item(a: &Args) -> R {
 pub const CMDS: &[(&str, H)] = &[
     // ---- documents
     ("FileNew", |wp, _| {
+        no_sub_editor(wp)?;
         let k = free_doc(wp)?;
-        wp.switch_to(k);
-        ok()
+        switch(wp, k)
     }),
     ("FileOpen", |wp, a| open_file(wp, &a.s(0), false)),
     ("FileOpenAsCopy", |wp, a| open_file(wp, &a.s(0), true)),
@@ -898,17 +920,19 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     ("Close", |wp, _| close(wp)),
     ("ClearDoc", |wp, _| {
+        no_sub_editor(wp)?;
         discard(wp, wp.cur);
         wp.after_edit();
         ok()
     }),
     ("CloseAllDocuments", |wp, _| {
+        no_sub_editor(wp)?;
         for k in 0..wp.docs.len() {
             if wp.doc_in_use(k) {
                 discard(wp, k);
             }
         }
-        wp.switch_to(0);
+        switch(wp, 0)?;
         wp.prev = 1;
         wp.after_edit();
         ok()
@@ -919,8 +943,7 @@ pub const CMDS: &[(&str, H)] = &[
         if !(0..wp.docs.len() as i64).contains(&k) {
             return err("Invalid parameter");
         }
-        wp.switch_to(k as usize);
-        ok()
+        switch(wp, k as usize)
     }),
     ("WindowNext", |wp, _| window_step(wp, false)),
     ("WindowPrevious", |wp, _| window_step(wp, true)),
@@ -1294,6 +1317,82 @@ pub const CMDS: &[(&str, H)] = &[
     ("QuickFinderGenerate", |wp, _| {
         let last = crate::quickfinder::load_defs().1;
         qf_generate(wp, &last, true)
+    }),
+    // Index Options of a definition: numbers, documents only, manual update, what is taken, the level, files left out
+    ("QuickFinderOptions", |_, a| {
+        use crate::quickfinder::{Content, Level};
+        let mut d = qf_def(&a.s(1))?;
+        let yes = |i: usize, d: bool| match a.int_or(i, i64::from(d)) {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => err("Invalid parameter"),
+        };
+        d.numbers = yes(2, d.numbers)?;
+        d.docs_only = yes(3, d.docs_only)?;
+        d.manual = yes(4, d.manual)?;
+        if a.has(5) {
+            d.content = match a.int(5) {
+                1 => Content::Entire,
+                2 => Content::EntireSummary,
+                3 => Content::Text,
+                4 => Content::Summary,
+                5 => Content::Filename,
+                _ => return err("Invalid parameter"),
+            };
+        }
+        if a.has(6) {
+            // (Field and Record are levels of merge data files: not here)
+            d.level = match a.int(6) {
+                1 => Level::Line,
+                2 => Level::Sentence,
+                3 => Level::Paragraph,
+                4 => Level::Page,
+                5 => Level::HardPage,
+                8 => Level::Document,
+                _ => return err("Invalid parameter"),
+            };
+        }
+        if a.has(7) {
+            d.exclude = a.s(7).trim().to_string();
+        }
+        crate::quickfinder::store_def(d);
+        ok()
+    }),
+    // Search Setup of the QuickFinder box, and where it searches
+    ("QuickFinderWPDocsOnly", |_, a| {
+        let y = a.on(0, true);
+        crate::qfsearch::change_spec(|s| s.docs_only = y);
+        ok()
+    }),
+    ("QuickFinderDocSummary", |_, a| {
+        let y = a.on(0, true);
+        crate::qfsearch::change_spec(|s| s.summary = y);
+        ok()
+    }),
+    ("QuickFinderDefaultDocSummary", |_, a| {
+        let y = a.on(0, true);
+        crate::qfsearch::change_spec(|s| s.default_summary = y);
+        ok()
+    }),
+    ("QuickFinderResultsLevels", |_, a| match a.int(0) {
+        n @ 1..=9 => {
+            crate::qfsearch::change_spec(|s| s.levels = n as u8);
+            crate::qfsearch::keep_levels();
+            ok()
+        }
+        _ => err("Invalid parameter"),
+    }),
+    ("QuickFinderSearchIn", |_, a| {
+        use crate::qfsearch::In;
+        let scope = match a.int(0) {
+            0 => In::Dir,
+            1 => In::Tree,
+            2 => In::Drive,
+            3 => In::Index,
+            _ => return err("Invalid parameter"),
+        };
+        crate::qfsearch::change_spec(|s| s.scope = scope);
+        ok()
     }),
     ("QuickFinderMark", |wp, a| match a.int_or(2, 0) {
         0 => qf_def(&a.s(1)).map(|_| Val::Nil),
@@ -1809,6 +1908,27 @@ mod tests {
             start(&mut w, bad);
             assert!(last_error(&w).is_some(), "{bad}");
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// QuickFinder: the options of an index, Search Setup and where to search.
+    #[test]
+    fn mac6c_files_quickfinder_options() {
+        use crate::quickfinder::{Content, Level};
+        let d = dir("qfo");
+        crate::quickfinder::set_test_root(d.clone());
+        played("QuickFinderDefine(Personal!;\"Letters\";\"letters\") QuickFinderOptions(Personal!;\"Letters\";DontIncludeNumbers!;IndexAllFiles!;ManualUpdateOnly!;IncludeTextOnly!;LevelPara!;\"*.bak\")");
+        let x = crate::quickfinder::load_defs().0.into_iter().find(|x| x.name == "Letters").unwrap();
+        assert_eq!((x.numbers, x.docs_only, x.manual, x.content, x.level, x.exclude.as_str()), (false, false, true, Content::Text, Level::Paragraph, "*.bak"));
+        let mut w = wp();
+        start(&mut w, "QuickFinderOptions(Personal!;\"Letters\";1;1;0;1;LevelRecord!)");
+        assert_eq!(last_error(&w).as_deref(), Some("Invalid parameter"));
+        played("QuickFinderWPDocsOnly(Yes!) QuickFinderDocSummary(Yes!) QuickFinderDefaultDocSummary(Yes!) QuickFinderResultsLevels(5) QuickFinderSearchIn(1)");
+        let sp = crate::qfsearch::spec();
+        assert_eq!((sp.docs_only, sp.summary, sp.default_summary, sp.levels, sp.scope), (true, true, true, 5, crate::qfsearch::In::Tree));
+        let mut w = wp();
+        start(&mut w, "QuickFinderResultsLevels(10)");
+        assert!(last_error(&w).is_some());
         let _ = std::fs::remove_dir_all(&d);
     }
 

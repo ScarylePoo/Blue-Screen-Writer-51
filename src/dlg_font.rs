@@ -922,12 +922,12 @@ mod tests {
         has_all(&s, &["┌─Document Margins", "│ 1. Left Margin", "│ 4. Bottom Margin", "┌─Paragraph Margins", "│ 8. Paragraph Spacing"]);
         let row = |s: &str, w: &str| s.lines().position(|l| l.contains(w)).unwrap_or_else(|| panic!("no {w} in\n{s}"));
         // the bottom of the last frame stands right above the buttons
-        assert_eq!(row(&s, "Close") - 1, s.lines().collect::<Vec<_>>().iter().rposition(|l| l.contains("└───")).unwrap(), "{s}");
+        assert_eq!(row(&s, "Cancel") - 1, s.lines().collect::<Vec<_>>().iter().rposition(|l| l.contains("└───")).unwrap(), "{s}");
         let s = screen(&open(F::Format, "1"));
-        has_all(&s, &["┌─Hyphenation", "6. Hyphenation", "7. Hyphenation Zone", "1. Tab Set", "8. Line Height"]);
+        has_all(&s, &["┌─Hyphenation", "6. [ ] Hyphenation", "7. Hyphenation Zone", "1. Tab Set", "8. Line Height"]);
         let s = screen(&open(F::Format, "3"));
-        has_all(&s, &["┌─Center Page (Top to Bottom)", "2. Center Current Page", "3. Center Pages", "┌─Paper Sizes", "4. Paper Size/Type...", "7. Envelope", "8. Double-sided Printing", "9. Suppress", "┌─F. Force Page", "( ) Odd"]);
-        assert!(s.lines().count() <= 25 && row(&s, "Close") < 25, "{s}");
+        has_all(&s, &["┌─Center Page (Top to Bottom)", "2. [ ] Center Current Page", "3. [ ] Center Pages", "┌─Paper Sizes", "4. Paper Size/Type...", "7. Envelope", "8. Double-sided Printing", "9. Suppress", "┌─F. Force Page", "( ) Odd"]);
+        assert!(s.lines().count() <= 25 && row(&s, "Cancel") < 25, "{s}");
         // a short screen: the same items without the frames
         let mut wp = open(F::Format, "2");
         wp.rows = 16;

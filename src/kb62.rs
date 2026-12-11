@@ -196,13 +196,9 @@ impl KbMap {
                 let cx = x + 13 + c;
                 let key = map_key(r, c).unwrap();
                 let def = s.defs.iter().find(|d| d.key == key);
-                let words = match def {
-                    Some(d) => d.words.clone(),
-                    None => crate::wpk::default_word(&key).filter(|&w| w != 0xFFFF).map(|w| vec![w]).unwrap_or_default(),
-                };
                 let sel = (r, c) == (srow, scol);
                 g.put(cx, row, ch, if sel { dlg::SEL } else { dlg::BOX });
-                g.put(cx, row + 1, map_char(&words), if def.is_some() { dlg::MN } else { dlg::BOX });
+                g.put(cx, row + 1, def_char(def, s.v6, &key), if def.is_some() { dlg::MN } else { dlg::BOX });
                 wp.hit(row, cx, cx + 1, HitAction::Select(r * 100 + c));
                 wp.hit(row + 1, cx, cx + 1, HitAction::Select(r * 100 + c));
                 if sel {
@@ -220,8 +216,8 @@ impl KbMap {
             if let Some(d) = s.defs.iter().find(|d| d.key == key) {
                 g.text(x + 18, y + 17, &action_text(d).chars().take(16).collect::<String>(), dlg::BOX);
                 g.text(x + 36, y + 17, &d.desc.chars().take(w.saturating_sub(38)).collect::<String>(), dlg::BOX);
-            } else if let Some(wd) = crate::wpk::default_word(&key).filter(|&wd| wd != 0xFFFF && wd != 0) {
-                g.text(x + 18, y + 17, &word_name(wd), dlg::BOX);
+            } else if let Some(n) = original_name(s.v6, &key) {
+                g.text(x + 18, y + 17, &n.chars().take(16).collect::<String>(), dlg::BOX);
                 g.text(x + 36, y + 17, "(original)", dlg::BOX);
             }
         }
@@ -487,7 +483,7 @@ mod tests {
 
     fn defs() -> Vec<KeyDef> {
         let alt = |c: char| KeyIn { k: K::Char(c), m: Mods { alt: true, ..Default::default() } };
-        vec![KeyDef { key: alt('q'), words: vec![b'@' as u16], desc: "at".into() }, KeyDef { key: alt('w'), words: vec![b'h' as u16, b'i' as u16], desc: "greeting".into() }]
+        vec![KeyDef::new(alt('q'), vec![b'@' as u16], "at"), KeyDef::new(alt('w'), vec![b'h' as u16, b'i' as u16], "greeting")]
     }
 
     fn click(wp: &mut Wp, label: &str) {

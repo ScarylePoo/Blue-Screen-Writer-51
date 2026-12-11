@@ -208,13 +208,15 @@ fn color_row(c: &Color, hls: bool) -> String {
 
 /// Color Printing Palette: the list of palettes.
 pub fn list() -> Box<dyn Screen> {
-    Box::new(PaletteList { sel: 0, top: 0, search: None })
+    Box::new(PaletteList { sel: 0, top: 0, search: None, focus: crate::dlg::Focus::new(0) })
 }
 
 struct PaletteList {
     sel: usize,
     top: usize,
     search: Option<String>,
+    /// (6.2 box) the list, a choice or Close (`fontsetup::focus_key`)
+    focus: crate::dlg::Focus,
 }
 
 const LIST_KEYS: [(char, &str); 8] = [('1', "~Select"), ('2', "~Create..."), ('3', "~Edit..."), ('4', "~Delete"), ('5', "~Rename..."), ('6', "Cop~y..."), ('N', "~Name Search"), ('U', "Display ~Units")];
@@ -226,7 +228,7 @@ fn set_palette(wp: &mut Wp, name: &str) {
 
 fn edit(wp: &Wp, name: &str) -> Outcome {
     match load(name) {
-        Some(p) if name != STANDARD => Outcome::Push(Box::new(PaletteEdit { pal: Rc::new(RefCell::new(p)), sel: 0, top: 0, search: None, hls: wp.settings.font.hls })),
+        Some(p) if name != STANDARD => Outcome::Push(Box::new(PaletteEdit { pal: Rc::new(RefCell::new(p)), sel: 0, top: 0, search: None, hls: wp.settings.font.hls, focus: crate::dlg::Focus::new(0) })),
         _ => Outcome::Keep,
     }
 }
@@ -243,6 +245,9 @@ impl Screen for PaletteList {
         if double { self.input(wp, &Input::Char('1')) } else { Outcome::Keep }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if let Some(keys) = crate::fontsetup::focus_key(&mut self.focus, i, &LIST_KEYS, self.search.is_some()) {
+            return crate::fontsetup::feed(self, wp, keys);
+        }
         let names = names();
         self.sel = self.sel.min(names.len() - 1);
         let cur = names[self.sel].clone();
@@ -263,7 +268,7 @@ impl Screen for PaletteList {
                                 return None;
                             }
                             let hls = wp.settings.font.hls;
-                            Some(Box::new(PaletteEdit { pal: Rc::new(RefCell::new(p)), sel: 0, top: 0, search: None, hls }) as Box<dyn Screen>)
+                            Some(Box::new(PaletteEdit { pal: Rc::new(RefCell::new(p)), sel: 0, top: 0, search: None, hls, focus: crate::dlg::Focus::new(0) }) as Box<dyn Screen>)
                         }
                         Err(m) => {
                             wp.flash(m);
@@ -335,7 +340,7 @@ impl Screen for PaletteList {
         let rows: Vec<String> = names.iter().map(|n| format!("{} {n}", if n.eq_ignore_ascii_case(&used) { '*' } else { ' ' })).collect();
         let info = format!("* = in use.  Color Display Units: {}", units(wp.settings.font.hls));
         let title = if crate::dlg::on() { "Color Printing Palette" } else { "Font: Color Printing Palettes" };
-        crate::fontsetup::draw_list(wp, g, title, "Color Printing Palettes", &rows, self.sel.min(names.len() - 1), self.top, &LIST_KEYS, &info, self.search.as_deref());
+        crate::fontsetup::draw_list_focus(wp, g, title, "Color Printing Palettes", &rows, self.sel.min(names.len() - 1), self.top, &LIST_KEYS, &info, self.search.as_deref(), self.focus);
     }
 }
 
@@ -346,6 +351,7 @@ struct PaletteEdit {
     top: usize,
     search: Option<String>,
     hls: bool,
+    focus: crate::dlg::Focus,
 }
 
 const EDIT_KEYS: [(char, &str); 5] = [('1', "~Add..."), ('2', "~Edit..."), ('3', "~Delete"), ('N', "~Name Search"), ('U', "Display ~Units")];
@@ -402,6 +408,9 @@ impl Screen for PaletteEdit {
         if double { self.input(wp, &Input::Char('2')) } else { Outcome::Keep }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if let Some(keys) = crate::fontsetup::focus_key(&mut self.focus, i, &EDIT_KEYS, self.search.is_some()) {
+            return crate::fontsetup::feed(self, wp, keys);
+        }
         let n = self.pal.borrow().colors.len();
         self.sel = self.sel.min(n.saturating_sub(1));
         if self.search.is_none() {
@@ -437,7 +446,7 @@ impl Screen for PaletteEdit {
         let rows: Vec<String> = p.colors.iter().map(|c| color_row(c, self.hls)).collect();
         let info = format!("Palette: {}.  Units: {}", p.name, units(self.hls));
         let title = if crate::dlg::on() { "Edit Color Printing Palette" } else { "Font: Edit Color Printing Palette" };
-        crate::fontsetup::draw_list(wp, g, title, "Colors", &rows, self.sel.min(rows.len().saturating_sub(1)), self.top, &EDIT_KEYS, &info, self.search.as_deref());
+        crate::fontsetup::draw_list_focus(wp, g, title, "Colors", &rows, self.sel.min(rows.len().saturating_sub(1)), self.top, &EDIT_KEYS, &info, self.search.as_deref(), self.focus);
     }
 }
 
@@ -445,7 +454,7 @@ impl Screen for PaletteEdit {
 /// (None: the Standard palette, whose screen is that of 5.1).
 pub fn pick(wp: &Wp) -> Option<Box<dyn Screen>> {
     let p = in_use(wp);
-    (p.name != STANDARD).then(|| Box::new(ColorPick { pal: p, sel: 0, top: 0, search: None }) as Box<dyn Screen>)
+    (p.name != STANDARD).then(|| Box::new(ColorPick { pal: p, sel: 0, top: 0, search: None, focus: crate::dlg::Focus::new(0) }) as Box<dyn Screen>)
 }
 
 struct ColorPick {
@@ -453,6 +462,7 @@ struct ColorPick {
     sel: usize,
     top: usize,
     search: Option<String>,
+    focus: crate::dlg::Focus,
 }
 
 const PICK_KEYS: [(char, &str); 3] = [('1', "~Select"), ('O', "~Other..."), ('N', "~Name Search")];
@@ -469,6 +479,9 @@ impl Screen for ColorPick {
         if double { self.input(wp, &Input::Char('1')) } else { Outcome::Keep }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if let Some(keys) = crate::fontsetup::focus_key(&mut self.focus, i, &PICK_KEYS, self.search.is_some()) {
+            return crate::fontsetup::feed(self, wp, keys);
+        }
         let n = self.pal.colors.len();
         if self.search.is_none() {
             match i {
@@ -494,7 +507,7 @@ impl Screen for ColorPick {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let rows: Vec<String> = self.pal.colors.iter().map(|c| color_row(c, wp.settings.font.hls)).collect();
         let info = format!("Palette: {}", self.pal.name);
-        crate::fontsetup::draw_list(wp, g, "Print Color", "Palette Colors", &rows, self.sel, self.top, &PICK_KEYS, &info, self.search.as_deref());
+        crate::fontsetup::draw_list_focus(wp, g, "Print Color", "Palette Colors", &rows, self.sel, self.top, &PICK_KEYS, &info, self.search.as_deref(), self.focus);
     }
 }
 

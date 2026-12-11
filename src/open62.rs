@@ -10,6 +10,7 @@ use crate::ui::{HitAction, Outcome, Screen, ScreenKind, Wp};
 use std::path::{Path, PathBuf};
 
 /// A one-line text field of a box.
+#[derive(Clone)]
 pub struct Field {
     pub text: Vec<char>,
     pub pos: usize,
@@ -27,6 +28,14 @@ impl Field {
     }
     pub fn string(&self) -> String {
         self.text.iter().collect()
+    }
+    /// Is the text still the suggestion (selected: what is typed replaces it)?
+    pub fn fresh(&self) -> bool {
+        self.fresh
+    }
+    /// The text as typed (not a suggestion), the cursor at its end.
+    pub fn typed(s: &str) -> Field {
+        Field { fresh: false, ..Field::new(s) }
     }
     /// A key of the field; false: not one of its keys.
     pub fn key(&mut self, i: &Input) -> bool {
@@ -109,11 +118,15 @@ pub fn list_move(sel: &mut usize, n: usize, i: &Input) -> bool {
 }
 
 /// The current document if it is not in use, else the first one that is
-/// not: made the current one.  False (with a message): all are in use.
+/// not: made the current one.  False (with a message): all are in use,
+/// or a footnote, header or other sub-editor is open.
 pub fn free_doc(wp: &mut Wp) -> bool {
+    if wp.refuse_in_sub_editor() {
+        return false;
+    }
     if wp.doc_in_use(wp.cur) {
         match (0..wp.docs.len()).find(|&k| !wp.doc_in_use(k)) {
-            Some(k) => wp.switch_to(k),
+            Some(k) => return wp.switch_to(k),
             None => {
                 wp.flash("ERROR: All documents are in use — exit one first (F7)");
                 return false;
@@ -134,14 +147,21 @@ struct OpenBox {
     recent: Vec<PathBuf>,
     /// the list of the files opened last is open, on this entry
     list: Option<usize>,
+    /// the place with the focus (`PLACES`)
+    focus: dlg::Focus,
 }
+
+/// The places of the focus: the field, Method, Templates, File Manager,
+/// QuickList, OK, Cancel; what Enter (or Space) on each of the buttons does.
+const PLACES: usize = 7;
+const PLACE_KEYS: [Func; 5] = [Func::Indent, Func::List, Func::Bold, Func::Enter, Func::Cancel];
 
 /// Shift-F10 in the 6.x interface.
 pub fn open(wp: &mut Wp) {
     let mut recent: Vec<PathBuf> = crate::recent::recent_files(wp).into_iter().take(LAST).collect();
     // (and the patterns and directories typed here before: they bring their File List)
     recent.extend(crate::fileprompt::history(wp, KIND).into_iter().filter(|s| s.contains(['*', '?'])).take(LAST).map(PathBuf::from));
-    wp.push(Box::new(OpenBox { name: Field::new(""), method: 0, recent, list: None }));
+    wp.push(Box::new(OpenBox { name: Field::new(""), method: 0, recent, list: None, focus: dlg::Focus::new(0) }));
 }
 
 /// Open `p` by `method`: 0 into a document not in use, 1 into the current
@@ -188,6 +208,13 @@ pub fn open_file(wp: &mut Wp, p: &Path, method: usize) {
     }
 }
 
+/// A key that would type into (or delete from) a text field: in the
+/// boxes of 6.2 it does nothing while the focus is on a button or a
+/// choice, not on the field (checked on the real program).
+pub fn types_into_field(i: &Input) -> bool {
+    matches!(i, Input::Char(_) | Input::Func(Func::Backspace | Func::Del | Func::DelWord | Func::DelEol))
+}
+
 /// (the names typed in the box, for its list with the files opened last)
 const KIND: &str = "open";
 
@@ -227,6 +254,26 @@ impl Screen for OpenBox {
             }
             return Outcome::Keep;
         }
+        // the focus: Tab and Shift-Tab go round the field, Method, the
+        // buttons; in Method Up and Down choose, Left and Right go on; on
+        // a button the arrows go on too, Enter or Space presses it
+        let at = self.focus.at;
+        if at == 1 && matches!(i, Input::Func(Func::Up | Func::Down)) {
+            let n = METHODS.len();
+            self.method = if *i == Input::Func(Func::Down) { (self.method + 1) % n } else { (self.method + n - 1) % n };
+            return Outcome::Keep;
+        }
+        if matches!(i, Input::Func(Func::Tab | Func::MarRel)) || at != 0 && dlg::focus_step(i).is_some() {
+            self.focus.key(i, PLACES);
+            return Outcome::Keep;
+        }
+        if at >= 2 && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+            self.focus.at = 0;
+            return self.input(wp, &Input::Func(PLACE_KEYS[at - 2]));
+        }
+        if at == 1 && *i == Input::Char(' ') {
+            return Outcome::Keep;
+        }
         match i {
             Input::Func(Func::Retrieve) => self.method = (self.method + 1) % METHODS.len(),
             Input::Func(Func::Down | Func::Up) => {
@@ -261,6 +308,8 @@ impl Screen for OpenBox {
                 return Outcome::Close;
             }
             Input::Func(Func::Cancel | Func::Esc) => return Outcome::Close,
+            // (as in 6.2: typing goes nowhere while the focus is away from the field)
+            _ if at != 0 && types_into_field(i) => {}
             _ => {
                 self.name.key(i);
             }
@@ -285,28 +334,42 @@ impl Screen for OpenBox {
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, TITLES[self.method]);
         // the name, with the arrow of the list of the files opened last
-        let (fx, fw) = (x + 17, w - 21);
+        let (fx, fw) = (x + 17, w.saturating_sub(21));
         dlg::inner(g, fx, y + 1, fw, 3, "");
         g.text_mn(x + 7, y + 2, "~Filename:", dlg::BOX, dlg::MN);
         g.put(fx + fw - 2, y + 2, '↓', dlg::BOX);
         wp.hit(y + 2, fx + fw - 3, fx + fw - 1, HitAction::Input(Input::Func(Func::Down)));
-        let cursor = self.name.draw(g, fx + 2, y + 2, fw - 5);
+        let cursor = self.name.draw(g, fx + 2, y + 2, fw.saturating_sub(5));
         g.text(x + 4, y + 4, "Current Dir:", dlg::BOX);
-        g.text(x + 18, y + 4, &wp.cwd.display().to_string().chars().take(w - 22).collect::<String>(), dlg::BOX);
+        g.text(x + 18, y + 4, &wp.cwd.display().to_string().chars().take(w.saturating_sub(22)).collect::<String>(), dlg::BOX);
         // the method
         dlg::inner(g, x + 2, y + 6, 41, 5, "Method (Shft+F10 to change)");
+        let fo = self.focus;
+        let mut cursor = cursor;
         for (k, m) in METHODS.iter().enumerate() {
             let c = g.text(x + 7, y + 7 + k, if k == self.method { "(•) " } else { "( ) " }, dlg::BOX);
-            g.text_mn(c, y + 7 + k, m, dlg::BOX, dlg::MN);
+            dlg::label(g, c, y + 7 + k, m, fo.is(1) && k == self.method);
             wp.hit(y + 7 + k, x + 3, x + 42, HitAction::Select(100 + k));
+            if fo.is(1) && k == self.method {
+                cursor = (x + 8, y + 7 + k);
+            }
         }
-        for (row, label, key) in [(y + 5, "Templates...    F4", Func::Indent), (y + 7, "File Manager... F5", Func::List), (y + 9, "QuickList...    F6", Func::Bold)] {
+        for (n, (row, label, key)) in [(y + 5, "Templates...    F4", Func::Indent), (y + 7, "File Manager... F5", Func::List), (y + 9, "QuickList...    F6", Func::Bold)].into_iter().enumerate() {
             let bx = x + w - 23;
-            let e = g.text(bx, row, label, dlg::BOX);
+            let e = g.text(bx, row, label, if fo.is(2 + n) { dlg::SEL } else { dlg::BOX });
             wp.hit(row, bx, e, HitAction::Input(Input::Func(key)));
+            if fo.is(2 + n) {
+                cursor = (bx, row);
+            }
         }
-        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", true, Input::Func(Func::Enter));
-        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", false, Input::Func(Func::Cancel));
+        let ok = !(2..=4).contains(&fo.at) && !fo.is(6);
+        let b = dlg::button(wp, g, x + w - 20, y + h - 2, "OK", ok, Input::Func(Func::Enter));
+        dlg::button(wp, g, b + 2, y + h - 2, "Cancel", fo.is(6), Input::Func(Func::Cancel));
+        match fo.at {
+            5 => cursor = (x + w - 19, y + h - 2),
+            6 => cursor = (b + 3, y + h - 2),
+            _ => {}
+        }
         g.cursor = Some(cursor);
         if let Some(sel) = self.list {
             let items: Vec<String> = self.recent.iter().map(|p| p.display().to_string()).collect();

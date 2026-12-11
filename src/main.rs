@@ -48,6 +48,7 @@ mod fileio;
 mod fmt;
 mod fmtdocx;
 mod fmtlayout;
+mod fmtbox62;
 mod fmtmenu;
 mod fmtpage;
 mod fmt_abw;
@@ -99,6 +100,8 @@ mod dragblock;
 mod gfxmouse;
 mod mac6;
 mod mac6_conv;
+mod mac6_dec;
+mod mac6_ids;
 mod mac6_table;
 #[cfg(test)]
 mod mac6_tests;
@@ -121,6 +124,7 @@ mod macprint;
 mod math;
 mod merge;
 mod menubar;
+mod move62;
 mod menus;
 mod mono;
 mod movepend;
@@ -220,6 +224,7 @@ mod tables;
 mod templates;
 mod tabset;
 mod track;
+mod chdir62;
 mod doclist;
 mod revisions;
 mod ui;
@@ -235,6 +240,16 @@ mod wtools;
 mod wtools_tests;
 #[cfg(test)]
 mod focus206_tests;
+#[cfg(test)]
+mod boxes207_tests;
+#[cfg(test)]
+mod pagenum207_tests;
+#[cfg(test)]
+mod review207_tests;
+#[cfg(test)]
+mod tiny207_tests;
+#[cfg(test)]
+mod fmtbox62_tests;
 
 use keys::{Func, Input, K, KeyIn, Mods};
 use std::path::PathBuf;
@@ -257,13 +272,13 @@ pub fn dispatch_key(wp: &mut Wp, ki: KeyIn) {
             Some(wpk::KeyAction::Macro6 { name, src }) => {
                 let (name, src) = (name.clone(), src.clone());
                 match src {
-                    Some(src) => {
+                    Ok(src) => {
                         if let Err(e) = mac6_vm::run_source(wp, &name, &src) {
                             let first = e.first().map(|e| format!(" (line {}: {})", e.line, e.msg)).unwrap_or_default();
                             wp.flash(&format!("ERROR: The macro {name} of the keyboard cannot be played{first}"));
                         }
                     }
-                    None => wp.flash(&format!("ERROR: The macro {name} of the keyboard is in compiled form only and cannot be played")),
+                    Err(why) => wp.flash(&format!("ERROR: The macro {name} of the keyboard cannot be played: {why}")),
                 }
                 return;
             }

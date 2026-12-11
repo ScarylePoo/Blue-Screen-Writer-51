@@ -531,6 +531,10 @@ fn start_server(dir: &Path, port: u16) -> Result<(), Fail> {
     let Some(jar) = find_jar(dir) else {
         return Err(Fail::Other(format!("ERROR: {JAR} not found in {}", dir.display())));
     };
+    // (a test or a scripted run starts no Java)
+    if cfg!(test) || crate::links::HEADLESS.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(Fail::Other("LanguageTool is not started in a headless run".into()));
+    }
     let mut g = SERVER.lock().unwrap();
     if let Some(c) = g.as_mut() {
         if matches!(c.try_wait(), Ok(None)) {

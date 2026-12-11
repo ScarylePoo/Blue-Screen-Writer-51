@@ -120,12 +120,117 @@ fn summary_pages(wp: &Wp) -> Vec<Page> {
     crate::page::build_pages(&ed.doc, &ed.layout, &m)
 }
 
+/// What a page answers to in the "Page(s):" list of 5.1: its section
+/// (each New Page Number after the first page starts the next one) and
+/// its number as it prints (`iv` on a page numbered in Roman numerals).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageKey {
+    pub section: u32,
+    pub text: String,
+}
+
+/// The keys of the `n` pages of the document on screen; None where a
+/// sheet holds several pages (labels, a booklet).
+pub fn page_keys(wp: &mut Wp, n: usize) -> Option<Vec<PageKey>> {
+    let e = wp.ed();
+    e.ensure_layout();
+    let infos = crate::fmt::page_infos(&e.doc, &e.layout);
+    if infos.len() != n || crate::pagex::booklet() {
+        return None;
+    }
+    let mut renumbered = vec![false; n];
+    for l in &e.layout.lines {
+        let p = (l.page.max(1) as usize - 1).min(n.saturating_sub(1));
+        let new = e.doc.els[l.start.min(e.doc.els.len())..l.end.min(e.doc.els.len())].iter().any(|x| {
+            matches!(x, crate::doc::El::Code(crate::doc::Code::PageNumber(_) | crate::doc::Code::Fmt(crate::fmt::Fmt::PgNumRoman(_) | crate::fmt::Fmt::PgNum { which: 0, op: crate::fmt::NumOp::Set(_) })))
+        });
+        renumbered[p] |= new;
+    }
+    let mut section = 1;
+    Some(
+        infos
+            .iter()
+            .enumerate()
+            .map(|(k, i)| {
+                if k > 0 && renumbered[k] {
+                    section += 1;
+                }
+                PageKey { section, text: i.num_text() }
+            })
+            .collect(),
+    )
+}
+
+/// The pages the "Page(s):" answer of 5.1 names (checked on 5.1): pages
+/// by the numbers they print with (`iv` for a Roman one), `2:5` page 5 of
+/// the second section; a number alone is the first page with it, `5-9`
+/// runs from that page to the first page numbered 9 after it (to the last
+/// page where there is none after it, as in `3-1`), `-9` from the first
+/// page, `5-` to the last; `03` is page 3, and there is no page 0.
+pub fn select_51(m: &Multi, keys: &[PageKey], nums: &[[u32; 4]]) -> Vec<usize> {
+    if m.only_summary || keys.is_empty() {
+        return vec![];
+    }
+    let n = keys.len();
+    let s = m.ranges[0].trim();
+    // (nothing typed, `all` or `(all)`: every page)
+    let mut on = vec![ranges(s).is_none(); n];
+    let find = |tok: &str, from: usize| -> Option<usize> {
+        let tok = tok.trim();
+        let (sec, t) = match tok.split_once(':') {
+            Some((a, b)) => (Some(a.trim().parse::<u32>().ok()?), b.trim()),
+            None => (None, tok),
+        };
+        if t.is_empty() {
+            return None;
+        }
+        // (`03` is page 3)
+        let t = if t.bytes().all(|b| b.is_ascii_digit()) { &t[t.len() - t.trim_start_matches('0').len().max(1)..] } else { t };
+        (from..n).find(|&i| sec.is_none_or(|s| keys[i].section == s) && keys[i].text.eq_ignore_ascii_case(t))
+    };
+    for part in s.split([',', ' ', ';']).filter(|p| !p.is_empty()) {
+        match part.split_once('-') {
+            Some((a, b)) => {
+                let Some(first) = (if a.trim().is_empty() { Some(0) } else { find(a, 0) }) else { continue };
+                let last = if b.trim().is_empty() { n - 1 } else { find(b, first).unwrap_or(n - 1) };
+                on[first..=last].iter_mut().for_each(|x| *x = true);
+            }
+            None => {
+                if let Some(i) = find(part, 0) {
+                    on[i] = true;
+                }
+            }
+        }
+    }
+    let parity = |i: usize| m.odd_even == 0 || nums.get(i).is_some_and(|x| x[0] % 2 == (m.odd_even == 1) as u32);
+    let mut v: Vec<usize> = (0..n).filter(|&i| on[i] && parity(i)).collect();
+    if m.descending {
+        v.reverse();
+    }
+    v
+}
+
 /// Print what Multiple Pages asks for.
 pub fn print_multi(wp: &mut Wp, m: &Multi) {
+    print_multi_in(wp, m, false)
+}
+
+/// Print what "Page(s):" of 5.1 asks for (the pages by their numbers and
+/// sections, `select_51`).
+pub fn print_multi_51(wp: &mut Wp, m: &Multi) {
+    print_multi_in(wp, m, true)
+}
+
+fn print_multi_in(wp: &mut Wp, m: &Multi, five: bool) {
     let (pages, nums) = numbered_pages(wp);
+    let keys = if five { page_keys(wp, pages.len()) } else { None };
     let mut out = if m.summary { summary_pages(wp) } else { vec![] };
     let mut pages: Vec<Option<Page>> = pages.into_iter().map(Some).collect();
-    for k in select(m, &nums) {
+    let chosen = match &keys {
+        Some(k) => select_51(m, k, &nums),
+        None => select(m, &nums),
+    };
+    for k in chosen {
         out.extend(pages[k].take());
     }
     if out.is_empty() {
@@ -137,12 +242,15 @@ pub fn print_multi(wp: &mut Wp, m: &Multi) {
 }
 
 /// The Print Multiple Pages box of 6.x.
-pub struct MultiBox;
+pub struct MultiBox {
+    /// The focus: 0 … 7 the choices, 8 OK, 9 Cancel.
+    focus: crate::dlg::Focus,
+}
 
 impl MultiBox {
     pub fn open() -> Box<dyn Screen> {
         MULTI.with(|m| *m.borrow_mut() = Multi::default());
-        Box::new(MultiBox)
+        Box::new(MultiBox { focus: crate::dlg::Focus::new(8) })
     }
 }
 
@@ -150,6 +258,14 @@ const RANGE_LABELS: [&str; 4] = ["~Page/Label Range:", "~Secondary Page(s):", "~
 
 impl Screen for MultiBox {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // Tab, Shift-Tab and the arrows move the focus; Enter or Space acts on it
+        if self.focus.key(i, 10) {
+            return Outcome::Keep;
+        }
+        if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.focus.at != 8 {
+            let k = if self.focus.at == 9 { Input::Func(Func::Cancel) } else { Input::Char((b'1' + self.focus.at as u8) as char) };
+            return self.input(wp, &k);
+        }
         let c = match i {
             Input::Func(Func::Enter | Func::Exit) => {
                 let m = MULTI.with(|m| m.borrow().clone());
@@ -200,9 +316,10 @@ impl Screen for MultiBox {
         let (w, h) = (48.min(g.cols), 16.min(g.rows));
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, "Print Multiple Pages");
+        let at = self.focus.at;
         let line = |g: &mut Grid, row: usize, key: char, label: &str, val: &str| {
             let c = g.text(x + 2, row, &format!("{key}. "), MN);
-            let e = g.text_mn(c, row, label, BOX, MN);
+            let e = dlg::label(g, c, row, label, key.to_digit(10) == Some(at as u32 + 1));
             let e = if val.is_empty() { e } else { g.text(e + 2, row, &val.chars().take((x + w).saturating_sub(e + 4)).collect::<String>(), BOX) };
             wp.hit(row, x + 2, e, HitAction::Input(Input::Char(key)));
         };
@@ -216,9 +333,15 @@ impl Screen for MultiBox {
         line(g, y + 10, '7', &check(crate::pagex::booklet(), "Print as ~Booklet"), "");
         line(g, y + 11, '8', &check(m.descending, "Descending Order (~Last Page First)"), "");
         let by = y + h - 2;
-        let e = dlg::button(wp, g, x + w - 20, by, "OK", true, Input::Func(Func::Enter));
-        dlg::button(wp, g, e + 2, by, "Cancel", false, Input::Func(Func::Cancel));
-        g.cursor = Some((x + w - 19, by));
+        let e = dlg::button(wp, g, x + w - 20, by, "OK", at != 9, Input::Func(Func::Enter));
+        dlg::button(wp, g, e + 2, by, "Cancel", at == 9, Input::Func(Func::Cancel));
+        g.cursor = Some(match at {
+            9 => (e + 3, by),
+            0..=3 => (x + 5, y + 2 + at),
+            4 => (x + 5, y + 7),
+            5..=7 => (x + 5, y + 4 + at),
+            _ => (x + w - 19, by),
+        });
     }
 }
 
@@ -335,10 +458,27 @@ pub(crate) fn queue_name(wp: &Wp) -> String {
 }
 
 /// The Output Options box of 6.x.
-pub struct OutputBox;
+pub struct OutputBox {
+    /// the place with the focus: the five items, Close (where it starts)
+    focus: crate::dlg::Focus,
+}
+
+impl OutputBox {
+    pub fn new() -> OutputBox {
+        OutputBox { focus: crate::dlg::Focus::new(5) }
+    }
+}
 
 impl Screen for OutputBox {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // the focus: Tab, Shift-Tab and the arrows; Enter or Space on an item chooses it
+        if self.focus.key(i, 6) {
+            return Outcome::Keep;
+        }
+        if self.focus.at < 5 && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+            let k = char::from(b'1' + self.focus.at as u8);
+            return self.input(wp, &Input::Char(k));
+        }
         match i {
             Input::Char('s' | 'S' | '1') => crate::setup::change(wp, |s| s.print_collate = true),
             Input::Char('g' | 'G' | '2') => crate::setup::change(wp, |s| s.print_collate = false),
@@ -353,9 +493,13 @@ impl Screen for OutputBox {
         let (w, h) = (60.min(g.cols), 13.min(g.rows));
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, "Output Options");
+        let fo = self.focus;
         let line = |g: &mut Grid, row: usize, key: char, label: &str, val: &str| {
             let c = g.text(x + 3, row, &format!("{key}. "), MN);
-            let e = g.text_mn(c, row, label, BOX, MN);
+            // (a radio button keeps its mark; the label after it has the focus)
+            let (mark, label) = if label.starts_with('(') { label.split_at(4) } else { ("", label) };
+            let c = g.text(c, row, mark, BOX);
+            let e = dlg::label(g, c, row, label, fo.is(key as usize - '1' as usize));
             let e = g.text(e + 2, row, val, BOX);
             wp.hit(row, x + 3, e, HitAction::Input(Input::Char(key)));
         };
@@ -372,8 +516,9 @@ impl Screen for OutputBox {
             g.text(x + 3, y + h - 3, &m.chars().take(w.saturating_sub(6)).collect::<String>(), BOX);
         }
         let by = y + h - 2;
-        dlg::button(wp, g, x + w - 10, by, "Close", true, Input::Func(Func::Exit));
-        g.cursor = Some((x + w - 9, by));
+        dlg::button(wp, g, x + w - 10, by, "Close", fo.is(5), Input::Func(Func::Exit));
+        let rows = [y + 2, y + 3, y + 6, y + 7, y + 8];
+        g.cursor = Some(if fo.at < 5 { (x + 6 + if fo.at < 2 { 4 } else { 0 }, rows[fo.at]) } else { (x + w - 9, by) });
     }
 }
 
@@ -640,11 +785,17 @@ pub struct ControlPrinter {
     seen: Cell<u32>,
     sel: usize,
     marked: std::collections::BTreeSet<u32>,
+    /// (6.x box) the place with the focus: the job list, the seven
+    /// commands (`CP_KEYS`), Close
+    focus: crate::dlg::Focus,
 }
+
+/// The commands of the box Control Printer (6.x).
+const CP_KEYS: [(char, &str); 7] = [('C', "~Cancel Job"), ('R', "~Rush Job"), ('*', "(Un)mark"), ('A', "(Un)mark ~All"), ('S', "~Stop"), ('G', "~Go"), ('U', "~Update")];
 
 impl ControlPrinter {
     pub fn new(wp: &Wp) -> ControlPrinter {
-        ControlPrinter { printer: queue_name(wp), shown: wp.printer_name(), jobs: RefCell::new(vec![]), error: RefCell::new(None), seen: Cell::new(0), sel: 0, marked: Default::default() }
+        ControlPrinter { printer: queue_name(wp), shown: wp.printer_name(), jobs: RefCell::new(vec![]), error: RefCell::new(None), seen: Cell::new(0), sel: 0, marked: Default::default(), focus: crate::dlg::Focus::new(0) }
     }
 
     /// Read the queue again when something was done to it.
@@ -711,6 +862,22 @@ impl Screen for ControlPrinter {
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         self.sync();
+        // (6.x box) the focus: Tab and Shift-Tab go from the list to the
+        // commands and Close; away from the list the arrows move it too;
+        // Enter or Space on a command does it
+        if crate::dlg::on() {
+            let at = self.focus.at;
+            if matches!(i, Input::Func(Func::Tab | Func::MarRel)) || at != 0 && crate::dlg::focus_step(i).is_some() {
+                self.focus.key(i, CP_KEYS.len() + 2);
+                return Outcome::Keep;
+            }
+            if at != 0 && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+                return match CP_KEYS.get(at - 1) {
+                    Some((k, _)) => self.input(wp, &Input::Char(k.to_ascii_lowercase())),
+                    None => Outcome::Close,
+                };
+            }
+        }
         let n = self.jobs.borrow().len();
         let c = match i {
             Input::Func(Func::Down) => {
@@ -787,7 +954,7 @@ impl Screen for ControlPrinter {
             let (w, h) = (78.min(g.cols), 22.min(g.rows));
             let (x, y) = dlg::place(g, w, h);
             dlg::frame(g, x, y, w, h, "Control Printer");
-            dlg::inner(g, x + 2, y + 1, w - 4, 8, "Current Job");
+            dlg::inner(g, x + 2, y + 1, w.saturating_sub(4), 8, "Current Job");
             for (k, (l, v)) in cur.iter().enumerate() {
                 g.text(x + 4, y + 2 + k, l, BOX);
                 g.text(x + 17, y + 2 + k, &v.chars().take(w.saturating_sub(21)).collect::<String>(), BOX);
@@ -805,18 +972,24 @@ impl Screen for ControlPrinter {
                 g.text(x + 4, y + 10, "No print jobs", BOX);
             }
             let bx = x + lw + 4;
-            for (k, (key, label)) in [('C', "~Cancel Job"), ('R', "~Rush Job"), ('*', "(Un)mark"), ('A', "(Un)mark ~All"), ('S', "~Stop"), ('G', "~Go"), ('U', "~Update")].iter().enumerate() {
+            let fo = self.focus;
+            let mut cursor = (x + 3, y + 10 + self.sel.saturating_sub(first).min(5));
+            for (k, (key, label)) in CP_KEYS.iter().enumerate() {
                 let c = g.text(bx, y + 10 + k, &format!("{key} "), MN);
-                let e = g.text_mn(c, y + 10 + k, label, BOX, MN);
+                let e = dlg::label(g, c, y + 10 + k, label, fo.is(k + 1));
                 wp.hit(y + 10 + k, bx, e, HitAction::Input(Input::Char(key.to_ascii_lowercase())));
+                if fo.is(k + 1) {
+                    cursor = (c, y + 10 + k);
+                }
             }
             g.text(x + 3, y + 17, &format!("Rush Job is not possible: {OS} orders its own queue."), BOX);
             if let Some(m) = &wp.message {
                 g.text(x + 3, y + 18, &m.chars().take(w.saturating_sub(6)).collect::<String>(), BOX);
             }
             let by = y + h - 2;
-            dlg::button(wp, g, x + w - 10, by, "Close", true, Input::Func(Func::Exit));
-            g.cursor = Some((x + w - 9, by));
+            let close = CP_KEYS.len() + 1;
+            dlg::button(wp, g, x + w - 10, by, "Close", fo.is(0) || fo.is(close), Input::Func(Func::Exit));
+            g.cursor = Some(if fo.is(close) { (x + w - 9, by) } else { cursor });
             return;
         }
         let (st, hi) = (wp.theme.normal, wp.theme.bold);
@@ -957,6 +1130,26 @@ mod tests {
         let s = screen(&wp);
         assert!(s.contains("Range:  2-") && s.contains("[Even]") && s.contains("[X] Document Summary") && s.contains("[X] Descending"), "{s}");
         assert_eq!(MULTI.with(|m| m.borrow().clone()), Multi { ranges: ["2-".into(), String::new(), String::new(), String::new()], odd_even: 2, summary: true, descending: true, only_summary: false });
+        // the focus (round 2.0.6 leftovers): on OK; Shift-Tab to 8, Space
+        // unticks it, Tab Tab to Cancel and back to OK
+        let bg = |wp: &Wp, w: &str| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            let s = screen(wp);
+            let (r, line) = s.lines().enumerate().find(|(_, l)| l.contains(w)).unwrap();
+            g.cells[r * g.cols + line[..line.find(w).unwrap()].chars().count()].bg
+        };
+        let sel = crate::dlg::SEL.bg;
+        assert_eq!(bg(&wp, " OK "), sel);
+        wp.input(Input::Func(Func::MarRel));
+        assert_eq!(bg(&wp, "[X] Descending"), sel, "{}", screen(&wp));
+        typed(&mut wp, " ");
+        assert!(screen(&wp).contains("[ ] Descending"));
+        typed(&mut wp, "8");
+        wp.input(Input::Func(Func::Tab));
+        wp.input(Input::Func(Func::Tab));
+        assert!(bg(&wp, " Cancel ") == sel && bg(&wp, " OK ") != sel);
+        wp.input(Input::Func(Func::Left));
         // OK: page 2 and the summary
         wp.input(Input::Func(Func::Enter));
         let m = wp.message.clone().unwrap_or_default();

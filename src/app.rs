@@ -302,6 +302,13 @@ impl App {
 
     /// Zoom in/out (Ctrl+wheel, Ctrl+=, Ctrl+0 = automatic).
     fn zoom(&mut self, delta: i32) {
+        // (Print Preview zooms its pages; the letters keep their size)
+        if self.wp.screen_zoom(delta) {
+            if let Some(w) = &self.window {
+                w.request_redraw();
+            }
+            return;
+        }
         if crate::pagemode::active(&self.wp) {
             crate::pagemode::zoom(&mut self.wp, delta);
             if let Some(w) = &self.window {

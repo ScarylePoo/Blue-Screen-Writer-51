@@ -262,7 +262,10 @@ fn the_quickfinder_boxes_have_the_focus() {
     wp.push(crate::qfbox::indexer(None, d.clone(), ""));
     f(&mut wp, F::Tab, 1);
     assert!(focused(&wp, "Create Index Definition"), "{}", screen(&wp));
+    // (before the list: List Indexes from, at the top of the box)
     f(&mut wp, F::MarRel, 2);
+    assert!(focused(&wp, "Personal"), "{}", screen(&wp));
+    f(&mut wp, F::MarRel, 1);
     assert!(focused(&wp, " Close "), "{}", screen(&wp));
     key(&mut wp, ' ');
     assert!(!wp.has_screens(), "{}", screen(&wp));

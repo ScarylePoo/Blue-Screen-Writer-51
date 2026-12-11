@@ -231,7 +231,7 @@ New: if two are not enough, there are nine. Press **Home**, then a number **1** 
 
 **Shift-F7** (Print) works as before, but it prints to **any Windows printer**. Choose the printer with **S Select Printer**.
 
-**6 View Document** shows the page exactly as it will be printed, with real fonts and pictures. Choose 1 = 100 %, 2 = 200 %, 3 = Full Page or 4 = Facing Pages.
+**6 View Document** shows the page exactly as it will be printed, with real fonts and pictures. Choose 1 = 100 %, 2 = 200 %, 3 = Full Page or 4 = Facing Pages. Ctrl-+ and Ctrl-- zoom in and out step by step, and Up and Down scroll on from one page to the next. When you leave, the cursor is on the page you were looking at.
 
 To make a **PDF**, use Ctrl-F5, 3 Save As, 2 PDF, or choose "Microsoft Print to PDF" as the printer. If that Windows printer is missing, the program writes the PDF itself.
 

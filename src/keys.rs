@@ -50,6 +50,10 @@ pub const SEL_KEYS: u16 = 0xC110;
 /// Ctrl-F5 Outline (the Outline box; 5.1 has Text In/Out there).
 pub const K62_SWITCH_TO: u16 = 0xC180;
 pub const K62_OUTLINE: u16 = 0xC181;
+/// Ctrl-Del and Ctrl-Ins of the 6.2 interface: Cut and Paste, Copy and
+/// Paste with Block on (`move62::handle_key`).
+pub const K62_CUT_PASTE: u16 = 0xC182;
+pub const K62_COPY_PASTE: u16 = 0xC183;
 
 /// The other new keys of 6.2 keep the words 5.1 has for them in a macro:
 /// Ctrl-F11 Tab Set, Alt-F11 Table Edit, Shift-F12 Bookmark, Ctrl-F12
@@ -64,8 +68,13 @@ pub const K62_ENVELOPE: u16 = 0x8043;
 /// layout still decides first).  F1, F3 and Esc follow the keyboard
 /// setting: `alternate_map`.
 fn map62(k: KeyIn) -> Option<Input> {
-    let K::F(n) = k.k else { return None };
     let m = k.m;
+    match k.k {
+        K::Del if m.ctrl && !m.shift && !m.alt => return Some(Input::Func(Func::Other(K62_CUT_PASTE))),
+        K::Ins if m.ctrl && !m.shift && !m.alt => return Some(Input::Func(Func::Other(K62_COPY_PASTE))),
+        _ => {}
+    }
+    let K::F(n) = k.k else { return None };
     let f = |x: Func| Some(Input::Func(x));
     match (n, m.shift, m.ctrl, m.alt) {
         (5, false, true, false) => f(Func::Other(K62_OUTLINE)),

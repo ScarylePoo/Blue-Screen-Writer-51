@@ -304,7 +304,7 @@ pub fn preview(els: &[El]) -> String {
 
 /// What Reveal Codes shows for a character under its cursor: `[Ā:1,92]`
 /// (the character and its WordPerfect character set number), or
-/// `[Ḥ:U+1E24]` for a character the sets lack.  Plain ASCII shows as
+/// `[Ḥ:U,1E24]` for a character the sets lack.  Plain ASCII shows as
 /// itself (None).  A combining mark stands on a dotted circle.
 pub fn char_text(c: char) -> Option<String> {
     if (' '..='~').contains(&c) || c.is_control() {
@@ -313,7 +313,7 @@ pub fn char_text(c: char) -> Option<String> {
     let glyph = if crate::chargrid::is_mark(c as u32) { format!("\u{25CC}{c}") } else { c.to_string() };
     Some(match crate::wpchars::unicode_to_wp(c) {
         Some((set, idx)) if set > 0 => format!("[{glyph}:{set},{idx}]"),
-        _ => format!("[{glyph}:U+{:04X}]", c as u32),
+        _ => format!("[{glyph}:U,{:04X}]", c as u32),
     })
 }
 
@@ -340,9 +340,9 @@ mod char_number_tests {
         assert_eq!(super::char_text('Ā').as_deref(), Some("[Ā:1,92]"));
         assert_eq!(super::char_text('ä').as_deref(), Some("[ä:1,31]"));
         assert_eq!(super::char_text('€').as_deref(), Some("[€:4,72]"));
-        assert_eq!(super::char_text('Ḥ').as_deref(), Some("[Ḥ:U+1E24]"));
+        assert_eq!(super::char_text('Ḥ').as_deref(), Some("[Ḥ:U,1E24]"));
         // more than four digits, and a combining mark on its dotted circle
-        assert_eq!(super::char_text('\u{1F600}').as_deref(), Some("[\u{1F600}:U+1F600]"));
+        assert_eq!(super::char_text('\u{1F600}').as_deref(), Some("[\u{1F600}:U,1F600]"));
         assert!(super::char_text('\u{5B4}').unwrap().starts_with("[\u{25CC}\u{5B4}:"));
     }
 
@@ -382,7 +382,7 @@ mod char_number_tests {
             let after = g.get(c + 8, r).unwrap();
             assert_ne!((after.fg, after.bg), (cur.fg, cur.bg));
             // a character without a number in the sets
-            assert!(row_with(&reveal("xĀyḤz", 3), "xĀy[Ḥ:U+1E24]z").is_some());
+            assert!(row_with(&reveal("xĀyḤz", 3), "xĀy[Ḥ:U,1E24]z").is_some());
             // next to it, nothing is expanded
             assert!(row_with(&reveal("xĀyḤz", 2), "xĀyḤz").is_some());
             assert!(row_with(&reveal("xĀyḤz", 0), "xĀyḤz").is_some());

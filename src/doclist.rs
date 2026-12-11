@@ -4,6 +4,11 @@
 //! still works (Switch goes to the document used before).  As in 5.1 for
 //! Unix there are nine: Home, 1-9 goes to one directly, and this list shows
 //! them all.
+//!
+//! In the 6.2 interface F3 (and Home, Shift-F3, Window, Switch to) opens
+//! the box Switch to Document of 6.2 instead: lines 1. to 9. with the path
+//! of each document that is open ("(Untitled)" for one without a name),
+//! nothing behind the number of one that is not, and the button Cancel.
 
 use crate::grid::*;
 use crate::keys::{Func, Input};
@@ -14,7 +19,87 @@ pub struct DocList {
 }
 
 pub fn open(wp: &mut Wp) {
+    if crate::dlg::on() {
+        wp.push(Box::new(SwitchBox { focus: crate::dlg::Focus::new(CANCEL) }));
+        return;
+    }
     wp.push(Box::new(DocList { sel: wp.cur }));
+}
+
+/// The box Switch to Document (6.2 interface).  The focus goes round the
+/// nine lines and Cancel (where it starts, as in 6.2); a line with the
+/// focus has only the cursor, as 6.2 shows it.  A digit, Enter on a line
+/// or a click on it goes to that document; one that is not open is
+/// opened there, empty (6.2 does the same).
+struct SwitchBox {
+    focus: crate::dlg::Focus,
+}
+
+/// The place of Cancel among the places of the focus (after the nine lines).
+const CANCEL: usize = 9;
+
+/// What the line of document `k` shows: its path; "(Untitled)" when it
+/// is open without a name; nothing when it is not open.
+fn line62(wp: &Wp, k: usize) -> String {
+    match &wp.docs[k].path {
+        Some(p) => p.display().to_string(),
+        None if k == wp.cur || wp.doc_in_use(k) => "(Untitled)".into(),
+        None => String::new(),
+    }
+}
+
+impl Screen for SwitchBox {
+    fn kind(&self) -> crate::ui::ScreenKind {
+        crate::ui::ScreenKind::Prompt
+    }
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if self.focus.key(i, CANCEL + 1) {
+            return Outcome::Keep;
+        }
+        match i {
+            Input::Char(c @ '1'..='9') => {
+                let _ = wp.switch_to(*c as usize - '1' as usize);
+                Outcome::Close
+            }
+            Input::Func(Func::Enter) | Input::Char(' ') if self.focus.at < CANCEL => {
+                let _ = wp.switch_to(self.focus.at);
+                Outcome::Close
+            }
+            Input::Func(Func::Enter | Func::Exit | Func::Cancel | Func::Esc | Func::Switch) | Input::Char(' ') => Outcome::Close,
+            Input::Func(Func::Other(crate::keys::K62_SWITCH_TO)) => Outcome::Close,
+            _ => Outcome::Keep,
+        }
+    }
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        use crate::dlg;
+        // (as wide as 6.2 has it; wider for a long path, as far as the screen allows)
+        let long = (0..9).map(|k| line62(wp, k).chars().count()).max().unwrap_or(0);
+        let (w, h) = ((long + 7).max(48).min(g.cols.saturating_sub(2)), 15.min(g.rows));
+        let (x, y) = dlg::place(g, w, h);
+        dlg::frame(g, x, y, w, h, "Switch to Document");
+        let room = w.saturating_sub(7);
+        let mut cursor = None;
+        for k in 0..9 {
+            let row = y + 3 + k;
+            if row + 3 >= y + h {
+                break;
+            }
+            let c = g.text(x + 2, row, &format!("{}.", k + 1), dlg::MN);
+            let t = line62(wp, k);
+            // (of a long path the end is shown: the file name counts)
+            let n = t.chars().count();
+            let t: String = if n > room { std::iter::once('…').chain(t.chars().skip(n + 1 - room)).collect() } else { t };
+            g.text(c + 1, row, &t, dlg::BOX);
+            wp.hit(row, x + 1, x + w - 1, crate::ui::HitAction::Input(Input::Char(char::from(b'1' + k as u8))));
+            if self.focus.is(k) {
+                cursor = Some((c + 1, row));
+            }
+        }
+        let by = y + h - 2;
+        let bx = x + w - 11;
+        dlg::button(wp, g, bx, by, "Cancel", self.focus.is(CANCEL), Input::Func(Func::Cancel));
+        g.cursor = Some(cursor.unwrap_or((bx + 1, by)));
+    }
 }
 
 fn describe(wp: &Wp, k: usize) -> String {
@@ -41,7 +126,7 @@ impl Screen for DocList {
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
         self.sel = n.min(wp.docs.len() - 1);
         if double {
-            wp.switch_to(self.sel);
+            let _ = wp.switch_to(self.sel);
             return Outcome::Close;
         }
         Outcome::Keep
@@ -52,11 +137,11 @@ impl Screen for DocList {
             Input::Func(Func::Down) => self.sel = (self.sel + 1).min(n - 1),
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
             Input::Func(Func::Enter) => {
-                wp.switch_to(self.sel);
+                let _ = wp.switch_to(self.sel);
                 return Outcome::Close;
             }
             Input::Char(c @ '1'..='9') => {
-                wp.switch_to(*c as usize - '1' as usize);
+                let _ = wp.switch_to(*c as usize - '1' as usize);
                 return Outcome::Close;
             }
             Input::Func(Func::Exit) | Input::Func(Func::Cancel) | Input::Func(Func::Switch) | Input::Char('0') | Input::Char(' ') => return Outcome::Close,
@@ -294,7 +379,7 @@ mod tests {
         // the keys are the same: 1 opens Format: Line as a box
         typed(&mut wp, "1");
         let t = text_of(&wp);
-        assert!(t.contains("Line Format") && t.contains("3. Line Spacing") && t.contains("M. Margins"), "{t}");
+        assert!(t.contains("Line Format") && t.contains("3. Line Spacing") && t.contains("8. Line Height"), "{t}");
         // a yes/no question and a one-line menu are boxes too
         wp.input(Input::Func(Func::Exit));
         wp.input(Input::Func(Func::Exit));
@@ -445,7 +530,7 @@ mod tests {
         };
         let mut wp = Wp::new(80, 25);
         typed(&mut wp, "first document");
-        wp.switch_to(2);
+        assert!(wp.switch_to(2));
         typed(&mut wp, "third document");
         // one document in use besides the current one: two frames, twelve rows each
         wp.tile_mode = 1;

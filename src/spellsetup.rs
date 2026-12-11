@@ -532,16 +532,16 @@ impl Screen for SupEdit {
 fn draw_list(wp: &Wp, g: &mut Grid, title: &str, head: &str, items: &[String], sel: usize, buttons: &[(&str, char)], ask: Option<(&str, &str)>, focus: dlg::Focus) {
     let close = if dlg::on() { "Close" } else { "Exit" };
     if dlg::on() {
-        let (w, h) = (74.min(g.cols), (g.rows - 4).min(20));
+        let (w, h) = (74.min(g.cols), g.rows.saturating_sub(4).min(20));
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, title);
-        g.text(x + 3, y + 1, &head.chars().take(w - 6).collect::<String>(), dlg::BOX);
-        let lh = h - 6;
-        dlg::inner(g, x + 2, y + 2, w - 4, lh + 2, "");
+        g.text(x + 3, y + 1, &head.chars().take(w.saturating_sub(6)).collect::<String>(), dlg::BOX);
+        let lh = h.saturating_sub(6);
+        dlg::inner(g, x + 2, y + 2, w.saturating_sub(4), lh + 2, "");
         let top = (sel + 1).saturating_sub(lh);
         for (k, it) in items.iter().enumerate().skip(top).take(lh) {
             let r = y + 3 + k - top;
-            let e = g.text(x + 3, r, &format!(" {:<width$}", it.chars().take(w - 8).collect::<String>(), width = w - 8), if k == sel { dlg::SEL } else { dlg::BOX });
+            let e = g.text(x + 3, r, &format!(" {:<width$}", it.chars().take(w.saturating_sub(8)).collect::<String>(), width = w.saturating_sub(8)), if k == sel { dlg::SEL } else { dlg::BOX });
             wp.hit(r, x + 3, e, HitAction::Select(k));
         }
         let by = y + h - 2;
@@ -560,7 +560,7 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, head: &str, items: &[String], s
         if let Some((q, t)) = ask {
             let c = g.text(x + 3, by - 1, q, dlg::BOX);
             g.fill_row(by - 1, c, x + w - 3, ' ', dlg::BTN);
-            let e = g.text(c, by - 1, &t.chars().take(x + w - 4 - c).collect::<String>(), dlg::BTN);
+            let e = g.text(c, by - 1, &t.chars().take((x + w).saturating_sub(4 + c)).collect::<String>(), dlg::BTN);
             g.cursor = Some((e, by - 1));
         }
         return;
@@ -574,7 +574,7 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, head: &str, items: &[String], s
     let top = (sel + 1).saturating_sub(lh);
     for (k, it) in items.iter().enumerate().skip(top).take(lh) {
         let r = 2 + k - top;
-        let e = g.text(2, r, &it.chars().take(g.cols - 3).collect::<String>(), if k == sel { wp.theme.block } else { st });
+        let e = g.text(2, r, &it.chars().take(g.cols.saturating_sub(3)).collect::<String>(), if k == sel { wp.theme.block } else { st });
         wp.hit(r, 2, e.max(3), HitAction::Select(k));
     }
     let row = g.rows - 1;

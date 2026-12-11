@@ -255,7 +255,7 @@ pub fn open_styles(wp: &mut Wp) {
     }
     view(|v| *v = View::default());
     reload(wp);
-    wp.push(Box::new(StylesList { sel: 0, search: None }));
+    wp.push(Box::new(StylesList { sel: 0, search: None, focus: crate::dlg::Focus::new(0) }));
 }
 
 // ------------------------------------------------- the list's source
@@ -407,6 +407,8 @@ fn initial_codes(wp: &mut Wp) -> Outcome {
 struct StylesList {
     sel: usize,
     search: Option<String>,
+    /// 6.x: the focus, 0 the list, 1 Close (as in 6.2 Tab goes between them)
+    focus: crate::dlg::Focus,
 }
 
 const MENU: [&str; 8] = ["~On", "O~ff", "~Create", "~Edit", "~Delete", "~Save", "~Retrieve", "~Update"];
@@ -420,7 +422,7 @@ const FROM: usize = 12;
 const NEXT_SRC: usize = 15;
 
 fn styles_list(sel: usize) -> Box<dyn Screen> {
-    Box::new(StylesList { sel, search: None })
+    Box::new(StylesList { sel, search: None, focus: crate::dlg::Focus::new(0) })
 }
 
 fn library_prompt(wp: &Wp) -> String {
@@ -661,6 +663,19 @@ impl Screen for StylesList {
             }
             return Outcome::Keep;
         }
+        if crate::dlg::on() {
+            // Tab and Shift-Tab between the list and Close; on Close the
+            // arrows too, and Enter or Space closes
+            let on_close = self.focus.is(1);
+            if (on_close || matches!(i, Input::Func(Func::Tab | Func::MarRel))) && self.focus.key(i, 2) {
+                return Outcome::Keep;
+            }
+            match i {
+                Input::Func(Func::Enter) | Input::Char(' ') if on_close => return Outcome::Close,
+                Input::Char(' ') => return self.act(wp, 0),
+                _ => {}
+            }
+        }
         match i {
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
             Input::Func(Func::Down) => self.sel = (self.sel + 1).min(n.saturating_sub(1)),
@@ -696,6 +711,7 @@ impl Screen for StylesList {
 
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
         self.sel = n;
+        self.focus = crate::dlg::Focus::new(0);
         if double { self.act(wp, 0) } else { Outcome::Keep }
     }
 
@@ -764,6 +780,9 @@ struct StyleEdit {
     editing: Option<(u8, String)>,
     /// 6.x, 5 Show Style Off Codes: the contents box shows the off codes too.
     show_off: bool,
+    /// 6.x: the place with the focus, by its key in the box ('1' … '6',
+    /// 'b'; 'k' OK, 'x' Cancel).
+    focus: char,
 }
 
 const VAL_COL: usize = 27;
@@ -801,7 +820,7 @@ fn rename_refs(styles: &mut [StyleDef], old: &str, new: &str) {
 
 impl StyleEdit {
     fn new(idx: usize) -> Box<StyleEdit> {
-        Box::new(StyleEdit { idx, editing: None, show_off: false })
+        Box::new(StyleEdit { idx, editing: None, show_off: false, focus: 'k' })
     }
 
     fn style(&self, wp: &Wp) -> Option<StyleDef> {
@@ -838,6 +857,52 @@ impl StyleEdit {
         Outcome::Replace(list_at(wp, &name))
     }
 
+    /// The name or description being typed, taken (false: a name that
+    /// another style has, which is not taken).
+    fn commit(&mut self, wp: &mut Wp) -> bool {
+        let idx = self.idx;
+        let Some((field, text)) = self.editing.take() else { return true };
+        let text = text.trim().to_string();
+        if field == 1 {
+            let list = source(wp);
+            if !text.is_empty() && list.iter().enumerate().any(|(k, s)| k != idx && s.name == text) {
+                wp.flash("ERROR: Duplicate style name");
+                return false;
+            }
+            let old = list.get(idx).map(|s| s.name.clone()).unwrap_or_default();
+            if src() == Src::Document && !old.is_empty() && old != text {
+                let e = wp.ed();
+                rename_style(&mut e.doc, &old, &text);
+                e.modified = true;
+            }
+            change(wp, |v| {
+                if !old.is_empty() {
+                    rename_refs(v, &old, &text);
+                }
+                if let Some(s) = v.get_mut(idx) {
+                    s.name = text;
+                }
+            });
+        } else {
+            Self::set(wp, idx, |s| s.description = text);
+        }
+        true
+    }
+
+    /// 6.x: the places of the box that take the focus, in their order.
+    fn places(&self, wp: &Wp) -> Vec<char> {
+        let mut v = vec!['1', '2', '3'];
+        if !crate::dlg::hidden("Styles: Edit", 'B') {
+            v.push('b');
+        }
+        v.extend(['4', '5']);
+        if self.style(wp).is_some_and(|s| s.kind != StyleKind::Open) {
+            v.push('6');
+        }
+        v.extend(['k', 'x']);
+        v
+    }
+
     fn edit_codes(&self, wp: &mut Wp) {
         let idx = self.idx;
         let Some(st) = self.style(wp) else { return };
@@ -860,7 +925,7 @@ impl StyleEdit {
                 }
             }
             let idx = source(wp).iter().position(|s| s.name == st.name).unwrap_or(0);
-            Some(Box::new(StyleEdit { idx, editing: None, show_off }) as Box<dyn Screen>)
+            Some(Box::new(StyleEdit { idx, editing: None, show_off, focus: 'b' }) as Box<dyn Screen>)
         }))
     }
 
@@ -896,38 +961,44 @@ impl Screen for StyleEdit {
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let idx = self.idx;
-        if let Some((field, text)) = self.editing.as_mut() {
+        // 6.x: Tab, Shift-Tab (and the arrows outside a text) move the focus;
+        // a text it comes to is being typed at once, as in 6.2
+        if crate::dlg::on() {
+            let step = match i {
+                Input::Func(Func::Tab | Func::Down) => Some(true),
+                Input::Func(Func::MarRel | Func::Up) => Some(false),
+                _ if self.editing.is_none() => crate::dlg::focus_step(i),
+                _ => None,
+            };
+            if let Some(fwd) = step {
+                if self.editing.is_some() && !self.commit(wp) {
+                    return Outcome::Keep;
+                }
+                let places = self.places(wp);
+                let at = places.iter().position(|p| *p == self.focus).unwrap_or(0);
+                self.focus = places[crate::dlg::step(at, places.len(), fwd)];
+                if matches!(self.focus, '1' | '2') {
+                    return self.input(wp, &Input::Char(self.focus));
+                }
+                return Outcome::Keep;
+            }
+            if self.editing.is_none() && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && !matches!(self.focus, 'k' | 'x') {
+                return self.input(wp, &Input::Char(self.focus));
+            }
+            if let Input::Char(c) = i {
+                if self.editing.is_none() && self.places(wp).contains(&c.to_ascii_lowercase()) && !matches!(c, 'k' | 'x' | 'K' | 'X') {
+                    self.focus = c.to_ascii_lowercase();
+                }
+            }
+        }
+        if let Some((_, text)) = self.editing.as_mut() {
             match i {
                 Input::Char(c) => text.push(*c),
                 Input::Func(Func::Backspace) => {
                     text.pop();
                 }
                 Input::Func(Func::Enter | Func::Exit) => {
-                    let (field, text) = (*field, text.trim().to_string());
-                    self.editing = None;
-                    if field == 1 {
-                        let list = source(wp);
-                        if !text.is_empty() && list.iter().enumerate().any(|(k, s)| k != idx && s.name == text) {
-                            wp.flash("ERROR: Duplicate style name");
-                            return Outcome::Keep;
-                        }
-                        let old = list.get(idx).map(|s| s.name.clone()).unwrap_or_default();
-                        if src() == Src::Document && !old.is_empty() && old != text {
-                            let e = wp.ed();
-                            rename_style(&mut e.doc, &old, &text);
-                            e.modified = true;
-                        }
-                        change(wp, |v| {
-                            if !old.is_empty() {
-                                rename_refs(v, &old, &text);
-                            }
-                            if let Some(s) = v.get_mut(idx) {
-                                s.name = text;
-                            }
-                        });
-                    } else {
-                        Self::set(wp, idx, |s| s.description = text);
-                    }
+                    self.commit(wp);
                 }
                 Input::Func(Func::Cancel | Func::Esc) => self.editing = None,
                 _ => {}
@@ -1500,7 +1571,7 @@ impl Screen for OutlineList {
                 let st = if k == self.sel { dlg::SEL } else { dlg::BOX };
                 g.fill_row(row, lx + 1, lx + lw - 1, ' ', st);
                 let line = format!(" {:<13}{}{:<12}{d}", name.chars().take(12).collect::<String>(), if *pre { '•' } else { ' ' }, "Outline");
-                g.text(lx + 1, row, &line.chars().take(lw - 2).collect::<String>(), st);
+                g.text(lx + 1, row, &line.chars().take(lw.saturating_sub(2)).collect::<String>(), st);
                 wp.hit(row, lx + 1, lx + lw - 1, HitAction::Select(k));
             }
             for (k, (key, label)) in OUTLINE_KEYS.iter().enumerate() {

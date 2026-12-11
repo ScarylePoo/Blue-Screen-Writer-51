@@ -2619,7 +2619,7 @@ impl Parser<'_, '_> {
                             use crate::tables::tblx::{ColX, DecPos};
                             let al = body.get(11).copied().unwrap_or(0x20);
                             let pos = if al & 8 != 0 { DecPos::Dist(w(12).unwrap_or(0) as i32) } else { DecPos::Digits(if al >> 4 == 0 { 2 } else { al >> 4 }) };
-                            t.colx.push(ColX { attrs: attr_bits(w(7).unwrap_or(0)), dec: al & 7 == 5, pos, fixed: body.first().is_some_and(|f| f & 1 != 0) });
+                            t.colx.push(ColX { attrs: attr_bits(w(7).unwrap_or(0)), dec: al & 7 == 5, pos, fixed: body.first().is_some_and(|f| f & 1 != 0), just: None });
                             t.col_num.push(body.get(14..17).and_then(|n| cell_num(n[0], n[1], n[2])).filter(|n| n.kind != NumKind::General));
                         }
                     }

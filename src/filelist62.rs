@@ -42,14 +42,9 @@ const COMMANDS: [(&str, &str, Option<Input>); 19] = [
 /// Open into New Document: into this one if it is empty, else into the
 /// first free one.
 pub(super) fn open_new(wp: &mut Wp, p: &Path) {
-    if wp.doc_in_use(wp.cur) {
-        match (0..wp.docs.len()).find(|&k| !wp.doc_in_use(k)) {
-            Some(k) => wp.switch_to(k),
-            None => {
-                wp.flash("ERROR: All documents are in use — exit one first (F7)");
-                return;
-            }
-        }
+    // (not while a footnote, header … is open: the message says so)
+    if !crate::open62::free_doc(wp) {
+        return;
     }
     wp.retrieve(p);
 }
@@ -148,12 +143,6 @@ impl DirPrompt {
             let f = self.focus62;
             let e = key_button_focus(wp, g, x + 2, y + 4, "QuickList... F6", Some(Input::Func(Func::Bold)), f.is(1));
             key_button_focus(wp, g, e + 1, y + 4, "QuickFinder... F4", Some(Input::Func(Func::Indent)), f.is(2));
-            if self.first {
-                let c = x + 3;
-                let e = g.text(c, y + 5, "= ", dlg::MN);
-                let e = g.text(e, y + 5, if home { "Change Home Dir..." } else { "Change Default Dir..." }, dlg::BOX);
-                wp.hit(y + 5, c, e, HitAction::Input(Input::Char('=')));
-            }
         }
         let by = y + h - 2;
         let f = self.focus62;
@@ -248,7 +237,8 @@ impl FileList {
                     Err(Outcome::Keep)
                 }
                 '9' | 'i' => Err(self.create_dir()),
-                'h' => ch('7'),
+                // (the box Change Default Directory over the list)
+                'h' => Err(Outcome::Push(crate::chdir62::open(wp))),
                 'u' => Err(self.current_dir()),
                 'f' => ch('k'),
                 'e' => Err(self.find_name(false)),
@@ -383,7 +373,7 @@ impl FileList {
             }
         }
         if let Some(err) = &self.error {
-            g.text(x0 + 2, y0 + 1 + n.min(vis - 1), &fit(err, iw - 1), dlg::BOX);
+            g.text(x0 + 2, y0 + 1 + n.min(vis - 1), &fit(err, iw.saturating_sub(1)), dlg::BOX);
         }
         // the commands
         let cx = x1 + 5;
@@ -416,7 +406,7 @@ impl FileList {
         } else {
             let (free, _) = crate::sys::disk_space(&self.dir).unwrap_or((0, 0));
             let used: u64 = self.entries.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
-            let e = g.text(x0 + 3, by, &fit(&format!("Free: {:>14}  Used: {:>12}", fmt_thousands(free), fmt_thousands(used)), g.cols - 18), dlg::BOX);
+            let e = g.text(x0 + 3, by, &fit(&format!("Free: {:>14}  Used: {:>12}", fmt_thousands(free), fmt_thousands(used)), g.cols.saturating_sub(18)), dlg::BOX);
             let c = (e + 2).max(g.cols.saturating_sub(36));
             if self.found.is_none() && c + 22 <= g.cols - 10 {
                 let e = text_keys(g, c, by, "~Sort/Setup... Shft+F1", dlg::BOX, dlg::MN);
@@ -600,9 +590,11 @@ mod tests {
         wp.cwd = dir.clone();
         f(&mut wp, Func::List);
         let s = screen(&wp);
-        for w in ["═ Specify File Manager List ═", "Directory: ", "QuickList... F6", "QuickFinder... F4", "= Change Default Dir", "Directory Tree... F8", " OK ", " Cancel "] {
+        for w in ["═ Specify File Manager List ═", "Directory: ", "QuickList... F6", "QuickFinder... F4", "Directory Tree... F8", " OK ", " Cancel "] {
             assert!(s.contains(w), "no \"{w}\" in\n{s}");
         }
+        // (as in 6.2 no hint that = changes the directory: it opens Change Default Directory)
+        assert!(!s.contains("Change Default Dir"), "{s}");
         f(&mut wp, Func::Enter);
         let s = screen(&wp);
         let lines: Vec<&str> = s.lines().collect();

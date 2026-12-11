@@ -165,6 +165,13 @@ fn as_lines(rows: &[Vec<El>]) -> Vec<El> {
 
 /// "Append to:" — add `els` to the end of a file (made if it is not there).
 pub fn append_prompt(els: Vec<El>) -> Box<dyn Screen> {
+    append_prompt_then(els, |_| {})
+}
+
+/// "Append to:", and `done` once the text is in the file (Delete and
+/// Append: the text goes only then; Esc, no name or a write error leave
+/// the document as it was).
+pub fn append_prompt_then(els: Vec<El>, done: impl FnOnce(&mut Wp) + 'static) -> Box<dyn Screen> {
     // (a file-name prompt: F5 lists the files; 6.2: the box Append To)
     let p = Prompt::new("Append to:", "", move |wp, s| {
         let s = s?;
@@ -174,7 +181,10 @@ pub fn append_prompt(els: Vec<El>) -> Box<dyn Screen> {
         let p = crate::fileio::with_default_ext(&wp.resolve_path(s.trim()));
         match crate::fileio::append(&p, &els) {
             // (say so: nothing else on the screen shows that it was done)
-            Ok(()) => wp.flash(&format!("Appended to {}", p.display())),
+            Ok(()) => {
+                done(wp);
+                wp.flash(&format!("Appended to {}", p.display()));
+            }
             Err(e) => wp.flash(&format!("ERROR: {e}")),
         }
         None
@@ -191,38 +201,67 @@ pub fn menu(wp: &mut Wp, shape: Shape) -> Option<Box<dyn Screen>> {
         return None;
     }
     set_highlight(Some(p.iter().map(|x| x.cut).collect()));
-    let m = MenuLine::new(&["~Move", "~Copy", "~Delete", "~Append"], move |wp, k| {
-        set_highlight(None);
-        let rows = rows_of(&wp.ed_ref().doc.els, &p);
-        match k {
-            0 | 1 => {
-                if k == 0 {
-                    cut(wp.ed(), &p);
-                } else {
-                    wp.ed().block_anchor = None;
-                }
-                BUFFER.with(|b| b.borrow_mut()[shape as usize] = Some(rows));
-                wp.after_edit();
-                crate::movepend::start(wp, crate::movepend::What::Shape(shape));
-                None
-            }
-            2 => {
-                cut(wp.ed(), &p);
-                wp.after_edit();
-                None
-            }
-            _ => {
-                wp.ed().block_anchor = None;
-                Some(append_prompt(as_lines(&rows)))
-            }
-        }
-    });
+    let m = MenuLine::new(&["~Move", "~Copy", "~Delete", "~Append"], move |wp, k| act(wp, shape, &p, k));
     let mut m = m;
     m.on_cancel = Some(Box::new(|_wp| {
         set_highlight(None);
         None
     }));
     Some(m.title62(if shape == Shape::Column { "Tabular Column" } else { "Rectangle" }))
+}
+
+/// The column or rectangle of the block, highlighted as long as a box
+/// asks what to do with it (`None` with the error shown: there is none).
+pub fn take(wp: &mut Wp, shape: Shape) -> Option<Vec<Piece>> {
+    let p = pieces(wp.ed(), shape);
+    if p.is_empty() || (shape == Shape::Column && has_table(&wp.ed_ref().doc.els, &p)) {
+        wp.flash(if p.is_empty() { "ERROR: Block not on" } else { "ERROR: A table has cells, not tabular columns (Table Edit moves them)" });
+        return None;
+    }
+    set_highlight(Some(p.iter().map(|x| x.cut).collect()));
+    Some(p)
+}
+
+/// No column or rectangle highlighted any more (its box was left).
+pub fn unhighlight() {
+    set_highlight(None);
+}
+
+/// What to do with the column or rectangle `p`: 0 move, 1 copy, 2
+/// delete, 3 append to a file, 4 (6.2) delete and append.
+pub fn act(wp: &mut Wp, shape: Shape, p: &[Piece], k: usize) -> Next {
+    set_highlight(None);
+    let rows = rows_of(&wp.ed_ref().doc.els, p);
+    match k {
+        0 | 1 => {
+            if k == 0 {
+                cut(wp.ed(), p);
+            } else {
+                wp.ed().block_anchor = None;
+            }
+            BUFFER.with(|b| b.borrow_mut()[shape as usize] = Some(rows));
+            wp.after_edit();
+            crate::movepend::start(wp, crate::movepend::What::Shape(shape));
+            None
+        }
+        2 => {
+            cut(wp.ed(), p);
+            wp.after_edit();
+            None
+        }
+        3 => {
+            wp.ed().block_anchor = None;
+            Some(append_prompt(as_lines(&rows)))
+        }
+        _ => {
+            // (cut only once the append has worked)
+            let p = p.to_vec();
+            Some(append_prompt_then(as_lines(&rows), move |wp| {
+                cut(wp.ed(), &p);
+                wp.after_edit();
+            }))
+        }
+    }
 }
 
 /// Ctrl-F4, 4 Retrieve, 2 Tabular Column or 3 Rectangle.

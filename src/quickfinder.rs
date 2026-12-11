@@ -49,15 +49,27 @@ pub struct Def {
     pub docs_only: bool,
     pub numbers: bool,
     pub manual: bool,
+    /// In the Shared list (else the Personal one); not written, it is
+    /// where the definition was read from.
+    pub shared: bool,
 }
 
 impl Default for Def {
     fn default() -> Def {
-        Def { name: String::new(), file: String::new(), paths: vec![], subdirs: false, exclude: String::new(), files: 0, words: 0, built: 0, level: Level::default(), content: Content::default(), docs_only: true, numbers: true, manual: false }
+        Def { name: String::new(), file: String::new(), paths: vec![], subdirs: false, exclude: String::new(), files: 0, words: 0, built: 0, level: Level::default(), content: Content::default(), docs_only: true, numbers: true, manual: false, shared: false }
     }
 }
 
+/// Exclude Files of a new index of the 6.2 interface, as in 6.2.
+pub const EXCLUDE_62: &str = "*.exe;*.com";
+
 impl Def {
+    /// A new definition of the 6.2 interface: the defaults of 6.2's
+    /// QuickFinder Index Options (Level Document, Entire Document, not WP
+    /// documents only, numbers, `*.exe; *.com` left out), in the list shown.
+    pub fn new_62(name: String) -> Def {
+        Def { name, level: Level::Document, content: Content::Entire, docs_only: false, numbers: true, exclude: EXCLUDE_62.into(), shared: list_shared(), ..Def::default() }
+    }
     /// What an index of this definition is generated with.
     pub fn made(&self) -> Made {
         Made { level: self.level, content: self.content, numbers: self.numbers, docs_only: self.docs_only }
@@ -86,21 +98,213 @@ pub(crate) fn root() -> PathBuf {
     crate::settings::config_dir()
 }
 
-fn defs_file() -> PathBuf {
-    root().join("quickfinder.txt")
+// ------------------------------------------- the Personal and Shared lists
+
+/// Where the two lists of indexes are (6.2: Location of Files, QuickFinder
+/// Files: Personal Path, Shared Path) and which one is shown (List
+/// Indexes from).  The Personal list keeps its definitions in the settings
+/// folder and its index files in its path (standard: the folder
+/// `quickfinder` there); the Shared list keeps both in its path, so that
+/// everyone who sets the same folder sees the same indexes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Locations {
+    pub personal: Option<PathBuf>,
+    pub shared: Option<PathBuf>,
+    /// The Shared list is the one shown.
+    pub shared_list: bool,
+}
+
+fn locations_file() -> PathBuf {
+    root().join("qflocations.txt")
+}
+
+pub fn locations() -> Locations {
+    let mut l = Locations::default();
+    let path = |v: &str| (!v.trim().is_empty()).then(|| PathBuf::from(v.trim()));
+    for line in std::fs::read_to_string(locations_file()).unwrap_or_default().lines() {
+        match line.split_once('=') {
+            Some(("personal", v)) => l.personal = path(v),
+            Some(("shared", v)) => l.shared = path(v),
+            Some(("list", v)) => l.shared_list = v.trim() == "shared",
+            _ => {}
+        }
+    }
+    l
+}
+
+pub fn save_locations(l: &Locations) -> std::io::Result<()> {
+    let s = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+    std::fs::create_dir_all(root())?;
+    std::fs::write(locations_file(), format!("personal={}\nshared={}\nlist={}\n", s(&l.personal), s(&l.shared), if l.shared_list { "shared" } else { "personal" }))
+}
+
+/// Is the Shared list the one shown?
+pub fn list_shared() -> bool {
+    locations().shared_list
+}
+
+/// Show the Personal or the Shared list.
+pub fn set_list(shared: bool) {
+    let mut l = locations();
+    if l.shared_list != shared {
+        l.shared_list = shared;
+        let _ = save_locations(&l);
+    }
+}
+
+/// The folder of the Personal index files (standard: `quickfinder` in the
+/// settings folder).
+pub fn personal_dir() -> PathBuf {
+    locations().personal.unwrap_or_else(|| root().join("quickfinder"))
+}
+
+/// The folder of the Shared list (none until it is set).
+pub fn shared_dir() -> Option<PathBuf> {
+    locations().shared
+}
+
+/// What a new Personal path did with the index files of the Personal
+/// indexes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Moved {
+    /// How many went along.
+    pub moved: usize,
+    /// Of those, the ones that found a file of their name in the new
+    /// folder: (old name, new name); they went under the new name (the
+    /// definition follows it), the file that was there stays as it was.
+    pub renamed: Vec<(String, String)>,
+    /// The ones that could not go: name, why.  Their definitions still
+    /// name them; they stay in the old folder.
+    pub failed: Vec<(String, String)>,
+}
+
+impl Moved {
+    /// What to tell the user (empty: nothing moved, nothing to say).
+    pub fn message(&self, dir: &Path) -> String {
+        let mut m = String::new();
+        if self.moved > 0 {
+            m = format!("{} index files moved to {}", self.moved, dir.display());
+            for (a, b) in &self.renamed {
+                m.push_str(&format!("; {a}.qfx was there already: this list's is now {b}.qfx"));
+            }
+        }
+        if !self.failed.is_empty() {
+            let why: Vec<String> = self.failed.iter().map(|(n, e)| format!("{n}.qfx: {e}")).collect();
+            let head = format!("ERROR: {} index files could not be moved ({})", self.failed.len(), why.join("; "));
+            m = if m.is_empty() { head } else { format!("{head}; {m}") };
+        }
+        m
+    }
+}
+
+/// Are `a` and `b` the same folder?
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let (a, b) = (normalize(a), normalize(b));
+    a == b || a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase() && cfg!(windows)
+}
+
+/// A new Personal path: the index files of the Personal indexes go
+/// along (None: back to the standard folder).  The Shared path is
+/// refused (two lists cannot share their index files).
+pub fn set_personal(p: Option<PathBuf>) -> Result<Moved, String> {
+    let to = p.clone().unwrap_or_else(|| root().join("quickfinder"));
+    if shared_dir().is_some_and(|s| same_dir(&to, &s)) {
+        return Err(format!("{} is the Shared path; the Personal path must be another folder", to.display()));
+    }
+    let (old, (mut defs, last)) = (personal_dir(), load_defs_of(false));
+    // (the folder first: the path is saved only once it is there)
+    if !same_dir(&to, &old) {
+        std::fs::create_dir_all(&to).map_err(|e| format!("{} -- {e}", to.display()))?;
+    }
+    let mut l = locations();
+    l.personal = p;
+    save_locations(&l).map_err(|e| e.to_string())?;
+    let new = personal_dir();
+    let mut out = Moved::default();
+    if same_dir(&new, &old) {
+        return Ok(out);
+    }
+    let mut changed = false;
+    for d in defs.iter_mut() {
+        let a = old.join(format!("{}.qfx", d.file));
+        if !a.is_file() {
+            continue;
+        }
+        // a file of that name in the new folder: another name for this one
+        let mut name = d.file.clone();
+        let mut k = 2;
+        while new.join(format!("{name}.qfx")).exists() {
+            name = format!("{}{k}", d.file);
+            k += 1;
+        }
+        let b = new.join(format!("{name}.qfx"));
+        let moved = std::fs::rename(&a, &b).or_else(|_| std::fs::copy(&a, &b).and_then(|_| std::fs::remove_file(&a)));
+        match moved {
+            Ok(()) => {
+                out.moved += 1;
+                if name != d.file {
+                    out.renamed.push((d.file.clone(), name.clone()));
+                    d.file = name;
+                    changed = true;
+                }
+            }
+            Err(e) => {
+                // (a copy that got made but whose original stayed: away with the copy)
+                if a.is_file() && b.is_file() {
+                    let _ = std::fs::remove_file(&b);
+                }
+                out.failed.push((d.file.clone(), e.to_string()));
+            }
+        }
+    }
+    if changed {
+        save_defs_of(false, &defs, &last).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
+/// A new Shared path (None: no Shared list).  The Personal path is
+/// refused (two lists cannot share their index files).
+pub fn set_shared(p: Option<PathBuf>) -> Result<(), String> {
+    if let Some(p) = &p {
+        if same_dir(p, &personal_dir()) {
+            return Err(format!("{} is the Personal path; the Shared path must be another folder", p.display()));
+        }
+    }
+    let mut l = locations();
+    l.shared = p;
+    save_locations(&l).map_err(|e| e.to_string())
+}
+
+fn defs_file_of(shared: bool) -> Option<PathBuf> {
+    if shared { shared_dir().map(|d| d.join("quickfinder.txt")) } else { Some(root().join("quickfinder.txt")) }
 }
 
 pub fn index_path(d: &Def) -> PathBuf {
-    root().join("quickfinder").join(format!("{}.qfx", d.file))
+    let dir = if d.shared { shared_dir().unwrap_or_else(personal_dir) } else { personal_dir() };
+    dir.join(format!("{}.qfx", d.file))
 }
 
-/// The definitions and the name of the index used last.
+/// The definitions of the list shown and the name of the index used last.
 pub fn load_defs() -> (Vec<Def>, String) {
+    load_defs_of(list_shared())
+}
+
+/// The indexes of both lists, those of the list shown first.
+pub fn all_defs() -> Vec<Def> {
+    let s = list_shared();
+    let mut v = load_defs_of(s).0;
+    v.extend(load_defs_of(!s).0);
+    v
+}
+
+/// The definitions of the Personal or the Shared list.
+pub fn load_defs_of(shared: bool) -> (Vec<Def>, String) {
     let (mut defs, mut last) = (Vec::<Def>::new(), String::new());
-    let text = std::fs::read_to_string(defs_file()).unwrap_or_default();
+    let text = defs_file_of(shared).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
     for l in text.lines().map(str::trim) {
         if let Some(n) = l.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            defs.push(Def { name: n.to_string(), ..Def::default() });
+            defs.push(Def { name: n.to_string(), shared, ..Def::default() });
             continue;
         }
         let Some((k, v)) = l.split_once('=') else { continue };
@@ -125,7 +329,15 @@ pub fn load_defs() -> (Vec<Def>, String) {
     (defs, last)
 }
 
+/// Keep the definitions of the list shown.
 pub fn save_defs(defs: &[Def], last: &str) -> std::io::Result<()> {
+    save_defs_of(list_shared(), defs, last)
+}
+
+pub fn save_defs_of(shared: bool, defs: &[Def], last: &str) -> std::io::Result<()> {
+    let Some(file) = defs_file_of(shared) else {
+        return Err(std::io::Error::other("there is no Shared path (Location of Files)"));
+    };
     let mut s = format!("last={last}\n");
     for d in defs {
         s.push_str(&format!("[{}]\nfile={}\n", d.name, d.file));
@@ -135,8 +347,26 @@ pub fn save_defs(defs: &[Def], last: &str) -> std::io::Result<()> {
         s.push_str(&format!("subdirs={}\nexclude={}\nfiles={}\nwords={}\nbuilt={}\n", u8::from(d.subdirs), d.exclude, d.files, d.words, d.built));
         s.push_str(&format!("level={}\ncontent={}\ndocuments_only={}\nnumbers={}\nmanual={}\n", d.level.key(), d.content.key(), u8::from(d.docs_only), u8::from(d.numbers), u8::from(d.manual)));
     }
-    std::fs::create_dir_all(root())?;
-    std::fs::write(defs_file(), s)
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(file, s)
+}
+
+/// A folder or pattern of a definition with ` /s` at its end (6.2:
+/// Include Subdirectories for this one): the rest, and whether.
+pub fn path_sub(p: &str) -> (&str, bool) {
+    let t = p.trim_end();
+    match t.len().checked_sub(3).filter(|&k| t.is_char_boundary(k) && t[k..].eq_ignore_ascii_case(" /s")) {
+        Some(k) => (t[..k].trim_end(), true),
+        None => (t, false),
+    }
+}
+
+/// A folder or pattern as typed, made complete (` /s` kept).
+pub fn full_path(wp: &Wp, p: &str) -> String {
+    let (p, sub) = path_sub(p);
+    format!("{}{}", normalize(&wp.resolve_path(p)).display(), if sub { " /s" } else { "" })
 }
 
 /// A name as typed, made fit for a section heading.
@@ -152,33 +382,56 @@ pub(crate) fn split_list(s: &str) -> Vec<String> {
 /// Add or replace a definition (by name, upper and lower case alike).
 /// A new one gets an index file name of its own.
 pub fn store_def(mut d: Def) -> Def {
-    let (mut defs, _) = load_defs();
+    let (mut defs, _) = load_defs_of(d.shared);
     if d.file.is_empty() {
-        let base: String = d.name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(24).collect();
-        let base = if base.is_empty() { "index".to_string() } else { base };
-        d.file = base.clone();
-        let mut n = 1;
-        while defs.iter().any(|o| o.file == d.file) {
-            n += 1;
-            d.file = format!("{base}{n}");
-        }
+        d.file = file_for(&d.name, &defs);
     }
     match defs.iter_mut().find(|o| o.file == d.file) {
         Some(o) => *o = d.clone(),
         None => defs.push(d.clone()),
     }
     defs.sort_by_key(|d| d.name.to_lowercase());
-    let _ = save_defs(&defs, &d.name);
+    let _ = save_defs_of(d.shared, &defs, &d.name);
     d
+}
+
+/// The index file name made from a description, one no other index of
+/// the list has.
+fn file_for(name: &str, defs: &[Def]) -> String {
+    let base: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(24).collect();
+    let base = if base.is_empty() { "index".to_string() } else { base };
+    let mut file = base.clone();
+    let mut n = 1;
+    while defs.iter().any(|o| o.file.eq_ignore_ascii_case(&file)) {
+        n += 1;
+        file = format!("{base}{n}");
+    }
+    file
+}
+
+/// The index file a new index of this description gets in its list.
+pub fn suggest_file(name: &str, shared: bool) -> String {
+    file_for(name, &load_defs_of(shared).0)
+}
+
+/// An index file name as typed (a whole path, with or without `.qfx`):
+/// the name alone, fit for a file.
+pub fn clean_file(file: &str) -> String {
+    let file = Path::new(file.trim()).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = match file.rsplit_once('.') {
+        Some((a, e)) if e.eq_ignore_ascii_case("qfx") || e.eq_ignore_ascii_case("idx") => a.to_string(),
+        _ => file,
+    };
+    stem.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
 }
 
 /// Give an index another file name (its index file goes along).
 pub fn rename_file(d: &Def, file: &str) -> Result<Def, String> {
-    let file: String = file.trim().trim_end_matches(".qfx").chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let file = clean_file(file);
     if file.is_empty() || file == d.file {
         return Ok(d.clone());
     }
-    if load_defs().0.iter().any(|o| o.file.eq_ignore_ascii_case(&file)) {
+    if load_defs_of(d.shared).0.iter().any(|o| o.file.eq_ignore_ascii_case(&file)) {
         return Err(format!("The index file {file} belongs to another index"));
     }
     let mut n = d.clone();
@@ -187,9 +440,9 @@ pub fn rename_file(d: &Def, file: &str) -> Result<Def, String> {
     if old.is_file() {
         std::fs::rename(&old, &new).map_err(|e| format!("Can't rename the index file -- {e}"))?;
     }
-    let (mut defs, last) = load_defs();
+    let (mut defs, last) = load_defs_of(d.shared);
     defs.retain(|o| o.file != d.file);
-    let _ = save_defs(&defs, &last);
+    let _ = save_defs_of(d.shared, &defs, &last);
     Ok(store_def(n))
 }
 
@@ -272,8 +525,9 @@ pub struct Stats {
 pub struct Job {
     pub def: Def,
     index: Index,
-    /// Folders still to look into: (folder, pattern, depth, is a root).
-    dirs: Vec<(PathBuf, String, u32, bool)>,
+    /// Folders still to look into: (folder, pattern, depth, is a root,
+    /// with the subdirectories).
+    dirs: Vec<(PathBuf, String, u32, bool, bool)>,
     seen: HashSet<PathBuf>,
     found: Vec<FileRec>,
     todo: Vec<FileRec>,
@@ -300,8 +554,9 @@ impl Job {
         index.made = Some(def.made());
         let mut dirs = Vec::new();
         for p in def.paths.iter().rev() {
+            let (p, sub) = path_sub(p);
             let (dir, pat) = split_pattern(&normalize(Path::new(p)));
-            dirs.push((dir, pat, 0, true));
+            dirs.push((dir, pat, 0, true, sub || def.subdirs));
         }
         Job { def, index, dirs, seen: HashSet::new(), found: vec![], todo: vec![], next: 0, sent: None, worker: None, phase: Phase::Scan, started: Instant::now(), cancel: false, stats: Stats { anew, ..Stats::default() }, told: false }
     }
@@ -326,7 +581,7 @@ impl Job {
     }
 
     fn scan_one(&mut self) {
-        let Some((dir, pat, depth, is_root)) = self.dirs.pop() else {
+        let Some((dir, pat, depth, is_root, deep)) = self.dirs.pop() else {
             self.reconcile();
             return;
         };
@@ -350,7 +605,7 @@ impl Job {
             let Ok(md) = de.metadata() else { continue };
             let name = de.file_name().to_string_lossy().into_owned();
             if md.is_dir() {
-                if self.def.subdirs && depth < 40 {
+                if deep && depth < 40 {
                     subs.push(de.path());
                 }
             } else if wild_match(&pat, &name) && !self.excluded(&name) && self.seen.insert(de.path()) {
@@ -360,7 +615,7 @@ impl Job {
         }
         subs.sort();
         for s in subs.into_iter().rev() {
-            self.dirs.push((s, pat.clone(), depth + 1, false));
+            self.dirs.push((s, pat.clone(), depth + 1, false, true));
         }
     }
 
@@ -803,6 +1058,11 @@ impl Pick {
         let def = self.cur_def();
         match (key, def) {
             ('7', _) if !crate::dlg::on() => Outcome::Replace(crate::qfsearch::open(self.back.take(), ctx)),
+            // (the list last chosen in the 6.2 interface is the Shared one, without a path)
+            ('2', _) | ('1', None) if list_shared() && shared_dir().is_none() => {
+                self.msg = "There is no Shared path yet (Location of Files, 6.2 interface)".into();
+                Outcome::Keep
+            }
             ('2', _) | ('1', None) => {
                 let back = self.back.take();
                 Outcome::Replace(Prompt::new("Name of the new index:", "", move |_wp, s| {
@@ -822,7 +1082,8 @@ impl Pick {
                         Some(
                             YesNo::new("Include subdirectories?", true, move |wp, yes| {
                                 let paths = paths.iter().map(|p| normalize(&wp.resolve_path(p)).display().to_string()).collect();
-                                let def = store_def(Def { name, paths, subdirs: yes, exclude: DEFAULT_EXCLUDE.into(), ..Def::default() });
+                                // (in the list shown, where the check for the name looked)
+                                let def = store_def(Def { name, paths, subdirs: yes, exclude: DEFAULT_EXCLUDE.into(), shared: list_shared(), ..Def::default() });
                                 Some(start_job(def, true, back, ctx))
                             }),
                         )
@@ -963,7 +1224,7 @@ fn edit_menu(def: Def, back: Option<Box<dyn Screen>>, ctx: PathBuf) -> Box<dyn S
             })
             .keep_text() as Box<dyn Screen>),
             1 => Some(Prompt::new("Directories and files to index:", &def.paths.join("; "), move |wp, s| {
-                let paths: Vec<String> = split_list(&s.unwrap_or_default()).iter().map(|p| normalize(&wp.resolve_path(p)).display().to_string()).collect();
+                let paths: Vec<String> = split_list(&s.unwrap_or_default()).iter().map(|p| full_path(wp, p)).collect();
                 if !paths.is_empty() {
                     def.paths = paths;
                     def = store_def(def);
@@ -1527,6 +1788,81 @@ mod tests {
         let t = Instant::now();
         let r = search(&ix, &parse_query(&format!("/Line {a} {b}")).unwrap());
         eprintln!("search /Line {a} {b}: {} files in {:.2?}", r.len(), t.elapsed());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A new Personal path: an index file whose name is taken there goes
+    /// under another name (the definition follows it), the file that was
+    /// there stays; the Personal and the Shared path cannot be one folder.
+    #[test]
+    fn a_new_personal_path_keeps_foreign_files_and_differs_from_shared() {
+        let dir = scratch("personal");
+        let defs = vec![Def { name: "Trips".into(), file: "trips".into(), ..Def::default() }, Def { name: "Work".into(), file: "work".into(), ..Def::default() }];
+        save_defs_of(false, &defs, "").unwrap();
+        std::fs::create_dir_all(personal_dir()).unwrap();
+        std::fs::write(personal_dir().join("trips.qfx"), "mine").unwrap();
+        std::fs::write(personal_dir().join("work.qfx"), "work").unwrap();
+        let newp = dir.join("newp");
+        std::fs::create_dir_all(&newp).unwrap();
+        std::fs::write(newp.join("trips.qfx"), "foreign").unwrap();
+        let m = set_personal(Some(newp.clone())).unwrap();
+        assert_eq!((m.moved, m.renamed.clone(), m.failed.len()), (2, vec![("trips".to_string(), "trips2".to_string())], 0));
+        assert_eq!(std::fs::read_to_string(newp.join("trips.qfx")).unwrap(), "foreign");
+        let trips = load_defs_of(false).0.into_iter().find(|d| d.name == "Trips").unwrap();
+        assert_eq!(std::fs::read_to_string(index_path(&trips)).unwrap(), "mine");
+        let msg = m.message(&newp);
+        assert!(msg.starts_with("2 index files moved to") && msg.contains("trips.qfx was there already") && msg.contains("trips2.qfx"), "{msg}");
+        // what could not be moved is said, with why
+        let bad = Moved { moved: 1, renamed: vec![], failed: vec![("work".into(), "access denied".into())] };
+        let msg = bad.message(&newp);
+        assert!(msg.starts_with("ERROR: 1 index files could not be moved (work.qfx: access denied)") && msg.contains("1 index files moved"), "{msg}");
+        // the Shared path may not be the Personal one, nor the other way round
+        assert!(set_shared(Some(newp.clone())).is_err());
+        assert_eq!(shared_dir(), None);
+        let shared = dir.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        set_shared(Some(shared.clone())).unwrap();
+        let e = set_personal(Some(shared.clone())).unwrap_err();
+        assert!(e.contains("Shared path"), "{e}");
+        assert_eq!(personal_dir(), newp);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 5.1 interface, 2 Create after the Shared list was chosen in the 6.2
+    /// one: the new index goes into the list shown (Shared), and shows.
+    #[test]
+    fn create_in_51_goes_into_the_list_shown() {
+        let dir = scratch("create51");
+        let mut wp = Wp::new(80, 25);
+        wp.cwd = dir.join("docs");
+        set_list(true);
+        // no Shared path: said, nothing made
+        wp.push(indexer(None, dir.join("docs")));
+        keys(&mut wp, "2");
+        assert!(screen(&wp).contains("There is no Shared path yet"), "{}", screen(&wp));
+        assert!(load_defs_of(false).0.is_empty());
+        func(&mut wp, Func::Cancel);
+        let shared = dir.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        set_shared(Some(shared.clone())).unwrap();
+        wp.push(indexer(None, dir.join("docs")));
+        keys(&mut wp, "2Common");
+        func(&mut wp, Func::Enter);
+        func(&mut wp, Func::Enter);
+        keys(&mut wp, "y");
+        assert!(load_defs_of(false).0.is_empty());
+        assert_eq!(load_defs_of(true).0.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Common"]);
+        assert!(shared.join("common.qfx").is_file());
+        assert!(screen(&wp).contains("Common"), "{}", screen(&wp));
+        // the same name again: refused, as in the list shown
+        while wp.has_screens() {
+            func(&mut wp, Func::Cancel);
+        }
+        wp.push(indexer(None, dir.join("docs")));
+        keys(&mut wp, "2Common");
+        func(&mut wp, Func::Enter);
+        assert!(screen(&wp).contains("exists already"), "{}", screen(&wp));
+        set_list(false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

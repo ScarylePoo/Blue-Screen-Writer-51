@@ -1520,7 +1520,7 @@ mod tests {
     fn format_of_cells() {
         // justification stays in its cells
         assert_eq!(run("TableCreate(2;1) TableCellJustification(Center!) Type(\"m\")"), format!("{T22}[Row][Cell][Just:Center]m[Cell][Just:Full][Tbl Off]"));
-        assert_eq!(run("TableCreate(2;2) PosTableCellNext TableColumnJustification(Right!) Type(\"r\")"), format!("{T22}[Row][Cell][Cell][Just:Right]r[Row][Cell][Just:Full][Cell][Just:Right][Tbl Off][Just:Full]"));
+        assert_eq!(run("TableCreate(2;2) PosTableCellNext TableColumnJustification(Right!) Type(\"r\")"), format!("{T22}[Row][Cell][Cell][Col Fmt:Right][Just:Right]r[Row][Cell][Just:Full][Cell][Just:Right][Tbl Off][Just:Full]"));
         // attributes: around what stands in the cells; Off takes them away
         assert_eq!(run("TableCreate(2;1) Type(\"a\") PosTableCellNext Type(\"b\") TableAttributeOn(Bold!;Underline!)"), format!("{T22}[Row][Cell][Col Fmt:Bold, Underline]a[Cell][Col Fmt:Bold, Underline]b[Tbl Off]"));
         assert_eq!(run("TableCreate(2;1) Type(\"a\") TableCellAttributeOn(Bold!) TableCellAttributeOn(Italics!) TableCellAttributeOff(Every!) TableCellUseColumnAttribute(Yes!)"), format!("{T22}[Row][Cell]a[Cell][Tbl Off]"));

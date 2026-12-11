@@ -688,7 +688,7 @@ fn menu62() -> Box<dyn Screen> {
             "Mark ~Text...",
             "~Define...",
             "~Master Document...",
-            "~Generate...",
+            "~Generate... (Tables, Indexes, Cross-References, etc.)",
             "~Bookmark...",
             "~Hypertext...",
             "H~idden Text...",
@@ -697,7 +697,23 @@ fn menu62() -> Box<dyn Screen> {
             "Track ~Changes...",
         ],
         |wp, k| match k {
-            0 => Some(MenuLine::new(&["~Index...", "ToA ~Short Form...", "Cross-~Reference..."], |wp, k| mark_pick(wp, [2, 3, 0][k])).title62("Mark Text") as Box<dyn Screen>),
+            // (6.2: Index, ToA Short Form, Edit ToA Full Form; Cross-Reference,
+            // Cross-Reference Target, Both Reference & Target)
+            0 => Some(MenuLine::new(&["~Index...", "ToA ~Short Form...", "Edit ToA ~Full Form...", "Cross-~Reference...", "Cross-Reference ~Target...", "~Both Reference & Target..."], |wp, k| match k {
+                0 | 1 => mark_pick(wp, [2, 3][k]),
+                2 => {
+                    edit_full_form(wp);
+                    None
+                }
+                _ => {
+                    // (the choice of Mark Text: Cross-Reference made at once)
+                    let mut s = cross_ref_screen();
+                    match s.input(wp, &Input::Char(char::from(b'1' + (k - 3) as u8))) {
+                        Outcome::Push(n) | Outcome::Replace(n) => Some(n),
+                        _ => None,
+                    }
+                }
+            }).title62("Mark Text") as Box<dyn Screen>),
             1 => mark_pick(wp, 4),
             2 => Some(MenuLine::new(&["~Expand", "~Condense", "~Subdocument..."], |wp, k| match k {
                 0 => generate_pick(wp, 2),

@@ -36,12 +36,12 @@ Exactly like a keystroke macro: **Alt-F10**, the name at `Macro:` (in the 6.2 in
 Macros made in WordPerfect 6.0, 6.1 or 6.2 for DOS are played from their own files; put them into the macro folder. Three things to know:
 
 - A macro that names another file (`USE("LIBRARY.WPM")`, `NEST("OTHER")`, `CHAIN("NEXT")`) needs that file in the macro folder as well.
-- Macros that exist only in compiled form have no text and cannot be played. The coaches of WordPerfect 6.2 (`WPCH….WPM`) are of this kind; the program has [coaches of its own](Help-How-Do-I-and-Coaches).
+- Macros that exist only in compiled form have no text. The program reads them from the compiled form (every instruction WordPerfect 6.2 writes there, `FOREACH` and `ONCANCEL CALL` included) and plays them: a command it does not have stops the macro with a message that names it, with the line of the original text, which the compiled form remembers. A file used with `USE` may be of this kind too. Such a macro cannot be edited. The coaches of WordPerfect 6.2 (`WPCH….WPM`) are of this kind; the program has [coaches of its own](Help-How-Do-I-and-Coaches).
 - A file of plain text with the extension `.WPM` is played as a command macro too. You can write a macro in any text editor.
 
 **Esc** (Cancel) stops a running macro, also one that runs in an endless loop. A macro may take the key for itself (`ONCANCEL`), or switch it off (`CANCEL(Off!)`).
 
-When a macro stops with an error, the status line names the macro, the line and the reason:
+When a macro stops with an error, the status line names the macro, the line and the reason (for a command that cannot be carried out, its name):
 
 ```
 ERROR: Macro LETTER, line 12: Variable not assigned a value: NAME -- Type(Name)
@@ -229,7 +229,7 @@ FUNCTION Twice(x)
 ENDFUNC
 ```
 
-A PROCEDURE is called like a command, a FUNCTION is used inside an expression and gives a value back with `RETURN(value)`. A parameter written `&Name` hands changes back to the caller; `Name[]` hands a whole array over. `USE("LIBRARY.WPM")` makes the procedures and functions of another macro file available. `QUIT` ends the macro and all macros that called it; `RETURN` outside a subroutine ends the macro alone.
+A PROCEDURE is called like a command, a FUNCTION is used inside an expression and gives a value back with `RETURN(value)`. A parameter written `&Name` hands changes back to the caller; `Name[]` hands a whole array over. `USE("LIBRARY.WPM")` makes the procedures and functions of another macro file available. `QUIT` ends the macro and all macros that called it; `RETURN` outside a subroutine ends the macro alone. As in 6.2, the main part of a macro ends where its first PROCEDURE or FUNCTION begins. Calling a name that is neither a command nor a procedure of the macro stops it with `PROCEDURE/FUNCTION label not found: Name`; `ONERROR` does not catch that.
 
 `NEST("NAME")` plays another macro (of either kind) and comes back; `CHAIN("NAME")` plays it when this one has ended.
 
@@ -243,7 +243,7 @@ ONERROR(Label)      ERROR(Off!)
 ONNOTFOUND(Label)   NOTFOUND(Off!)
 ```
 
-`ONERROR CALL(Label)` does the part at the label and continues after the command that failed. Without a handler a Cancel or a failed search ends the macro quietly, an error ends it with the message. `ASSERT(CancelCondition!)` (or `ErrorCondition!`, `NotFoundCondition!`) raises one on purpose.
+`ONERROR CALL(Label)` does the part at the label and continues after the command that failed. `ONERROR()` with nothing between the parentheses takes the handler away again (likewise `ONCANCEL()` and `ONNOTFOUND()`). Without a handler a Cancel or a failed search ends the macro quietly, an error ends it with the message. `ASSERT(CancelCondition!)` (or `ErrorCondition!`, `NotFoundCondition!`) raises one on purpose.
 
 ### Talking to the user
 
@@ -303,29 +303,39 @@ The parameters of DLGCONTROL are: kind; variable; title; style; column; row; wid
 
 ## Commands for the program's functions
 
-The language of WordPerfect 6.2 knows 1,489 commands. 1,392 of them are product commands (they work on the document or the program; the rest are programming commands), and there are 368 system variables. The table says how many this program carries out; Help, **5** Macros shows the same totals. A command that is not carried out stops the macro with `Macro command … is not available`, a system variable with `System variable ?… is not available`; `ERROR(Off!)` or `ONERROR` let a macro go on.
+The language of WordPerfect 6.2 knows 1,489 commands. 1,392 of them are product commands (they work on the document or the program; the rest are programming commands), and there are 368 system variables, plus 12 that 6.2 knows without naming them in its manual (such as `?MouseX`, `?QuickFormatMode` and `?PathTemplatePersonal`). The table says how many this program carries out; Help, **5** Macros shows the same totals. Of the product commands carried out, 66 are accepted and change nothing, because what they set does not exist here (printer ports and cartridges, the mouse driver, font matching tables, fast save and the like). A command that is not carried out stops the macro with `Macro command … is not available`, a system variable with `System variable ?… is not available`; `ERROR(Off!)` or `ONERROR` let a macro go on.
 
 | Group | In 6.2 | Carried out |
 |---|---|---|
-| Typing, cursor, deleting, block, attributes, font, key commands | 111 | 110 |
+| Typing, cursor, deleting, block, attributes, font, key commands | 111 | 111 |
 | Line, page and paragraph format, tabs, margins, page numbers, headers and footers | 100 | 93 |
-| Tables, columns, math, floating cells, spreadsheet import | 181 | 163 |
-| Files, windows, printing, search and replace, clipboard, writing tools, setup | 325 | 271 |
+| Tables, columns, math, floating cells, spreadsheet import | 181 | 164 |
+| Files, windows, printing, search and replace, clipboard, writing tools, setup | 325 | 284 |
 | Notes, bookmarks, styles, outline, mark text and generate, merge, sort, envelopes, labels | 237 | 206 |
 | Graphics boxes and lines, borders, fills, drop caps, colour, watermarks | 229 | 149 |
-| The program's own menus (commands ending in Dlg) | 209 | 188 |
-| **All product commands** | **1392** | **1180** |
-| System variables | 368 | 199 |
+| The program's own menus (commands ending in Dlg) | 209 | 190 |
+| **All product commands** | **1392** | **1197** |
+| System variables | 380 | 207 |
 
 The programming commands of the language (variables, loops, procedures, handlers, prompts, dialogs) are all there, with the differences listed below.
+
+**Commands 6.2 knows besides those of its manual.** WordPerfect 6.2 accepts some command names its manual does not list, and its own macros and keyboards use a few of them. They are known here too:
+
+| Command | Here |
+|---|---|
+| `SelectOn`, `SelectOff`, `SelectRectangle`, `SelectTabularColumn`, `SelectDelete` | Carried out (as `BlockOn`, `BlockOff`, `BlockRectangle`, `BlockTabularColumn`, `BlockDelete`) |
+| `TemplateSelectionDlg`, `TabLeft` | Carried out (as `TemplateSelectionDialog`, `TabLft`) |
+| `ReplaceAll`, `ReplaceCurrent`, `SearchWrap`, `SearchInSelection`, the `Match…` and `ReplaceWith…` options | Not available |
+| `PasteSpecial`, `Append`, `TableCut`, `TableCutDlg`, `TableCopyDlg`, `TableCopyNoMode`, `LeaveTableBlockOn`, `PosSentenceNext`, `PosSentencePrevious` | Not available |
+| `FaxDialOut…`, `DropCapContourWrap`, `QuickCorrectListDlg`, `PrintJobGraphicallySetup` | Not available |
 
 **What is not carried out**, by subject:
 
 - **Sound and fax:** all `Sound…` and `Fax…` commands.
 - **Hardware and drivers of DOS:** adding, copying and updating printer drivers, cartridges and fonts, font matching, graphics fonts, screen and colour palettes.
 - **Files of graphics styles:** saving and retrieving border, fill, box and line styles as files (the styles themselves are made, changed, copied and deleted in the document), new box styles by macro, label files.
-- **Details the program does not keep:** dither, halftone and black-and-white options of a picture, line colour and spacing of the parts of a line style, number formats of floating cells, per-column cell margins, hard row and column breaks in a table, border, fill and kerning of a drop cap, the QuickCorrect options one by one, combining Table of Authorities page numbers, the page format and style of list and Table of Authorities definitions.
-- **Setup that is not here:** printer drivers and the print queue of DOS, graphics screen drivers and colours, the locations of files the program does not keep apart, options of the QuickFinder indexes, button bar style.
+- **Details the program does not keep:** dither, halftone and black-and-white options of a picture, line colour and spacing of the parts of a line style, number formats of floating cells, per-column cell margins, hard row and column breaks in a table, border, fill and kerning of a drop cap, combining Table of Authorities page numbers, the page format and style of list and Table of Authorities definitions.
+- **Setup that is not here:** printer drivers and the print queue of DOS, graphics screen drivers and colours, the locations of files the program does not keep apart, marking every QuickFinder index at once, button bar style.
 - **Parts of Print Preview** it has no menu or option for (Help menu, invert, button bar setup).
 - **Menus of functions that are not here.**
 - **System variables:** those about the hardware (keyboard lock keys, mouse), printing, the shell and network, most fields of the document summary, and the settings named above.
@@ -336,11 +346,14 @@ The programming commands of the language (variables, loops, procedures, handlers
 
 **Limits:**
 
-- **Only the text of a macro is used.** WordPerfect 6.2 stores a compiled form inside the macro file next to the text; this program neither reads nor writes it. A macro saved here is compiled by WordPerfect 6.2 when it is first played there. A macro that has only the compiled form cannot be played here.
+- **Only the text of a macro is used.** WordPerfect 6.2 stores a compiled form inside the macro file next to the text; this program does not write it. A macro saved here is compiled by WordPerfect 6.2 when it is first played there. A macro that has only the compiled form is read from that form (see above).
 - **Colours of macro messages.** `SHOWCOLOR` is accepted and changes nothing: what a macro paints uses the colours of your screen. `DISPLAY(Off!)` and `DISPLAY(On!)` are accepted: the screen is redrawn when the macro waits or ends.
 - **`STEP`**, the debugger that goes through a macro command by command, is not here. The error message names the line.
 - **Shell commands** (`SHELLMACRO`, `SHELLASSIGN`, `SHELLVARIABLE`) and `USERFUNCTION` do nothing.
-- **Keyboards and button bars of 6.x.** A 6.x keyboard file (`.WPK`) can be selected in Shift-F1, 4 Keyboard Layout; its keys play the macros it holds (see [For WordPerfect 6 Users](For-WordPerfect-6-Users#keyboards-of-62)). It cannot be edited here: Edit and Map work on keyboards of 5.1. Button bar files (`.WPB`) are not used.
+- **Keyboards and button bars of 6.x.** A 6.x keyboard file (`.WPK`) can be selected in Shift-F1, 4 Keyboard Layout; its keys play the macros it holds, and Edit and Map work on it (see [For WordPerfect 6 Users](For-WordPerfect-6-Users#keyboards-of-62)). Button bar files (`.WPB`) are not used.
 - **`ConvertCaseInitialCaps`** capitalises every word of the block.
+- **`Type` and QuickCorrect.** As in 6.2, the quotes a macro types become smart quotes when QuickCorrect has them on (after a digit always a straight mark, as 6.2 types `5"` from a macro); words are not replaced as they would be when you type them.
+- **Blocks and styles as in 6.2.** `BlockOn(ParagraphMode!)` selects the paragraph of the cursor; `HardReturn` inside a paragraph style ends the style, as Enter does. Codes a macro inserts with Auto Code Placement on go to the start of the paragraph or page in the order they were inserted.
+- **The boxes of `GETSTRING`, `GETNUMBER`, `GETUNITS`, `MENULIST` and `DLGCREATE`** look as in 6.2: a blank line at the top, the entry field in a box of its own, controls one under the other with a blank line between, OK and Cancel at the bottom right.
 - **The menu.** **Tools**, **Macro** has Play, Record and Control, as in 6.2, and also Stop and Edit. The boxes are called Macro and Define macro, not Play Macro and Record Macro.
 - **Commands of functions that are not in this program** stop the macro with `Macro command … is not available`; see the lists above and [For WordPerfect 6 Users](For-WordPerfect-6-Users).

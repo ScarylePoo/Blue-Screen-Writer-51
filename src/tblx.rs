@@ -43,6 +43,10 @@ pub struct ColX {
     pub pos: DecPos,
     /// The column keeps its width when other columns are sized.
     pub fixed: bool,
+    /// The justification set for the column (Format, Column): its cells
+    /// carry it as codes of their own; the cells that have another one
+    /// keep theirs when it changes.  `None`: none set.
+    pub just: Option<Justify>,
 }
 
 /// A row.
@@ -189,6 +193,9 @@ pub fn reveal(x: &TblX) -> String {
             if c.fixed {
                 parts.push("Fixed Width".into());
             }
+            if let Some(j) = c.just {
+                parts.push(crate::tables::tblx::just_name(j).into());
+            }
             format!("[Col Fmt:{}]", parts.join(";"))
         }
         TblX::Row(r) => {
@@ -254,7 +261,9 @@ pub fn to_stream(x: &TblX) -> String {
                 DecPos::Digits(n) => ('D', n as i32),
                 DecPos::Dist(d) => ('S', d),
             };
-            format!("TblX|O|{}|{}|{k}|{n}|{}", c.attrs, c.dec as u8, c.fixed as u8)
+            // (the justification only when one is set: older streams stay as they were)
+            let j = c.just.map_or(String::new(), |j| format!("|{}", JUST_ORDER.iter().position(|x| *x == j).unwrap_or(0)));
+            format!("TblX|O|{}|{}|{k}|{n}|{}{j}", c.attrs, c.dec as u8, c.fixed as u8)
         }
         TblX::Row(r) => format!("TblX|R|{}|{}|{}|{}", opt(r.height.map(i64::from)), r.single as u8, opt(r.mar.map(|m| m[0] as i64)), opt(r.mar.map(|m| m[1] as i64))),
         TblX::Look(l) => {
@@ -286,6 +295,20 @@ pub fn to_stream(x: &TblX) -> String {
     }
 }
 
+/// The justifications a column can have, in the order of the stream.
+const JUST_ORDER: [Justify; 5] = [Justify::Left, Justify::Full, Justify::Center, Justify::Right, Justify::FullAll];
+
+/// A justification as Reveal Codes names it in `[Col Fmt]`.
+pub fn just_name(j: Justify) -> &'static str {
+    match j {
+        Justify::Left => "Left",
+        Justify::Full => "Full",
+        Justify::Center => "Center",
+        Justify::Right => "Right",
+        Justify::FullAll => "Full, All Lines",
+    }
+}
+
 /// The fields behind `TblX|` (`parts[0]` is the letter).
 pub fn from_stream(parts: &[&str]) -> Option<TblX> {
     let p = |i: usize| parts.get(i).copied().unwrap_or("-");
@@ -298,6 +321,7 @@ pub fn from_stream(parts: &[&str]) -> Option<TblX> {
             dec: num(2) == Some(1),
             pos: if p(3) == "S" { DecPos::Dist(num(4).unwrap_or(0) as i32) } else { DecPos::Digits(num(4).unwrap_or(2).clamp(0, 15) as u8) },
             fixed: num(5) == Some(1),
+            just: num(6).and_then(|k| usize::try_from(k).ok()).and_then(|k| JUST_ORDER.get(k).copied()),
         }),
         "R" => TblX::Row(RowX { height: num(1).map(|n| n as i32), single: num(2) == Some(1), mar: num(3).zip(num(4)).map(|(a, b)| [a as i32, b as i32]) }),
         "L" => {
@@ -503,23 +527,47 @@ pub fn cell_attrs(wp: &mut Wp, from: Option<(usize, usize)>, f: impl Fn(u32) -> 
     });
 }
 
-/// The text attributes of the column of the cursor (with Block on: of
-/// the columns of the block).  The cells of the column take them: what
-/// they had of their own is gone, as in 5.1.
-pub fn col_attrs(wp: &mut Wp, from: Option<(usize, usize)>, f: impl Fn(u32) -> u32) {
+/// The text attributes of the cells as 5.1 sets them (Table Edit,
+/// 2 Format, 1 Cell, 2 Attributes): `f` changes the cell's own set,
+/// which starts empty (Normal) and not from the attributes of its
+/// column.  (Checked on the real 5.1: a cell of an italic column given
+/// Underline is underlined only, "Cell: Top;Left;Und".)
+pub fn cell_attrs51(wp: &mut Wp, from: Option<(usize, usize)>, f: impl Fn(u32) -> u32) {
     change(wp, |info, t, r, c| {
+        let cells = cells_of(t, from, r, c).into_iter().map(|(rr, cc)| ((rr, cc), CellX { attrs: Some(f(info.cell(rr, cc).attrs.unwrap_or(0))), ..info.cell(rr, cc) })).collect();
+        (cells, vec![], vec![], vec![])
+    });
+}
+
+/// The text attributes of the column of the cursor (with Block on: of
+/// the columns of the block).  The cells that use the column's
+/// attributes take them; a cell that has its own (set with Cell, also
+/// Normal) keeps them until Reset (5.1) or Use Column (6.2): so the real
+/// 5.1 and 6.2 both do it.
+pub fn col_attrs(wp: &mut Wp, from: Option<(usize, usize)>, f: impl Fn(u32) -> u32) {
+    change(wp, |info, _, _, c| {
         let (c0, c1) = from.map_or((c, c), |b| (b.1.min(c), b.1.max(c)));
-        let _ = r;
         let cols = (c0..=c1).map(|cc| (cc, ColX { attrs: f(info.col(cc).attrs), ..info.col(cc) })).collect();
-        let mut cells = vec![];
-        for rr in 0..t.rows.len() {
-            for cc in c0..=c1.min(t.rows[rr].len().saturating_sub(1)) {
-                if info.cell(rr, cc).attrs.is_some() {
-                    cells.push(((rr, cc), CellX { attrs: None, ..info.cell(rr, cc) }));
-                }
-            }
-        }
-        (cells, cols, vec![], vec![])
+        (vec![], cols, vec![], vec![])
+    });
+}
+
+/// The attributes every column of the table has (6.2's Table Format).
+pub fn table_attrs_of(info: &Info) -> u32 {
+    info.cols.iter().fold(u32::MAX, |m, x| m & x.attrs) & if info.cols.is_empty() { 0 } else { u32::MAX }
+}
+
+/// Change the settings of every column of the table (6.2's Table Format).
+pub fn table_cols(wp: &mut Wp, f: impl Fn(&mut ColX)) {
+    change(wp, |info, t, _, _| {
+        let cols = (0..t.cols.len())
+            .map(|cc| {
+                let mut x = info.col(cc);
+                f(&mut x);
+                (cc, x)
+            })
+            .collect();
+        (vec![], cols, vec![], vec![])
     });
 }
 
@@ -608,6 +656,25 @@ pub fn set_width(wp: &mut Wp, f: impl FnOnce(&Editor, &Table, usize) -> i32) {
         let fs = e.format_state_at(t.def);
         let room = e.doc.init.page_width - fs.left - fs.right;
         let cols = sized(&t.cols, &Info::of(&e.doc.els, &t), c, f(e, &t, c), room);
+        if cols != t.cols {
+            set_cols(e, &t, cols);
+        }
+    });
+    wp.after_edit();
+}
+
+/// Set the width `w` of the column of the cursor, with Block on of every
+/// column of the block (one after the other, from the left).
+pub fn set_widths(wp: &mut Wp, from: Option<(usize, usize)>, w: i32) {
+    TableEdit::with_table(wp, |e, t, _, c| {
+        let fs = e.format_state_at(t.def);
+        let room = e.doc.init.page_width - fs.left - fs.right;
+        let info = Info::of(&e.doc.els, &t);
+        let (c0, c1) = from.map_or((c, c), |b| (b.1.min(c), b.1.max(c)));
+        let mut cols = t.cols.clone();
+        for cc in c0..=c1.min(cols.len().saturating_sub(1)) {
+            cols = sized(&cols, &info, cc, w, room);
+        }
         if cols != t.cols {
             set_cols(e, &t, cols);
         }

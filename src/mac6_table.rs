@@ -1762,6 +1762,19 @@ pub static CMDS: &[Cmd] = &[
 
 #[rustfmt::skip]
 pub static SYSVARS: &[&str] = &[
+    // (not in the manual; 6.2 knows them)
+    "MouseX",
+    "MouseY",
+    "QuickFormatMode",
+    "CurrentPrintJob",
+    "PagesPrintedLastJob",
+    "PagesPrintedThisSession",
+    "DialogRow",
+    "PathTemplatePersonal",
+    "PathTemplateShared",
+    "DropCapContourWrap",
+    "DropCapAttributeMask",
+    "DropCapAttributeData",
     "BlockActive",
     "BlockedText",
     "BorderBottomLine",

@@ -427,8 +427,9 @@ fn auto_code_placement_moves_the_6_x_paragraph_and_page_codes() {
     // a page code goes to the top of the page
     e.insert_code(Code::Fmt(Fmt::CenterPages(true)));
     assert_eq!((&e.doc.els[0], e.cursor), (&c(Fmt::CenterPages(true)), 10));
+    // (behind the one placed before, as the real 6.2 orders them)
     e.insert_code(Code::Fmt(Fmt::PgNum { which: 2, op: NumOp::Set(3) }));
-    assert_eq!((&e.doc.els[0], e.cursor), (&c(Fmt::PgNum { which: 2, op: NumOp::Set(3) }), 11));
+    assert_eq!((&e.doc.els[1], e.cursor), (&c(Fmt::PgNum { which: 2, op: NumOp::Set(3) }), 11));
     // a number shown in the text stays where the cursor is
     e.insert_code(Code::Fmt(Fmt::PgNum { which: 2, op: NumOp::Disp }));
     assert_eq!((&e.doc.els[11], e.cursor), (&c(Fmt::PgNum { which: 2, op: NumOp::Disp }), 12));

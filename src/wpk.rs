@@ -7,7 +7,7 @@
 //! original keyboard; all other keys then use `keys::default_map`.
 
 use crate::keys::{Func, Input, K, KeyIn, Mods};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 #[derive(Clone, Debug)]
@@ -18,8 +18,10 @@ pub enum KeyAction {
     /// words, as in a .WPM file body).
     Macro { name: String, body: Vec<u16> },
     /// A keyboard of WordPerfect 6: the key plays a 6.x macro stored in
-    /// the file (its source; `None`: only the compiled form is there).
-    Macro6 { name: String, src: Option<String> },
+    /// the file, or one command of 6.x (its source; for a macro in
+    /// compiled form only the source decoded from it, `Err`: why it
+    /// cannot be played).
+    Macro6 { name: String, src: Result<String, String> },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -365,8 +367,8 @@ pub fn is_v6(d: &[u8]) -> bool {
     d.len() >= 32 && d[..4] == [0xFF, b'W', b'P', b'C'] && d[9] == 3 && d[10] >= 2
 }
 
-/// Why a keyboard of 6.x cannot be opened in Edit or Map.
-pub const V6_EDIT: &str = "a keyboard of WordPerfect 6 can be selected and used, but not edited here (2 Create makes a new keyboard)";
+/// What Edit and Map say about a keyboard of 6.x when it is saved.
+pub const V6_SAVED: &str = "saved as a keyboard of WordPerfect 6";
 
 /// The original keyboard of 6.2 (the key table of WP.FIL, identical to
 /// the table of a 6.2 keyboard that changes nothing).
@@ -426,6 +428,8 @@ fn command6(v: u16) -> Option<Input> {
     let low = v & 0x0FFF;
     match v {
         0xE057 => f(Func::MacroCommands),
+        // GoToDlg
+        0xE579 => f(Func::GoTo),
         0xE07C | 0xE092 => f(Func::Compose),
         0xE168 => f(Func::Other(K62_SWITCH_TO)),
         0xE1B1 => f(Func::Other(0x804E)),
@@ -434,6 +438,10 @@ fn command6(v: u16) -> Option<Input> {
         0xE205 => f(Func::Other(0x8043)),
         0xE413 => f(Func::Other(0x8037)),
         0xE47B => f(Func::CtrlLetter('N')),
+        // PageNumberDisplayFormat and WindowNext: what Ctrl-P and Ctrl-Y
+        // do on 6.2's own keyboard (6.2 does not list them as changed)
+        0xE2D6 => f(Func::CtrlLetter('P')),
+        0xE0A0 => f(Func::CtrlLetter('Y')),
         // (Ctrl-F5 of 6.2, where 5.1 has Text In/Out: the Outline box)
         0xE048 => f(Func::Other(K62_OUTLINE)),
         // the Ctrl-letter commands of 6.2, by their key
@@ -455,10 +463,18 @@ fn command6(v: u16) -> Option<Input> {
     }
 }
 
-/// Parse a keyboard file of WordPerfect 6.x: the key table (packet 1),
-/// the macros (packets 5, found by number through packet 2), the texts a
-/// key types (packet 3) and the descriptions of the keys (packet 4).
-fn parse6(d: &[u8], name: &str) -> Result<Keyboard, String> {
+/// The parts of a keyboard file of 6.x: the key table (packet 1), the
+/// macros (packets 5, found by number through packet 2: each a whole
+/// macro file), the texts a key types (packet 3) and the descriptions of
+/// the keys by their place in the table (packet 4).
+struct Parts6<'a> {
+    table: &'a [u8],
+    macros: HashMap<u8, &'a [u8]>,
+    texts: HashMap<u8, String>,
+    descs: HashMap<usize, String>,
+}
+
+fn parts6(d: &[u8]) -> Result<Parts6<'_>, String> {
     if rd16(d, 12) != Some(0) {
         return Err("file is locked (password)".into());
     }
@@ -467,24 +483,18 @@ fn parse6(d: &[u8], name: &str) -> Result<Keyboard, String> {
     if table.len() < 0x232 {
         return Err("keyboard file has a damaged key table".into());
     }
-    let mut kb = Keyboard { name: name.to_string(), v6: true, ..Default::default() };
-    // macro number → index entry → the macro file
-    let mut macros: HashMap<u8, Option<String>> = HashMap::new();
+    let mut macros = HashMap::new();
     if let Some(p) = packets.iter().find(|p| p.1 == 2).map(|p| p.2) {
         let count = p.first().copied().unwrap_or(0) as usize;
         for r in p.get(1..).unwrap_or(&[]).chunks_exact(6).take(count) {
             let entry = u16::from_le_bytes([r[3], r[4]]) as usize;
             if let Some((_, _, m)) = packets.iter().find(|p| p.0 == entry && p.1 == 5) {
-                let src = match crate::mac6::kind_of(m) {
-                    crate::mac6::Kind::Wp6(s) => Some(s),
-                    _ => None,
-                };
-                macros.insert(r[0], src);
+                macros.insert(r[0], *m);
             }
         }
     }
     // texts: count, then (number, length of the record, UTF-16 text)
-    let mut texts: HashMap<u8, String> = HashMap::new();
+    let mut texts = HashMap::new();
     if let Some(p) = packets.iter().find(|p| p.1 == 3).map(|p| p.2) {
         let mut i = 1;
         for _ in 0..p.first().copied().unwrap_or(0) {
@@ -498,7 +508,7 @@ fn parse6(d: &[u8], name: &str) -> Result<Keyboard, String> {
         }
     }
     // descriptions: 85-byte records (ascii, scan, offset in the table, length, UTF-16 text)
-    let mut descs: HashMap<usize, String> = HashMap::new();
+    let mut descs = HashMap::new();
     if let Some(p) = packets.iter().find(|p| p.1 == 4).map(|p| p.2) {
         for r in p.chunks_exact(85) {
             let off = u16::from_le_bytes([r[2], r[3]]) as usize;
@@ -506,14 +516,72 @@ fn parse6(d: &[u8], name: &str) -> Result<Keyboard, String> {
             descs.insert(off, utf16(&r[5..5 + len]));
         }
     }
+    Ok(Parts6 { table, macros, texts, descs })
+}
+
+/// The source of a macro of 6.x (one stored in a keyboard or a file):
+/// its text, or the text decoded from its compiled form.
+pub fn macro6_source(m: &[u8]) -> Result<String, String> {
+    match crate::mac6::kind_of(m) {
+        crate::mac6::Kind::Wp6(s) if !s.trim().is_empty() => Ok(s),
+        _ => crate::mac6_dec::decompile(m),
+    }
+}
+
+/// The name 6.2 shows for a word of a 6.x key table that is no
+/// character, text or macro: a command (`GoToDlg`), an Alt key.
+pub fn word6_name(v: u16) -> String {
+    match v {
+        0xFDDC..=0xFDF5 => format!("Alt+{}", (b'A' + (v - 0xFDDC) as u8) as char),
+        0xFDF6..=0xFDFF => format!("Alt+{}", (v - 0xFDF6) % 10),
+        0xE000..=0xEFFF => match crate::mac6_ids::name(v & 0x0FFF) {
+            Some(n) => n.to_string(),
+            None => format!("Command {:03X}", v & 0x0FFF),
+        },
+        _ => format!("{v:04X}"),
+    }
+}
+
+/// What a command word of a 6.x keyboard does here.
+enum Cmd6 {
+    Input(Input),
+    /// what a key of our own keyboard does (6.2's CtrlDelKey …)
+    Key(KeyIn),
+    /// a command of 6.x macros: played as a one-line macro
+    Macro(&'static str),
+    /// a key that does nothing on the editing screen of 6.2 (Alt+digit)
+    Nothing,
+}
+
+fn cmd6(v: u16) -> Option<Cmd6> {
+    let ctrl = |k: K| Cmd6::Key(KeyIn { k, m: Mods { ctrl: true, ..Default::default() } });
+    match v {
+        // Ctrl+Del, Ctrl+Ins: what those keys do
+        0xE06D => return Some(ctrl(K::Del)),
+        0xE06E => return Some(ctrl(K::Ins)),
+        // Alt+0 … Alt+9: nothing on the editing screen of 6.2 (seen there)
+        0xFDF6..=0xFDFF => return Some(Cmd6::Nothing),
+        _ => {}
+    }
+    if let Some(i) = command6(v) {
+        return Some(Cmd6::Input(i));
+    }
+    let name = crate::mac6_ids::name(v & 0x0FFF).filter(|_| v & 0xF000 == 0xE000)?;
+    crate::mac6c::has(name).then_some(Cmd6::Macro(name))
+}
+
+/// Parse a keyboard file of WordPerfect 6.x (`parts6`).
+fn parse6(d: &[u8], name: &str) -> Result<Keyboard, String> {
+    let parts = parts6(d)?;
+    let mut kb = Keyboard { name: name.to_string(), v6: true, ..Default::default() };
     let defaults: HashMap<Slot, u16> = table_entries(&default62()).into_iter().map(|e| (e.slot, e.value)).collect();
-    for e in table_entries(table) {
+    for e in table_entries(parts.table) {
         let Some(key) = slot_key(e.slot) else { continue };
         if defaults.get(&e.slot) == Some(&e.value) || e.value == 0xFFFF || e.value == 0x7FFF || kb.map.contains_key(&key) {
             continue;
         }
         let label = key_label(&key);
-        let desc = descs.get(&e.off).cloned().unwrap_or_default();
+        let desc = parts.descs.get(&e.off).cloned().unwrap_or_default();
         let action = match e.value {
             0x0000 => KeyAction::Macro { name: format!("(unassigned {label})"), body: Vec::new() },
             v @ (0x0020..=0x007E | 0x0100..=0x0CFF) => match crate::wpm::word_char(v) {
@@ -527,25 +595,32 @@ fn parse6(d: &[u8], name: &str) -> Result<Keyboard, String> {
             v @ 0xFE00..=0xFEFF => {
                 let n = (v & 0xFF) as u8;
                 let name = if desc.is_empty() { format!("{n} ({label})") } else { desc.clone() };
-                match macros.get(&n) {
-                    Some(src) => KeyAction::Macro6 { name, src: src.clone() },
+                match parts.macros.get(&n) {
+                    // (a macro that cannot be read never keeps the keyboard from loading)
+                    Some(m) => KeyAction::Macro6 { name, src: std::panic::catch_unwind(|| macro6_source(m)).unwrap_or_else(|_| Err("its compiled form cannot be read".into())) },
                     None => {
                         kb.unknown.push(label);
                         continue;
                     }
                 }
             }
-            v @ 0xFF00..=0xFFFE => match texts.get(&((v & 0xFF) as u8)) {
+            v @ 0xFF00..=0xFFFE => match parts.texts.get(&((v & 0xFF) as u8)) {
                 Some(t) => KeyAction::Macro { name: format!("{label}: {t}"), body: t.chars().filter_map(crate::wpm::char_word).collect() },
                 None => {
                     kb.unknown.push(label);
                     continue;
                 }
             },
-            v => match command6(v) {
-                Some(i) => KeyAction::Input(i),
+            v => match cmd6(v) {
+                Some(Cmd6::Input(i)) => KeyAction::Input(i),
+                Some(Cmd6::Key(k)) => match crate::keys::default_map(k) {
+                    Some(i) => KeyAction::Input(i),
+                    None => continue,
+                },
+                Some(Cmd6::Macro(c)) => KeyAction::Macro6 { name: if desc.is_empty() { c.to_string() } else { desc.clone() }, src: Ok(c.to_string()) },
+                Some(Cmd6::Nothing) => continue,
                 None => {
-                    kb.unknown.push(label);
+                    kb.unknown.push(format!("{label} ({})", word6_name(v)));
                     continue;
                 }
             },
@@ -562,6 +637,365 @@ fn parse6(d: &[u8], name: &str) -> Result<Keyboard, String> {
     Ok(kb)
 }
 
+// ------------------------------------- editing a keyboard of 6.x
+
+/// What a key of a 6.x keyboard does that 5.1 macro words cannot say.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Six {
+    /// a word of the key table, kept as it is (a command of 6.x)
+    Word(u16),
+    /// a macro of 6.x: the whole macro file, as the keyboard stores it
+    Macro(Vec<u8>),
+}
+
+/// The action of a word of a 6.x key table, for editing: 5.1 words where
+/// they say the same, else the word or macro kept as it is.
+fn def6_action(v: u16, parts: Option<&Parts6>) -> (Vec<u16>, Option<Six>) {
+    match v {
+        0x0000 => (vec![], None),
+        0x0020..=0x007E | 0x0100..=0x0CFF => (vec![v], None),
+        0xFDDC..=0xFDF5 => (vec![0xFE41 + (v - 0xFDDC)], None),
+        0xFE00..=0xFEFF => match parts.and_then(|p| p.macros.get(&((v & 0xFF) as u8))) {
+            Some(m) => (vec![], Some(Six::Macro(m.to_vec()))),
+            None => (vec![], Some(Six::Word(v))),
+        },
+        // (a text with a character 5.1 words cannot hold stays the file's own)
+        0xFF00..=0xFFFE => match parts.and_then(|p| p.texts.get(&((v & 0xFF) as u8))).and_then(|t| t.chars().map(crate::wpm::char_word).collect::<Option<Vec<u16>>>()) {
+            Some(words) => (words, None),
+            None => (vec![], Some(Six::Word(v))),
+        },
+        // a command that is a key of 5.1: its word (written back as this word)
+        _ => match command6(v).as_ref().and_then(crate::wpm::input_word).filter(|&w| word6_of(w) == Some(v)) {
+            Some(w) => (vec![w], None),
+            None => (vec![], Some(Six::Word(v))),
+        },
+    }
+}
+
+/// The original 6.2 action of `key` as an edited definition (Keyboard
+/// Map: Key, Original).
+pub fn default6_def(key: &KeyIn) -> Option<(Vec<u16>, Option<Six>)> {
+    let v = table_entries(&default62()).into_iter().find(|e| slot_key(e.slot).as_ref() == Some(key)).map(|e| e.value)?;
+    (v != 0xFFFF && v != 0x7FFF).then(|| def6_action(v, None))
+}
+
+/// Read the redefined keys of a 6.x keyboard (for editing).
+fn read_defs6(d: &[u8]) -> Result<Vec<KeyDef>, String> {
+    let parts = parts6(d)?;
+    let defaults: HashMap<Slot, u16> = table_entries(&default62()).into_iter().map(|e| (e.slot, e.value)).collect();
+    let mut out: Vec<KeyDef> = Vec::new();
+    for e in table_entries(parts.table) {
+        let Some(key) = slot_key(e.slot) else { continue };
+        if defaults.get(&e.slot) == Some(&e.value) || e.value == 0xFFFF || e.value == 0x7FFF || out.iter().any(|d| d.key == key) {
+            continue;
+        }
+        let (words, six) = def6_action(e.value, Some(&parts));
+        out.push(KeyDef { key, words, desc: parts.descs.get(&e.off).cloned().unwrap_or_default(), six });
+    }
+    Ok(out)
+}
+
+/// The word of a 6.x key table for one 5.1 macro word, if there is one
+/// that does the same.
+fn word6_of(w: u16) -> Option<u16> {
+    match w {
+        0x0020..=0x007E | 0x0100..=0x0CFF => Some(w),
+        0xFE41..=0xFE5A => Some(0xFDDC + (w - 0xFE41)),
+        0x8000..=0x80FF | crate::keys::K62_SWITCH_TO | crate::keys::K62_OUTLINE => {
+            let want = Some(Input::Func(if w < 0x8100 { crate::wpm::key_func(w) } else { Func::Other(w) }));
+            const SPECIAL: [u16; 9] = [0xE168, 0xE1B1, 0xE58A, 0xE405, 0xE205, 0xE413, 0xE47B, 0xE048, 0xE057];
+            SPECIAL.into_iter().chain(0xE000..=0xE0FF).find(|&v| command6(v) == want)
+        }
+        _ => None,
+    }
+}
+
+/// The source of a 6.x macro that does what these 5.1 words do: the
+/// characters typed, the keys pressed (PRESSKEY of the 6.x key numbers is
+/// not used: the commands are named).  `None`: a word has no command.
+fn words_source(words: &[u16]) -> Option<String> {
+    let mut src = String::new();
+    let mut text = String::new();
+    let flush = |src: &mut String, text: &mut String| {
+        if !text.is_empty() {
+            src.push_str(&format!("Type(\"{}\")\n", text.replace('"', "\"\"")));
+            text.clear();
+        }
+    };
+    for &w in words {
+        if let Some(c) = crate::wpm::word_char(w).filter(|_| matches!(w, 0x0020..=0x007E | 0x0100..=0x0CFF)) {
+            text.push(c);
+            continue;
+        }
+        flush(&mut src, &mut text);
+        let name = match w {
+            0x000A => "HardReturn",
+            0x0009 => "Tab",
+            _ => {
+                let v = word6_of(w)?;
+                crate::mac6_ids::name(v & 0x0FFF).filter(|_| v & 0xF000 == 0xE000)?
+            }
+        };
+        src.push_str(name);
+        src.push('\n');
+    }
+    flush(&mut src, &mut text);
+    Some(src)
+}
+
+/// Write a keyboard file of WordPerfect 6.x with these redefined keys:
+/// the key table of 6.2 with the keys changed, the macros (kept byte for
+/// byte as they were in the keyboard or the macro file), the texts and
+/// the descriptions.  Actions in 5.1 words that 6.x cannot hold in its
+/// table become a text (only characters) or a macro of 6.x.  `Err`: a key
+/// whose action cannot be written (named).
+/// The scan code of the key that gives a control character (or Space).
+fn ascii_scan(c: u8) -> u8 {
+    const LETTERS: &[u8; 26] = b"\x1E\x30\x2E\x20\x12\x21\x22\x23\x17\x24\x25\x26\x32\x31\x18\x19\x10\x13\x1F\x14\x16\x2F\x11\x2D\x15\x2C";
+    match c {
+        1..=26 => LETTERS[c as usize - 1],
+        27 => 0x01,
+        28 => 0x2B,
+        29 => 0x1B,
+        30 => 0x07,
+        31 => 0x0C,
+        32 => 0x39,
+        _ => 0,
+    }
+}
+
+/// (the tests' shorthand: the program writes on the file as it was read)
+#[cfg(test)]
+pub fn encode6(defs: &[KeyDef]) -> Result<Vec<u8>, String> {
+    encode6_on(None, defs)
+}
+
+/// `encode6` on the keyboard file `base` was: its own key table and its
+/// packets of other kinds are kept; only the keys it redefines (those
+/// `read_defs6` lists) are set again, from `defs`.  Slots of the table
+/// with no key here, entries 6.2 leaves empty, texts and macros of such
+/// slots and their descriptions stay as the file had them.
+pub fn encode6_on(base: Option<&[u8]>, defs: &[KeyDef]) -> Result<Vec<u8>, String> {
+    let dflt = default62();
+    let parts = base.map(parts6).transpose()?;
+    let mut table = parts.as_ref().map_or_else(default62, |p| p.table.to_vec());
+    let entries = table_entries(&table);
+    let defaults: HashMap<Slot, u16> = table_entries(&dflt).into_iter().map(|e| (e.slot, e.value)).collect();
+    // the default of a slot: 6.2's own; the offsets set by the keys below
+    let dflt_of = |e: &Entry| defaults.get(&e.slot).copied().unwrap_or(e.value);
+    let mut set: HashSet<usize> = HashSet::new();
+    if parts.is_some() {
+        // the keys the file redefines (as read_defs6 lists them) start from 6.2's action
+        for e in &entries {
+            if slot_key(e.slot).is_some() && e.value != 0xFFFF && e.value != 0x7FFF && defaults.get(&e.slot).is_some_and(|&v| v != e.value) {
+                table[e.off..e.off + 2].copy_from_slice(&dflt_of(e).to_le_bytes());
+                set.insert(e.off);
+            }
+        }
+    }
+    let reset = set.clone();
+    let mut macros: Vec<Vec<u8>> = Vec::new();
+    let mut texts: Vec<String> = Vec::new();
+    let mut descs: Vec<(Slot, usize, String)> = Vec::new();
+    // a text or macro of the file a kept slot (or a key kept as its word) names: taken along, numbered anew
+    let mut carried: HashMap<u16, u16> = HashMap::new();
+    let mut carry = |v: u16, macros: &mut Vec<Vec<u8>>, texts: &mut Vec<String>| -> u16 {
+        let Some(p) = parts.as_ref() else { return v };
+        if let Some(&n) = carried.get(&v) {
+            return n;
+        }
+        let n = match v {
+            0xFE01..=0xFEFF => match p.macros.get(&((v & 0xFF) as u8)) {
+                Some(m) => {
+                    macros.push(m.to_vec());
+                    0xFE00 | macros.len() as u16
+                }
+                None => v,
+            },
+            0xFF01..=0xFFFE => match p.texts.get(&((v & 0xFF) as u8)) {
+                Some(t) => {
+                    texts.push(t.clone());
+                    0xFF00 | texts.len() as u16
+                }
+                None => v,
+            },
+            _ => v,
+        };
+        carried.insert(v, n);
+        n
+    };
+    for d in defs {
+        let value = match (&d.six, d.words.as_slice()) {
+            (Some(Six::Word(v)), _) => carry(*v, &mut macros, &mut texts),
+            (Some(Six::Macro(m)), _) => {
+                macros.push(m.clone());
+                0xFE00 | macros.len() as u16
+            }
+            (None, []) => 0,
+            (None, &[w]) if word6_of(w).is_some() => word6_of(w).unwrap_or(0),
+            (None, words) if words.iter().all(|&w| matches!(w, 0x0020..=0x007E | 0x0100..=0x0CFF)) => {
+                let Some(t) = words.iter().map(|&w| crate::wpm::word_char(w)).collect::<Option<String>>() else {
+                    return Err(format!("the text of {} has characters a keyboard of WordPerfect 6 cannot hold", key_label(&d.key)));
+                };
+                texts.push(t);
+                0xFF00 | texts.len() as u16
+            }
+            (None, words) => match words_source(words) {
+                Some(src) => {
+                    macros.push(crate::mac6::encode(&src));
+                    0xFE00 | macros.len() as u16
+                }
+                None => return Err(format!("the action of {} uses keys that a keyboard of WordPerfect 6 cannot hold", key_label(&d.key))),
+            },
+        };
+        if macros.len() > 250 || texts.len() > 250 {
+            return Err("too many macros or texts for one keyboard".into());
+        }
+        let mut first: Option<&Entry> = None;
+        // (of the slots of the key, those the file had changed; a key new here: all of them)
+        let slots: Vec<&Entry> = entries.iter().filter(|e| slot_key(e.slot).as_ref() == Some(&d.key)).collect();
+        let changed: Vec<&Entry> = slots.iter().copied().filter(|e| reset.contains(&e.off)).collect();
+        for e in if changed.is_empty() { slots } else { changed } {
+            table[e.off..e.off + 2].copy_from_slice(&value.to_le_bytes());
+            set.insert(e.off);
+            first.get_or_insert(e);
+        }
+        let Some(e) = first else { return Err(format!("the keyboard file has no place for {}", key_label(&d.key))) };
+        // 6.2 lists (and keeps) the keys of the description packet only:
+        // every key changed has its record, with or without a text
+        if !d.desc.is_empty() || dflt_of(e) != value {
+            descs.push((e.slot, e.off, d.desc.clone()));
+        }
+    }
+    // the slots kept as the file had them: their texts and macros, their descriptions
+    if let Some(p) = parts.as_ref() {
+        for e in entries.iter().filter(|e| !set.contains(&e.off)) {
+            let v = carry(e.value, &mut macros, &mut texts);
+            table[e.off..e.off + 2].copy_from_slice(&v.to_le_bytes());
+            if let Some(t) = p.descs.get(&e.off).filter(|_| e.value != dflt_of(e)) {
+                descs.push((e.slot, e.off, t.clone()));
+            }
+        }
+    }
+    if macros.len() > 250 || texts.len() > 250 {
+        return Err("too many macros or texts for one keyboard".into());
+    }
+    let u16s = |t: &str| t.encode_utf16().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+    let mut packets: Vec<(u8, Vec<u8>)> = vec![(1, table)];
+    let first_macro = packets.len() + 1;
+    for m in &macros {
+        packets.push((5, m.clone()));
+    }
+    if !macros.is_empty() {
+        let mut p2 = vec![macros.len() as u8];
+        for k in 0..macros.len() {
+            p2.extend_from_slice(&[k as u8 + 1, 6, 0]);
+            p2.extend_from_slice(&((first_macro + k) as u16).to_le_bytes());
+            p2.push(0);
+        }
+        packets.push((2, p2));
+    }
+    if !texts.is_empty() {
+        let mut p3 = vec![texts.len() as u8];
+        for (k, t) in texts.iter().enumerate() {
+            let mut b = u16s(t);
+            b.extend_from_slice(&[0, 0]);
+            p3.push(k as u8 + 1);
+            p3.extend_from_slice(&(b.len() as u16 + 3).to_le_bytes());
+            p3.extend(b);
+        }
+        packets.push((3, p3));
+    }
+    if !descs.is_empty() {
+        let mut p4 = Vec::new();
+        for (slot, off, text) in &descs {
+            let (a, sc) = match *slot {
+                Slot::Ext(s) => (0, s),
+                // (with the scan code of its key, as 6.2 writes it)
+                Slot::Ascii(c) => (c, ascii_scan(c)),
+                Slot::Pair(_, a, s) => (a, s),
+            };
+            let mut b = u16s(&text.chars().take(40).collect::<String>());
+            p4.extend_from_slice(&[a, sc]);
+            p4.extend_from_slice(&(*off as u16).to_le_bytes());
+            p4.push(b.len() as u8);
+            b.resize(80, 0);
+            p4.extend(b);
+        }
+        packets.push((4, p4));
+    }
+    // packets of kinds this program does not write: as they were
+    if let Some(b) = base {
+        packets.extend(packets6(b).into_iter().filter(|p| !(1..=5).contains(&p.1)).map(|p| (p.1, p.2.to_vec())));
+    }
+    // the prefix as 6.2 writes it: the index (entry 0 counts the entries),
+    // then the packets; no document follows
+    let n = packets.len() + 1;
+    let mut off = 16 + 14 * n;
+    let total = off + packets.iter().map(|p| p.1.len()).sum::<usize>();
+    let mut out = b"\xFFWPC".to_vec();
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    out.extend_from_slice(&[1, 3, 2, 0, 0, 0, 0, 0]);
+    out.extend_from_slice(&[2, 0]);
+    out.extend_from_slice(&(n as u32).to_le_bytes());
+    out.extend_from_slice(&[0u8; 8]);
+    for (t, p) in &packets {
+        out.extend_from_slice(&[0, *t, 1, 0, 0, 0]);
+        out.extend_from_slice(&(p.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(off as u32).to_le_bytes());
+        off += p.len();
+    }
+    for (_, p) in &packets {
+        out.extend_from_slice(p);
+    }
+    Ok(out)
+}
+
+/// The name of the copy of a 6.x keyboard kept before its first change
+/// here: the file's own name with an ending no other program uses.
+pub fn original_copy(path: &Path) -> std::path::PathBuf {
+    let mut n = path.file_name().unwrap_or_default().to_os_string();
+    n.push(".original");
+    path.with_file_name(n)
+}
+
+/// Write `bytes` over `path` safely: into a new file of the same folder,
+/// then renamed over the old one (a failed write leaves the old file).
+fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut n = path.file_name().unwrap_or_default().to_os_string();
+    n.push(".tmp-bsw");
+    let tmp = path.with_file_name(n);
+    let r = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, path));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r.map_err(|e| e.to_string())
+}
+
+/// Write the keyboard at `path`: a keyboard of 6.x as 6.x (on `base`, the
+/// file as it was read, see `encode6_on`), else as 5.1.  Before a keyboard
+/// of 6.x is first changed, the file as it was is kept beside it as
+/// NAME.WPK.original (never overwritten later).  Returns what to tell
+/// the user.
+pub fn save_keyboard(path: &Path, defs: &[KeyDef], v6: bool, base: Option<&[u8]>) -> Result<Option<String>, String> {
+    if !v6 {
+        replace_file(path, &encode(defs))?;
+        return Ok(None);
+    }
+    let bytes = encode6_on(base.filter(|b| is_v6(b)), defs)?;
+    let backup = original_copy(path);
+    let bname = backup.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut note = format!("{} {V6_SAVED}", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    if path.exists() && !backup.exists() {
+        std::fs::copy(path, &backup).map_err(|e| format!("cannot keep a copy of the keyboard -- {e}"))?;
+        note.push_str(&format!("; the keyboard as it was is kept as {bname}"));
+    } else if backup.exists() {
+        note.push_str(&format!("; the first original stays in {bname}"));
+    }
+    replace_file(path, &bytes)?;
+    Ok(Some(note))
+}
+
 // ------------------------------------------------- editing and writing
 
 /// One redefined key, as edited in Setup → Keyboard Layout → Edit.
@@ -571,9 +1005,16 @@ pub struct KeyDef {
     /// The action: one word (character, key, `{ALT x}` …) or a whole macro.
     pub words: Vec<u16>,
     pub desc: String,
+    /// A keyboard of 6.x: what the key does if 5.1 words cannot say it
+    /// (then `words` is empty).
+    pub six: Option<Six>,
 }
 
 impl KeyDef {
+    pub fn new(key: KeyIn, words: Vec<u16>, desc: &str) -> KeyDef {
+        KeyDef { key, words, desc: desc.to_string(), six: None }
+    }
+
     /// Can the action be stored directly in the key table?
     fn simple(&self) -> Option<u16> {
         match self.words.as_slice() {
@@ -592,7 +1033,7 @@ pub fn default_word(key: &KeyIn) -> Option<u16> {
 /// Read the redefined keys of a .WPK file (for editing).
 pub fn read_defs(d: &[u8]) -> Result<Vec<KeyDef>, String> {
     if is_v6(d) {
-        return Err(V6_EDIT.into());
+        return read_defs6(d);
     }
     let f = crate::wpm::parse_wpc(d)?;
     if f.ftype != 3 {
@@ -630,7 +1071,7 @@ pub fn read_defs(d: &[u8]) -> Result<Vec<KeyDef>, String> {
             v @ 0xFD00..=0xFDFF => macros.get(&((v & 0xFF) as u8)).cloned().unwrap_or_default(),
             v => vec![v],
         };
-        out.push(KeyDef { key, words, desc: descs.get(&e.off).cloned().unwrap_or_default() });
+        out.push(KeyDef { key, words, desc: descs.get(&e.off).cloned().unwrap_or_default(), six: None });
     }
     Ok(out)
 }
@@ -801,9 +1242,9 @@ pub(crate) mod tests {
     #[test]
     fn encode_roundtrip() {
         let defs = vec![
-            KeyDef { key: key(K::F(1)), words: vec![0x8022], desc: "Help".into() },
-            KeyDef { key: KeyIn { k: K::Char('q'), m: Mods { alt: true, ..Default::default() } }, words: vec![b'@' as u16], desc: String::new() },
-            KeyDef { key: KeyIn { k: K::Char('k'), m: Mods { ctrl: true, ..Default::default() } }, words: vec![0xFC0C, b'h' as u16, b'i' as u16], desc: "greeting".into() },
+            KeyDef::new(key(K::F(1)), vec![0x8022], "Help"),
+            KeyDef::new(KeyIn { k: K::Char('q'), m: Mods { alt: true, ..Default::default() } }, vec![b'@' as u16], ""),
+            KeyDef::new(KeyIn { k: K::Char('k'), m: Mods { ctrl: true, ..Default::default() } }, vec![0xFC0C, b'h' as u16, b'i' as u16], "greeting"),
         ];
         let bytes = encode(&defs);
         let kb = parse(&bytes, "T.WPK").unwrap();
@@ -885,25 +1326,152 @@ pub(crate) mod tests {
     fn a_keyboard_of_6_x_is_read() {
         let altk = KeyIn { k: K::Char('k'), m: Mods { alt: true, ..Default::default() } };
         let d = v6_file(
-            &[(ext_off(0x25), 0xFE03), (ext_off(0x43), 0xFF01), (ext_off(0x3F), 0xE1B1), (ext_off(0x10), 0x0078), (ext_off(0x44), 0xE0A0)],
+            &[(ext_off(0x25), 0xFE03), (ext_off(0x43), 0xFF01), (ext_off(0x3F), 0xE1B1), (ext_off(0x10), 0x0078), (ext_off(0x44), 0xEFFE), (ext_off(0x42), 0xE579), (ext_off(0x41), 0xE2A9), (ext_off(0x40), 0xFDF8)],
             &[(3, "Type(\"hello\")")],
             &[(1, "Maria")],
             &[(ext_off(0x25), "Greeting")],
         );
         let kb = parse(&d, "MINE.WPK").unwrap();
         assert!(kb.v6);
-        assert!(matches!(kb.map.get(&altk), Some(KeyAction::Macro6 { name, src: Some(s) }) if name == "Greeting" && s.contains("hello")), "{:?}", kb.map.get(&altk));
+        assert!(matches!(kb.map.get(&altk), Some(KeyAction::Macro6 { name, src: Ok(s) }) if name == "Greeting" && s.contains("hello")), "{:?}", kb.map.get(&altk));
         assert!(matches!(kb.map.get(&key(K::F(9))), Some(KeyAction::Macro { body, .. }) if body.len() == 5));
         assert!(matches!(kb.map.get(&key(K::F(5))), Some(KeyAction::Input(Input::Func(Func::Other(crate::keys::K62_TAB_SET))))));
         assert!(matches!(kb.map.get(&KeyIn { k: K::Char('q'), m: Mods { alt: true, ..Default::default() } }), Some(KeyAction::Input(Input::Char('x')))));
         // a command this program does not know: named, the key keeps its action
-        assert_eq!(kb.unknown, vec!["F10".to_string()]);
+        assert_eq!(kb.unknown, vec!["F10 (Command FFE)".to_string()]);
+        // commands by their number: Go To as our Go To key, Hard Page
+        // Break played as a command of a macro; Ctrl-P of 6.2 by its other number
+        assert_eq!(command6(0xE2D6), Some(Input::Func(Func::CtrlLetter('P'))));
+        assert!(matches!(kb.map.get(&key(K::F(8))), Some(KeyAction::Input(Input::Func(Func::GoTo)))), "{:?}", kb.map.get(&key(K::F(8))));
+        assert!(matches!(kb.map.get(&key(K::F(7))), Some(KeyAction::Macro6 { src: Ok(s), .. }) if s == "HardPageBreak"), "{:?}", kb.map.get(&key(K::F(7))));
+        // Alt+2 does nothing on the editing screen of 6.2: neither here, and it is no unknown
+        assert!(!kb.map.contains_key(&key(K::F(6))));
         // the keys the file leaves alone are not in the map
-        assert!(!kb.map.contains_key(&key(K::F(1))) && !kb.map.contains_key(&key(K::Esc)) && kb.map.len() == 4, "{:?}", kb.map.keys().collect::<Vec<_>>());
-        // a 6.x keyboard cannot be edited; it says so
-        assert!(read_defs(&d).unwrap_err().contains("not edited here"));
+        assert!(!kb.map.contains_key(&key(K::F(1))) && !kb.map.contains_key(&key(K::Esc)) && kb.map.len() == 6, "{:?}", kb.map.keys().collect::<Vec<_>>());
+        // a 6.x keyboard can be edited: its keys as definitions
+        let defs = read_defs(&d).unwrap();
+        let alt_k = defs.iter().find(|x| x.key == altk).unwrap();
+        assert!(matches!(&alt_k.six, Some(Six::Macro(m)) if crate::mac6::source_of(m).contains("hello")) && alt_k.desc == "Greeting");
+        assert!(defs.iter().any(|x| x.key == key(K::F(9)) && x.words == "Maria".chars().map(|c| c as u16).collect::<Vec<_>>()));
+        assert!(defs.iter().any(|x| x.key == key(K::F(10)) && x.six == Some(Six::Word(0xEFFE))));
         // a file that is no keyboard: a clear error
         assert!(parse(b"\xFFWPC\0\0\0\0\x01\x0A\x02\0\0\0\0\0", "X.WPK").is_err());
+    }
+
+    /// A keyboard of 6.x written back: every kind of action survives, the
+    /// file is one of 6.x again, keys and macros as they were.
+    /// Written back on the file it was read from: slots with no key here,
+    /// entries 6.2 leaves empty, a text with a character 5.1 words cannot
+    /// hold and packets of other kinds stay; damaged files never panic.
+    #[test]
+    fn a_keyboard_of_6_x_keeps_what_it_cannot_show() {
+        let dflt = default62();
+        let all = table_entries(&dflt);
+        let hidden = all.iter().find(|e| slot_key(e.slot).is_none() && e.value != 0xFFFF).unwrap().off;
+        let empty = all.iter().find(|e| slot_key(e.slot).is_some() && e.value != 0xFFFF && e.value != 0x7FFF && matches!(e.slot, Slot::Ext(_))).unwrap();
+        let alt_q = KeyIn { k: K::Char('q'), m: Mods { alt: true, ..Default::default() } };
+        let q_off = all.iter().find(|e| slot_key(e.slot) == Some(alt_q)).unwrap().off;
+        let base = v6_file(&[(hidden, 0xFF02), (empty.off, 0xFFFF), (q_off, 0xFF01)], &[], &[(1, "\u{1F600}x"), (2, "kept")], &[(hidden, "hidden key")]);
+        // and a packet of a kind not written here
+        let mut ps: Vec<(u8, Vec<u8>)> = packets6(&base).into_iter().map(|p| (p.1, p.2.to_vec())).collect();
+        ps.push((9, vec![1, 2, 3, 4]));
+        let n = ps.len() + 1;
+        let mut off = 16 + 14 * n;
+        let mut base = base[..16].to_vec();
+        base.extend_from_slice(&[2, 0]);
+        base.extend_from_slice(&(n as u16).to_le_bytes());
+        base.extend_from_slice(&[0u8; 10]);
+        for (t, p) in &ps {
+            base.extend_from_slice(&[0, *t, 1, 0, 0, 0]);
+            base.extend_from_slice(&(p.len() as u32).to_le_bytes());
+            base.extend_from_slice(&(off as u32).to_le_bytes());
+            off += p.len();
+        }
+        for (_, p) in &ps {
+            base.extend_from_slice(p);
+        }
+        let mut defs = read_defs(&base).unwrap();
+        // the text with an emoji stays the file's own word
+        assert!(defs.iter().any(|d| d.key == alt_q && d.six == Some(Six::Word(0xFF01))), "{defs:?}");
+        defs.push(KeyDef::new(KeyIn { k: K::Char('z'), m: Mods { alt: true, ..Default::default() } }, vec![b'z' as u16], ""));
+        let out = encode6_on(Some(&base), &defs).unwrap();
+        let parts = parts6(&out).unwrap();
+        let val = |off: usize| rd16(parts.table, off).unwrap();
+        assert_eq!(val(empty.off), 0xFFFF);
+        assert_eq!(parts.texts.get(&((val(hidden) & 0xFF) as u8)).map(String::as_str), Some("kept"));
+        assert_eq!(parts.texts.get(&((val(q_off) & 0xFF) as u8)).map(String::as_str), Some("\u{1F600}x"));
+        assert_eq!(parts.descs.get(&hidden).map(String::as_str), Some("hidden key"));
+        assert!(packets6(&out).iter().any(|p| p.1 == 9 && p.2 == [1, 2, 3, 4]));
+        let kb = parse(&out, "T.WPK").unwrap();
+        assert!(matches!(kb.map.get(&KeyIn { k: K::Char('z'), m: Mods { alt: true, ..Default::default() } }), Some(KeyAction::Input(Input::Char('z')))));
+        // a key reset to 6.2's action is no longer redefined
+        let fewer: Vec<KeyDef> = defs.iter().filter(|d| d.key != alt_q).cloned().collect();
+        let out = encode6_on(Some(&base), &fewer).unwrap();
+        assert!(!read_defs(&out).unwrap().iter().any(|d| d.key == alt_q));
+        // a text that would lose a character is refused
+        let bad = vec![KeyDef::new(alt_q, vec![0x0CFF], "")];
+        if crate::wpm::word_char(0x0CFF).is_none() {
+            assert!(encode6(&bad).unwrap_err().contains("Alt-Q"));
+        }
+        // damaged files: an error or a keyboard, never a panic
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        for cut in (0..out.len()).step_by(7) {
+            let _ = parse(&out[..cut], "T.WPK");
+            let _ = read_defs(&out[..cut]);
+        }
+        for _ in 0..2000 {
+            let mut d = out.clone();
+            for _ in 0..4 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let i = (seed as usize) % d.len();
+                d[i] = (seed >> 32) as u8;
+            }
+            let _ = parse(&d, "T.WPK");
+            let _ = read_defs(&d).map(|defs| encode6_on(Some(&d), &defs));
+        }
+    }
+
+    #[test]
+    fn a_keyboard_of_6_x_is_written_back() {
+        let alt = |c| KeyIn { k: K::Char(c), m: Mods { alt: true, ..Default::default() } };
+        let ctrl = |c| KeyIn { k: K::Char(c), m: Mods { ctrl: true, ..Default::default() } };
+        let mac = crate::mac6::encode("Type(\"hello\")");
+        let defs = vec![
+            KeyDef::new(alt('q'), vec![b'x' as u16], "types x"),
+            KeyDef::new(key(K::F(9)), "Maria".chars().map(|c| c as u16).collect(), "a name"),
+            KeyDef { six: Some(Six::Macro(mac.clone())), ..KeyDef::new(alt('k'), vec![], "Greeting") },
+            KeyDef { six: Some(Six::Word(0xE579)), ..KeyDef::new(ctrl('g'), vec![], "") },
+            KeyDef::new(alt('b'), vec![0xFE41], ""),
+            KeyDef::new(key(K::F(5)), vec![0x8031], "Center"),
+        ];
+        let bytes = encode6(&defs).unwrap();
+        assert!(is_v6(&bytes));
+        let back = read_defs(&bytes).unwrap();
+        assert_eq!(back.len(), defs.len());
+        for d in &defs {
+            let b = back.iter().find(|b| b.key == d.key).unwrap_or_else(|| panic!("{:?}", d.key));
+            assert_eq!((&b.words, &b.six, &b.desc), (&d.words, &d.six, &d.desc), "{}", key_label(&d.key));
+        }
+        let kb = parse(&bytes, "T.WPK").unwrap();
+        assert!(kb.v6 && kb.unknown.is_empty(), "{:?}", kb.unknown);
+        assert!(matches!(kb.map.get(&alt('k')), Some(KeyAction::Macro6 { src: Ok(s), .. }) if s.contains("hello")));
+        assert!(matches!(kb.map.get(&alt('b')), Some(KeyAction::Input(Input::Func(Func::AltLetter('A'))))));
+        assert!(matches!(kb.map.get(&key(K::F(5))), Some(KeyAction::Input(Input::Func(Func::Center)))));
+        assert!(matches!(kb.map.get(&ctrl('g')), Some(KeyAction::Input(Input::Func(Func::GoTo)))));
+        // 6.2 lists the keys of the description packet only: each key, also
+        // one without a description
+        assert_eq!(parts6(&bytes).unwrap().descs.len(), defs.len());
+        // (a Ctrl-letter's record with the scan code of its key: Ctrl+G)
+        assert_eq!((ascii_scan(7), ascii_scan(1), ascii_scan(26)), (0x22, 0x1E, 0x2C));
+        // keys with commands among the characters become a macro of 6.x
+        let mixed = vec![KeyDef::new(alt('w'), vec![b'a' as u16, 0x8031, b'b' as u16], "")];
+        let kb = parse(&encode6(&mixed).unwrap(), "T.WPK").unwrap();
+        assert!(matches!(kb.map.get(&alt('w')), Some(KeyAction::Macro6 { src: Ok(s), .. }) if s.contains("Type(\"a\")") && s.contains("Center")), "{:?}", kb.map.get(&alt('w')));
+        // a key whose action has no command of 6.x: refused, named
+        let bad = vec![KeyDef::new(alt('w'), vec![0xFC0C, b'a' as u16], "")];
+        assert!(encode6(&bad).unwrap_err().contains("Alt-W"));
     }
 
     /// The keyboards that come with 6.2 (read only, when they are there).
@@ -914,13 +1482,21 @@ pub(crate) mod tests {
         for (file, macros) in [("MACROS.WPK", 9), ("MACRO_ED.WPK", 12), ("CUAWPW52.WPK", 60), ("EQUATION.WPK", 0)] {
             let kb = load(&dir.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
             let m6: Vec<_> = kb.map.values().filter_map(|a| if let KeyAction::Macro6 { src, .. } = a { Some(src) } else { None }).collect();
-            println!("{file}: {} keys, {} macros ({} with source), not known: {:?}", kb.map.len(), m6.len(), m6.iter().filter(|s| s.is_some()).count(), kb.unknown);
+            println!("{file}: {} keys, {} macros ({} with source), not known: {:?}", kb.map.len(), m6.len(), m6.iter().filter(|s| s.is_ok()).count(), kb.unknown);
             assert!(kb.v6 && m6.len() >= macros, "{file}: {}", m6.len());
+            // written back unchanged on itself: the same table, the same keys
+            let d = std::fs::read(dir.join(file)).unwrap();
+            let defs = read_defs(&d).unwrap();
+            let out = encode6_on(Some(&d), &defs).unwrap();
+            // (the macros and texts numbered anew)
+            let words = |t: &[u8]| table_entries(t).into_iter().map(|e| if (0xFE01..0xFFFF).contains(&e.value) { e.value & 0xFF00 } else { e.value }).collect::<Vec<_>>();
+            assert_eq!(words(parts6(&out).unwrap().table), words(parts6(&d).unwrap().table), "{file}");
+            assert_eq!(read_defs(&out).unwrap(), defs, "{file}");
         }
         // MACROS.WPK: Alt-B plays a macro of the file, Ctrl-K too
         let kb = load(&dir.join("MACROS.WPK")).unwrap();
         let alt_b = KeyIn { k: K::Char('b'), m: Mods { alt: true, ..Default::default() } };
-        assert!(matches!(kb.map.get(&alt_b), Some(KeyAction::Macro6 { src: Some(_), .. })), "{:?}", kb.map.get(&alt_b));
+        assert!(matches!(kb.map.get(&alt_b), Some(KeyAction::Macro6 { src: Ok(_), .. })), "{:?}", kb.map.get(&alt_b));
         // EQUATION.WPK: Alt-A types alpha, keys type the words of the equation editor
         let kb = load(&dir.join("EQUATION.WPK")).unwrap();
         let alt_a = KeyIn { k: K::Char('a'), m: Mods { alt: true, ..Default::default() } };

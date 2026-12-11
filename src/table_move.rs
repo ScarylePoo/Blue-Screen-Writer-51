@@ -471,6 +471,36 @@ mod tests {
         wp.input(Input::Func(func));
     }
 
+    /// Table Edit, Move (5.1 keys: part 1..3, then 1 Move, 2 Copy, 3
+    /// Delete; or 4 Retrieve and the part); in 6.2 the boxes Move (part,
+    /// then Move, Copy or Retrieve) and Delete (Del; Block, Rows or Columns, OK).
+    fn mv(wp: &mut Wp, k51: &str) {
+        let k: Vec<char> = k51.chars().collect();
+        if !crate::dlg::on() {
+            f(wp, Func::Move);
+            return keys(wp, k51);
+        }
+        match (k[0], k[1]) {
+            ('4', part) => {
+                f(wp, Func::Move);
+                keys(wp, &format!("{part}e"));
+            }
+            (part, '3') => {
+                f(wp, Func::Del);
+                keys(wp, match part {
+                    '1' => "3",
+                    '2' => "2",
+                    _ => "1",
+                });
+                f(wp, Func::Exit);
+            }
+            (part, act) => {
+                f(wp, Func::Move);
+                keys(wp, &format!("{part}{}", if act == '1' { 'm' } else { 'p' }));
+            }
+        }
+    }
+
     /// Table Edit in a 3×3 table a1…c3, the cursor in cell (r, c); `boxes`: the 6.2 interface.
     fn edit33(boxes: bool, r: usize, c: usize) -> Wp {
         let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
@@ -483,6 +513,8 @@ mod tests {
         keys(&mut wp, "213");
         f(&mut wp, Func::Enter);
         keys(&mut wp, "3");
+        f(&mut wp, Func::Enter);
+        // (6.2: the box Create Table, OK)
         f(&mut wp, Func::Enter);
         f(&mut wp, Func::Exit);
         for (k, cell) in ["a1", "b1", "c1", "a2", "b2", "c2", "a3", "b3", "c3"].iter().enumerate() {
@@ -583,8 +615,8 @@ mod tests {
             // Move: the row leaves the table, Enter puts it in above the cursor's row
             let mut wp = edit33(boxes, 0, 1);
             f(&mut wp, Func::Move);
-            assert!(screen(&wp).contains(if boxes { "2. Row" } else { "Move: 1 Block; 2 Row; 3 Column; 4 Retrieve: 0" }), "{}", screen(&wp));
-            keys(&mut wp, "21");
+            assert!(screen(&wp).contains(if boxes { "2. ( ) Row" } else { "Move: 1 Block; 2 Row; 3 Column; 4 Retrieve: 0" }), "{}", screen(&wp));
+            keys(&mut wp, if boxes { "2m" } else { "21" });
             assert_eq!(grid(&wp), "a2|b2|c2 / a3|b3|c3");
             assert!(screen(&wp).contains("Move cursor; press Enter to retrieve."), "{}", screen(&wp));
             f(&mut wp, Func::Down);
@@ -592,16 +624,14 @@ mod tests {
             assert_eq!(grid(&wp), "a2|b2|c2 / a1|b1|c1 / a3|b3|c3");
             assert!(!screen(&wp).contains("press Enter to retrieve"));
             // Retrieve brings the same row once more
-            f(&mut wp, Func::Move);
-            keys(&mut wp, if boxes { "r2" } else { "42" });
+            mv(&mut wp, "42");
             assert_eq!(grid(&wp), "a2|b2|c2 / a1|b1|c1 / a1|b1|c1 / a3|b3|c3");
             // every step is one undo step
             wp.ed().undo();
             assert_eq!(grid(&wp), "a2|b2|c2 / a1|b1|c1 / a3|b3|c3");
             // Copy leaves the table as it is until Enter
             let mut wp = edit33(boxes, 2, 0);
-            f(&mut wp, Func::Move);
-            keys(&mut wp, "22");
+            mv(&mut wp, "22");
             assert_eq!(grid(&wp), PLAIN);
             go(&mut wp, 0, 2);
             f(&mut wp, Func::Enter);
@@ -610,19 +640,16 @@ mod tests {
             let mut wp = edit33(boxes, 0, 0);
             f(&mut wp, Func::Block);
             f(&mut wp, Func::Down);
-            f(&mut wp, Func::Move);
-            keys(&mut wp, "23");
+            mv(&mut wp, "23");
             assert_eq!(grid(&wp), "a3|b3|c3");
             assert!(!screen(&wp).contains("press Enter to retrieve"));
             // the last row stays
-            f(&mut wp, Func::Move);
-            keys(&mut wp, "23");
+            mv(&mut wp, "23");
             assert_eq!(grid(&wp), "a3|b3|c3");
             assert!(wp.message.as_deref().is_some_and(|m| m.starts_with("ERROR")));
             // Esc ends the waiting for Enter, not Table Edit
             let mut wp = edit33(boxes, 0, 0);
-            f(&mut wp, Func::Move);
-            keys(&mut wp, "22");
+            mv(&mut wp, "22");
             f(&mut wp, Func::Cancel);
             assert!(wp.has_screens() && !screen(&wp).contains("press Enter to retrieve"));
             f(&mut wp, Func::Enter);
@@ -637,8 +664,7 @@ mod tests {
             let mut wp = edit33(boxes, 1, 0);
             let widths = |wp: &Wp| parse(&wp.ed_ref().doc.els, 0).unwrap().cols;
             let before = widths(&wp);
-            f(&mut wp, Func::Move);
-            keys(&mut wp, "31");
+            mv(&mut wp, "31");
             assert_eq!(grid(&wp), "b1|c1 / b2|c2 / b3|c3");
             assert_eq!(widths(&wp), before[1..].to_vec());
             f(&mut wp, Func::Right);
@@ -646,21 +672,18 @@ mod tests {
             assert_eq!(grid(&wp), "b1|a1|c1 / b2|a2|c2 / b3|a3|c3");
             assert_eq!(widths(&wp), before, "a moved column keeps its width");
             // Copy: the table does not get wider than the text
-            f(&mut wp, Func::Move);
-            keys(&mut wp, "32");
+            mv(&mut wp, "32");
             go(&mut wp, 0, 0);
             f(&mut wp, Func::Enter);
             assert_eq!(grid(&wp), "a1|b1|a1|c1 / a2|b2|a2|c2 / a3|b3|a3|c3");
             assert!(widths(&wp).iter().sum::<i32>() <= before.iter().sum::<i32>());
             // Delete: the last column takes the room
             go(&mut wp, 0, 2);
-            f(&mut wp, Func::Move);
-            keys(&mut wp, "33");
+            mv(&mut wp, "33");
             assert_eq!(grid(&wp), "a1|b1|c1 / a2|b2|c2 / a3|b3|c3");
             // Retrieve without Enter: the column copied last
             go(&mut wp, 2, 2);
-            f(&mut wp, Func::Move);
-            keys(&mut wp, if boxes { "r3" } else { "43" });
+            mv(&mut wp, "43");
             assert_eq!(grid(&wp), "a1|b1|a1|c1 / a2|b2|a2|c2 / a3|b3|a3|c3");
         }
         crate::dlg::set(false);
@@ -674,21 +697,18 @@ mod tests {
             f(&mut wp, Func::Block);
             f(&mut wp, Func::Right);
             f(&mut wp, Func::Down);
-            f(&mut wp, Func::Move);
-            keys(&mut wp, "12");
+            mv(&mut wp, "12");
             assert_eq!(grid(&wp), PLAIN);
             go(&mut wp, 1, 1);
             f(&mut wp, Func::Enter);
             assert_eq!(grid(&wp), "a1|b1|c1 / a2|a1|b1 / a3|a2|b2");
             // at the edge of the table: as much as fits
             go(&mut wp, 2, 2);
-            f(&mut wp, Func::Move);
-            keys(&mut wp, if boxes { "r1" } else { "41" });
+            mv(&mut wp, "41");
             assert_eq!(grid(&wp), "a1|b1|c1 / a2|a1|b1 / a3|a2|a1");
             // Move empties the cells it takes; without Block on it is the cell
             let mut wp = edit33(boxes, 0, 0);
-            f(&mut wp, Func::Move);
-            keys(&mut wp, "11");
+            mv(&mut wp, "11");
             assert_eq!(grid(&wp), "|b1|c1 / a2|b2|c2 / a3|b3|c3");
             go(&mut wp, 2, 2);
             f(&mut wp, Func::Enter);
@@ -697,14 +717,17 @@ mod tests {
             go(&mut wp, 1, 0);
             f(&mut wp, Func::Block);
             f(&mut wp, Func::Right);
-            f(&mut wp, Func::Move);
-            keys(&mut wp, "13");
+            mv(&mut wp, "13");
             assert_eq!(grid(&wp), "|b1|c1 / ||c2 / a3|b3|a1");
         }
         // 6.2 has the single cell as 4 Cell
         let mut wp = edit33(true, 1, 1);
         f(&mut wp, Func::Move);
-        keys(&mut wp, "42");
+        assert!(screen(&wp).contains("4. (■) Cell"), "{}", screen(&wp));
+        // (Copy of a cell: the box Copy Cell, To Cell)
+        keys(&mut wp, "p");
+        assert!(screen(&wp).contains("Copy Cell") && screen(&wp).contains("1. (■) To Cell"), "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
         go(&mut wp, 0, 0);
         f(&mut wp, Func::Enter);
         assert_eq!(grid(&wp), "b2|b1|c1 / a2|b2|c2 / a3|b3|c3");

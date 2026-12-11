@@ -122,6 +122,17 @@ pub trait Screen {
     fn draw_pixels(&self, _wp: &Wp, _buf: &mut [u32], _w: usize, _h: usize, _cell_h: usize) -> bool {
         false
     }
+    /// Ctrl-+ / Ctrl-minus / Ctrl-0 and Ctrl with the wheel (`delta` 1, -1,
+    /// 0): true when the screen zooms itself (Print Preview); else the
+    /// letters of the screen grow or shrink.
+    fn zoom(&mut self, _wp: &mut Wp, _delta: i32) -> bool {
+        false
+    }
+    /// The mouse wheel (`n` notches, up positive): true when the screen
+    /// takes it; else it is Up or Down three times a notch.
+    fn wheel(&mut self, _wp: &mut Wp, _n: i32) -> bool {
+        false
+    }
     /// A `Form` (tests that walk the menus press keys in those only).
     #[cfg(test)]
     fn is_form(&self) -> bool {
@@ -426,6 +437,10 @@ fn open_recovery_window(file: &Path) -> bool {
     c.arg("--recover").arg(file).spawn().is_ok()
 }
 
+/// What the status line says when another document is asked for while a
+/// footnote, header or other sub-editor is open.
+pub const SUB_EDITOR_OPEN: &str = "Exit the footnote or header first (F7)";
+
 /// Number of documents that can be open in one window.
 pub const NDOCS: usize = 9;
 
@@ -436,9 +451,22 @@ impl Wp {
     }
 
     /// Make document `k` the current one (Shift-F3, Home 1-9, the list).
-    pub fn switch_to(&mut self, k: usize) {
-        if k >= self.docs.len() || k == self.cur {
-            return;
+    /// True when `k` is now the current document (also when it already
+    /// was); false when it does not exist or a footnote, header or other
+    /// sub-editor is open (the message says so): the caller must then
+    /// leave the documents alone.
+    #[must_use = "the switch is refused while a sub-editor is open"]
+    pub fn switch_to(&mut self, k: usize) -> bool {
+        if k >= self.docs.len() {
+            return false;
+        }
+        if k == self.cur {
+            return true;
+        }
+        // not from a footnote, header or other sub-editor: it would put
+        // its text back into the document switched to
+        if self.refuse_in_sub_editor() {
+            return false;
         }
         let r = self.ed_ref().reveal;
         self.prev = self.cur;
@@ -446,6 +474,24 @@ impl Wp {
         self.docs[k].reveal = r;
         self.apply_doc_theme();
         self.after_edit();
+        true
+    }
+
+    /// Is a footnote, header or other sub-editor open?  The current
+    /// document (`ed()`) is then its text, the document is kept aside.
+    pub fn in_sub_editor(&self) -> bool {
+        // (while it hands a key to the edit screen it is off the stack)
+        crate::subedit::handling_key() || self.screens.iter().any(|s| s.kind() == ScreenKind::SubEdit)
+    }
+
+    /// Before another document is made current, opened, created, closed or
+    /// replaced: true (with the message) while a sub-editor is open.
+    pub fn refuse_in_sub_editor(&mut self) -> bool {
+        if !self.in_sub_editor() {
+            return false;
+        }
+        self.flash(SUB_EDITOR_OPEN);
+        true
     }
 
     /// The two documents of the split screen (Ctrl-F3, 1 Window): the
@@ -540,6 +586,9 @@ impl Wp {
     /// A file dropped on the window: retrieve it into the current document
     /// if that is empty, otherwise into the first document not in use.
     pub fn open_dropped(&mut self, p: &Path) {
+        if self.refuse_in_sub_editor() {
+            return;
+        }
         if !self.screens.is_empty() {
             self.flash("Finish what is on the screen first, then drop the file again");
             return;
@@ -587,9 +636,17 @@ impl Wp {
     }
 
     fn open_dropped_doc(&mut self, p: &Path) {
+        // (not into a footnote, header … nor into another document while one is open)
+        if self.refuse_in_sub_editor() {
+            return;
+        }
         if self.doc_in_use(self.cur) {
             match (0..self.docs.len()).find(|&k| !self.doc_in_use(k)) {
-                Some(k) => self.switch_to(k),
+                Some(k) => {
+                    if !self.switch_to(k) {
+                        return;
+                    }
+                }
                 None => {
                     self.flash("ERROR: All documents are in use — exit one first (F7)");
                     return;
@@ -743,6 +800,8 @@ impl Wp {
         self.input_depth += 1;
         self.input_nested(i);
         self.input_depth -= 1;
+        // (the last block, for the macros' ReselectLastBlock)
+        self.ed().note_block();
     }
 
     fn input_nested(&mut self, i: Input) {
@@ -939,6 +998,12 @@ impl Wp {
             }
             // Cut and Copy work on the Block; Paste brings back what was cut or copied last
             // (5.1's Move then waits for Enter to retrieve; 6.2's Cut and Copy do not)
+            // (the 6.2 interface: the actions of its box Move Block, its Paste button)
+            'X' | 'C' if block && crate::dlg::on() => {
+                if c == 'X' { crate::move62::cut(self) } else { crate::move62::copy(self) }
+                self.flash(if c == 'X' { "Cut: Ctrl-V pastes it" } else { "Copied: Ctrl-V pastes it" });
+            }
+            'V' if !block && crate::dlg::on() => crate::move62::paste(self),
             'X' | 'C' if block => {
                 keys(self, &[Input::Func(Func::Move), Input::Char('1'), Input::Char(if c == 'X' { '1' } else { '2' }), Input::Func(Func::Cancel)]);
                 self.flash(if c == 'X' { "Cut: Ctrl-V pastes it" } else { "Copied: Ctrl-V pastes it" });
@@ -951,7 +1016,9 @@ impl Wp {
             'P' if !block => crate::fmtmenu::insert_page_number(self),
             // the next document that is in use (6.2: the next window)
             'Y' => match (1..self.docs.len()).map(|d| (self.cur + d) % self.docs.len()).find(|&k| self.doc_in_use(k)) {
-                Some(k) => self.switch_to(k),
+                Some(k) => {
+                    let _ = self.switch_to(k);
+                }
                 None => self.flash("No other document is open"),
             },
             _ => {}
@@ -997,7 +1064,7 @@ impl Wp {
                         }
                         // Home, 1-9: go to that document
                         '1'..='9' if self.ed_ref().block_anchor.is_none() => {
-                            self.switch_to(c as usize - '1' as usize);
+                            let _ = self.switch_to(c as usize - '1' as usize);
                             return;
                         }
                         '/' => {
@@ -1353,6 +1420,11 @@ impl Wp {
         {
             return Some(crate::settings::config_dir());
         }
+        // (a headless run writes nothing into the user's Documents)
+        #[cfg(not(test))]
+        if crate::links::HEADLESS.load(std::sync::atomic::Ordering::Relaxed) {
+            return Some(crate::settings::config_dir());
+        }
         #[cfg(not(test))]
         self.home_dir().or_else(crate::sys::documents_dir)
     }
@@ -1690,7 +1762,7 @@ impl Wp {
                     // Home, Shift-F3: the list of documents
                     crate::doclist::open(self);
                 } else {
-                    self.switch_to(self.prev);
+                    let _ = self.switch_to(self.prev);
                 }
             }
             Move => self.move_menu(),
@@ -1721,7 +1793,7 @@ impl Wp {
             Screen => crate::menus::screen_menu(self),
             TextInOut => crate::menus::text_in_out(self),
             MarkText => crate::marktext::menu(self),
-            ColumnsTable => crate::tables::columns_tables_menu(self),
+            ColumnsTable => crate::fmtbox62::columns_tables(self),
             Style => crate::styles_ui::open_styles(self),
             Graphics => crate::gfxui::graphics_menu(self),
             Footnote => crate::subedit::footnote_menu(self),
@@ -1787,12 +1859,15 @@ impl Wp {
                 }
             }
             // a click on a window's title line in Tile / Cascade
-            Other(code) if (TILE_KEYS..TILE_KEYS + 9).contains(&code) => self.switch_to((code - TILE_KEYS) as usize),
+            Other(code) if (TILE_KEYS..TILE_KEYS + 9).contains(&code) => {
+                let _ = self.switch_to((code - TILE_KEYS) as usize);
+            }
             // the keys of 6.2 that 5.1 does not have (keys::map62)
             Other(code) if crate::keys::name62(code).is_some() => self.key62(code),
             Other(code) if crate::outline::handle(self, code) => {}
             Other(code) if crate::bbar::handle(self, code) => {}
             Other(code) if crate::clipboard::handle(self, code) => {}
+            Other(code) if crate::move62::handle_key(self, code) => {}
             Other(code) => self.flash(&format!("Key {code:#06x} not available yet")),
         }
     }
@@ -1871,6 +1946,9 @@ impl Wp {
     }
 
     fn move_menu(&mut self) {
+        if crate::dlg::on() {
+            return crate::move62::open(self); // (the boxes Move and Move Block of 6.2)
+        }
         if self.ed_ref().block_anchor.is_some() {
             let m = MenuLine::new(&["~Block", "~Tabular Column", "~Rectangle"], |wp, k| {
                 if k != 0 {
@@ -2115,6 +2193,11 @@ impl Wp {
     }
 
     pub fn exit_flow(&mut self) {
+        // (the window's close button or a menu in a footnote, header …:
+        // the document itself is kept aside by the sub-editor)
+        if self.refuse_in_sub_editor() {
+            return;
+        }
         if self.ed_ref().block_anchor.is_some() {
             self.ed().block_anchor = None;
         }
@@ -2139,6 +2222,9 @@ impl Wp {
     }
 
     pub(crate) fn exit_question(&mut self) -> Next {
+        if self.refuse_in_sub_editor() {
+            return None;
+        }
         let others = (0..self.docs.len()).any(|k| k != self.cur && self.doc_in_use(k));
         let q = if !others {
             "Exit Blue Screen Writer 51?".to_string()
@@ -2168,7 +2254,7 @@ impl Wp {
                     Some(k) => {
                         let old = wp.cur;
                         wp.docs[old] = wp.fresh_editor();
-                        wp.switch_to(k);
+                        let _ = wp.switch_to(k);
                         // Switch then goes to another document in use,
                         // or back to the one just emptied
                         wp.prev = (0..wp.docs.len()).find(|&j| j != k && wp.doc_in_use(j)).unwrap_or(old);
@@ -2217,7 +2303,11 @@ impl Wp {
                 if crate::history::on_open(&mut doc, p) {
                     self.flash("Note: changed by another program since last saved here — revision kept");
                 }
-                if self.ed_ref().is_empty() && self.ed_ref().path.is_none() {
+                // (into a footnote, header …: its text at the cursor; the
+                // sub-editor stays what it is, without the file's name)
+                if self.in_sub_editor() && self.ed_ref().is_empty() {
+                    self.ed().insert_els(&doc.els);
+                } else if self.ed_ref().is_empty() && self.ed_ref().path.is_none() && !self.in_sub_editor() {
                     let twice = (0..self.docs.len()).find(|&k| k != self.cur && self.docs[k].path.as_deref().is_some_and(|o| crate::history::same_path(o, p)));
                     if crate::history::open_elsewhere(p) {
                         self.flash("WARNING: This file is also open in another Blue Screen Writer window");
@@ -2370,7 +2460,7 @@ pub fn els_to_prompt(els: &[El]) -> String {
     s
 }
 
-fn sentence_bounds(e: &mut Editor) -> (usize, usize) {
+pub(crate) fn sentence_bounds(e: &mut Editor) -> (usize, usize) {
     let els = &e.doc.els;
     let is_end = |x: &El| matches!(x, El::Ch('.' | '!' | '?')) || matches!(x, El::Code(Code::HRt));
     let mut s = e.cursor;
@@ -2391,7 +2481,7 @@ fn sentence_bounds(e: &mut Editor) -> (usize, usize) {
     (s, t)
 }
 
-fn para_bounds(e: &mut Editor) -> (usize, usize) {
+pub(crate) fn para_bounds(e: &mut Editor) -> (usize, usize) {
     let els = &e.doc.els;
     let mut s = e.cursor;
     while s > 0 && !matches!(els[s - 1], El::Code(Code::HRt)) {
@@ -2404,7 +2494,7 @@ fn para_bounds(e: &mut Editor) -> (usize, usize) {
     (s, (t + 1).min(els.len()))
 }
 
-fn page_bounds(e: &mut Editor) -> (usize, usize) {
+pub(crate) fn page_bounds(e: &mut Editor) -> (usize, usize) {
     let li = e.cur_line();
     let page = e.layout.lines[li].page;
     let s = e.layout.lines.iter().find(|l| l.page == page).map(|l| l.start).unwrap_or(0);
@@ -2425,7 +2515,8 @@ impl Screen for GoTo {
                 let first = *c;
                 Outcome::Replace(Prompt::new("Go to", &first.to_string(), |wp, s| {
                     if let Some(n) = s.and_then(|s| s.trim().parse::<u32>().ok()) {
-                        wp.ed().goto_page(n);
+                        // (by the page numbers of the document, as 5.1)
+                        wp.ed().goto_page_number(n);
                     }
                     None
                 }).keep_text())
@@ -2695,9 +2786,28 @@ impl Wp {
         self.hits.borrow_mut().push(Hit { row, c0, c1, action });
     }
 
+    /// Ask the screen on top (taken off the stack meanwhile); false when
+    /// there is none.
+    fn top_screen(&mut self, f: impl FnOnce(&mut dyn Screen, &mut Wp) -> bool) -> bool {
+        let Some(mut top) = self.screens.pop() else { return false };
+        let base = self.screens.len();
+        let done = f(top.as_mut(), self);
+        self.screens.insert(base.min(self.screens.len()), top);
+        done
+    }
+
+    /// Ctrl-+ / Ctrl-minus / Ctrl-0, Ctrl with the wheel: true when the
+    /// screen on top zooms itself (Print Preview).
+    pub fn screen_zoom(&mut self, delta: i32) -> bool {
+        self.top_screen(|s, wp| s.zoom(wp, delta))
+    }
+
     /// Handle a mouse event at text cell (col, row).
     pub fn mouse(&mut self, kind: MouseKind, col: usize, row: usize) {
         if let MouseKind::Wheel(n) = kind {
+            if self.top_screen(|s, wp| s.wheel(wp, n)) {
+                return;
+            }
             let f = if n < 0 { Func::Down } else { Func::Up };
             for _ in 0..(n.unsigned_abs() * 3).min(30) {
                 self.input(Input::Func(f));
@@ -2771,7 +2881,7 @@ impl Wp {
                     let (upper, lower) = self.pair();
                     let k = if row < n { upper } else if row > n { lower } else { self.cur };
                     if k != self.cur && kind.simple() == MouseKind::Down {
-                        self.switch_to(k);
+                        let _ = self.switch_to(k);
                     }
                     if self.cur == lower {
                         row = row.saturating_sub(n + 1);
@@ -2821,6 +2931,14 @@ impl Wp {
             }
             Code::HeadFoot { which, occ, els } => {
                 let title = if which < 2 { "Header" } else if which < 4 { "Footer" } else { "Watermark" };
+                // 5.1 interface: as when Format: Page, Headers, Edit opened
+                // it, Exit returns to Format: Page (issue 23)
+                let title = if crate::dlg::on() {
+                    title
+                } else {
+                    self.push(crate::fmtmenu::format_page());
+                    crate::doc::hf_name(which)
+                };
                 put_back(self, Box::new(move |els| Code::HeadFoot { which, occ, els }), title, els);
             }
             Code::Comment(_) => {
@@ -2828,6 +2946,8 @@ impl Wp {
                 crate::comments::edit(self);
             }
             Code::AttrOn(_) | Code::AttrOff(_) | Code::Font(_) => crate::menus::font_menu(self),
+            // (6.x: the left and right margins are in Margin Format too)
+            Code::LRMargin { .. } if crate::dlg::on() => self.push(crate::fmtmenu::format_margins()),
             Code::LRMargin { .. } | Code::LineSpacing(_) | Code::Just(_) | Code::TabSet(_) | Code::Hyphenation(_) => self.push(crate::fmtmenu::format_line()),
             Code::Fmt(Fmt::HZone { .. } | Fmt::LnHeight(..) | Fmt::LnNum(..)) => self.push(crate::fmtmenu::format_line()),
             // (Widow/Orphan Protection: Format: Line in 5.1, Other Format in 6.x)
@@ -3350,12 +3470,13 @@ impl Wp {
         let e = self.ed_ref();
         let l = &e.layout.lines[e.layout.line_of(e.cursor)];
         let (_, pos) = l.caret_of(e.cursor);
-        let col = crate::columns::status_col(e).map(|c| format!("Col {c} ")).unwrap_or_default();
-        let right = format!("{col}Doc {} Pg {} Ln {} Pos {}", self.cur + 1, l.page, fmt_status(l.y), fmt_status(pos));
+        // (6.2: in a table its name and the cell first, `Table_A.B2`)
+        let col = crate::tables::status_cell(e).unwrap_or_default() + &crate::columns::status_col(e).map(|c| format!("Col {c} ")).unwrap_or_default();
+        let right = format!("{col}Doc {} Pg {} Ln {} Pos {}", self.cur + 1, crate::fmt::page_num_at(&e.doc, &e.layout, e.cursor), fmt_status(l.y), fmt_status(pos));
         cols.saturating_sub(right.chars().count() + 3)
     }
 
-    fn draw_status(&self, g: &mut Grid, row: usize) {
+    pub(crate) fn draw_status(&self, g: &mut Grid, row: usize) {
         let th = &self.theme;
         let e = self.ed_ref();
         g.fill_row(row, 0, g.cols, ' ', th.normal);
@@ -3402,8 +3523,9 @@ impl Wp {
         let ps = fmt_status(pos);
         let caps = false;
         let pos_word = if caps { "POS" } else { "Pos" };
-        let col = crate::columns::status_col(e).map(|c| format!("Col {c} ")).unwrap_or_default();
-        let s1 = format!("{col}Doc {} Pg {} Ln {} {} ", self.cur + 1, l.page, ln, pos_word);
+        let col = crate::tables::status_cell(e).unwrap_or_default() + &crate::columns::status_col(e).map(|c| format!("Col {c} ")).unwrap_or_default();
+        // (the page as the document numbers it: a New Page Number counts, as in 5.1 and 6.2)
+        let s1 = format!("{col}Doc {} Pg {} Ln {} {} ", self.cur + 1, crate::fmt::page_num_at(&e.doc, &e.layout, e.cursor), ln, pos_word);
         let total = s1.chars().count() + ps.chars().count();
         let start = g.cols.saturating_sub(total + 1);
         let c = g.text(start, row, &s1, th.normal);

@@ -125,9 +125,7 @@ pub fn place(g: &Grid, w: usize, h: usize) -> (usize, usize) {
 
 /// A box with a double frame, its title in the top line and a shadow.
 pub fn frame(g: &mut Grid, x: usize, y: usize, w: usize, h: usize, title: &str) {
-    if w < 2 || h < 2 {
-        return;
-    }
+    let Some((w, h)) = clamp(g, x, y, w, h) else { return };
     for r in y..(y + h).min(g.rows) {
         g.fill_row(r, x, (x + w).min(g.cols), ' ', BOX);
         // the shadow: two cells to the right, one line below
@@ -163,6 +161,17 @@ pub fn frame(g: &mut Grid, x: usize, y: usize, w: usize, h: usize, title: &str) 
         let e = g.text(c + 1, y, t, MN);
         g.put(e, y, ' ', BOX);
     }
+}
+
+/// The size of a box at `x`, `y` cut to the grid: no more than two cells
+/// beyond its edge (its lines and shadow there are not seen anyway), so a
+/// size gone wrong (a subtraction below zero on a tiny screen) cannot make
+/// the drawing loop for ever.  `None`: nothing of it to draw.
+fn clamp(g: &Grid, x: usize, y: usize, w: usize, h: usize) -> Option<(usize, usize)> {
+    if w < 2 || h < 2 || x >= g.cols || y >= g.rows {
+        return None;
+    }
+    Some((w.min(g.cols - x + 2), h.min(g.rows - y + 2)))
 }
 
 /// A cell of the shadow keeps its character, darkened.
@@ -263,9 +272,7 @@ pub fn width(s: &str) -> usize {
 
 /// A single-line box inside a dialog (a list or a group), its title in the top line.
 pub fn inner(g: &mut Grid, x: usize, y: usize, w: usize, h: usize, title: &str) {
-    if w < 2 || h < 2 {
-        return;
-    }
+    let Some((w, h)) = clamp(g, x, y, w, h) else { return };
     for r in 0..h {
         let (a, m, b) = if r == 0 { ('┌', '─', '┐') } else if r == h - 1 { ('└', '─', '┘') } else { ('│', ' ', '│') };
         g.fill_row(y + r, x, x + w, m, BOX);
@@ -284,7 +291,7 @@ pub fn inner(g: &mut Grid, x: usize, y: usize, w: usize, h: usize, title: &str) 
 /// stands inside stays.  On the black-and-white screen the lines are plain
 /// white lines like the frame of the box.
 pub fn group(g: &mut Grid, x: usize, y: usize, w: usize, h: usize, title: &str) {
-    if w < 2 || h < 2 || x + w > g.cols || y + h > g.rows {
+    if w < 2 || h < 2 || x.saturating_add(w) > g.cols || y.saturating_add(h) > g.rows {
         return;
     }
     let (x1, y1) = (x + w - 1, y + h - 1);
@@ -357,12 +364,21 @@ pub enum Part {
     /// Justification`), its choices inside as radio buttons, `(•) Full`.
     Radio(char, &'static str),
     /// A frame whose title is the item of this key (`2. Tables`), with
-    /// what the item opens listed inside, as 6.2 lists it in place.
-    Group(char, &'static str, &'static [&'static str]),
+    /// what the item opens listed inside, as 6.2 lists it in place: its
+    /// entries (`Entry`).  The item's number or letter opens the group in
+    /// place (`Open`): the entries are numbered then and chosen one by one.
+    Group(char, &'static str, &'static [Entry]),
     /// The item of this key with what it opens listed under it, indented,
-    /// without a frame (6.2's Graphics box).
-    List(char, &'static [&'static str]),
+    /// without a frame (6.2's Graphics box); its entries as in a `Group`.
+    List(char, &'static [Entry]),
 }
+
+/// An entry of a `Group` or a `List`: the key that chooses it in the box
+/// the item opens (`' '`: the entry opens that box, nothing more; `'-'`:
+/// what 6.2 has there and this program not, shown dim) and its
+/// label (`~` before its letter).  In a `Form` whose item has an inline
+/// form (`Form::inline`) the key is the key of the item there.
+pub type Entry = (char, &'static str);
 
 /// The boxes whose two columns 6.2 parts with a line (`│`).
 const PARTED: [&str; 1] = ["Graphics"];
@@ -372,23 +388,57 @@ pub fn parted(title: &str) -> bool {
     PARTED.contains(&title.replace('~', "").trim())
 }
 
+/// The radio buttons 6.2 sets in two columns (box title, item key):
+/// Page Format, F. Force Page (Odd, Even | New, None).
+const RADIO2: [(&str, char); 1] = [("Page Format", 'F')];
+
+/// Are the radio buttons of item `key` of the box `title` in two columns?
+pub fn radio_two(title: &str, key: char) -> bool {
+    let t: String = title.chars().filter(|&c| c != '~').collect();
+    RADIO2.iter().any(|r| r.0 == t.trim() && r.1 == key)
+}
+
 /// A band of such a box: the parts of its left column and of its right
 /// one; a band without a right column takes the whole width.
 pub type Band = (&'static [Part], &'static [Part]);
 
 use Part::{Frame as Fr, Gap, Group as Gr, Item as It, List as Li, Radio as Ra, Rule};
 
+/// The entries of Footnote and Endnote in 6.2's Notes box: the two styles
+/// are those of the Options box (`'+'`: keys pressed one after the other,
+/// `chain`); Insert Style in Note is not in this program.
+const NOTE62: &[Entry] = &[
+    ('1', "~Create"),
+    ('2', "~Edit"),
+    ('3', "~Number..."),
+    ('4', "~Options..."),
+    ('+', "Edit Style in ~Document"),
+    ('+', "Edit ~Style in Note"),
+    ('-', "~Insert Style in Note"),
+];
+
+/// Entries that press more than one key in the box their group opens
+/// (key `'+'`): box title, the position of the entry, the keys.  Notes,
+/// Edit Style in Document: Options, 3 Style for Number in Text; Edit Style
+/// in Note: Options, 4 Style for Number in Note.
+const CHAIN: [(&str, usize, &str); 2] = [("Notes", 4, "43"), ("Notes", 5, "44")];
+
+/// The keys entry `n` of a group of the box `title` presses (`'+'`).
+pub fn chain(title: &str, n: usize) -> Option<&'static str> {
+    CHAIN.iter().find(|c| c.0 == title && c.1 == n).map(|c| c.2)
+}
+
 /// The boxes whose groups 6.2 sets side by side, in bands (box title,
 /// bands).  A box on a screen too small for it falls back to its single
 /// column.
-const BANDS: [(&str, &[Band]); 8] = [
+const BANDS: [(&str, &[Band]); 9] = [
     (
         "Line Format",
         &[
             (&[It('1')], &[]),
             (&[Gap], &[]),
             (&[Ra('2', "Justification"), It('3'), Gap, It('4'), Gap], &[Fr("Hyphenation", &[It('6'), Gap, It('7')]), Ra('8', "Line Height")]),
-            (&[It('5'), It('M')], &[]),
+            (&[It('5')], &[]),
         ],
     ),
     (
@@ -398,7 +448,7 @@ const BANDS: [(&str, &[Band]); 8] = [
             (&[Gap], &[]),
             (&[Fr("Center Page (Top to Bottom)", &[It('2'), It('3')])], &[Ra('F', "Force Page")]),
             (&[Fr("Paper Sizes", &[It('4'), It('5'), It('6'), It('7')])], &[]),
-            (&[It('8'), It('9'), It('B'), It('D')], &[]),
+            (&[It('8'), It('9'), It('D'), It('B')], &[]),
         ],
     ),
     (
@@ -406,16 +456,45 @@ const BANDS: [(&str, &[Band]); 8] = [
         &[
             (
                 &[
-                    Gr('1', "Screen Options", &["Pull-Down Menus", "Alt Key Activates Menus", "Ribbon", "Outline Bar", "Button Bar", "Select Button Bar...", "Button Bar Options...", "5.1 Menu Options..."]),
-                    Gr('2', "Display Characters", &["Hard Return Character", "Space Character"]),
+                    Gr(
+                        '1',
+                        "Screen Options",
+                        &[
+                            ('1', "~Pull-Down Menus"),
+                            ('2', "~Alt Key Activates Menus"),
+                            ('3', "~Ribbon (Graphics)"),
+                            ('4', "R~ibbon (Text)"),
+                            ('5', "~Outline Bar"),
+                            ('6', "~Button Bar (Graphics)"),
+                            ('7', "B~utton Bar (Text)"),
+                            ('8', "~Select Button Bar..."),
+                            ('9', "Bu~tton Bar Options..."),
+                            ('G', "Show ~Graphics"),
+                        ],
+                    ),
+                    Gr('2', "Display Characters", &[('H', "~Hard Return Character:"), ('S', "~Space Character:")]),
+                    Ra('3', "Display of Merge Codes"),
                 ],
                 &[
-                    Gr('4', "Window Options", &["Framed Window", "Hor. Scroll Bar", "Vert. Scroll Bar", "Ruler", "Display Comments", "Status Line Filename"]),
-                    Fr("Reveal Codes", &[It('5')]),
-                    Fr("Zoom", &[It('6')]),
+                    Gr(
+                        '4',
+                        "Window Options",
+                        &[
+                            ('1', "~Framed Window"),
+                            ('2', "~Hor. Scroll Bar (Graphics)"),
+                            ('3', "H~or. Scroll Bar (Text)"),
+                            ('4', "~Vert. Scroll Bar (Graphics)"),
+                            ('5', "V~ert. Scroll Bar (Text)"),
+                            ('6', "~Ruler (Graphics)"),
+                            ('7', "~Display Comments"),
+                            ('8', "~Status Line"),
+                            ('9', "~Quick Table Lines (Graphics)"),
+                        ],
+                    ),
+                    Gr('5', "Reveal Codes", &[('1', "~Display Details"), ('2', "~Window Size (Lines):")]),
+                    Ra('6', "Zoom"),
                 ],
             ),
-            (&[It('7')], &[]),
         ],
     ),
     (
@@ -423,22 +502,41 @@ const BANDS: [(&str, &[Band]); 8] = [
         &[
             (&[It('1')], &[]),
             (&[Gap], &[]),
-            (&[Gr('2', "Tables", &["Create...", "Edit..."])], &[Gr('4', "Floating Cell", &["Create/Edit..."])]),
-            (&[Gr('3', "Math", &["On", "Off", "Define...", "Calculate"])], &[Gr('5', "Spreadsheet", &["Import...", "Create Link...", "Edit Link...", "Link Options..."])]),
+            (
+                &[Gr('2', "Tables", &[('1', "~Create..."), ('2', "~Edit..."), ('3', "~Join"), ('4', "~Split"), ('5', "Calculate ~All"), ('-', "~Reformat All Numbers")])],
+                &[Gr('4', "Floating Cell", &[(' ', "~Create..."), (' ', "~Edit...")])],
+            ),
+            (
+                &[Gr('3', "Math", &[('1', "Math ~On"), ('2', "Math O~ff"), ('3', "~Define..."), ('4', "~Calculate")])],
+                &[Gr('5', "Spreadsheet", &[('1', "~Import..."), ('2', "~Create Link..."), ('3', "~Edit Link..."), ('4', "~Link Options...")])],
+            ),
         ],
     ),
     (
         "Notes",
         &[
-            (&[Gr('1', "Footnote", &["Create", "Edit", "New Number...", "Options..."])], &[Gr('3', "Endnote", &["Create", "Edit", "New Number...", "Options..."])]),
-            (&[Gr('2', "Comment", &["Create", "Edit", "Convert to Text"])], &[It('4')]),
+            (
+                &[Gr('1', "Footnote", NOTE62)],
+                &[Gr('3', "Endnote", NOTE62)],
+            ),
+            (&[Gr('2', "Comment", &[('1', "~Create"), ('2', "~Edit"), ('3', "Convert to ~Text")])], &[It('4')]),
         ],
     ),
     (
         "Mark",
         &[
-            (&[Gr('1', "Mark Text", &["Index...", "ToA Short Form...", "Cross-Reference..."])], &[]),
-            (&[Gr('2', "Define", &["Table of Contents...", "List...", "Table of Authorities...", "Index..."])], &[Gr('3', "Master Document", &["Expand...", "Condense...", "Subdocument..."])]),
+            (
+                &[Gr(
+                    '1',
+                    "Mark Text",
+                    &[('1', "~Index..."), ('2', "ToA ~Short Form..."), ('3', "Edit ToA ~Full Form..."), ('4', "Cross-~Reference..."), ('5', "Cross-Reference ~Target..."), ('6', "~Both Reference & Target...")],
+                )],
+                &[],
+            ),
+            (
+                &[Gr('2', "Define", &[('1', "Table of ~Contents..."), ('2', "~List..."), ('4', "Table of ~Authorities..."), ('3', "~Index...")])],
+                &[Gr('3', "Master Document", &[('1', "~Expand..."), ('2', "~Condense..."), ('3', "~Subdocument...")])],
+            ),
             (&[It('4'), Gap], &[]),
             (&[It('5'), It('6'), It('7')], &[Fr("Compare Documents", &[It('8'), It('9')])]),
             (&[It('C')], &[]),
@@ -447,11 +545,29 @@ const BANDS: [(&str, &[Band]); 8] = [
     (
         "Graphics",
         &[(
-            &[Li('1', &["Create...", "Edit...", "Numbering...", "Styles...", "Options..."]), Gap, Li('2', &["Create...", "Edit..."])],
-            &[Li('3', &["Paragraph...", "Page...", "Column..."])],
+            &[
+                Li('1', &[('1', "~Create..."), ('2', "~Edit..."), ('3', "~Numbering..."), ('4', "St~yles..."), ('5', "~Options...")]),
+                Gap,
+                Li('2', &[('1', "Create ~Horizontal..."), ('2', "Create ~Vertical..."), ('3', "Edit H~orizontal..."), ('4', "Edit V~ertical..."), ('5', "St~yles...")]),
+            ],
+            &[Li('3', &[('1', "~Paragraph..."), ('2', "P~age..."), ('3', "~Column..."), ('4', "~Styles...")]), Gap, It('4')],
         )],
     ),
-    ("Window", &[(&[It('1'), It('2'), It('3'), Rule, It('4'), It('5'), Rule, It('6'), It('7'), It('8'), Rule, It('9'), It('S'), It('L')], &[])]),
+    ("Window", &[(&[It('1'), It('2'), It('3'), Rule, It('4'), It('5'), Rule, It('6'), It('7'), It('8'), Rule, It('9'), It('S')], &[])]),
+    (
+        "Header/Footer/Watermark",
+        &[(
+            &[
+                Li('1', &[('A', "Header ~A..."), ('B', "Header ~B..."), ('S', "~Space Below Header:")]),
+                Gap,
+                Li('2', &[('A', "Footer ~A..."), ('B', "Footer ~B..."), ('S', "~Space Above Footer:")]),
+                Gap,
+                Li('3', &[('A', "Watermark ~A..."), ('B', "Watermark ~B...")]),
+                Gap,
+            ],
+            &[],
+        )],
+    ),
 ];
 
 /// The bands of the box `title` (none for most boxes).
@@ -569,6 +685,108 @@ pub fn lay_bands(bands: &[Band], size: &dyn Fn(&Part) -> (usize, usize)) -> (Vec
         y = bottom;
     }
     (out, full + 4, y)
+}
+
+/// The entries of the group (or list) of key `c` in the bands of the box
+/// `title` (none when it has no such group).
+pub fn entries(title: &str, c: char) -> &'static [Entry] {
+    fn find(ps: &'static [Part], c: char) -> Option<&'static [Entry]> {
+        ps.iter().find_map(|p| match p {
+            Part::Group(k, _, e) | Part::List(k, e) if *k == c => Some(*e),
+            Part::Frame(_, inner) => find(inner, c),
+            _ => None,
+        })
+    }
+    bands(title).iter().find_map(|b| find(b.0, c).or_else(|| find(b.1, c))).unwrap_or(&[])
+}
+
+/// A group of a box in bands open in place, as 6.2 opens one when its
+/// number is pressed: its entries numbered 1, 2, 3…, the numbers of the
+/// rest of the box hidden; `at` is the entry with the focus.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Open {
+    pub key: char,
+    pub at: usize,
+}
+
+/// What a key does in an open group (`Open::input`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InGroup {
+    /// Done (the focus moved, or the key does nothing here).
+    Keep,
+    /// Tab or Shift-Tab: the group closes, the focus goes on in the box.
+    Leave(bool),
+    /// This entry is chosen (its number, its letter, Enter or Space on it).
+    Choose(usize),
+    /// Not for the group (F7, …): the box handles it.
+    Pass,
+    /// Esc: only the group closes, the box stays with all its numbers
+    /// (as 6.2 does; a second Esc closes the box).
+    Shut,
+}
+
+impl Open {
+    /// A key in the open group of these `entries`.
+    pub fn input(&mut self, i: &Input, entries: &[Entry]) -> InGroup {
+        use crate::keys::Func;
+        let n = entries.len();
+        if n == 0 {
+            return InGroup::Pass;
+        }
+        match i {
+            Input::Func(Func::Tab) => InGroup::Leave(true),
+            Input::Func(Func::MarRel) => InGroup::Leave(false),
+            Input::Func(Func::Cancel | Func::Esc) => InGroup::Shut,
+            Input::Func(Func::Up | Func::Left) => {
+                self.at = step(self.at.min(n - 1), n, false);
+                InGroup::Keep
+            }
+            Input::Func(Func::Down | Func::Right) => {
+                self.at = step(self.at.min(n - 1), n, true);
+                InGroup::Keep
+            }
+            Input::Func(Func::Enter) | Input::Char(' ') => InGroup::Choose(self.at.min(n - 1)),
+            Input::Char(c) => match c.to_digit(10) {
+                Some(d) if d >= 1 && d as usize <= n => InGroup::Choose(d as usize - 1),
+                Some(_) => InGroup::Keep,
+                None => entries.iter().position(|e| mnemonic(e.1) == Some(c.to_ascii_lowercase())).map_or(InGroup::Keep, InGroup::Choose),
+            },
+            _ => InGroup::Pass,
+        }
+    }
+}
+
+/// The title of a group's frame while a group is open: its number
+/// hidden (`┌────Comment`), as 6.2 shows it.
+pub fn unnumbered(title: &str) -> String {
+    format!("───{}", title.replace('~', ""))
+}
+
+/// An entry of a group chosen: `s` is the box the group's item opens,
+/// `key` the entry's key there (`' '`: only the box).  `stay`: the box of
+/// the group stays open under what the entry opens (a `Form`); else `s`
+/// and what it opens take its place (a `MenuLine`).
+pub fn run_entry(wp: &mut Wp, mut s: Box<dyn crate::ui::Screen>, key: char, stay: bool) -> crate::ui::Outcome {
+    use crate::ui::Outcome;
+    let out = if key == ' ' { Outcome::Keep } else { s.input(wp, &Input::Char(key)) };
+    match out {
+        Outcome::Keep if stay => Outcome::Push(s),
+        Outcome::Keep => Outcome::Replace(s),
+        Outcome::Close if stay => Outcome::Keep,
+        Outcome::Close => Outcome::Close,
+        Outcome::CloseAll => Outcome::CloseAll,
+        Outcome::Replace(n) if stay => Outcome::Push(n),
+        Outcome::Replace(n) => Outcome::Replace(n),
+        // (over the box of the group what the entry opened stands alone,
+        // as in 6.2; else `s` stays under it: screens pushed by a handler
+        // stand above the box that handles the key)
+        Outcome::Push(n) if stay => Outcome::Push(n),
+        Outcome::Push(n) => {
+            wp.push(s);
+            wp.push(n);
+            Outcome::Close
+        }
+    }
 }
 
 /// The frames of the box `title` (none for most boxes).
@@ -1075,8 +1293,8 @@ mod tests {
             } else {
                 assert_eq!(one.fg, MN.fg);
             }
-            // 2 Display: a box over it
-            wp.input(Input::Char('2'));
+            // 1 Mouse: a box over it
+            wp.input(Input::Char('1'));
             let g = draw(&wp);
             let t = text(&g);
             let (one, label2) = (at(&g, "1. Mouse"), at(&g, "ouse..."));
@@ -1089,7 +1307,7 @@ mod tests {
             // no double line left of the box under it
             let top = t.lines().find(|l| l.contains(" Setup ")).unwrap_or_else(|| panic!("{t}"));
             assert!(top.contains('┌') && !top.contains('╔') && !top.contains('═'), "{t}");
-            assert!(t.lines().any(|l| l.contains(" Display ") && l.contains('╔')), "{t}");
+            assert!(t.lines().any(|l| l.contains(" Mouse ") && l.contains('╔')), "{t}");
             let bottom = t.lines().rev().find(|l| l.contains('└')).unwrap_or_else(|| panic!("{t}"));
             assert!(!bottom.contains('═') && !bottom.contains('╝'), "{t}");
             // back on top: active again

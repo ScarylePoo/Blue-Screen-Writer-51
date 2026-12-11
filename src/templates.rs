@@ -25,14 +25,9 @@ pub fn list(wp: &Wp) -> Vec<PathBuf> {
 
 /// A new document from the template `p`, in a document that is not in use.
 pub fn open(wp: &mut Wp, p: &std::path::Path) {
-    if wp.doc_in_use(wp.cur) {
-        match (0..wp.docs.len()).find(|&k| !wp.doc_in_use(k)) {
-            Some(k) => wp.switch_to(k),
-            None => {
-                wp.flash("ERROR: All documents are in use — exit one first (F7)");
-                return;
-            }
-        }
+    // (all in use, or a footnote, header … open: the message says so)
+    if !crate::open62::free_doc(wp) {
+        return;
     }
     if let Some(next) = crate::merge::start_merge(wp, &p.display().to_string(), "") {
         wp.push(next);

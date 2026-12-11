@@ -146,7 +146,7 @@ The current choice is shown in the Setup menu next to "Keyboard Layout" (for exa
 
 When a keyboard file is selected, it decides all keys; the setting "Alternate Keyboard" in Setup, Environment then has no effect.
 
-**Keyboard files of WordPerfect 6.2** are listed too and can be selected: their characters, commands and macros work (see [For WordPerfect 6 Users](For-WordPerfect-6-Users#keyboards-of-62)). The keys they leave alone are those of 6.2 (F1 Help, Esc Cancel, F3 Switch To), or with the original keyboard of Setup F1 Cancel, F3 Help, Esc Repeat. Edit and Map open only keyboards of 5.1.
+**Keyboard files of WordPerfect 6.2** are listed too and can be selected: their characters, commands and macros work (see [For WordPerfect 6 Users](For-WordPerfect-6-Users#keyboards-of-62)). The keys they leave alone are those of 6.2 (F1 Help, Esc Cancel, F3 Switch To), or with the original keyboard of Setup F1 Cancel, F3 Help, Esc Repeat. Edit, Map, Copy, Rename and Delete work on them as well; an edited keyboard of 6.2 is saved as a keyboard of WordPerfect 6 again, and the first time the file as it was is kept as `NAME.WPK.original`.
 
 ### Keyboard: Edit
 

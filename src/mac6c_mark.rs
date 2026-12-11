@@ -682,7 +682,9 @@ fn style_create(wp: &mut Wp, a: &Args) -> R {
     if crate::styles::find_style(&wp.ed_ref().doc, &name).is_some() {
         return err("A style of this name exists");
     }
-    wp.ed().doc.styles.push(StyleDef { name: name.clone(), kind, ..Default::default() });
+    // (a paragraph style made by a macro ends with its paragraph, as in the real 6.2)
+    let enter = if kind == StyleKind::Paragraph { crate::doc::EnterAction::Off } else { Default::default() };
+    wp.ed().doc.styles.push(StyleDef { name: name.clone(), kind, enter, ..Default::default() });
     sort_styles(wp);
     STYLE.with(|s| *s.borrow_mut() = Some((name, None)));
     modified(wp)

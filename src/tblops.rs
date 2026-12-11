@@ -392,6 +392,10 @@ impl Screen for FormulaEntry {
         let step = |wp: &mut Wp, dr: isize, dc: isize| {
             TableEdit::with_table(wp, |e, t, r, c| {
                 let nr = (r as isize + dr).clamp(0, t.rows.len() as isize - 1) as usize;
+                // (a row without cells: the cursor stays)
+                if t.rows[nr].is_empty() {
+                    return;
+                }
                 let nc = (c as isize + dc).clamp(0, t.rows[nr].len() as isize - 1) as usize;
                 goto_cell(e, &t, nr, nc);
             });

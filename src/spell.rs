@@ -839,6 +839,11 @@ pub struct Spell {
     reload: bool,
     /// the 6.x Speller box: the choice with the focus (the last: Close)
     focus62: crate::dlg::Focus,
+    /// the focus of the lower boxes of 6.x (Word Not Found, Double Word,
+    /// Irregular Case, Look Up Word, Select Dictionary) and the box it is
+    /// for (`spell62::low_code`)
+    low: crate::dlg::Focus,
+    low_for: u8,
 }
 
 const PER_PAGE: usize = 24;
@@ -850,7 +855,7 @@ impl Spell {
             chk.doc = wp.ed_ref().doc.sup_words.clone();
         }
         let msg = chk.error().map(|e| format!("ERROR: {e}"));
-        Spell { st: St::Menu, back: Box::new(St::Menu), chk, run: None, word: None, list: Vec::new(), page: 0, msg, others: Vec::new(), fixed: false, sel: 0, reload: false, focus62: crate::dlg::Focus::new(spell62::MENU62) }
+        Spell { st: St::Menu, back: Box::new(St::Menu), chk, run: None, word: None, list: Vec::new(), page: 0, msg, others: Vec::new(), fixed: false, sel: 0, reload: false, focus62: crate::dlg::Focus::new(spell62::MENU62), low: crate::dlg::Focus::new(0), low_for: 0 }
     }
 
     /// Make `self.chk` the checker for `lang` (options carry over).
@@ -1665,6 +1670,8 @@ pub struct Thes {
     msg: Option<String>,
     /// the focus of the 6.x box: 0 the columns, then the buttons (thes62.rs)
     focus62: crate::dlg::Focus,
+    /// the focus of the box History List (6.x): 0 the list, Select, Cancel
+    hist_focus: crate::dlg::Focus,
 }
 
 const THES_DOC_ROWS: usize = 5;
@@ -1968,7 +1975,7 @@ pub fn thesaurus(wp: &mut Wp) {
             w.start() <= e.cursor + 1 && has_letter(&w.text)
         })
     };
-    let mut t = Thes { th, cols: Vec::new(), active: 0, first: 0, word: word.clone(), st: TSt::Main, msg: None, focus62: crate::dlg::Focus::new(0) };
+    let mut t = Thes { th, cols: Vec::new(), active: 0, first: 0, word: word.clone(), st: TSt::Main, msg: None, focus62: crate::dlg::Focus::new(0), hist_focus: crate::dlg::Focus::new(0) };
     if t.th.is_none() {
         wp.flash(&format!("ERROR: {} not found", lang_info(&lang).thes));
         return;

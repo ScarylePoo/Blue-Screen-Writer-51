@@ -364,7 +364,7 @@ Smart quotes and autocorrect are not applied in Typeover mode or while a Block i
 | **3 Double Space to Single Space** | A second space between two words of a sentence is left out. | Off |
 | **4 None**, **5 Single Space to Two Spaces**, **6 Two Spaces to Single Space** | The spaces after the end of a sentence: as typed; one space becomes two when the next sentence begins; a second space is left out. | None |
 | **7 Turn on Smart Quotes** | The same setting as 1 Smart Quotes of Typing Aids. | On |
-| **8 Use Regular Quotes with Numbers** | After a digit `'` and `"` stay straight (5' 10"). | Off |
+| **8 Use Regular Quotes with Numbers** | After a digit `'` and `"` stay straight (5' 10") when you type them. (A macro of 6.x that types a quotation mark behind a digit always gets the straight mark, as in 6.2.) | Off |
 | **9 Replace Words as You Type** | The list below. The same setting as 4 Autocorrect Typing Errors of Typing Aids. | On |
 | **L Replacement Word List...** | The list: the built-in slips of the spelling language and your own entries, the word and its replacement. **A** Add Entry asks for the word and the replacement, **E** Edit Entry (or Enter) changes the entry with the bar, **D** Delete Entry (or Del) takes it off. A built-in entry you delete or change stays so (the file gets a line `!word`). | |
 

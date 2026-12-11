@@ -95,6 +95,8 @@ In the 5.1 interface you type one line:
 | `s1-3` | The summary, then pages 1 to 3 |
 | `d` | The whole document, last page first |
 
+The numbers are the page numbers of the document, as in 5.1: in a document that starts with page 30 (a New Page Number), `31` prints its second page and `2` prints nothing. Roman page numbers are typed as they print (`iv`, `iv-x`). A range runs from the first page with the first number to the next page with the second number; when no page after it has the second number, to the last page (so `3-1` prints page 3 to the end, as in 5.1). `03` is page 3; there is no page 0, so `0-3` prints nothing. When the numbering starts again (each New Page Number after the first page begins a new section), the section goes in front with a colon: `2:5` is page 5 of the second section, `2:1-2:10` its first ten pages; a number without a section is the first page that has it.
+
 In the 6.2 interface the box has these choices:
 
 | Choice | What it does |
@@ -281,7 +283,11 @@ The bottom line shows:
 1 100%  2 200%  3 Full Page  4 Facing Pages  5 Thumbnails  6 Zoom: 3 Doc 1 Pg 1
 ```
 
-**5** and **6** come from WordPerfect 6. When the WordPerfect 6 extras are hidden (**Shift-F1**, **2**, **X**), the line is that of 5.1 and ends after *4 Facing Pages*.
+**5** and **6** come from WordPerfect 6. When the WordPerfect 6 extras are hidden (**Shift-F1**, **2**, **X**), the line is that of 5.1 and ends after *4 Facing Pages*. When the window is wide enough, the zoom in use stands in front of *Doc*, for example `125%  Doc 1 Pg 1`.
+
+*Pg* is the page number of the document, as on the status line of 5.1: when the numbering starts at 30 (Format: Page Numbering, New Page Number), the first page shows `Pg 30`. **Ctrl-Home** (Go to page) takes these numbers too. If no page has the number typed, the program goes to that page counted from the start (for example, 2 goes to the second page).
+
+**When you leave** (**F7**, or **Esc** back to the Print screen) after going to another page, the cursor in the document is on the page you were looking at, at its top. If you never went to another page, the cursor does not move.
 
 | Key | Effect |
 |---|---|
@@ -290,11 +296,15 @@ The bottom line shows:
 | **3** | Full page (the standard) |
 | **4** | Facing pages (two pages side by side, as in a book: even pages on the left) |
 | **5** | Thumbnails: many small pages at once. Then **1**, **2**, **4**, **8**, **3** (32 pages) or **O** Other (type a number up to 255). |
-| **6** | Zoom: **1** In, **2** Out, **3** Area, **4** Select Area, **5** Reset |
+| **6** | Zoom: **1** In, **2** Out, **3** Area, **4** Select Area, **5** Reset. On this line **Up** zooms in and **Down** zooms out, one step for each press, and the line stays open. The zoom in use is shown on the right. Choose another item, for example **5** Reset, or press **Esc** to finish. |
 | **+** / **-** | Zoom in / out by a quarter, from 10% to 1000% |
-| **Page Down** / **Page Up** | Next / previous page (two at a time in Facing Pages, a whole screen of thumbnails in Thumbnails) |
+| **Ctrl-+** (or **Ctrl-=**) / **Ctrl--** (or **Ctrl-Shift--**) | Zoom in / out by one step. Press as often as you like. These keys change only the pages, not the size of the letters on the text screens. **Ctrl-0** shows the full page again. |
+| **Ctrl** + mouse wheel | Zoom in (wheel forward) / out (wheel back) |
+| **Page Down** / **Page Up** | Next / previous page, at its top (two at a time in Facing Pages, a whole screen of thumbnails in Thumbnails) |
 | **Ctrl-Home** | Go to a page: type its number and press **Enter** |
-| **Arrow keys** | Scroll the enlarged page. In Thumbnails: go to the next or previous page. |
+| **Down** / **Up** | Scroll the enlarged page down or up. At the bottom of a page, **Down** goes on to the top of the next page. At the top of a page, **Up** goes to the bottom of the previous page. When the whole page fits in the window (Full Page, Facing Pages, a small zoom), they go to the next or previous page. In Thumbnails: the next or previous page. |
+| **Left** / **Right** | Scroll the enlarged page sideways. In Thumbnails: the previous or next page. |
+| Mouse wheel | Like **Up** / **Down**: three steps for each notch on an enlarged page, one page for each notch when the page is seen whole |
 | grey **+** / **-** | Scroll down / up by a larger step |
 | **Home** | Back to the top left corner of the page |
 | **Home**, **Up** / **Home**, **Down** | The top / bottom of the page |

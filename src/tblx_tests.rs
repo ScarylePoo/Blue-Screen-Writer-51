@@ -28,6 +28,8 @@ fn edit(boxes: bool, cells: &[&str], r: usize, c: usize) -> Wp {
     f(&mut wp, Func::Enter);
     keys(&mut wp, "3");
     f(&mut wp, Func::Enter);
+    // (6.2: the box Create Table, OK)
+    f(&mut wp, Func::Enter);
     f(&mut wp, Func::Exit);
     for (k, cell) in cells.iter().enumerate() {
         if k > 0 {
@@ -95,11 +97,12 @@ fn cell_and_column_attributes_in_5_1() {
     assert!(shown(&mut wp, 1, 1).iter().all(|a| *a == bits(&[Attr::Bold, Attr::VeryLarge])) && shown(&mut wp, 1, 1).len() == 2);
     assert!(shown(&mut wp, 1, 2).iter().all(|a| *a == 0) && shown(&mut wp, 2, 1).iter().all(|a| *a == 0));
     // the column: 2 Format, 2 Column, 6 Attributes, 2 Appearance, 4 Italic —
-    // every cell of the column, also the one that had its own
+    // every cell of the column but the one that has its own (as 5.1 does)
     keys(&mut wp, "22624");
+    let bv = bits(&[Attr::Bold, Attr::VeryLarge]);
     assert_eq!(info(&wp).col(1).attrs, Attr::Italic.bit());
-    assert_eq!((info(&wp).attrs(0, 1), info(&wp).attrs(1, 1), info(&wp).attrs(2, 1), info(&wp).attrs(1, 0)), (Attr::Italic.bit(), Attr::Italic.bit(), Attr::Italic.bit(), 0));
-    assert!(codes(&wp).contains("[Col Fmt:Italic]") && !codes(&wp).contains("[Cell Attr"), "{}", codes(&wp));
+    assert_eq!((info(&wp).attrs(0, 1), info(&wp).attrs(1, 1), info(&wp).attrs(2, 1), info(&wp).attrs(1, 0)), (Attr::Italic.bit(), bv, Attr::Italic.bit(), 0));
+    assert!(codes(&wp).contains("[Col Fmt:Italic]") && codes(&wp).contains("[Cell Attr"), "{}", codes(&wp));
     assert!(shown(&mut wp, 2, 1).iter().all(|a| *a == Attr::Italic.bit()));
     // a cell of its own again, 3 Normal: nothing in this cell
     keys(&mut wp, "2193");
@@ -108,11 +111,17 @@ fn cell_and_column_attributes_in_5_1() {
     // 4 Reset: as the column again
     keys(&mut wp, "2194");
     assert_eq!((info(&wp).attrs(1, 1), info(&wp).cell(1, 1).attrs), (Attr::Italic.bit(), None));
-    // with Block on: every cell of the block
+    // with Block on: every cell of the block; 5.1 starts from the cell's
+    // own attributes (none: Normal), not from the column's
     f(&mut wp, Func::Block);
     f(&mut wp, Func::Right);
     keys(&mut wp, "21928");
-    assert_eq!((info(&wp).attrs(1, 1), info(&wp).attrs(1, 2)), (bits(&[Attr::Italic, Attr::Redline]), Attr::Redline.bit()));
+    assert_eq!((info(&wp).attrs(1, 1), info(&wp).attrs(1, 2)), (Attr::Redline.bit(), Attr::Redline.bit()));
+    // a column's attributes leave such a cell as it is
+    wp.ed().block_anchor = None;
+    keys(&mut wp, "22621");
+    assert_eq!((info(&wp).attrs(1, 2), info(&wp).attrs(2, 2), info(&wp).col(2).attrs), (Attr::Redline.bit(), Attr::Bold.bit(), Attr::Bold.bit()));
+    wp.ed().undo();
     // undo takes one step back
     wp.ed().undo();
     assert_eq!(info(&wp).attrs(1, 2), 0);
@@ -132,40 +141,46 @@ fn cell_and_column_attributes_in_6_2() {
     let mut wp = edit(true, &NINE, 0, 0);
     keys(&mut wp, "1");
     let s = screen(&wp);
-    for w in ["Cell Format", "1. Appearance...", "2. Size...", "3. Normal", "4. Justification", "7. Use Column"] {
+    for w in ["Cell Format", "1. Appearance", "2. Size", "3. Normal", "4. Justification", "7. Use Column", "[ ] Bold", "[ ] Strikeout", "[ ] Extra Large"] {
         assert!(s.contains(w), "no {w} in\n{s}");
     }
+    // 1 Appearance: its entries get the numbers; a number ticks one at once
     keys(&mut wp, "1");
     let s = screen(&wp);
-    assert!(s.contains("═ Appearance ═") && s.contains("1. [ ] Bold") && s.contains("9. [ ] Strikeout"), "{s}");
-    keys(&mut wp, "1u");
-    assert!(screen(&wp).contains("1. [X] Bold") && screen(&wp).contains("2. [X] Underline"), "{}", screen(&wp));
+    assert!(s.contains("1. [ ] Bold") && s.contains("9. [ ] Strikeout") && !s.contains("4. Justification"), "{s}");
     keys(&mut wp, "1");
-    f(&mut wp, Func::Enter);
+    keys(&mut wp, "12");
+    assert!(screen(&wp).contains("[X] Bold") && screen(&wp).contains("[X] Underline"), "{}", screen(&wp));
+    keys(&mut wp, "11");
     assert_eq!(info(&wp).attrs(0, 0), Attr::Underline.bit());
-    assert!(screen(&wp).contains("Underline"), "the box shows what is set: {}", screen(&wp));
+    assert!(screen(&wp).contains("[ ] Attributes"), "the cell has its own: {}", screen(&wp));
+    // 2 Size, 5 Large: beside the underline
     keys(&mut wp, "25");
-    f(&mut wp, Func::Enter);
     assert_eq!(info(&wp).attrs(0, 0), bits(&[Attr::Underline, Attr::Large]));
-    keys(&mut wp, "3y");
+    // 3 Normal: none
+    keys(&mut wp, "3");
     assert_eq!(info(&wp).attrs(0, 0), 0);
     f(&mut wp, Func::Exit);
-    // the column
+    // the column: the cells without their own take its attributes
     keys(&mut wp, "2");
     let s = screen(&wp);
-    for w in ["Column Format", "1. Appearance...", "2. Size...", "3. Normal", "5. Decimal Align Position", "9. Fixed Width", "8. Width"] {
+    for w in ["Column Format", "1. Appearance", "2. Size", "3. Normal", "5. Decimal Align Position", "9. [ ] Fixed Width", "8. Width"] {
         assert!(s.contains(w), "no {w} in\n{s}");
     }
     keys(&mut wp, "14");
-    f(&mut wp, Func::Enter);
-    assert_eq!((info(&wp).col(0).attrs, info(&wp).attrs(2, 0)), (Attr::Italic.bit(), Attr::Italic.bit()));
     f(&mut wp, Func::Exit);
-    // 7 Use Column: the cell that had its own takes the column's again
-    keys(&mut wp, "111");
-    f(&mut wp, Func::Enter);
+    assert_eq!((info(&wp).col(0).attrs, info(&wp).attrs(2, 0), info(&wp).attrs(0, 0)), (Attr::Italic.bit(), Attr::Italic.bit(), 0));
+    // 7 Use Column, 1 Attributes: the cell takes the column's again
+    keys(&mut wp, "171");
+    assert_eq!((info(&wp).cell(0, 0).attrs, info(&wp).attrs(0, 0)), (None, Attr::Italic.bit()));
+    assert!(screen(&wp).contains("[X] Italic") && screen(&wp).contains("[X] Attributes"), "{}", screen(&wp));
+    // 6.2 starts from what the cell shows: Bold beside the column's Italic
+    keys(&mut wp, "11");
+    f(&mut wp, Func::Exit);
     assert_eq!(info(&wp).cell(0, 0).attrs, Some(bits(&[Attr::Italic, Attr::Bold])));
-    keys(&mut wp, "71");
-    assert_eq!(info(&wp).cell(0, 0).attrs, None);
+    // the box is one undo step
+    wp.ed().undo();
+    assert_eq!(info(&wp).cell(0, 0).attrs, Some(0));
     crate::dlg::set(false);
 }
 
@@ -233,7 +248,7 @@ fn row_format_box_of_6_2() {
     let mut wp = edit(true, &NINE, 1, 0);
     keys(&mut wp, "3");
     let s = screen(&wp);
-    for w in ["═ Row Format ═", "Row Margins", "1. Top:", "2. Bottom:", "Row Height", "3. ( ) Fixed:", "4. (•) Auto", "Lines of Text", "5. ( ) Single", "6. (•) Multiple", "7. Header Rows: 0", " OK ", " Cancel "] {
+    for w in ["═ Row Format ═", "Row Margins", "1. Top:", "2. Bottom:", "Row Height", "3. ( ) Fixed:", "4. (•) Auto", "Lines of Text", "5. ( ) Single", "6. (•) Multiple", "7. [ ] Header Row", " OK ", " Cancel "] {
         assert!(s.contains(w), "no {w} in\n{s}");
     }
     keys(&mut wp, "1.2");
@@ -242,11 +257,12 @@ fn row_format_box_of_6_2() {
     f(&mut wp, Func::Enter);
     keys(&mut wp, "5");
     assert!(screen(&wp).contains("3. (•) Fixed:") && screen(&wp).contains("5. (•) Single"), "{}", screen(&wp));
-    keys(&mut wp, "71");
-    f(&mut wp, Func::Enter);
+    // 7 Header Row: this second row, and so the first too
+    keys(&mut wp, "7");
+    assert!(screen(&wp).contains("7. [X] Header Row"), "{}", screen(&wp));
     f(&mut wp, Func::Enter);
     assert_eq!(info(&wp).row(1), RowX { height: Some(900), single: true, mar: Some([240, 0]) });
-    assert_eq!((info(&wp).row(0), opt_at(&wp.ed_ref().doc.els, 0).header_rows), (RowX::default(), 1));
+    assert_eq!((info(&wp).row(0), opt_at(&wp.ed_ref().doc.els, 0).header_rows), (RowX::default(), 2));
     // the margins of this row only: the line above it is farther from its text
     let e = wp.ed();
     e.ensure_layout();
@@ -318,25 +334,28 @@ fn decimal_alignment_and_its_position() {
     // a justification for the column ends the decimal alignment
     keys(&mut wp, "223");
     assert!(!info(&wp).col(1).dec && info(&wp).cell(0, 1).dec.is_none());
-    assert_eq!(codes(&wp).matches("[Just:Right]").count(), 3, "{}", codes(&wp));
+    // (the cell with a justification of its own keeps it, as in 5.1)
+    assert_eq!(codes(&wp).matches("[Just:Right]").count(), 2, "{}", codes(&wp));
     // 6.2: Cell Format, 4 Justification, 6 Decimal Align
     let mut wp = edit(true, &["a1", "1.5"], 0, 1);
     keys(&mut wp, "14");
-    assert!(screen(&wp).contains("6. Decimal Align") && screen(&wp).contains("5. Full, All Lines"), "{}", screen(&wp));
+    assert!(screen(&wp).contains("6. ( ) Decimal Align") && screen(&wp).contains("5. ( ) Full, All Lines"), "{}", screen(&wp));
     keys(&mut wp, "6");
     assert_eq!(info(&wp).cell(0, 1).dec, Some(true));
-    assert!(screen(&wp).contains("Decimal Align"));
+    assert!(screen(&wp).contains("(■) Decimal Align"), "{}", screen(&wp));
     f(&mut wp, Func::Exit);
-    // Column Format, 5: digits or distance
-    keys(&mut wp, "253");
-    f(&mut wp, Func::Enter);
+    // Column Format, 5 Decimal Align Position: 1 Digits or 2 Distance, typed
+    keys(&mut wp, "251");
+    keys(&mut wp, "3");
     f(&mut wp, Func::Enter);
     assert_eq!(info(&wp).col(1).pos, DecPos::Digits(3));
-    keys(&mut wp, "5");
-    f(&mut wp, Func::Enter);
-    keys(&mut wp, ".5");
-    f(&mut wp, Func::Enter);
+    keys(&mut wp, "52");
     assert_eq!(info(&wp).col(1).pos, DecPos::Dist(600));
+    keys(&mut wp, ".75");
+    f(&mut wp, Func::Enter);
+    assert!(screen(&wp).contains("(■) Distance:  0.75\""), "{}", screen(&wp));
+    f(&mut wp, Func::Exit);
+    assert_eq!(info(&wp).col(1).pos, DecPos::Dist(900));
     crate::dlg::set(false);
 }
 
@@ -412,8 +431,8 @@ fn stream_and_reveal_codes() {
     let all = [
         TblX::Cell(CellX { attrs: Some(bits(&[Attr::Bold, Attr::Large])), dec: Some(false) }),
         TblX::Cell(CellX { attrs: None, dec: Some(true) }),
-        TblX::Col(ColX { attrs: Attr::Italic.bit(), dec: true, pos: DecPos::Digits(3), fixed: true }),
-        TblX::Col(ColX { attrs: 0, dec: false, pos: DecPos::Dist(840), fixed: false }),
+        TblX::Col(ColX { attrs: Attr::Italic.bit(), dec: true, pos: DecPos::Digits(3), fixed: true, just: None }),
+        TblX::Col(ColX { attrs: 0, dec: false, pos: DecPos::Dist(840), fixed: false, just: None }),
         TblX::Row(RowX { height: Some(600), single: true, mar: Some([100, 50]) }),
         TblX::Row(RowX { height: None, single: true, mar: None }),
         TblX::Look(LookX { pens: [Some(Pen { style: 2, color: Some((255, 0, 16)) }), None, Some(Pen::of(17)), None], fill: Some(Fill { kind: FillKind::Pattern(4), pct: 30, fg: Some((0, 0, 255)), bg: None, angle: 45 }) }),
@@ -577,16 +596,17 @@ fn join_and_split_in_table_edit() {
     keys(&mut wp, "1");
     assert!(screen(&wp).contains("1 Rows; 2 Columns: 0"), "{}", screen(&wp));
     crate::dlg::set_extras(true);
-    // 6.2: Table Format, J and H
+    // 6.2: Table Format, the buttons Join with Next Table (O) and Split Table Here (H)
     let mut wp = edit(true, &NINE, 2, 0);
     keys(&mut wp, "4");
-    assert!(screen(&wp).contains("J. Join with Next Table") && screen(&wp).contains("H. Split Table Here"), "{}", screen(&wp));
+    assert!(screen(&wp).contains(" Join with Next Table ") && screen(&wp).contains(" Split Table Here "), "{}", screen(&wp));
     keys(&mut wp, "h");
     assert_eq!((defs(&wp), table(&wp).rows.len()), (2, 2));
+    f(&mut wp, Func::Exit);
     wp.ed().cursor = 3;
     wp.after_edit();
     f(&mut wp, Func::ColumnsTable);
-    keys(&mut wp, "4j");
+    keys(&mut wp, "4o");
     assert_eq!((defs(&wp), table(&wp).rows.len()), (1, 3));
     crate::dlg::set(false);
 }
@@ -674,18 +694,18 @@ fn a_table_from_tabular_text_and_parallel_columns() {
 fn point_mode_puts_cells_into_the_formula() {
     for boxes in [false, true] {
         let mut wp = edit(boxes, &["1", "2", "", "3", "4", "", "5", "6", ""], 2, 2);
-        keys(&mut wp, if boxes { "51" } else { "52" });
+        keys(&mut wp, if boxes { "5" } else { "52" });
         keys(&mut wp, "SUM(");
-        // F4: the cursor walks; the prompt waits
+        // F4: the cursor walks; the prompt (the box) waits
         f(&mut wp, Func::Indent);
-        assert!(screen(&wp).contains("Point Mode: move to a cell; Alt-F4 starts a block; Enter takes the cell"), "{}", screen(&wp));
+        assert!(screen(&wp).contains(if boxes { "Use arrow keys to define block." } else { "Point Mode: move to a cell; Alt-F4 starts a block; Enter takes the cell" }), "{}", screen(&wp));
         f(&mut wp, Func::Up);
         f(&mut wp, Func::Up);
         f(&mut wp, Func::Left);
         f(&mut wp, Func::Left);
-        assert!(screen(&wp).contains("Cell A1"), "{}", screen(&wp));
+        assert!(screen(&wp).contains(if boxes { "Table_A.A1 Doc" } else { "Cell A1" }), "{}", screen(&wp));
         f(&mut wp, Func::Block);
-        assert!(screen(&wp).contains("Point Mode: Block on"), "{}", screen(&wp));
+        assert!(boxes || screen(&wp).contains("Point Mode: Block on"), "{}", screen(&wp));
         f(&mut wp, Func::Down);
         f(&mut wp, Func::Right);
         f(&mut wp, Func::Enter);
@@ -703,6 +723,10 @@ fn point_mode_puts_cells_into_the_formula() {
         keys(&mut wp, "1");
         assert!(screen(&wp).contains("SUM(A1:B2)+B3+1"), "{}", screen(&wp));
         f(&mut wp, Func::Enter);
+        if boxes {
+            // (Enter ends the typing; Enter again is OK)
+            f(&mut wp, Func::Enter);
+        }
         let e = wp.ed_ref();
         let t = table(&wp);
         assert_eq!(t.locate(e.cursor), Some((2, 2)));
@@ -734,7 +758,7 @@ fn formatted() -> Document {
         &mut els,
         def,
         &[((1, 0), CellX { attrs: Some(bits(&[Attr::Italic, Attr::Large])), dec: None }), ((1, 1), CellX { attrs: None, dec: Some(false) })],
-        &[(0, ColX { attrs: Attr::Bold.bit(), ..Default::default() }), (1, ColX { dec: true, pos: DecPos::Digits(3), fixed: true, attrs: 0 })],
+        &[(0, ColX { attrs: Attr::Bold.bit(), ..Default::default() }), (1, ColX { dec: true, pos: DecPos::Digits(3), fixed: true, attrs: 0, just: None })],
         &[(0, RowX { height: Some(720), single: true, mar: Some([240, 120]) }), (1, RowX { single: true, ..Default::default() })],
         &[],
     );
@@ -813,8 +837,8 @@ fn a_table_of_the_real_6_2() {
     let bytes: Vec<u8> = (0..REAL_62.len() / 2).map(|k| u8::from_str_radix(&REAL_62[2 * k..2 * k + 2], 16).unwrap()).collect();
     let d = crate::fmt_wp6::read(&bytes).unwrap();
     let i = info_of(&d);
-    assert_eq!(i.col(0), ColX { attrs: Attr::Bold.bit(), dec: true, pos: DecPos::Digits(4), fixed: true });
-    assert_eq!(i.col(1), ColX { attrs: 0, dec: true, pos: DecPos::Dist(600), fixed: false });
+    assert_eq!(i.col(0), ColX { attrs: Attr::Bold.bit(), dec: true, pos: DecPos::Digits(4), fixed: true, just: None });
+    assert_eq!(i.col(1), ColX { attrs: 0, dec: true, pos: DecPos::Dist(600), fixed: false, just: None });
     assert_eq!((i.col(2), i.col(3)), (ColX::default(), ColX::default()));
     assert_eq!(i.row(0), RowX { height: Some(600), single: true, mar: Some([240, 120]) });
     assert_eq!((i.row(1), i.row(2), i.row(3)), (RowX { single: true, ..Default::default() }, RowX::default(), RowX::default()));
@@ -936,29 +960,60 @@ fn tab_moves_the_focus_in_the_table_boxes() {
         g.cells[y * g.cols + line[..line.find(s).unwrap()].chars().count()].bg
     };
     let mut wp = edit(true, &NINE, 0, 0);
-    keys(&mut wp, "11");
-    // from OK: Tab is 1 Bold, Space ticks it; Up Up from Bold: OK, Enter closes
+    keys(&mut wp, "1");
+    // Cell Format from OK: Tab Cancel, Tab Bold, Space ticks it; Shift-Tab from Bold: Cancel, Enter takes it back
     assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
     f(&mut wp, Func::Tab);
+    f(&mut wp, Func::Tab);
+    assert_eq!(bg(&wp, "Bold"), crate::dlg::SEL.bg, "{}", screen(&wp));
     keys(&mut wp, " ");
-    assert!(screen(&wp).contains("1. [X] Bold"), "{}", screen(&wp));
-    f(&mut wp, Func::Up);
+    assert!(screen(&wp).contains("[X] Bold"), "{}", screen(&wp));
+    f(&mut wp, Func::Down);
+    keys(&mut wp, " ");
+    assert_eq!(info(&wp).attrs(0, 0), bits(&[Attr::Bold, Attr::Underline]));
+    f(&mut wp, Func::MarRel);
+    f(&mut wp, Func::MarRel);
+    assert_eq!(bg(&wp, " Cancel "), crate::dlg::SEL.bg, "{}", screen(&wp));
     f(&mut wp, Func::Enter);
-    assert!(!screen(&wp).contains("═ Appearance ═"), "{}", screen(&wp));
+    assert!(!screen(&wp).contains("Cell Format"), "{}", screen(&wp));
+    assert_eq!(info(&wp).attrs(0, 0), 0);
+    // again, OK keeps them
+    keys(&mut wp, "1");
+    f(&mut wp, Func::Tab);
+    f(&mut wp, Func::Tab);
+    keys(&mut wp, " ");
+    f(&mut wp, Func::MarRel);
+    f(&mut wp, Func::MarRel);
+    assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
+    f(&mut wp, Func::Enter);
     assert_eq!(info(&wp).attrs(0, 0), Attr::Bold.bit());
-    f(&mut wp, Func::Exit);
-    // Row Format: Shift-Tab from OK: 7 Header Rows, Enter types it
+    // Delete: Tab from OK to Cancel, to Columns; Down Rows, Space marks it
+    keys(&mut wp, "d");
+    f(&mut wp, Func::Tab);
+    assert_eq!(bg(&wp, " Cancel "), crate::dlg::SEL.bg, "{}", screen(&wp));
+    f(&mut wp, Func::Tab);
+    f(&mut wp, Func::Down);
+    keys(&mut wp, " ");
+    assert!(screen(&wp).contains("2. (■) Rows"), "{}", screen(&wp));
+    f(&mut wp, Func::Esc);
+    // Move: the focus starts on Move; Tab: Copy
+    keys(&mut wp, "m");
+    assert_eq!(bg(&wp, " Move "), crate::dlg::SEL.bg, "{}", screen(&wp));
+    f(&mut wp, Func::Tab);
+    assert_eq!(bg(&wp, " Copy "), crate::dlg::SEL.bg, "{}", screen(&wp));
+    f(&mut wp, Func::Esc);
+    // Row Format: Shift-Tab from OK: 7 Header Row, Enter ticks it
+    // (the cursor is in the second row: the first becomes one too)
     let mut wp = edit(true, &NINE, 1, 0);
     keys(&mut wp, "3");
     f(&mut wp, Func::MarRel);
-    assert_eq!(bg(&wp, "Header Rows"), crate::dlg::SEL.bg, "{}", screen(&wp));
+    assert_eq!(bg(&wp, "Header Row"), crate::dlg::SEL.bg, "{}", screen(&wp));
     f(&mut wp, Func::Enter);
-    keys(&mut wp, "1");
-    // Up twice (the typing ends): 5 Single, Space marks it
+    // Up twice: 5 Single, Space marks it
     f(&mut wp, Func::Up);
     f(&mut wp, Func::Up);
     keys(&mut wp, " ");
-    assert!(screen(&wp).contains("5. (•) Single") && screen(&wp).contains("7. Header Rows: 1"), "{}", screen(&wp));
+    assert!(screen(&wp).contains("5. (•) Single") && screen(&wp).contains("7. [X] Header Row"), "{}", screen(&wp));
     // Tab Tab Tab: OK, Enter
     for _ in 0..3 {
         f(&mut wp, Func::Tab);
@@ -966,6 +1021,533 @@ fn tab_moves_the_focus_in_the_table_boxes() {
     assert_eq!(bg(&wp, " OK "), crate::dlg::SEL.bg, "{}", screen(&wp));
     f(&mut wp, Func::Enter);
     assert!(info(&wp).row(1).single);
+    assert_eq!(opt_at(&wp.ed_ref().doc.els, 0).header_rows, 2);
+    // ticked off again: the rows from this one down are no header rows
+    keys(&mut wp, "3");
+    assert!(screen(&wp).contains("7. [X] Header Row"), "{}", screen(&wp));
+    keys(&mut wp, "7");
+    f(&mut wp, Func::Enter);
     assert_eq!(opt_at(&wp.ed_ref().doc.els, 0).header_rows, 1);
     crate::dlg::set(false);
+}
+
+// ------------------------------------------------- the boxes of tblbox.rs
+
+/// A click on the first place (from the top) where `s` stands, `dx` into it.
+fn click(wp: &mut Wp, s: &str, dx: usize) {
+    let t = screen(wp);
+    let (y, line) = t.lines().enumerate().find(|(_, l)| l.contains(s)).unwrap_or_else(|| panic!("no {s} in\n{t}"));
+    let x = line[..line.find(s).unwrap()].chars().count() + dx;
+    wp.mouse(crate::ui::MouseKind::Down, x, y);
+}
+
+fn wp62() -> Wp {
+    let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+    crate::dlg::set(true);
+    let mut wp = Wp::new(80, 25);
+    wp.settings.interface = "62".into();
+    wp
+}
+
+#[test]
+fn create_table_box_of_6_2() {
+    // Columns/Tables, 2 Tables, 1 Create: the box, typing the columns
+    let mut wp = wp62();
+    f(&mut wp, Func::ColumnsTable);
+    keys(&mut wp, "21");
+    let s = screen(&wp);
+    for w in ["═ Create Table ═", "Columns:   3", "Rows:      1", "▲▼", "[X] Edit Table", " OK ", " Cancel "] {
+        assert!(s.contains(w), "no {w} in\n{s}");
+    }
+    assert!(!s.contains("1. Columns"), "no numbers while typing:\n{s}");
+    // what is typed takes the place of the 3; Enter: the rows; Enter: OK, the numbers
+    keys(&mut wp, "4");
+    f(&mut wp, Func::Enter);
+    keys(&mut wp, "2");
+    f(&mut wp, Func::Enter);
+    let s = screen(&wp);
+    assert!(s.contains("1. Columns:   4") && s.contains("2. Rows:      2") && s.contains("3. [X] Edit Table"), "{s}");
+    // ▲ of the rows (a click): one more; 3 Edit Table off
+    let t = screen(&wp);
+    let (y, line) = t.lines().enumerate().find(|(_, l)| l.contains("2. Rows:")).unwrap();
+    let x = line.chars().position(|c| c == '▲').unwrap();
+    wp.mouse(crate::ui::MouseKind::Down, x, y);
+    assert!(screen(&wp).contains("2. Rows:      3"), "{}", screen(&wp));
+    keys(&mut wp, "3");
+    assert!(screen(&wp).contains("3. [ ] Edit Table"), "{}", screen(&wp));
+    // F7 (OK): a 4×3 table, and the document (Table Edit only with Edit Table)
+    f(&mut wp, Func::Exit);
+    let t = table(&wp);
+    assert_eq!((t.cols.len(), t.rows.len(), wp.has_screens()), (4, 3, false));
+    // with Edit Table: Table Edit; numbers above the limits are the limits
+    let mut wp = wp62();
+    f(&mut wp, Func::ColumnsTable);
+    keys(&mut wp, "2199");
+    f(&mut wp, Func::Enter);
+    f(&mut wp, Func::Enter);
+    assert!(screen(&wp).contains("1. Columns:   32"), "{}", screen(&wp));
+    f(&mut wp, Func::Enter);
+    assert_eq!(table(&wp).cols.len(), 32);
+    assert!(screen(&wp).contains("Table Edit"), "{}", screen(&wp));
+    // Up from the columns: the focus on Cancel; Enter: no table
+    let mut wp = wp62();
+    f(&mut wp, Func::ColumnsTable);
+    keys(&mut wp, "21");
+    f(&mut wp, Func::Up);
+    f(&mut wp, Func::Enter);
+    assert!(!wp.has_screens() && !codes(&wp).contains("[Tbl Def"), "{}", codes(&wp));
+    // Esc: no table either
+    f(&mut wp, Func::ColumnsTable);
+    keys(&mut wp, "21");
+    f(&mut wp, Func::Esc);
+    assert!(!wp.has_screens() && !codes(&wp).contains("[Tbl Def"), "{}", codes(&wp));
+    // 5.1 asks as it did
+    crate::dlg::set(false);
+    let mut wp = Wp::new(80, 25);
+    f(&mut wp, Func::ColumnsTable);
+    keys(&mut wp, "21");
+    assert!(screen(&wp).contains("Number of Columns: 3"), "{}", screen(&wp));
+}
+
+#[test]
+fn delete_and_move_boxes_of_6_2() {
+    // Delete, 3 Cell Contents: the text goes; How Many is dim and takes no keys
+    let mut wp = edit(true, &NINE, 0, 0);
+    f(&mut wp, Func::Del);
+    keys(&mut wp, "34");
+    assert!(screen(&wp).contains("3. (■) Cell Contents"), "{}", screen(&wp));
+    f(&mut wp, Func::Enter);
+    assert!(!codes(&wp).contains("a1") && table(&wp).rows.len() == 3, "{}", codes(&wp));
+    // Columns, How Many 2 (typed), OK by a click
+    f(&mut wp, Func::Del);
+    keys(&mut wp, "142");
+    f(&mut wp, Func::Enter);
+    click(&mut wp, " OK ", 1);
+    assert_eq!(table(&wp).cols.len(), 1);
+    // with Block on: Rows takes the rows of the block
+    let mut wp = edit(true, &NINE, 0, 0);
+    f(&mut wp, Func::Block);
+    f(&mut wp, Func::Down);
+    f(&mut wp, Func::Del);
+    keys(&mut wp, "2");
+    f(&mut wp, Func::Exit);
+    assert_eq!(table(&wp).rows.len(), 1);
+    assert!(codes(&wp).contains("a3") && !codes(&wp).contains("a2"), "{}", codes(&wp));
+    // Move: a click on Row, a click on Copy; Enter in the first row puts it there
+    let mut wp = edit(true, &NINE, 2, 0);
+    f(&mut wp, Func::Move);
+    click(&mut wp, "Row", 0);
+    assert!(screen(&wp).contains("2. (■) Row"), "{}", screen(&wp));
+    click(&mut wp, " Copy ", 1);
+    assert!(!screen(&wp).contains("═ Move ═"));
+    let e = wp.ed();
+    let t = parse(&e.doc.els, 0).unwrap();
+    goto_cell(e, &t, 0, 0);
+    wp.after_edit();
+    f(&mut wp, Func::Enter);
+    assert_eq!(table(&wp).rows.len(), 4);
+    assert!(codes(&wp).starts_with("[Tbl Def") && codes(&wp).find("a3").unwrap() < codes(&wp).find("a1").unwrap(), "{}", codes(&wp));
+    // Retrieve (E): the row once more
+    f(&mut wp, Func::Move);
+    keys(&mut wp, "2e");
+    assert_eq!(table(&wp).rows.len(), 5);
+    // Copy Cell: Right 2 copies the cell and its formula
+    let mut wp = edit(true, &["1", "", "", "2", "", "", "", "", ""], 2, 0);
+    keys(&mut wp, "5");
+    keys(&mut wp, "A1+A2");
+    f(&mut wp, Func::Exit);
+    f(&mut wp, Func::Exit);
+    f(&mut wp, Func::Move);
+    keys(&mut wp, "4p34");
+    keys(&mut wp, "2");
+    f(&mut wp, Func::Enter);
+    f(&mut wp, Func::Enter);
+    let els = &wp.ed_ref().doc.els;
+    let t = table(&wp);
+    assert_eq!([1, 2].map(|c| crate::math::cell_formula(els, &t, 2, c)), [Some("B1+B2".to_string()), Some("C1+C2".to_string())]);
+    // Black & White: the buttons in parentheses
+    crate::dlg::set_boxes(crate::mono::BOXES);
+    f(&mut wp, Func::Move);
+    let s = screen(&wp);
+    crate::dlg::set_boxes(crate::dlg::STANDARD);
+    assert!(s.contains("( Move )") && s.contains("(Copy)") && s.contains("(Retrieve)") && s.contains("4. (■) Cell"), "{s}");
+    crate::dlg::set(false);
+}
+
+#[test]
+fn lines_box_of_6_2() {
+    let side = |wp: &Wp, r: usize, c: usize, k: usize| {
+        let t = table(wp);
+        t.fmt_of(&wp.ed_ref().doc.els, r, c).map(|x| x.1.lines[k]).unwrap_or_default()
+    };
+    // with Block on: 7 Inside, Double Line (4 in the list)
+    let mut wp = edit(true, &NINE, 0, 0);
+    f(&mut wp, Func::Block);
+    f(&mut wp, Func::Right);
+    keys(&mut wp, "l");
+    assert!(screen(&wp).contains("═ Table Lines ═"), "{}", screen(&wp));
+    keys(&mut wp, "74");
+    let inside = side(&wp, 0, 0, 1).or(side(&wp, 0, 1, 0));
+    assert_eq!(inside, Some(LineStyle::Double));
+    // 8 Outside, [None] (1 in the list)
+    // (the cursor is in B1: its left line is the inside one)
+    keys(&mut wp, "81");
+    assert!(screen(&wp).contains("3. Left...    Double Line") && screen(&wp).contains("4. Right...   [None]") && screen(&wp).contains("5. Top...     [None]"), "{}", screen(&wp));
+    // 4 Right, [Default]: the table's own line again
+    keys(&mut wp, "42");
+    assert!(screen(&wp).contains("4. Right...   [Default]"), "{}", screen(&wp));
+    // Close
+    f(&mut wp, Func::Exit);
+    assert!(!screen(&wp).contains("Table Lines") && screen(&wp).contains("1 Cell  2 Column"));
+    // 1 Default Line, 2 Border/Fill: their boxes
+    let out = |wp: &mut Wp| {
+        for _ in 0..6 {
+            if screen(wp).contains("Table Lines") {
+                f(wp, Func::Cancel);
+            }
+        }
+        assert!(screen(wp).contains("1 Cell  2 Column") && !screen(wp).contains("Table Lines"), "{}", screen(wp));
+    };
+    keys(&mut wp, "61");
+    assert!(screen(&wp).contains("Default Line") || screen(&wp).contains("Line Style"), "{}", screen(&wp));
+    out(&mut wp);
+    keys(&mut wp, "62");
+    assert!(screen(&wp).contains("Border"), "{}", screen(&wp));
+    out(&mut wp);
+    // the mouse: a click on Fill, then on 50% Shaded Fill
+    keys(&mut wp, "6");
+    click(&mut wp, "F. Fill...", 3);
+    click(&mut wp, "50% Shaded Fill", 0);
+    f(&mut wp, Func::Enter);
+    assert!(screen(&wp).contains("F. Fill...    50% Shaded Fill"), "{}", screen(&wp));
+    // 9 Line Color, 1 Use Current Color
+    keys(&mut wp, "92");
+    keys(&mut wp, "13");
+    f(&mut wp, Func::Exit);
+    assert!(screen(&wp).contains("(■) Choose Color"), "{}", screen(&wp));
+    keys(&mut wp, "91");
+    assert!(screen(&wp).contains("(■) Use Current Color"), "{}", screen(&wp));
+    crate::dlg::set(false);
+}
+
+// ------------------------------------------------- round 2.0.7, second wave
+
+/// "a", a 2×2 table, "mid", a 3×1 table, "xyz": the document, with the
+/// positions of the two [Tbl Def] codes; `boxes`: the 6.2 interface.
+fn near_tables(boxes: bool) -> (Wp, usize, usize) {
+    let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+    crate::dlg::set(boxes);
+    crate::dlg::set_extras(true);
+    let mut wp = Wp::new(80, 25);
+    if boxes {
+        wp.settings.interface = "62".into();
+    }
+    let mut els = vec![El::Ch('a'), El::Code(Code::HRt)];
+    let d1 = els.len();
+    els.extend(new_table(2, 2, 4800));
+    els.extend("mid".chars().map(El::Ch));
+    els.push(El::Code(Code::HRt));
+    let d2 = els.len();
+    els.extend(new_table(3, 1, 4800));
+    els.extend("xyz".chars().map(El::Ch));
+    let e = wp.ed();
+    e.doc.els = els;
+    e.cursor = 0;
+    e.relayout();
+    (wp, d1, d2)
+}
+
+#[test]
+fn tables_edit_finds_the_table_before_else_after_the_cursor() {
+    for boxes in [false, true] {
+        for (at, want) in [("start", 0), ("mid", 0), ("end", 1)] {
+            let (mut wp, d1, d2) = near_tables(boxes);
+            let e = wp.ed();
+            e.cursor = match at {
+                "start" => 0,
+                "mid" => d2 - 2,
+                _ => e.doc.els.len(),
+            };
+            f(&mut wp, Func::ColumnsTable);
+            keys(&mut wp, "22");
+            let s = screen(&wp);
+            assert!(s.contains("Table Edit") || s.contains("1 Size; 2 Format"), "{at}: {s}");
+            let e = wp.ed_ref();
+            let t = table_at(&e.doc.els, e.cursor).unwrap();
+            assert_eq!((t.def, t.locate(e.cursor)), ([d1, d2][want], Some((0, 0))), "{at} ({boxes})");
+        }
+        // no table at all: the message as before
+        let mut wp = Wp::new(80, 25);
+        if boxes {
+            wp.settings.interface = "62".into();
+        }
+        f(&mut wp, Func::ColumnsTable);
+        keys(&mut wp, "22");
+        assert_eq!(wp.message.as_deref(), Some("ERROR: Not in a table"));
+    }
+}
+
+#[test]
+fn ctrl_del_and_ctrl_ins_delete_and_insert_rows_in_6_2() {
+    use crate::keys::{K62_COPY_PASTE, K62_CUT_PASTE};
+    let rows = |wp: &Wp| table(wp).rows.len();
+    for in_edit in [false, true] {
+        let mut wp = edit(true, &NINE, 1, 1);
+        if !in_edit {
+            f(&mut wp, Func::Exit);
+        }
+        // Ctrl-Del: "Delete Row?", No unless Yes is chosen
+        f(&mut wp, Func::Other(K62_CUT_PASTE));
+        assert!(screen(&wp).contains("Delete Row?"), "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
+        assert_eq!(rows(&wp), 3);
+        f(&mut wp, Func::Other(K62_CUT_PASTE));
+        keys(&mut wp, "y");
+        assert_eq!(rows(&wp), 2);
+        assert!(!codes(&wp).contains("a2"), "{}", codes(&wp));
+        // Ctrl-Ins: a row before the cursor's, the cursor in it
+        f(&mut wp, Func::Other(K62_COPY_PASTE));
+        assert_eq!(rows(&wp), 3);
+        let e = wp.ed_ref();
+        assert_eq!(table(&wp).locate(e.cursor).map(|x| x.0), Some(1));
+        assert!(codes(&wp).contains("a1"), "{}", codes(&wp));
+        // still in Table Edit (or editing)
+        assert_eq!(screen(&wp).contains("Table Edit"), in_edit, "{}", screen(&wp));
+    }
+}
+
+#[test]
+fn a_format_box_is_one_step_for_undo_and_cancel_none() {
+    let mut wp = edit(true, &NINE, 0, 0);
+    let before = wp.ed_ref().doc.els.clone();
+    // Column Format: Bold on, Bold off, OK: nothing to undo of it
+    keys(&mut wp, "2");
+    keys(&mut wp, "11");
+    keys(&mut wp, "11");
+    f(&mut wp, Func::Exit);
+    assert_eq!(wp.ed_ref().doc.els, before);
+    wp.ed().undo();
+    assert_eq!(info(&wp).col(0).attrs, 0, "no stray step that makes the column bold");
+    // Bold on, off, Italic on, OK: one step
+    let mut wp = edit(true, &NINE, 0, 0);
+    let before = wp.ed_ref().doc.els.clone();
+    keys(&mut wp, "2");
+    keys(&mut wp, "11");
+    keys(&mut wp, "11");
+    keys(&mut wp, "14");
+    f(&mut wp, Func::Exit);
+    assert_eq!(info(&wp).col(0).attrs, Attr::Italic.bit());
+    assert!(wp.ed().undo());
+    assert_eq!(wp.ed_ref().doc.els, before);
+    // Cancel: the document, Undo, Redo and the mark of a change as they were
+    let mut wp = edit(true, &NINE, 0, 0);
+    wp.ed().modified = false;
+    let before = wp.ed_ref().doc.els.clone();
+    keys(&mut wp, "2");
+    keys(&mut wp, "11");
+    keys(&mut wp, "14");
+    f(&mut wp, Func::Cancel);
+    assert_eq!(wp.ed_ref().doc.els, before);
+    assert!(!wp.ed_ref().modified);
+    assert!(!wp.ed().redo());
+}
+
+#[test]
+fn copy_cell_and_row_format_are_one_step_for_undo() {
+    let mut wp = edit(true, &NINE, 0, 0);
+    let before = wp.ed_ref().doc.els.clone();
+    super::tblbox::copy_cell(&mut wp, true, 2);
+    assert!(codes(&wp).matches("a1").count() >= 3, "{}", codes(&wp));
+    assert!(wp.ed().undo());
+    assert_eq!(wp.ed_ref().doc.els, before);
+    // Row Format with Header Row ticked: one step
+    let mut wp = edit(true, &NINE, 0, 0);
+    let before = wp.ed_ref().doc.els.clone();
+    keys(&mut wp, "3");
+    let s = screen(&wp);
+    assert!(s.contains("Header Row"), "{s}");
+    keys(&mut wp, "h");
+    f(&mut wp, Func::Exit);
+    assert_ne!(wp.ed_ref().doc.els, before, "{}", screen(&wp));
+    assert!(wp.ed().undo());
+    assert_eq!(wp.ed_ref().doc.els, before);
+}
+
+#[test]
+fn a_box_cancelled_leaves_the_block_on() {
+    let mut wp = edit(true, &NINE, 0, 0);
+    f(&mut wp, Func::Block);
+    f(&mut wp, Func::Right);
+    let anchor = wp.ed_ref().block_anchor;
+    assert!(anchor.is_some());
+    f(&mut wp, Func::Del);
+    assert!(screen(&wp).contains("Delete"), "{}", screen(&wp));
+    f(&mut wp, Func::Esc);
+    assert_eq!(wp.ed_ref().block_anchor, anchor);
+    // the next box has the block again
+    let before = wp.ed_ref().doc.els.clone();
+    keys(&mut wp, "2");
+    f(&mut wp, Func::Esc);
+    assert_eq!((wp.ed_ref().block_anchor, &wp.ed_ref().doc.els), (anchor, &before));
+    // Column Format with Block on: the width is that of every column of the block
+    keys(&mut wp, "2");
+    keys(&mut wp, "8");
+    keys(&mut wp, "1\"");
+    f(&mut wp, Func::Enter);
+    f(&mut wp, Func::Exit);
+    assert_eq!(&table(&wp).cols[..2], &[1200, 1200]);
+}
+
+#[test]
+fn the_column_justification_keeps_the_cells_own_as_5_1() {
+    let just = |wp: &Wp, r: usize| {
+        let t = table(wp);
+        let e = wp.ed_ref();
+        let (a, b) = t.cell_range(&e.doc.els, r, 0);
+        e.format_state_at(a + table_move::lead(&e.doc.els[a..b])).just
+    };
+    let mut wp = edit(false, &NINE, 0, 0);
+    // Format, Cell, Right; then Format, Column, Center
+    keys(&mut wp, "213");
+    keys(&mut wp, "222");
+    assert_eq!((just(&wp, 0), just(&wp, 1), just(&wp, 2)), (Justify::Right, Justify::Center, Justify::Center));
+    assert_eq!(info(&wp).col(0).just, Some(Justify::Center));
+    // the cell set like the column follows it from then on
+    keys(&mut wp, "212");
+    keys(&mut wp, "224");
+    assert_eq!((just(&wp, 0), just(&wp, 1)), (Justify::Full, Justify::Full));
+    // the column's justification goes through the stream and 5.1 files
+    let x = TblX::Col(ColX { just: Some(Justify::Right), ..Default::default() });
+    let s = to_stream(&x);
+    let parts: Vec<&str> = s.split('|').skip(1).collect();
+    assert_eq!(from_stream(&parts), Some(x));
+    let bytes = crate::wp5w::write(&wp.ed_ref().doc);
+    let doc = crate::wp5::read(&bytes).unwrap();
+    let t = doc.els.iter().position(|e| matches!(e, El::Code(Code::TblDef { .. }))).and_then(|d| parse(&doc.els, d)).unwrap();
+    assert_eq!(Info::of(&doc.els, &t).col(0).just, Some(Justify::Full));
+}
+
+#[test]
+fn the_formula_box_marks_the_formula_and_f7_ends_the_typing() {
+    let mut wp = edit(true, &NINE, 0, 0);
+    keys(&mut wp, "5");
+    keys(&mut wp, "1+2");
+    // F7 while typing: the typing ends (the numbers show), F7 again: OK
+    f(&mut wp, Func::Exit);
+    assert!(screen(&wp).contains("1. Formula:"), "{}", screen(&wp));
+    f(&mut wp, Func::Exit);
+    assert!(!screen(&wp).contains("Table Formula"), "{}", screen(&wp));
+    // again: the formula marked, the cursor before it; Point Mode puts the
+    // cell before it, the mark gone
+    keys(&mut wp, "5");
+    assert!(screen(&wp).contains("1+2"), "{}", screen(&wp));
+    f(&mut wp, Func::Indent);
+    let s = screen(&wp);
+    assert!(s.contains("Use arrow keys to define block.") && s.contains("Press Enter to exit.") && s.contains("Start Block F4"), "{s}");
+    f(&mut wp, Func::Down);
+    f(&mut wp, Func::Enter);
+    assert!(screen(&wp).contains("A21+2"), "{}", screen(&wp));
+}
+
+#[test]
+fn enter_in_a_group_sets_its_entry_and_the_focus_goes_back() {
+    // (real 6.2: Cell Format, 2 Size, Enter ticks Superscript; Enter again is OK)
+    let mut wp = edit(true, &NINE, 0, 0);
+    keys(&mut wp, "1");
+    keys(&mut wp, "2");
+    f(&mut wp, Func::Enter);
+    assert_eq!(info(&wp).attrs(0, 0), Attr::Superscript.bit());
+    assert!(screen(&wp).contains("Cell Format"), "{}", screen(&wp));
+    f(&mut wp, Func::Enter);
+    assert!(!screen(&wp).contains("Cell Format"), "{}", screen(&wp));
+}
+
+/// The justification cell (r, c) of the first table has.
+fn just_at(wp: &Wp, r: usize, c: usize) -> Justify {
+    let e = wp.ed_ref();
+    let (a, b) = table(wp).cell_range(&e.doc.els, r, c);
+    e.format_state_at(a + table_move::lead(&e.doc.els[a..b])).just
+}
+
+#[test]
+fn column_justification_leaves_the_cells_set_by_hand() {
+    // (real 5.1: a cell set to Right, then the column to Center: only the
+    // other cells change.)  A1 Center and A2 Left (or Full) by hand, A3 as
+    // the table: the column to Right changes A3 alone, though no
+    // justification is the most common one (before: the first one won)
+    for boxes in [false, true] {
+        let mut wp = edit(boxes, &NINE, 0, 0);
+        let table_just = wp.ed_ref().format_state_at(0).just;
+        // (A2: Left, or Full where the table is Left)
+        let (other, other_just) = if table_just == Justify::Left { ('4', Justify::Full) } else { ('1', Justify::Left) };
+        if boxes {
+            // Cell Format, 4 Justification, 2 Center; again in A2, 1 Left;
+            // Column Format, 4 Justification, 3 Right
+            keys(&mut wp, "142");
+            f(&mut wp, Func::Exit);
+            f(&mut wp, Func::Down);
+            keys(&mut wp, &format!("14{other}"));
+            f(&mut wp, Func::Exit);
+            keys(&mut wp, "243");
+            f(&mut wp, Func::Exit);
+        } else {
+            // 2 Format, 1 Cell, 2 Center; A2: 1 Left; 2 Format, 2 Column,
+            // 3 Right
+            keys(&mut wp, "212");
+            f(&mut wp, Func::Down);
+            keys(&mut wp, &format!("21{other}"));
+            keys(&mut wp, "223");
+        }
+        assert_eq!([just_at(&wp, 0, 0), just_at(&wp, 1, 0), just_at(&wp, 2, 0)], [Justify::Center, other_just, Justify::Right], "{boxes} {}", codes(&wp));
+        // (the other columns are as they were)
+        assert_eq!(just_at(&wp, 0, 1), table_just, "{boxes} {}", codes(&wp));
+    }
+    crate::dlg::set(false);
+}
+
+#[test]
+fn copy_in_the_move_box_of_6_2_ends_the_block() {
+    // Table Edit, Block, Left, Ctrl-F4, Copy; Right, Right, Enter: the copy
+    // arrives and Block is off (before: on again with the old anchor)
+    let mut wp = edit(true, &["a", "b", "c"], 0, 1);
+    f(&mut wp, Func::Block);
+    f(&mut wp, Func::Left);
+    assert!(screen(&wp).contains("Block on"), "{}", screen(&wp));
+    f(&mut wp, Func::Move);
+    assert!(screen(&wp).contains("Copy"), "{}", screen(&wp));
+    keys(&mut wp, "p");
+    f(&mut wp, Func::Right);
+    f(&mut wp, Func::Right);
+    f(&mut wp, Func::Enter);
+    assert!(wp.ed_ref().block_anchor.is_none() && !screen(&wp).contains("Block on"), "{}", screen(&wp));
+    assert!(codes(&wp).matches('b').count() >= 2, "the copy arrived: {}", codes(&wp));
+    // a box that is cancelled still leaves the block on
+    f(&mut wp, Func::Block);
+    f(&mut wp, Func::Left);
+    keys(&mut wp, "1");
+    f(&mut wp, Func::Cancel);
+    assert!(wp.ed_ref().block_anchor.is_some() && screen(&wp).contains("Block on"), "{}", screen(&wp));
+    crate::dlg::set(false);
+}
+
+#[test]
+fn tables_edit_passes_over_a_damaged_table_definition() {
+    // a [Tbl Def] with no cells before the cursor, a table after it: Tables,
+    // Edit opens Table Edit on that table (before: "Not in a table")
+    let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+    crate::dlg::set(false);
+    let mut wp = Wp::new(80, 25);
+    let mut els = vec![El::Code(Code::TblDef { cols: vec![2400, 2400] }), El::Code(Code::TblOff), El::Code(Code::HRt), El::Ch('x'), El::Code(Code::HRt)];
+    els.extend(new_table(2, 2, 4800));
+    let def = els.len() - 8;
+    let e = wp.ed();
+    e.doc.els = els;
+    e.cursor = 3;
+    e.relayout();
+    f(&mut wp, Func::ColumnsTable);
+    keys(&mut wp, "22");
+    assert_ne!(wp.message.as_deref(), Some("ERROR: Not in a table"), "{:?} {}", wp.message, codes(&wp));
+    let e = wp.ed_ref();
+    assert_eq!(table_at(&e.doc.els, e.cursor).map(|t| t.def), Some(def), "{}", screen(&wp));
+    assert!(screen(&wp).contains("1 Size; 2 Format"), "{}", screen(&wp));
 }

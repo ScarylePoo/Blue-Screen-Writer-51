@@ -20,6 +20,8 @@ pub(crate) mod tblx;
 mod tblui;
 #[path = "tblops.rs"]
 pub(crate) mod tblops;
+#[path = "tblbox.rs"]
+pub(crate) mod tblbox;
 pub(crate) use table_move::{PARTS, Part, move_copy, retrieve};
 
 /// Structure of one table: element indices.
@@ -291,6 +293,30 @@ pub fn new_table(cols: usize, rows: usize, width: i32) -> Vec<El> {
     v
 }
 
+/// The name of a table: its own (Names), else `Table_A`, `Table_B`… in
+/// the order of the document, as 6.x calls them.
+pub fn table_name(els: &[El], t: &Table) -> String {
+    let own = els[t.def..t.off.min(els.len())].iter().find_map(|el| match el {
+        El::Code(Code::TblName { name, cols: 0, rows: 0 }) => Some(name.clone()),
+        _ => None,
+    });
+    own.unwrap_or_else(|| {
+        let k = els[..t.def].iter().filter(|el| matches!(el, El::Code(Code::TblDef { .. }))).count();
+        format!("Table_{}", col_letter(k))
+    })
+}
+
+/// 6.2: while the cursor is in a table, the status line starts with the
+/// table and the cell (`Table_A.B2 `).
+pub fn status_cell(e: &Editor) -> Option<String> {
+    if !crate::dlg::on() {
+        return None;
+    }
+    let t = table_at(&e.doc.els, e.cursor)?;
+    let (r, c) = t.locate(e.cursor)?;
+    Some(format!("{}.{}{} ", table_name(&e.doc.els, &t), col_letter(c), r + 1))
+}
+
 /// Move the cursor to the start of cell (r, c).
 pub fn goto_cell(e: &mut Editor, t: &Table, r: usize, c: usize) {
     let r = r.min(t.rows.len().saturating_sub(1));
@@ -335,31 +361,185 @@ pub fn tab_in_table(e: &mut Editor, forward: bool) -> bool {
 /// put the cursor into its first cell.  One step of Undo.
 fn auto_row(e: &mut Editor, t: &Table) {
     let last = t.rows.len() - 1;
-    let mut v = vec![El::Code(Code::Row)];
-    for c in 0..t.rows[last].len() {
-        v.push(El::Code(Code::Cell));
-        // the codes at the start of the cell above that belong to it alone
-        let mut i = t.rows[last][c] + 1;
-        while let Some(El::Code(code)) = e.doc.els.get(i) {
-            match code {
-                Code::Row | Code::Cell | Code::TblOff | Code::TblDef { .. } | Code::HRt | Code::Tab => break,
-                Code::CellFmt(_) | Code::CellOpt(_) | Code::NumType { scope: NumScope::Cell, .. } => v.push(El::Code(code.clone())),
-                Code::TblX(x) if matches!(x, tblx::TblX::Cell(_) | tblx::TblX::Row(_) | tblx::TblX::Look(_)) => v.push(El::Code(code.clone())),
-                _ => {}
-            }
-            i += 1;
-        }
-    }
-    e.snapshot();
     let at = t.off.min(e.doc.els.len());
-    let tail = e.doc.els.split_off(at);
-    e.doc.els.extend(v);
-    e.doc.els.extend(tail);
+    let incoming = justs_at(e, &[at])[0];
+    let cells = row_pattern(e, t, last, 1, true);
+    e.snapshot();
+    put_cells(&mut e.doc.els, at, incoming, cells);
     e.modified = true;
     e.relayout();
     if let Some(t) = parse(&e.doc.els, t.def) {
         goto_cell(e, &t, last + 1, 0);
     }
+}
+
+/// A cell about to be put into a table (Insert, Tab in the last cell):
+/// `row`: a `[Row]` goes in front of it; `codes`: what follows its
+/// `[Cell]`; `just`: the justification it is to have.
+struct NewCell {
+    row: bool,
+    codes: Vec<El>,
+    just: Justify,
+}
+
+/// The codes at the start of cell (r, c) that a cell made after its
+/// pattern takes along: lines, fill, text attributes, lock, vertical
+/// alignment, number type.  Not its `[Join]`, not the settings of its row
+/// or column (they count once), not its justification (`put_cells`).
+fn cell_codes(els: &[El], t: &Table, r: usize, c: usize) -> Vec<El> {
+    let mut v = vec![];
+    let mut i = t.rows[r][c] + 1;
+    while let Some(El::Code(code)) = els.get(i) {
+        match code {
+            Code::Row | Code::Cell | Code::TblOff | Code::TblDef { .. } | Code::HRt | Code::Tab => break,
+            Code::CellFmt(_) | Code::CellOpt(_) | Code::NumType { scope: NumScope::Cell, .. } => v.push(El::Code(code.clone())),
+            Code::TblX(tblx::TblX::Cell(_) | tblx::TblX::Look(_)) => v.push(El::Code(code.clone())),
+            _ => {}
+        }
+        i += 1;
+    }
+    v
+}
+
+/// The line style of a border of the table as it is shown: `rows`: the
+/// one in front of row `k` (0: the top of the table) at column `x`; else
+/// the one in front of column `k` (0: the left edge) in row `x`.  The
+/// side of the cell below (on the right) counts before that of the cell
+/// above (on the left), as in the layout.
+fn border_line(els: &[El], t: &Table, slots: &[Vec<Slot>], rows: bool, k: usize, x: usize) -> LineStyle {
+    let owner = |r: usize, c: usize| match slots.get(r).and_then(|row| row.get(c)) {
+        Some(Slot::Covered { r, c }) => Some((*r, *c)),
+        Some(_) => Some((r, c)),
+        None => None,
+    };
+    let n = if rows { t.rows.len() } else { t.cols.len() };
+    let at = |k: usize| if rows { owner(k, x) } else { owner(x, k) };
+    let (before, after) = (if k > 0 { at(k - 1) } else { None }, if k < n { at(k) } else { None });
+    let fmt = |o: Option<(usize, usize)>| o.and_then(|(r, c)| t.fmt_of(els, r, c)).map(|f| f.1);
+    let (near, far) = if rows { (2, 3) } else { (0, 1) };
+    let outer = if k == 0 || k == n { LineStyle::Double } else { LineStyle::Single };
+    fmt(after).and_then(|f| f.lines[near]).or(fmt(before).and_then(|f| f.lines[far])).unwrap_or(outer)
+}
+
+/// The lines of a cell made after a cell between the borders `k` and
+/// `k + 1` (rows or columns, see `border_line`): its two sides as they
+/// are shown there.  Put behind it (`after`), its first side is the one
+/// the cell has behind it, where that one is not plain.
+fn copy_sides(codes: &mut Vec<El>, els: &[El], t: &Table, slots: &[Vec<Slot>], (rows, k, x): (bool, usize, usize), after: bool) {
+    let n = if rows { t.rows.len() } else { t.cols.len() };
+    let plain = |b: usize| if b == 0 || b == n { LineStyle::Double } else { LineStyle::Single };
+    let (a, b) = (border_line(els, t, slots, rows, k, x), border_line(els, t, slots, rows, k + 1, x));
+    let set = |s: LineStyle, at: usize| (s != plain(at)).then_some(s);
+    let first = if after && set(b, k + 1).is_some() { set(b, k + 1) } else { set(a, k) };
+    let side = if rows { 2 } else { 0 };
+    let pos = codes.iter().position(|el| matches!(el, El::Code(Code::CellFmt(_))));
+    let mut f = match pos.map(|p| &codes[p]) {
+        Some(El::Code(Code::CellFmt(f))) => *f,
+        _ => CellFmt::default(),
+    };
+    (f.lines[side], f.lines[side + 1]) = (first, set(b, k + 1));
+    match (pos, f == CellFmt::default()) {
+        (Some(p), true) => {
+            codes.remove(p);
+        }
+        (Some(p), false) => codes[p] = El::Code(Code::CellFmt(f)),
+        (None, false) => codes.insert(0, El::Code(Code::CellFmt(f))),
+        (None, true) => {}
+    }
+}
+
+/// The justification in effect at each of `points` (element indices, in
+/// any order), found in one pass over the document.
+fn justs_at(e: &Editor, points: &[usize]) -> Vec<Justify> {
+    let mut order: Vec<usize> = (0..points.len()).collect();
+    order.sort_by_key(|&k| points[k]);
+    let mut f = crate::editor::FormatState::from_init(&e.doc.init);
+    for c in &e.doc.initial_codes {
+        if let El::Code(c) = c {
+            f.apply(c);
+        }
+    }
+    let mut out = vec![Justify::Left; points.len()];
+    let mut i = 0;
+    for k in order {
+        while i < points[k].min(e.doc.els.len()) {
+            if let El::Code(c) = &e.doc.els[i] {
+                f.apply(c);
+            }
+            i += 1;
+        }
+        out[k] = f.just;
+    }
+    out
+}
+
+/// Where the text of cell (r, c) starts: behind the codes it starts with.
+fn text_start(els: &[El], t: &Table, r: usize, c: usize) -> usize {
+    let (a, b) = t.cell_range(els, r, c);
+    a + table_move::lead(&els[a..b])
+}
+
+/// `n` rows made after row `r`, to go in front of it or (`after`) behind
+/// it: the settings of its cells (and of the row).
+fn row_pattern(e: &Editor, t: &Table, r: usize, n: usize, after: bool) -> Vec<NewCell> {
+    let els = &e.doc.els;
+    let starts: Vec<usize> = (0..t.rows[r].len()).map(|c| text_start(els, t, r, c)).collect();
+    let justs = justs_at(e, &starts);
+    let row = tblx::Info::of(els, t).row(r);
+    let slots = t.slots(els);
+    let mut one: Vec<NewCell> = (0..t.rows[r].len())
+        .map(|c| {
+            let mut codes = cell_codes(els, t, r, c);
+            copy_sides(&mut codes, els, t, &slots, (true, r, c), after);
+            NewCell { row: c == 0, codes, just: justs[c] }
+        })
+        .collect();
+    if row != tblx::RowX::default() {
+        if let Some(first) = one.first_mut() {
+            first.codes.push(El::Code(Code::TblX(tblx::TblX::Row(row))));
+        }
+    }
+    (0..n).flat_map(|_| one.iter().map(|c| NewCell { row: c.row, codes: c.codes.clone(), just: c.just })).collect()
+}
+
+/// Has the cell (or the text after the table) whose codes start at
+/// `from` a justification of its own among them?
+fn lead_has_just(els: &[El], from: usize) -> bool {
+    els[from.min(els.len())..].iter().take_while(|el| matches!(el, El::Code(c) if !matches!(c, Code::Cell | Code::Row | Code::TblOff | Code::HRt | Code::Tab))).any(|el| matches!(el, El::Code(Code::Just(_))))
+}
+
+/// Put `cells` into a table at element `at` (a `[Row]`, `[Cell]` or the
+/// `[Tbl Off]`), where `incoming` is the justification in effect.  A new
+/// cell gets a `[Just]` where it needs another justification than
+/// reaches it; the cell (or text) behind the new ones gets back what
+/// reached it before, as Table Edit's justification does.
+fn put_cells(els: &mut Vec<El>, at: usize, incoming: Justify, cells: Vec<NewCell>) {
+    let mut run = incoming;
+    let mut v = vec![];
+    for c in cells {
+        if c.row {
+            v.push(El::Code(Code::Row));
+        }
+        v.push(El::Code(Code::Cell));
+        if c.just != run {
+            v.push(El::Code(Code::Just(c.just)));
+            run = c.just;
+        }
+        v.extend(c.codes);
+    }
+    if run != incoming {
+        let mut k = at;
+        if matches!(els.get(k), Some(El::Code(Code::Row))) {
+            k += 1;
+        }
+        if matches!(els.get(k), Some(El::Code(Code::Cell | Code::TblOff))) {
+            k += 1;
+        }
+        if !lead_has_just(els, k) {
+            els.insert(k.min(els.len()), El::Code(Code::Just(incoming)));
+        }
+    }
+    els.splice(at..at, v);
 }
 
 /// Is element `i` a table structure code that must not be deleted by
@@ -487,7 +667,72 @@ pub fn remove_structure(e: &mut Editor, def: usize) {
 
 // ------------------------------------------------------------- Alt-F7
 
+/// A new table of `cols` × `rows` cells at the cursor, as wide as the
+/// text; the cursor in its first cell.
+pub(crate) fn create_table(wp: &mut Wp, cols: usize, rows: usize) {
+    let e = wp.ed();
+    let f = e.format_state_at(e.cursor);
+    let width = e.doc.init.page_width - f.left - f.right;
+    let els = new_table(cols, rows, width);
+    // a table starts on its own line
+    if e.cursor > 0 && !matches!(e.doc.els.get(e.cursor - 1), Some(El::Code(Code::HRt))) {
+        e.insert_code(Code::HRt);
+    }
+    let at = e.cursor;
+    e.insert_els(&els);
+    e.relayout();
+    if let Some(t) = parse(&e.doc.els, at) {
+        goto_cell(e, &t, 0, 0);
+    }
+    wp.after_edit();
+}
+
+/// Tables, Edit: the table of the cursor; with the cursor outside a
+/// table, the last table before it, else the first one after it (as 5.1
+/// and 6.2 do), the cursor in its first cell.  False: no table.
+pub(crate) fn to_table_for_edit(wp: &mut Wp) -> bool {
+    let e = wp.ed();
+    if table_at(&e.doc.els, e.cursor).is_some() {
+        return true;
+    }
+    let at = e.cursor.min(e.doc.els.len());
+    let is_def = |x: &El| matches!(x, El::Code(Code::TblDef { .. }));
+    // (a damaged [Tbl Def] is passed over: the next one is tried)
+    let els = &e.doc.els;
+    let mut defs = (0..at).rev().chain(at..els.len()).filter(|&k| is_def(&els[k]));
+    let Some(t) = defs.find_map(|d| parse(els, d).filter(|t| t.rows.first().is_some_and(|r| !r.is_empty()))) else { return false };
+    e.block_anchor = None;
+    goto_cell(e, &t, 0, 0);
+    wp.after_edit();
+    true
+}
+
+/// Ctrl-Del (`delete`) or Ctrl-Ins of 6.2 with the cursor in a table and
+/// no block: "Delete Row?" (No unless Yes is chosen), or a row inserted
+/// before the cursor's row at once.  False: not in a table.
+pub(crate) fn table_row_key(wp: &mut Wp, delete: bool) -> bool {
+    let e = wp.ed_ref();
+    if table_at(&e.doc.els, e.cursor).is_none_or(|t| t.locate(e.cursor).is_none()) {
+        return false;
+    }
+    if delete {
+        wp.push(crate::screens::YesNo::new("Delete Row?", false, |wp, yes| {
+            if yes {
+                delete_rows(wp, 1);
+                wp.after_edit();
+            }
+            None
+        }));
+    } else {
+        insert_rows_at(wp, 1, false);
+        wp.after_edit();
+    }
+    true
+}
+
 pub fn columns_tables_menu(wp: &mut Wp) {
+    // (real 6.2 opens its box Columns/Tables in a table too; here both
+    // interfaces go into Table Edit, as 5.1 does)
     if table_at(&wp.ed_ref().doc.els, wp.ed_ref().cursor).is_some() {
         wp.push(Box::new(TableEdit::default()));
         return;
@@ -500,7 +745,7 @@ pub fn columns_tables_menu(wp: &mut Wp) {
         4 => Some(crate::sheet::spreadsheet_menu()),
         1 => Some(MenuLine::new(&["~Create", "~Edit"], |wp, k| {
             if k == 1 {
-                if table_at(&wp.ed_ref().doc.els, wp.ed_ref().cursor).is_some() {
+                if to_table_for_edit(wp) {
                     return Some(Box::new(TableEdit::default()) as Box<dyn Screen>);
                 }
                 wp.flash("ERROR: Not in a table");
@@ -510,25 +755,15 @@ pub fn columns_tables_menu(wp: &mut Wp) {
             if wp.ed_ref().block_range().is_some_and(|(a, b)| a < b) {
                 return Some(tblops::from_block_menu());
             }
+            // (6.x: the box Create Table)
+            if crate::dlg::on() {
+                return Some(tblbox::create_box());
+            }
             Some(Prompt::new("Number of Columns:", "3", |_wp, s| {
                 let cols: usize = s?.trim().parse().ok().filter(|c| (1..=32).contains(c))?;
                 Some(Prompt::new("Number of Rows:", "1", move |wp, s| {
                     let rows: usize = s?.trim().parse().ok().filter(|r| (1..=32765).contains(r))?;
-                    let e = wp.ed();
-                    let f = e.format_state_at(e.cursor);
-                    let width = e.doc.init.page_width - f.left - f.right;
-                    let els = new_table(cols, rows, width);
-                    // a table starts on its own line
-                    if e.cursor > 0 && !matches!(e.doc.els.get(e.cursor - 1), Some(El::Code(Code::HRt))) {
-                        e.insert_code(Code::HRt);
-                    }
-                    let at = e.cursor;
-                    e.insert_els(&els);
-                    e.relayout();
-                    if let Some(t) = parse(&e.doc.els, at) {
-                        goto_cell(e, &t, 0, 0);
-                    }
-                    wp.after_edit();
+                    create_table(wp, cols, rows);
                     Some(Box::new(TableEdit::default()) as Box<dyn Screen>)
                 }) as Box<dyn Screen>)
             }) as Box<dyn Screen>)
@@ -551,6 +786,8 @@ pub struct TableEdit {
     block: Option<(usize, usize)>,
     /// After Ctrl-F4 Move or Copy: Enter retrieves this at the cursor.
     pending: std::rc::Rc<std::cell::Cell<Option<Part>>>,
+    /// (6.x) A box opened with Block on and cancelled: the block is on again.
+    parked: std::rc::Rc<std::cell::Cell<Option<(usize, usize)>>>,
 }
 
 /// All cell contents of a table (rows × cells).
@@ -648,6 +885,13 @@ const WHICH: [Which; 7] = [Which::Left, Which::Right, Which::Top, Which::Bottom,
 /// grey shading.  They are stored in `[Cell Look]` codes, on the same
 /// sides as the styles.
 pub(crate) fn set_lines(wp: &mut Wp, from: Option<(usize, usize)>, which: Which, style: Option<LineStyle>, shade: bool, pen: Option<crate::linefill::Pen>, fill: Option<crate::linefill::Fill>) {
+    set_lines_to(wp, from, which, style, false, shade, pen, fill)
+}
+
+/// As `set_lines`; `dflt`: the lines get the table's default line again
+/// (6.2's `[Default]`; `style` then only says that lines are meant).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn set_lines_to(wp: &mut Wp, from: Option<(usize, usize)>, which: Which, style: Option<LineStyle>, dflt: bool, shade: bool, pen: Option<crate::linefill::Pen>, fill: Option<crate::linefill::Fill>) {
     TableEdit::with_table(wp, |e, t, r, c| {
         let els = &e.doc.els;
         let slots = t.slots(els);
@@ -683,7 +927,7 @@ pub(crate) fn set_lines(wp: &mut Wp, from: Option<(usize, usize)>, which: Which,
                         return; // inside a joined cell
                     }
                     let default = if k == 0 || k == ncols { LineStyle::Double } else { LineStyle::Single };
-                    let val = (style != default).then_some(style);
+                    let val = (style != default && !dflt).then_some(style);
                     match (left, right) {
                         (l, Some(o)) => {
                             fmts.entry(o).or_insert_with(|| old(o)).lines[0] = val;
@@ -724,7 +968,7 @@ pub(crate) fn set_lines(wp: &mut Wp, from: Option<(usize, usize)>, which: Which,
                         return;
                     }
                     let default = if b == 0 || b == nrows { LineStyle::Double } else { LineStyle::Single };
-                    let val = (style != default).then_some(style);
+                    let val = (style != default && !dflt).then_some(style);
                     match (up, down) {
                         (u, Some(o)) => {
                             fmts.entry(o).or_insert_with(|| old(o)).lines[2] = val;
@@ -1103,7 +1347,13 @@ fn num_type_screen(scope: NumScope, from: Option<(usize, usize)>) -> Box<dyn Scr
                     change_num(wp, scope, from, |mut f| {
                         f.neg = [NegStyle::Minus, NegStyle::Paren, NegStyle::CrDr][k.min(2)];
                         Some(f)
-                    })
+                    });
+                    // (6.x has no Display Negative Results of its own: the
+                    // table's negative numbers set it for the cells without
+                    // a number type, as 5.1 documents have it)
+                    if crate::dlg::on() && scope == NumScope::Table && cur_opt(wp).neg_paren != (k == 1) {
+                        change_opt(wp, |o| o.neg_paren = k == 1);
+                    }
                 }),
             ),
         },
@@ -1257,29 +1507,24 @@ fn insert_rows(wp: &mut Wp, n: usize) {
     insert_rows_at(wp, n, false)
 }
 
-/// `n` rows before the row of the cursor, or after it (the Insert box of 6.x).
+/// `n` rows before the row of the cursor, or after it (the Insert box of
+/// 6.x).  They take the settings of the cells of the cursor's row (lines,
+/// fill, attributes, justification…), not their text, as in 5.1 and 6.2;
+/// the cursor goes to its column in the first new row.
 pub(crate) fn insert_rows_at(wp: &mut Wp, n: usize, after: bool) {
-    TableEdit::with_table(wp, |e, t, r, _| {
+    TableEdit::with_table(wp, |e, t, r, c| {
         e.snapshot();
-        let ncols = t.cols.len();
         let at = if after { t.row_codes.get(r + 1).copied().unwrap_or(t.off) } else { t.row_codes[r] };
+        let incoming = justs_at(e, &[at])[0];
+        let cells = row_pattern(e, &t, r, n, after);
         let r = r + usize::from(after);
         // (formulas follow their cells)
         tblops::shift(&mut e.doc.els, t.def, tblops::Shift::Rows { at: r, n: n as isize });
-        let mut v = vec![];
-        for _ in 0..n {
-            v.push(El::Code(Code::Row));
-            for _ in 0..ncols {
-                v.push(El::Code(Code::Cell));
-            }
-        }
-        let tail = e.doc.els.split_off(at);
-        e.doc.els.extend(v);
-        e.doc.els.extend(tail);
+        put_cells(&mut e.doc.els, at, incoming, cells);
         e.modified = true;
         e.relayout();
         if let Some(t) = parse(&e.doc.els, t.def) {
-            goto_cell(e, &t, r, 0);
+            goto_cell(e, &t, r, c);
         }
     });
 }
@@ -1288,28 +1533,53 @@ fn insert_cols(wp: &mut Wp, n: usize) {
     insert_cols_at(wp, n, false)
 }
 
-/// `n` columns before the column of the cursor, or after it (the Insert box of 6.x).
+/// `n` columns before the column of the cursor, or after it (the Insert
+/// box of 6.x).  Every new cell takes the settings of the cell of the
+/// cursor's column in its row, the new columns those of that column.
 pub(crate) fn insert_cols_at(wp: &mut Wp, n: usize, after: bool) {
     TableEdit::with_table(wp, |e, t, r, old| {
         e.snapshot();
         let mut cols = t.cols.clone();
-        // split the current column's width
-        let w = (cols[old] / (n as i32 + 1)).max(240);
+        // The new columns are as wide as the cursor's column where the
+        // table still fits between the margins; else they share its width
+        // (5.1 and 6.2 do both)
+        let fs = e.format_state_at(t.def);
+        let room = match opt_at(&e.doc.els, t.def).pos {
+            TblPos::Set(x) => e.doc.init.page_width - fs.right - x,
+            _ => e.doc.init.page_width - fs.left - fs.right,
+        };
+        // (5.1 shares the column's width also where the table would fit:
+        // each new column halves the cursor's, see `halves`)
+        let fits = crate::dlg::on() && cols.iter().sum::<i32>() + n as i32 * cols[old] <= room;
+        let w = if fits { cols[old] } else { (cols[old] / (n as i32 + 1)).max(240) };
+        let halved = (!crate::dlg::on()).then(|| halves(cols[old], n));
         // (the column the new ones stand in front of)
         let c = old + usize::from(after);
+        // what the new cells of each row take: the cell of the cursor's
+        // column (the settings of the column go into the first row)
+        let end = |k: usize| t.row_codes.get(k + 1).copied().unwrap_or(t.off);
+        let points: Vec<Option<usize>> = t.rows.iter().enumerate().map(|(k, row)| row.get(c).copied().or_else(|| (after && row.len() == c).then(|| end(k)))).collect();
+        let srcs: Vec<Option<usize>> = t.rows.iter().map(|row| (old < row.len()).then_some(old)).collect();
+        let (mut news, incoming) = col_pattern(e, &t, &srcs, &points, old, n, after);
         tblops::shift(&mut e.doc.els, t.def, tblops::Shift::Cols { at: c, n: n as isize });
         for _ in 0..n {
             cols.insert(c, w);
         }
-        cols[if after { old } else { c + n }] = w;
+        if let Some(ws) = &halved {
+            // (the new ones in front of the column: the smallest first)
+            let (first, own) = if after { (old + 1, old) } else { (c, c + n) };
+            cols[own] = ws[0];
+            for (k, x) in ws[1..].iter().rev().enumerate() {
+                cols[first + k] = *x;
+            }
+        } else if !fits {
+            cols[if after { old } else { c + n }] = w;
+        }
         // insert cells before column c in every row (from the end
         // backwards); behind the last column: at the end of the row
-        let end = |k: usize| t.row_codes.get(k + 1).copied().unwrap_or(t.off);
-        let mut points: Vec<usize> = t.rows.iter().enumerate().filter_map(|(k, row)| row.get(c).copied().or_else(|| (after && row.len() == c).then(|| end(k)))).collect();
-        points.sort_unstable_by(|a, b| b.cmp(a));
-        for p in points {
-            for _ in 0..n {
-                e.doc.els.insert(p, El::Code(Code::Cell));
+        for k in (0..t.rows.len()).rev() {
+            if let Some(p) = points[k] {
+                put_cells(&mut e.doc.els, p, incoming[k], std::mem::take(&mut news[k]));
             }
         }
         let def = t.def;
@@ -1322,30 +1592,85 @@ pub(crate) fn insert_cols_at(wp: &mut Wp, n: usize, after: bool) {
     });
 }
 
+/// `n` new cells for every row of a table, made after its cell `srcs[k]`
+/// (none: plain cells), to go in front of it or (`after`) behind it at
+/// `points[k]`; column `col` gives the settings of the column (into the
+/// first row).  Also the justification in effect at each point.
+fn col_pattern(e: &Editor, t: &Table, srcs: &[Option<usize>], points: &[Option<usize>], col: usize, n: usize, after: bool) -> (Vec<Vec<NewCell>>, Vec<Justify>) {
+    let els = &e.doc.els;
+    let starts: Vec<usize> = srcs.iter().enumerate().map(|(k, s)| s.map_or(0, |s| text_start(els, t, k, s))).collect();
+    let froms: Vec<usize> = points.iter().map(|p| p.unwrap_or(0)).collect();
+    let (justs, incoming) = (justs_at(e, &starts), justs_at(e, &froms));
+    let colx = tblx::Info::of(els, t).col(col);
+    let colnum = crate::math::NumTypes::of(els, t).cols.get(col).copied().flatten();
+    let slots = t.slots(els);
+    let mut news: Vec<Vec<NewCell>> = vec![];
+    for (k, s) in srcs.iter().enumerate() {
+        let mut codes = vec![];
+        if let Some(s) = *s {
+            codes = cell_codes(els, t, k, s);
+            copy_sides(&mut codes, els, t, &slots, (false, s, k), after);
+        }
+        if k == 0 {
+            if colx != tblx::ColX::default() {
+                codes.push(El::Code(Code::TblX(tblx::TblX::Col(colx))));
+            }
+            if let Some(fmt) = colnum {
+                codes.push(El::Code(Code::NumType { scope: NumScope::Column, fmt }));
+            }
+        }
+        let just = if s.is_some() { justs[k] } else { incoming[k] };
+        news.push((0..n).map(|_| NewCell { row: false, codes: codes.clone(), just }).collect());
+    }
+    (news, incoming)
+}
+
 /// Add `n` columns at the right edge (Table Edit, Size).
+/// The widths a column of width `w` and `n` new ones get when 5.1 makes
+/// room for them in it: each new column halves the one before it, so
+/// the column keeps half, the first new one a quarter… and the last two
+/// the same (sum: `w`).
+fn halves(w: i32, n: usize) -> Vec<i32> {
+    let mut v = vec![];
+    let mut rest = w;
+    for _ in 0..n {
+        let h = rest / 2;
+        v.push(rest - h);
+        rest = h;
+    }
+    v.push(rest);
+    v.into_iter().map(|x| x.max(240)).collect()
+}
+
 fn append_cols(wp: &mut Wp, n: usize) {
-    TableEdit::with_table(wp, |e, t, r, c| {
+    TableEdit::with_table(wp, |e, t, _, _| {
         e.snapshot();
         let mut cols = t.cols.clone();
-        // share the last column's width with the new ones
+        // share the last column's width with the new ones (as real 5.1:
+        // each new one takes half of the one before it)
         let last = cols.len() - 1;
-        let w = (cols[last] / (n as i32 + 1)).max(240);
-        cols[last] = w;
-        cols.extend(std::iter::repeat_n(w, n));
-        // new cells at the end of every row (from the last row backwards)
-        let mut ends: Vec<usize> = (0..t.rows.len()).map(|ri| t.row_codes.get(ri + 1).copied().unwrap_or(t.off)).collect();
-        ends.sort_unstable_by(|a, b| b.cmp(a));
-        for p in ends {
-            for _ in 0..n {
-                e.doc.els.insert(p, El::Code(Code::Cell));
+        let ws = halves(cols[last], n);
+        cols[last] = ws[0];
+        cols.extend_from_slice(&ws[1..]);
+        // new cells at the end of every row, with the settings of its
+        // last cell (5.1: the rightmost column is the pattern)
+        let points: Vec<Option<usize>> = (0..t.rows.len()).map(|k| Some(t.row_codes.get(k + 1).copied().unwrap_or(t.off))).collect();
+        let srcs: Vec<Option<usize>> = t.rows.iter().map(|row| row.len().checked_sub(1)).collect();
+        let (mut news, incoming) = col_pattern(e, &t, &srcs, &points, last, n, true);
+        // (from the last row backwards)
+        for k in (0..t.rows.len()).rev() {
+            if let Some(p) = points[k] {
+                put_cells(&mut e.doc.els, p, incoming[k], std::mem::take(&mut news[k]));
             }
         }
         let def = t.def;
         e.doc.els[def] = El::Code(Code::TblDef { cols });
         e.modified = true;
         e.relayout();
+        // (the cursor goes to the last new column, in the first row)
         if let Some(t) = parse(&e.doc.els, def) {
-            goto_cell(e, &t, r, c);
+            let c = t.rows[0].len().saturating_sub(1);
+            goto_cell(e, &t, 0, c);
         }
     });
 }
@@ -1435,21 +1760,21 @@ fn resize(wp: &mut Wp, k: usize, n: usize) -> Option<()> {
     if k == 0 {
         TableEdit::with_table(wp, |e, t, _, _| goto_cell(e, &t, t.rows.len() - 1, 0));
         if n > rows {
-            // append rows after the last one
+            // append rows after the last one, with the settings of its
+            // cells (5.1: the last row is the pattern); the cursor goes
+            // into the last new one, column A (as real 5.1)
             TableEdit::with_table(wp, |e, t, _, _| {
+                let last = t.rows.len() - 1;
+                let at = t.off.min(e.doc.els.len());
+                let incoming = justs_at(e, &[at])[0];
+                let cells = row_pattern(e, &t, last, n - rows, true);
                 e.snapshot();
-                let mut v = vec![];
-                for _ in 0..n - rows {
-                    v.push(El::Code(Code::Row));
-                    for _ in 0..t.cols.len() {
-                        v.push(El::Code(Code::Cell));
-                    }
-                }
-                let tail = e.doc.els.split_off(t.off);
-                e.doc.els.extend(v);
-                e.doc.els.extend(tail);
+                put_cells(&mut e.doc.els, at, incoming, cells);
                 e.modified = true;
                 e.relayout();
+                if let Some(t) = parse(&e.doc.els, t.def) {
+                    goto_cell(e, &t, t.rows.len() - 1, 0);
+                }
             });
         } else if n < rows {
             TableEdit::with_table(wp, |e, t, _, _| goto_cell(e, &t, n, 0));
@@ -1475,7 +1800,18 @@ pub(crate) fn justify_cells(wp: &mut Wp, scope: usize, j: Justify) {
         } else if scope == 2 {
             (0..t.rows.len()).flat_map(|rr| (0..t.rows[rr].len()).map(move |cc| (rr, cc))).collect()
         } else {
-            (0..t.rows.len()).filter(|rr| c < t.rows[*rr].len()).map(|rr| (rr, c)).collect()
+            // (5.1: the cells of the column that have a justification of
+            // their own keep it; the others follow the column)
+            let cells: Vec<usize> = (0..t.rows.len()).filter(|rr| c < t.rows[*rr].len()).collect();
+            let has = |rr: usize| {
+                let (a, b) = t.cell_range(&e.doc.els, rr, c);
+                e.format_state_at(a + table_move::lead(&e.doc.els[a..b])).just
+            };
+            let now: Vec<Justify> = cells.iter().map(|&rr| has(rr)).collect();
+            // (none set: the justification in force at the table, which a
+            // cell without a code of its own has; checked on 5.1)
+            let col = tblx::Info::of(&e.doc.els, &t).col(c).just.unwrap_or_else(|| e.format_state_at(t.def).just);
+            cells.iter().zip(&now).filter(|(_, x)| **x == col).map(|(rr, _)| (*rr, c)).collect()
         };
         // [Just:x] at the start of each cell, and the
         // justification that was in effect again where
@@ -1514,6 +1850,13 @@ pub(crate) fn justify_cells(wp: &mut Wp, scope: usize, j: Justify) {
                 Some(k) => e.doc.els[k] = El::Code(Code::Just(j)),
                 None => e.doc.els.insert(s, El::Code(Code::Just(j))),
             }
+        }
+        // the column (the table: every column) has this justification now
+        if let (true, Some(t)) = (scope != 0, parse(&e.doc.els, t.def)) {
+            let info = tblx::Info::of(&e.doc.els, &t);
+            let cols: Vec<usize> = if scope == 1 { vec![c] } else { (0..t.cols.len()).collect() };
+            let xs: Vec<(usize, tblx::ColX)> = cols.into_iter().map(|cc| (cc, tblx::ColX { just: Some(j), ..info.col(cc) })).collect();
+            tblx::write(&mut e.doc.els, t.def, &[], &xs, &[], &[]);
         }
         e.modified = true;
         e.relayout();
@@ -1866,12 +2209,23 @@ impl Screen for TableEdit {
         crate::ui::ScreenKind::Menu(298)
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if let Some(b) = self.parked.take() {
+            self.block = Some(b);
+        }
         if !crate::dlg::on() {
             return self.input51(wp, i);
         }
-        // the 6.x interface: its own numbers and letters
+        // the 6.x interface: its own numbers and letters; Del and Move
+        // open the boxes Delete and Move
         let out = match i {
+            // Ctrl-Del, Ctrl-Ins: delete the row (asking first), insert one
+            Input::Func(Func::Other(k @ (crate::keys::K62_CUT_PASTE | crate::keys::K62_COPY_PASTE))) if self.block.is_none() => {
+                table_row_key(wp, *k == crate::keys::K62_CUT_PASTE);
+                Outcome::Keep
+            }
             Input::Char(ch) => self.input62(wp, ch.to_ascii_lowercase()),
+            Input::Func(Func::Del) => self.input62(wp, 'd'),
+            Input::Func(Func::Move) => self.input62(wp, 'm'),
             _ => self.input51(wp, i),
         };
         table62::keep_clear(wp);
@@ -2649,6 +3003,132 @@ mod tests {
         assert!(codes(&wp).contains("[Tbl Opt:Neg ()][Row]"), "{}", codes(&wp));
     }
 
+    /// Ins in Table Edit: new rows take the settings of the cells of the
+    /// cursor's row, new columns those of the cursor's column (lines,
+    /// fill, attributes, justification; as real 5.1 and 6.2 do), and the
+    /// cursor stays in its column.
+    #[test]
+    fn inserted_rows_and_columns_take_the_settings_of_the_cursors() {
+        let just = |wp: &Wp, r: usize, c: usize| {
+            let e = wp.ed_ref();
+            let t = parse(&e.doc.els, 0).unwrap();
+            e.format_state_at(text_start(&e.doc.els, &t, r, c)).just
+        };
+        let info = |wp: &Wp| tblx::Info::of(&wp.ed_ref().doc.els, &parse(&wp.ed_ref().doc.els, 0).unwrap());
+        let at = |wp: &Wp| parse(&wp.ed_ref().doc.els, 0).unwrap().locate(wp.ed_ref().cursor).unwrap();
+        let bold = Some(Attr::Bold.bit());
+        for boxes in [false, true] {
+            crate::dlg::set(false);
+            // column B italic; row 1: bold and centred, a double line
+            // below it, shaded
+            let mut wp = edit33(0, 1);
+            tblx::col_attrs(&mut wp, None, |_| Attr::Italic.bit());
+            for c in 0..3 {
+                go(&mut wp, 0, c);
+                justify_cells(&mut wp, 0, Justify::Center);
+                tblx::cell_attrs(&mut wp, None, |_| bold);
+            }
+            go(&mut wp, 0, 0);
+            f(&mut wp, Func::Block);
+            f(&mut wp, Func::Right);
+            f(&mut wp, Func::Right);
+            keys(&mut wp, "343");
+            f(&mut wp, Func::Block);
+            f(&mut wp, Func::Left);
+            f(&mut wp, Func::Left);
+            keys(&mut wp, "381");
+            assert!((0..3).all(|c| geom(&wp).line_above(1, c) == LineStyle::Double && geom(&wp).shaded(0, c)), "{}", codes(&wp));
+            let plain = just(&wp, 2, 0);
+            // one row before it, from C1
+            go(&mut wp, 0, 2);
+            crate::dlg::set(boxes);
+            f(&mut wp, Func::Typeover);
+            if boxes {
+                keys(&mut wp, "2");
+            } else {
+                keys(&mut wp, "r");
+            }
+            f(&mut wp, Func::Enter);
+            let c = codes(&wp);
+            let t = parse(&wp.ed_ref().doc.els, 0).unwrap();
+            assert_eq!((t.rows.len(), at(&wp)), (4, (0, 2)), "{c}");
+            for col in 0..3 {
+                assert_eq!((just(&wp, 0, col), info(&wp).cell(0, col).attrs), (Justify::Center, bold), "{col}: {c}");
+                // (a double line below the new row as below the row of the cursor)
+                let g = geom(&wp);
+                assert!(g.shaded(0, col) && g.line_above(0, col) == LineStyle::Double && g.line_above(1, col) == LineStyle::Double && g.line_above(2, col) == LineStyle::Double && g.line_above(3, col) == LineStyle::Single, "{col}: {c}");
+                assert_eq!(text_of(&wp, 0, col), "", "{c}");
+            }
+            // (the rows below keep what they had)
+            assert_eq!((just(&wp, 1, 0), just(&wp, 2, 0), just(&wp, 3, 2), text_of(&wp, 1, 0)), (Justify::Center, plain, plain, "a1".to_string()), "{c}");
+            assert!(c.contains("[Row][Cell][Just:Center]") && !c.contains("[Just:Center][Just:"), "{c}");
+            // a column before B2, whose column is italic: the table fills
+            // the margins, so the two share B's width
+            go(&mut wp, 2, 1);
+            let was = parse(&wp.ed_ref().doc.els, 0).unwrap().cols;
+            f(&mut wp, Func::Typeover);
+            if boxes {
+                keys(&mut wp, "1");
+            } else {
+                keys(&mut wp, "c");
+            }
+            f(&mut wp, Func::Enter);
+            let c = codes(&wp);
+            let t = parse(&wp.ed_ref().doc.els, 0).unwrap();
+            assert!(t.cols.len() == 4 && t.cols[1] + t.cols[2] >= was[1] - 1 && t.cols[1] == t.cols[2] && t.cols[3] == was[2], "{:?} {c}", t.cols);
+            assert_eq!(at(&wp), (2, 1));
+            let n = info(&wp);
+            assert_eq!((n.col(1).attrs, n.cell(0, 1).attrs, n.cell(1, 1).attrs, n.cell(2, 1).attrs), (Attr::Italic.bit(), bold, bold, None), "{c}");
+            assert_eq!((just(&wp, 0, 1), just(&wp, 1, 1), just(&wp, 2, 1), just(&wp, 2, 2)), (Justify::Center, Justify::Center, plain, plain), "{c}");
+            let g = geom(&wp);
+            assert!(g.shaded(0, 1) && g.shaded(1, 1) && !g.shaded(2, 1) && g.line_above(1, 1) == LineStyle::Double && g.line_above(2, 1) == LineStyle::Double, "{c}");
+            // with room between the margins, a new column is as wide as the
+            // cursor's column, and the others keep their widths
+            let t = parse(&wp.ed_ref().doc.els, 0).unwrap();
+            set_cols(wp.ed(), &t, vec![1440, 1000, 1440, 1440]);
+            go(&mut wp, 0, 1);
+            f(&mut wp, Func::Typeover);
+            keys(&mut wp, if boxes { "1" } else { "c" });
+            f(&mut wp, Func::Enter);
+            // (5.1 shares the cursor's column all the same, as real 5.1)
+            let want = if boxes { vec![1440, 1000, 1000, 1440, 1440] } else { vec![1440, 500, 500, 1440, 1440] };
+            assert_eq!(parse(&wp.ed_ref().doc.els, 0).unwrap().cols, want);
+            // Undo takes the column back in one step
+            wp.ed().undo();
+            assert_eq!(parse(&wp.ed_ref().doc.els, 0).unwrap().cols.len(), 4);
+        }
+        crate::dlg::set(false);
+    }
+
+    /// 1 Size: new rows take the settings of the last row, new columns
+    /// those of the last column (as in 5.1); the cursor goes to the last
+    /// new row, column A, or the last new column, first row (as real 5.1).
+    #[test]
+    fn size_takes_the_last_row_or_column_as_the_pattern() {
+        crate::dlg::set(false);
+        let bold = Some(Attr::Bold.bit());
+        let mut wp = edit33(2, 2);
+        tblx::cell_attrs(&mut wp, None, |_| bold);
+        justify_cells(&mut wp, 0, Justify::Right);
+        let at = |wp: &Wp| parse(&wp.ed_ref().doc.els, 0).unwrap().locate(wp.ed_ref().cursor).unwrap();
+        keys(&mut wp, "1r5");
+        f(&mut wp, Func::Enter);
+        assert_eq!(at(&wp), (4, 0));
+        keys(&mut wp, "1c4");
+        f(&mut wp, Func::Enter);
+        assert_eq!(at(&wp), (0, 3));
+        let els = &wp.ed_ref().doc.els;
+        let t = parse(els, 0).unwrap();
+        let n = tblx::Info::of(els, &t);
+        assert_eq!((t.rows.len(), t.cols.len()), (5, 4));
+        // C3 was bold and right-aligned: so are C4, C5 and D3..D5, not D1
+        for (r, c) in [(3, 2), (4, 2), (2, 3), (3, 3), (4, 3)] {
+            assert_eq!((n.cell(r, c).attrs, wp.ed_ref().format_state_at(text_start(els, &t, r, c)).just), (bold, Justify::Right), "{r},{c}: {}", codes(&wp));
+        }
+        assert_eq!(n.cell(0, 3).attrs, None);
+        assert_eq!(wp.ed_ref().format_state_at(text_start(els, &t, 4, 1)).just, wp.ed_ref().format_state_at(text_start(els, &t, 0, 0)).just);
+    }
+
     #[test]
     fn table_codes_stay_in_place() {
         // header rows, B2 with lines and shading
@@ -2675,7 +3155,9 @@ mod tests {
         let c = codes(&wp);
         assert!(c.contains("[Tbl Opt:Hdr 1][Row][Cell]a1[Cell][Cell]b1"), "{c}");
         assert!(c.contains("[Row][Cell]a2[Cell]") && c.contains(b2), "{c}");
-        assert!(geom(&wp).shaded(2, 2) && !geom(&wp).shaded(1, 1));
+        // (the new row took the settings of the row of B2, the new column
+        // those of B's cells: the cells in front of B2 are shaded too)
+        assert!(geom(&wp).shaded(2, 2) && geom(&wp).shaded(1, 1) && geom(&wp).shaded(1, 2) && !geom(&wp).shaded(0, 1));
         // delete the column and the row of B2: its codes go with it
         let mut wp = setup();
         f(&mut wp, Func::Del);

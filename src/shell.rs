@@ -82,6 +82,10 @@ pub(crate) fn go_to_shell(wp: &mut Wp) {
 
 /// Run `cmd` and return its output (stdout + stderr).
 pub fn run_command(wp: &Wp, cmd: &str) -> String {
+    // (a test or a scripted run starts no programs)
+    if cfg!(test) || crate::links::HEADLESS.load(std::sync::atomic::Ordering::Relaxed) {
+        return format!("* Not run (headless run): {cmd} *");
+    }
     let dir = shell_dir(wp);
     #[cfg(windows)]
     let r = {

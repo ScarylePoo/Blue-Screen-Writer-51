@@ -45,6 +45,12 @@ fn map() -> &'static HashMap<String, H> {
                 m.entry(c.abbr.to_lowercase()).or_insert(h);
             }
         }
+        // names 6.2 knows besides those of its manual, for the same thing
+        for (other, n) in [("selectrectangle", "blockrectangle"), ("selecttabularcolumn", "blocktabularcolumn"), ("selectdelete", "blockdelete"), ("templateselectiondlg", "templateselectiondialog"), ("tableft", "tablft")] {
+            if let Some(h) = m.get(n).copied() {
+                m.entry(other.to_string()).or_insert(h);
+            }
+        }
         m
     })
 }
@@ -297,6 +303,32 @@ fn attrs(wp: &mut Wp, a: &Args, on: Option<bool>) -> R {
 }
 
 /// Type text: into the document, or as keys into the screen on top.
+/// What `Type` types: as `type_text`, the quotation marks as smart
+/// quotes when QuickCorrect makes them (the real 6.2 does so in macros).
+pub fn type_typed(wp: &mut Wp, s: &str) {
+    if in_dialog(wp) {
+        return type_text(wp, s);
+    }
+    let mut rest = s;
+    while let Some(k) = rest.find(['"', '\'']) {
+        type_text(wp, &rest[..k]);
+        match crate::aids::macro_quote(wp, rest[k..].chars().next().unwrap_or('"')) {
+            Some(els) => {
+                for el in els {
+                    match el {
+                        El::Ch(ch) => wp.ed().insert_char(ch),
+                        El::Code(cd) => wp.ed().insert_code(cd),
+                    }
+                }
+                wp.after_edit();
+            }
+            None => type_text(wp, &rest[k..k + 1]),
+        }
+        rest = &rest[k + 1..];
+    }
+    type_text(wp, rest);
+}
+
 pub fn type_text(wp: &mut Wp, s: &str) {
     if in_dialog(wp) {
         for c in s.chars() {
@@ -399,12 +431,25 @@ fn block_on(wp: &mut Wp, a: &Args) -> R {
     mark_prev(wp);
     let mode = a.int_or(0, 1);
     let e = wp.ed();
-    if e.block_anchor.is_none() {
-        e.block_anchor = Some(e.cursor);
+    match mode {
+        // the paragraph of the cursor, the cursor behind its hard return (as the real 6.2)
+        8 => {
+            let els = &e.doc.els;
+            let at = e.cursor.min(els.len());
+            let start = els[..at].iter().rposition(|x| matches!(x, El::Code(Code::HRt | Code::HPg))).map_or(0, |p| p + 1);
+            let end = els[at..].iter().position(|x| matches!(x, El::Code(Code::HRt | Code::HPg))).map_or(els.len(), |p| at + p + 1);
+            e.block_anchor = Some(start);
+            e.cursor = end;
+        }
+        // a word or sentence: the real 6.2 starts no block by these
+        2 | 4 => {}
+        // (otherwise the mode only says how the block grows: the command itself blocks nothing)
+        _ => {
+            if e.block_anchor.is_none() {
+                e.block_anchor = Some(e.cursor);
+            }
+        }
     }
-    // (the mode only says how the block grows; the real program blocks
-    // nothing by the command itself)
-    let _ = mode;
     wp.after_edit();
     ok()
 }
@@ -438,7 +483,7 @@ fn convert_case(wp: &mut Wp, mode: u8) -> R {
 pub const CMDS: &[(&str, H)] = &[
     // ---- typing
     ("Type", |wp, a| {
-        type_text(wp, &a.s(0));
+        type_typed(wp, &a.s(0));
         ok()
     }),
     ("TypeChar", |wp, a| {
@@ -446,7 +491,17 @@ pub const CMDS: &[(&str, H)] = &[
         type_text(wp, &t);
         ok()
     }),
-    ("HardReturn", |wp, _| if in_dialog(wp) { key(wp, Func::Enter) } else { code(wp, Code::HRt) }),
+    // (in a style, what its Enter key does, as the real 6.2 ends a paragraph style)
+    ("HardReturn", |wp, _| {
+        if in_dialog(wp) {
+            key(wp, Func::Enter)
+        } else if crate::styles::open_style_at(&wp.ed_ref().doc, wp.ed_ref().cursor).is_some() && crate::styles_ui::enter(wp) {
+            wp.after_edit();
+            ok()
+        } else {
+            code(wp, Code::HRt)
+        }
+    }),
     ("HardPageBreak", |wp, _| ed(wp, crate::columns::hard_page)),
     ("HardSpace", |wp, _| code(wp, Code::HardSpace)),
     ("SoftHyphen", |wp, _| code(wp, Code::SoftHyphen)),

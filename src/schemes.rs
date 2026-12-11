@@ -414,10 +414,10 @@ impl Screen for SchemeList {
         let (w, h) = (69.min(g.cols), 18.min(g.rows));
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, "Color Schemes");
-        let (lx, lw, lh) = (x + 2, 47, h - 5);
+        let (lx, lw, lh) = (x + 2, 47, h.saturating_sub(5));
         dlg::inner(g, lx, y + 2, lw, lh, "Color Schemes");
         g.text(lx + 33, y + 2, "In Use", dlg::BOX);
-        let vis = lh - 2;
+        let vis = lh.saturating_sub(2);
         let top = if k >= vis { k + 1 - vis } else { 0 };
         for (r, (i, (name, value))) in list.iter().enumerate().skip(top).take(vis).enumerate() {
             let row = y + 3 + r;

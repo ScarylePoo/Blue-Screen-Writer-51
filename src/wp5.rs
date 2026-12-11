@@ -593,7 +593,12 @@ impl Parser<'_> {
                             tbl_colx = (0..ncols)
                                 .map(|k| {
                                     let al = g.b(base + 24 + 4 * ncols + k);
-                                    crate::tables::tblx::ColX { attrs: attr_bits(g.w(base + 24 + 2 * ncols + 2 * k)), dec: al & 7 == 4, pos: crate::tables::tblx::DecPos::Digits(if al >> 4 == 0 { 2 } else { al >> 4 }), fixed: false }
+                                    crate::tables::tblx::ColX { attrs: attr_bits(g.w(base + 24 + 2 * ncols + 2 * k)), dec: al & 7 == 4, pos: crate::tables::tblx::DecPos::Digits(if al >> 4 == 0 { 2 } else { al >> 4 }), fixed: false, just: match al & 7 {
+                                        1 => Some(Justify::Full),
+                                        2 => Some(Justify::Center),
+                                        3 => Some(Justify::Right),
+                                        _ => None,
+                                    } }
                                 })
                                 .collect();
                             row_x = None;
@@ -657,7 +662,8 @@ impl Parser<'_> {
                                     _ => Justify::Left,
                                 }
                             } else {
-                                pre_just
+                                // (a cell that follows its column)
+                                tbl_colx.get(col as usize).and_then(|x| x.just).unwrap_or(pre_just)
                             };
                             if want != tbl_just.unwrap_or(pre_just) {
                                 out.push(code(Code::Just(want)));

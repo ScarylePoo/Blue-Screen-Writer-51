@@ -325,7 +325,7 @@ fn the_boxes_of_6_2() {
     let wp = open(true, "5");
     let s = screen(&wp);
     assert!(s.contains("Space Below Header") && s.contains("Space Above Footer") && s.contains("0.16"), "{s}");
-    let mut wp = open(true, "5b0.5");
+    let mut wp = open(true, "5130.5");
     wp.input(Input::Func(F::Enter));
     assert!(codes(&wp).contains("[Header Sep:0.5\"]"), "{}", codes(&wp));
 }

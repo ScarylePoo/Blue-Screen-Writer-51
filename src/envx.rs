@@ -115,33 +115,45 @@ pub fn steps(wp: &Wp, ki: &KeyIn, repeat: bool) -> usize {
 
 // ================================================ auto code placement
 
+/// Which codes Auto Code Placement moves: 1 to the start of the
+/// paragraph, 2 to the top of the page.
+fn placed(c: &Code) -> Option<u8> {
+    use crate::fmt::{Fmt, NumOp};
+    match c {
+        // (headers, footers and watermarks too: the real 6.2 puts them at the start of the paragraph)
+        Code::LRMargin { .. } | Code::LineSpacing(_) | Code::Just(_) | Code::TabSet(_) | Code::Hyphenation(_) | Code::HeadFoot { .. }
+        | Code::Fmt(Fmt::ParaBorder(_) | Fmt::HZone { .. } | Fmt::LeadingAdj { .. } | Fmt::LnHeight(_) | Fmt::LnNum(_) | Fmt::ParaLeft(_) | Fmt::ParaRight(_) | Fmt::FirstIndent(_) | Fmt::ParaSpacing(_)) => Some(1),
+        // (Widow/Orphan and Force Page as well: macros played in the real 6.2)
+        Code::TBMargin { .. } | Code::CenterPage | Code::PageNumberPos(_) | Code::Suppress(_) | Code::PageNumber(_) | Code::WidowOrphan(_)
+        | Code::Fmt(Fmt::PageBorder(_) | Fmt::CenterPages(_) | Fmt::Delay(..) | Fmt::Paper(_) | Fmt::PgNumRoman(_) | Fmt::PgNumStyle(_) | Fmt::Force { .. } | Fmt::PgNum { op: NumOp::Set(_) | NumOp::Method(_), .. }) => Some(2),
+        _ => None,
+    }
+}
+
 /// Auto Code Placement of 6.2 (Work Like, `codes`): where a paragraph or
 /// page format code goes instead of the cursor, and whether a code of the
-/// same kind standing there is replaced.
+/// same kind standing there is replaced.  Among the codes placed there
+/// before, a new one goes last (as the real 6.2 orders them: the order
+/// they were given in), the top and bottom margins first.
 pub fn auto_place(e: &crate::editor::Editor, c: &Code) -> Option<(usize, bool)> {
     if !crate::compat::is62("codes") || e.block_anchor.is_some() {
         return None;
     }
     let els = &e.doc.els;
     let cur = e.cursor.min(els.len());
-    use crate::fmt::{Fmt, NumOp};
-    let at = match c {
-        // (headers, footers and watermarks too: the real 6.2 puts them at the start of the paragraph)
-        Code::LRMargin { .. } | Code::LineSpacing(_) | Code::Just(_) | Code::TabSet(_) | Code::Hyphenation(_) | Code::HeadFoot { .. }
-        | Code::Fmt(Fmt::ParaBorder(_) | Fmt::HZone { .. } | Fmt::LeadingAdj { .. } | Fmt::LnHeight(_) | Fmt::LnNum(_) | Fmt::ParaLeft(_) | Fmt::ParaRight(_) | Fmt::FirstIndent(_) | Fmt::ParaSpacing(_)) => {
+    let at = match placed(c)? {
+        1 => {
             let mut i = cur;
             while i > 0 && !matches!(els[i - 1], El::Code(Code::HRt | Code::HPg | Code::Cell | Code::Row | Code::TblDef { .. } | Code::TblOff | Code::ColOn | Code::ColOff)) {
                 i -= 1;
             }
             i
         }
-        Code::TBMargin { .. } | Code::CenterPage | Code::PageNumberPos(_) | Code::Suppress(_) | Code::PageNumber(_)
-        | Code::Fmt(Fmt::PageBorder(_) | Fmt::CenterPages(_) | Fmt::Delay(..) | Fmt::Paper(_) | Fmt::PgNumRoman(_) | Fmt::PgNumStyle(_) | Fmt::PgNum { op: NumOp::Set(_) | NumOp::Method(_), .. }) => {
+        _ => {
             let lines = &e.layout.lines;
             let page = lines.get(e.layout.line_of(cur))?.page;
             lines.iter().find(|l| l.page == page).map_or(0, |l| l.start).min(cur)
         }
-        _ => return None,
     };
     // a code of the same kind among the codes that stand there already
     let same = |x: &El| match (x, c) {
@@ -151,7 +163,13 @@ pub fn auto_place(e: &crate::editor::Editor, c: &Code) -> Option<(usize, bool)> 
         _ => false,
     };
     let old = (at..els.len()).take_while(|&i| matches!(els[i], El::Code(_)) && !matches!(els[i], El::Code(Code::HRt | Code::HPg))).find(|&i| same(&els[i]));
-    Some(old.map_or((at, false), |i| (i, true)))
+    if let Some(i) = old {
+        return Some((i, true));
+    }
+    // behind the codes placed there before (the margins of the page in front of the others)
+    let first = matches!(c, Code::TBMargin { .. });
+    let end = (at..els.len()).take_while(|&i| matches!(&els[i], El::Code(x) if placed(x).is_some() && !(first && !matches!(x, Code::TBMargin { .. })))).last().map_or(at, |i| i + 1);
+    Some((end, false))
 }
 
 // ====================================================== delimited text
@@ -329,6 +347,11 @@ pub fn space_item(key: char, label: &'static str) -> Item {
 
 /// Screen Setup, 2 (6.2).
 pub fn display_characters() -> Box<dyn Screen> {
+    display_characters_form()
+}
+
+/// The box of `display_characters` (6.2's Screen Setup shows its items in place).
+pub(crate) fn display_characters_form() -> Box<Form> {
     let mut form = Form::new("Display Characters", vec![hard_return_item('H', "~Hard Return Character"), space_item('S', "~Space Character")]);
     form.footer = "Type one character (Ctrl-V composes one); empty shows nothing.".into();
     form

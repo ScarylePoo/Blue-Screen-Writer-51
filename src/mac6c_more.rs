@@ -50,6 +50,20 @@ fn setting(wp: &mut Wp, f: impl FnOnce(&mut Settings)) -> R {
     ok()
 }
 
+fn reselect(wp: &mut Wp, _: &Args) -> R {
+    let e = wp.ed();
+    // (offsets noted before later edits: kept inside the document, the cursor settled)
+    if let Some((a, c)) = e.last_block {
+        let n = e.doc.els.len();
+        e.cursor = c.min(n);
+        e.settle();
+        e.block_anchor = Some(a.min(n));
+        e.dirty();
+    }
+    wp.after_edit();
+    ok()
+}
+
 /// A file name of Setup (empty: none).
 fn path_arg(a: &Args, i: usize) -> Option<PathBuf> {
     let t = a.s(i).trim().to_string();
@@ -240,6 +254,51 @@ fn style_name(v: &Val) -> Result<String, Stop> {
 // ---------------------------------------------------------------- commands
 
 pub const CMDS: &[(&str, H)] = &[
+    // ---- Writing Tools of 6.2: QuickCorrect's options, Disable Speller/Grammar, the box itself
+    ("CapBeginSentence", |wp, a| {
+        let on = a.on(0, true);
+        setting(wp, |s| s.ext.qc.capitalize = on)
+    }),
+    ("IrregularCap", |wp, a| {
+        let on = a.on(0, true);
+        setting(wp, |s| s.ext.qc.two = Some(on))
+    }),
+    ("SingleSpaceInSentence", |wp, a| {
+        let on = a.on(0, true);
+        setting(wp, |s| s.ext.qc.double_space = on)
+    }),
+    ("EndOfSentenceSpacing", |wp, a| match a.int(0) {
+        n @ 0..=2 => setting(wp, |s| s.ext.qc.sentence = n as u8),
+        _ => err(INVALID),
+    }),
+    ("UseRegQuotesWithNumbers", |wp, a| {
+        let on = a.on(0, true);
+        setting(wp, |s| s.ext.qc.regular_numbers = on)
+    }),
+    ("SpellerGrammatikDisable", |wp, _| {
+        crate::wtools::toggle_proof(wp);
+        ok()
+    }),
+    ("WritingToolsDlg", |wp, _| {
+        crate::wtools::writing_tools(wp);
+        ok()
+    }),
+    // ---- the block that was on last, on again (as it stands now in the document)
+    ("ReselectLastBlock", reselect),
+    ("ReselectLastSelection", reselect),
+    // ---- Repeat (Ctrl-R of 6.2, Esc of 5.1): the count is asked for, the next key is repeated
+    ("RepeatDlg", |wp, _| {
+        wp.pending_repeat = Some(u32::MAX);
+        wp.message = Some(format!("Repeat Value = {}", wp.repeat_value));
+        ok()
+    }),
+    // ---- Table Options, Auto Row Insert (Tab in the last cell adds a row)
+    ("TableAutoRowInsert", |wp, a| {
+        cur_table(wp)?;
+        let yes = a.on(0, true);
+        tables::change_opt(wp, |o| o.no_auto_row = !yes);
+        ok()
+    }),
     // ---- Insert Filename (Format, Other): the code shows the name the document is saved under
     ("InsertFilename", |wp, _| code(wp, Code::Fmt(Fmt::FileName { path: false }))),
     ("InsertFilenameWithPath", |wp, _| code(wp, Code::Fmt(Fmt::FileName { path: true }))),

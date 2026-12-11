@@ -66,7 +66,7 @@ The items stand in this order on the screen. Kept in `settings.txt`: `ruler`, `b
 | 6.2 keys | Holds |
 |---|---|
 | **2** Text Mode Screen Type/Colors | **1** Screen Type, **2** Color Schemes, **F** Screen Font Attributes, **B** Bold on Screen |
-| **3** Screen Setup, **1** Screen Options | **1** Pull-Down Menus, **2** Alt Key Activates Menus, **4** Ribbon, **5** Outline Bar, **7** Button Bar, **8** Select Button Bar, **9** Button Bar Options, **M** 5.1 Menu Options |
+| **3** Screen Setup, **1** Screen Options | **1** Pull-Down Menus, **2** Alt Key Activates Menus, **4** Ribbon, **5** Outline Bar, **7** Button Bar, **8** Select Button Bar, **9** Button Bar Options |
 | **3**, **2** Display Characters | **H** Hard Return Character, **S** Space Character |
 | **3**, **4** Window Options | **1** Framed Window, **3** Hor. Scroll Bar, **5** Vert. Scroll Bar, **6** Ruler, **7** Display Comments, **8** Status Line Filename |
 | **3**, **5** and **3**, **6** | Reveal Codes Window Size; Zoom (the Screen Size of 5.1, also **4** in Display) |
@@ -141,7 +141,7 @@ A scheme of your own is a file `<name>.txt` in the folder `schemes` of the setti
 
 ### Menu Options (Shift-F1, 2, 4)
 
-These are the options of the menus and the menu bar of the 5.1 interface. *6.2 interface: **Shift-F1**, **2**, **3** Screen Setup, **1** Screen Options, **M** 5.1 Menu Options.*
+These are the options of the menus and the menu bar of the 5.1 interface. They are set in the 5.1 interface; the 6.2 interface has its own in Screen Setup.
 
 | Item | Choices | Standard |
 |---|---|---|
@@ -257,7 +257,7 @@ Whatever the setting, you can always type a value with its own unit, for example
 |---|---|---|
 | **2 Date Format** | The pattern for Shift-F5 Date. The bottom line explains the numbers: 1 Day, 2 Month, 3 Month name, 4 Year, 5 Year (2 digits), 6 Weekday, 7 Hour (24), 8 Hour (12), 9 Minute, 0 am/pm. See [Formatting](Formatting). | `3 1, 4` |
 | **3 Date Language** | 1 English or 2 Deutsch month and day names. | English |
-| **5 Initial Codes** | Opens an editing screen (with Reveal Codes) for codes that every **new** document starts with, for example your usual margins, font or justification. Press F7 when done. | none |
+| **5 Initial Codes** | Opens an editing screen (with Reveal Codes) for codes that every **new** document starts with, for example your usual margins, font, justification or footnote options (**Ctrl-F7**, **1**, **4**). Press F7 when done: you are back in *Setup: Initial Settings*. | none |
 | **6 Repeat Value** | How many times F3 (Repeat) repeats a key when you do not type a number. | 8 |
 | **F Initial Font (all new documents)** | The font and size every new document starts with. A document you have started and the files you open keep their own font. Also in Font Setup ([Formatting](Formatting#font-setup)). *From WordPerfect 6.* | Courier New 12 pt |
 
@@ -271,7 +271,7 @@ Opens the list of `.WPK` keyboard files: select, create, edit or map keyboards, 
 
 ## 6 Location of Files
 
-*6.2 interface: **Shift-F1**, **5** Location of Files, with the same numbers and letters except: **2** is named Macros/Keyboards, the Grammar Checker is **3** Writing Tools: Grammar Checker (LanguageTool), **7** is named Documents, and the Settings Folder is **E**.*
+*6.2 interface: **Shift-F1**, **5** Location of Files, with the same numbers and letters except: **2** is named Macros/Keyboards, the Grammar Checker is **3** Writing Tools: Grammar Checker (LanguageTool), **7** is named Documents, the Settings Folder is **E**, and **9** QuickFinder Files opens the box with the Personal and the Shared path of the QuickFinder indexes (see [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates)).*
 
 A path too long for the screen loses its middle, for example `C:\…\Letters\Outgoing`. Its end, the folder or file name, stays visible.
 

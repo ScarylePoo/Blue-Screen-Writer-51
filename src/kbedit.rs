@@ -2,14 +2,16 @@
 //! (`1 Select; 2 Delete; 3 Rename; 4 Create; 5 Copy; 6 Original; 7 Edit;
 //! 8 Map; N Name search`), the `Keyboard: Edit` screen (`Key  Action
 //! Description`) and the `Keyboard: Map` screen.  Keyboards are written
-//! as real WP 5.1 .WPK files (wpk::encode).
+//! as real WP 5.1 .WPK files (wpk::encode); a keyboard of WordPerfect 6
+//! is written back as one of 6 (wpk::encode6), the file as it was kept
+//! as NAME.WPK.original before its first change.
 
 use crate::grid::*;
 use crate::keys::{Func, Input, K, KeyIn, Mods};
 use crate::macroedit::{MacroEdit, word_name, words_text};
 use crate::screens::*;
 use crate::ui::{HitAction, Outcome, Screen, ScreenKind, Wp};
-use crate::wpk::{KeyDef, key_label};
+use crate::wpk::{KeyDef, Six, key_label};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -403,24 +405,44 @@ struct KbState {
     modified: bool,
     /// Key Name Search of the 6.x interface: the key to go to
     goto: Option<KeyIn>,
+    /// a keyboard of WordPerfect 6.x (written back as one)
+    v6: bool,
+    /// the file as it was read (a 6.x keyboard is written back on it)
+    base: Option<Vec<u8>>,
+}
+
+impl KbState {
+    fn new(path: &Path, defs: Vec<KeyDef>, sel: usize) -> KbState {
+        let base = std::fs::read(path).ok().filter(|d| crate::wpk::is_v6(d));
+        KbState { path: path.to_path_buf(), defs, sel, modified: false, goto: None, v6: base.is_some(), base }
+    }
 }
 
 type St = Rc<RefCell<KbState>>;
 
-fn save(wp: &mut Wp, st: &St) {
+/// Write the keyboard if it changed.  False: it could not be written
+/// (the message says why; the screen stays).
+fn save(wp: &mut Wp, st: &St) -> bool {
     let s = st.borrow();
     if !s.modified {
-        return;
+        return true;
     }
-    match std::fs::write(&s.path, crate::wpk::encode(&s.defs)) {
-        Ok(()) => {
+    match crate::wpk::save_keyboard(&s.path, &s.defs, s.v6, s.base.as_deref()) {
+        Ok(note) => {
             if wp.settings.keyboard.as_ref() == Some(&s.path) {
                 // the active keyboard changed: load it again
                 let set = wp.settings.clone();
                 set.apply(wp);
             }
+            if let Some(n) = note {
+                wp.flash(&n);
+            }
+            true
         }
-        Err(e) => wp.flash(&format!("ERROR: Can't write {} -- {e}", s.path.display())),
+        Err(e) => {
+            wp.flash(&format!("ERROR: Can't write {} -- {e}", s.path.display()));
+            false
+        }
     }
 }
 
@@ -428,8 +450,14 @@ fn name_of(p: &Path) -> String {
     p.file_stem().map(|s| s.to_string_lossy().to_uppercase()).unwrap_or_default()
 }
 
-/// The action column: a character, a key name, or the start of a macro.
+/// The action column: a character, a key name, or the start of a macro
+/// (a keyboard of 6.x: its command by name, MACRO for one of its macros).
 fn action_text(d: &KeyDef) -> String {
+    match &d.six {
+        Some(Six::Word(v)) => return crate::wpk::word6_name(*v),
+        Some(Six::Macro(_)) => return "MACRO".into(),
+        None => {}
+    }
     match d.words.as_slice() {
         [] => "(nothing)".into(),
         [w] => word_name(*w),
@@ -448,7 +476,11 @@ fn edit_action(st: &St, idx: usize) -> Box<dyn Screen> {
     MacroEdit::new("Key: Action", "Key", &label, &desc, words, move |_wp, desc, words| {
         let mut s = st2.borrow_mut();
         if let Some(d) = s.defs.get_mut(idx) {
-            d.words = words;
+            // (a command or macro of 6.x stays unless keys were written)
+            if !words.is_empty() || d.six.is_none() {
+                d.words = words;
+                d.six = None;
+            }
             d.desc = desc;
         }
         s.modified = true;
@@ -461,8 +493,12 @@ fn def_for(st: &St, key: KeyIn, original: bool) -> usize {
     if let Some(k) = s.defs.iter().position(|d| d.key == key) {
         return k;
     }
-    let words = if original { crate::wpk::default_word(&key).filter(|&w| w != 0xFFFF && w != 0).map(|w| vec![w]).unwrap_or_default() } else { vec![] };
-    s.defs.push(KeyDef { key, words, desc: String::new() });
+    let (words, six) = match (original, s.v6) {
+        (false, _) => (vec![], None),
+        (true, false) => (crate::wpk::default_word(&key).filter(|&w| w != 0xFFFF && w != 0).map(|w| vec![w]).unwrap_or_default(), None),
+        (true, true) => crate::wpk::default6_def(&key).unwrap_or_default(),
+    };
+    s.defs.push(KeyDef { six, ..KeyDef::new(key, words, "") });
     s.modified = true;
     s.defs.len() - 1
 }
@@ -512,7 +548,7 @@ pub struct KbEdit {
 
 impl KbEdit {
     pub fn open(path: &Path, defs: Vec<KeyDef>) -> Box<dyn Screen> {
-        Box::new(KbEdit { st: Rc::new(RefCell::new(KbState { path: path.to_path_buf(), defs, sel: 0, modified: false, goto: None })), focus62: crate::dlg::Focus::new(0) })
+        Box::new(KbEdit { st: Rc::new(RefCell::new(KbState::new(path, defs, 0))), focus62: crate::dlg::Focus::new(0) })
     }
 }
 
@@ -570,17 +606,15 @@ impl Screen for KbEdit {
             Input::Func(Func::PgDn) => st.borrow_mut().sel = (idx + 10).min(n.saturating_sub(1)),
             Input::Func(Func::PgUp) => st.borrow_mut().sel = idx.saturating_sub(10),
             Input::Func(Func::Exit) => {
-                save(wp, &st);
-                return Outcome::Close;
+                return if save(wp, &st) { Outcome::Close } else { Outcome::Keep };
             }
             Input::Func(Func::Cancel) | Input::Char('0') => {
                 if st.borrow().modified {
                     return Outcome::Push(YesNo::new("Save changes to the keyboard?", true, move |wp, yes| {
-                        if yes {
-                            save(wp, &st);
+                        // close the edit screen too (not if it could not be written)
+                        if !yes || save(wp, &st) {
+                            wp.screens.pop();
                         }
-                        // close the edit screen too
-                        wp.screens.pop();
                         None
                     }));
                 }
@@ -619,7 +653,13 @@ impl Screen for KbEdit {
                         let path = crate::macros::macro_path(wp, &name);
                         let b = st.borrow();
                         let d = &b.defs[idx];
-                        if let Err(e) = std::fs::write(&path, crate::wpm::encode_wpm(&d.desc, &d.words)) {
+                        // a macro of 6.x as it is, a command of 6.x as a macro of 6.x
+                        let bytes = match &d.six {
+                            Some(Six::Macro(m)) => m.clone(),
+                            Some(Six::Word(v)) => crate::mac6::encode(&crate::wpk::word6_name(*v)),
+                            None => crate::wpm::encode_wpm(&d.desc, &d.words),
+                        };
+                        if let Err(e) = std::fs::write(&path, bytes) {
                             wp.flash(&format!("ERROR: {e}"));
                         }
                         None
@@ -636,11 +676,24 @@ impl Screen for KbEdit {
                             wp.flash(&format!("ERROR: File not found -- {}", crate::macros::macro_file_name(&name)));
                             return None;
                         };
+                        // a keyboard of 6.x takes a macro of 6.x as it is
+                        let six = st.borrow().v6.then(|| std::fs::read(&p).ok()).flatten().filter(|d| matches!(crate::mac6::kind_of(d), crate::mac6::Kind::Wp6(_) | crate::mac6::Kind::Compiled));
+                        if let Some(m) = six {
+                            let k = def_for(&st, key, false);
+                            let mut b = st.borrow_mut();
+                            b.defs[k].words = vec![];
+                            b.defs[k].six = Some(Six::Macro(m));
+                            b.defs[k].desc = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                            b.sel = k;
+                            b.modified = true;
+                            return None;
+                        }
                         match crate::wpm::load_wpm(&p) {
                             Ok(f) => {
                                 let k = def_for(&st, key, false);
                                 let mut b = st.borrow_mut();
                                 b.defs[k].words = f.words.into_iter().filter(|&w| w != 0x000D).collect();
+                                b.defs[k].six = None;
                                 b.defs[k].desc = f.description;
                                 b.sel = k;
                                 b.modified = true;
@@ -715,7 +768,38 @@ fn map_key(row: usize, col: usize) -> Option<KeyIn> {
     Some(KeyIn { k: K::Char(c), m: Mods { shift: false, ctrl: *ctrl, alt: *alt } })
 }
 
-/// The one-character action shown under a key in the map.
+/// The one-character action shown under a key in the map: of its
+/// definition, or the key's original action (`None`).
+fn def_char(d: Option<&KeyDef>, v6: bool, key: &KeyIn) -> char {
+    match d {
+        Some(KeyDef { six: Some(Six::Word(_)), .. }) => 'C',
+        Some(KeyDef { six: Some(Six::Macro(_)), .. }) => 'M',
+        Some(d) => map_char(&d.words),
+        None => match original(v6, key) {
+            Some((_, Some(_))) => 'C',
+            Some((w, None)) => map_char(&w),
+            None => ' ',
+        },
+    }
+}
+
+/// The original action of `key`: of 5.1, or of 6.2 for a keyboard of 6.x.
+fn original(v6: bool, key: &KeyIn) -> Option<(Vec<u16>, Option<Six>)> {
+    if v6 {
+        return crate::wpk::default6_def(key);
+    }
+    crate::wpk::default_word(key).filter(|&w| w != 0xFFFF).map(|w| (vec![w], None))
+}
+
+/// The name of the original action of `key` (Map: the key under the cursor).
+fn original_name(v6: bool, key: &KeyIn) -> Option<String> {
+    match original(v6, key)? {
+        (_, Some(Six::Word(v))) => Some(crate::wpk::word6_name(v)),
+        (w, None) if !w.is_empty() && w != [0] => Some(if w.len() == 1 { word_name(w[0]) } else { words_text(&w) }),
+        _ => None,
+    }
+}
+
 fn map_char(words: &[u16]) -> char {
     match words {
         [] => ' ',
@@ -736,7 +820,7 @@ pub struct KbMap {
 
 impl KbMap {
     pub fn open(path: &Path, defs: Vec<KeyDef>) -> Box<dyn Screen> {
-        Box::new(KbMap { st: Rc::new(RefCell::new(KbState { path: path.to_path_buf(), defs, sel: usize::MAX, modified: false, goto: None })), row: 0, col: 0, focus62: crate::dlg::Focus::new(0) })
+        Box::new(KbMap { st: Rc::new(RefCell::new(KbState::new(path, defs, usize::MAX))), row: 0, col: 0, focus62: crate::dlg::Focus::new(0) })
     }
 
     fn current(&self) -> Option<KeyIn> {
@@ -817,8 +901,7 @@ impl Screen for KbMap {
             Input::Func(Func::Home) => self.col = 0,
             Input::Func(Func::End) => self.col = len(self.row) - 1,
             Input::Func(Func::Exit) => {
-                save(wp, &st);
-                return Outcome::Close;
+                return if save(wp, &st) { Outcome::Close } else { Outcome::Keep };
             }
             Input::Func(Func::Cancel) | Input::Char('0') => return Outcome::Close,
             // 1 Key: the next key pressed gives its original action
@@ -826,9 +909,10 @@ impl Screen for KbMap {
                 let Some(target) = self.current() else { return Outcome::Keep };
                 return Outcome::Push(key_prompt("Key:", move |_wp, key| {
                     let k = def_for(&st, target, true);
-                    let w = crate::wpk::default_word(&key).filter(|&w| w != 0xFFFF).map(|w| vec![w]).unwrap_or_default();
                     let mut b = st.borrow_mut();
+                    let (w, six) = original(b.v6, &key).unwrap_or_default();
                     b.defs[k].words = w;
+                    b.defs[k].six = six;
                     b.modified = true;
                     None
                 }));
@@ -848,6 +932,7 @@ impl Screen for KbMap {
                     let k = def_for(&st, target, true);
                     let mut b = st.borrow_mut();
                     b.defs[k].words = vec![w];
+                    b.defs[k].six = None;
                     b.modified = true;
                     None
                 }));
@@ -884,14 +969,10 @@ impl Screen for KbMap {
                 let x = 17 + c;
                 let key = map_key(r, c).unwrap();
                 let def = s.defs.iter().find(|d| d.key == key);
-                let words = match def {
-                    Some(d) => d.words.clone(),
-                    None => crate::wpk::default_word(&key).filter(|&w| w != 0xFFFF).map(|w| vec![w]).unwrap_or_default(),
-                };
                 let sel = r == self.row && c == self.col;
                 let sty = if sel { wp.theme.block } else { st };
                 g.put(x, *row, ch, sty);
-                let a = map_char(&words);
+                let a = def_char(def, s.v6, &key);
                 g.put(x, row + 1, a, if def.is_some() { hi } else { st });
                 wp.hit(*row, x, x + 1, HitAction::Select(r * 100 + c));
                 wp.hit(row + 1, x, x + 1, HitAction::Select(r * 100 + c));
@@ -907,8 +988,8 @@ impl Screen for KbMap {
                 let a: String = action_text(d).chars().take(16).collect();
                 g.text(17, 21, &a, st);
                 g.text(35, 21, &d.desc, st);
-            } else if let Some(w) = crate::wpk::default_word(&key).filter(|&w| w != 0xFFFF && w != 0) {
-                g.text(17, 21, &word_name(w), st);
+            } else if let Some(n) = original_name(s.v6, &key) {
+                g.text(17, 21, &n.chars().take(16).collect::<String>(), st);
                 g.text(35, 21, "(original)", st);
             }
         }
@@ -973,7 +1054,7 @@ mod tests {
     #[test]
     fn map_screen_draws() {
         let mut wp = Wp::new(80, 25);
-        wp.push(KbMap::open(Path::new("X.WPK"), vec![KeyDef { key: KeyIn { k: K::Char('q'), m: Mods { alt: true, ..Default::default() } }, words: vec![b'@' as u16], desc: "at".into() }]));
+        wp.push(KbMap::open(Path::new("X.WPK"), vec![KeyDef::new(KeyIn { k: K::Char('q'), m: Mods { alt: true, ..Default::default() } }, vec![b'@' as u16], "at")]));
         let mut g = Grid::new(80, 25, wp.theme.normal);
         wp.draw(&mut g);
         let row5: String = (0..80).map(|c| g.get(c, 5).unwrap().ch).collect();

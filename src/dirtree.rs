@@ -33,7 +33,13 @@ pub struct Tree {
     other: Option<String>,
     /// typing a name to go to
     search: Option<String>,
+    /// (6.x box) the place with the focus: the tree, the five choices,
+    /// Print Tree, Cancel (`PLACES`)
+    focus: dlg::Focus,
 }
+
+/// The places of the focus in the box of 6.x.
+const PLACES: usize = 8;
 
 /// The directories in `dir`, by name (links to directories too).
 pub fn subdirs(dir: &Path) -> Vec<PathBuf> {
@@ -55,7 +61,7 @@ fn root_of(dir: &Path) -> PathBuf {
 }
 
 pub fn open(dir: &Path, done: Done) -> Box<dyn Screen> {
-    let mut t = Tree { nodes: Vec::new(), cur: 0, done: Some(done), other: None, search: None };
+    let mut t = Tree { nodes: Vec::new(), cur: 0, done: Some(done), other: None, search: None, focus: dlg::Focus::new(0) };
     t.show(dir);
     Box::new(t)
 }
@@ -197,6 +203,25 @@ impl Screen for Tree {
                 }
             }
         }
+        // (6.x box) the focus: Tab and Shift-Tab go from the tree to the
+        // choices and the buttons and round; away from the tree the arrows
+        // move it too; Enter or Space acts on the place that has it
+        if dlg::on() && wp.cols >= 60 && wp.rows >= 14 {
+            let at = self.focus.at;
+            if matches!(i, Input::Func(Func::Tab | Func::MarRel)) || at != 0 && dlg::focus_step(i).is_some() {
+                self.focus.key(i, PLACES);
+                return Outcome::Keep;
+            }
+            if at != 0 && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+                self.focus.at = 0;
+                let k = match at {
+                    1..=5 => Input::Char(COMMANDS[at - 1].0.to_ascii_lowercase()),
+                    6 => Input::Func(Func::Print),
+                    _ => Input::Func(Func::Cancel),
+                };
+                return self.input(wp, &k);
+            }
+        }
         let page = wp.rows.saturating_sub(10).max(1);
         let last = self.nodes.len() - 1;
         match i {
@@ -268,6 +293,7 @@ impl Screen for Tree {
             wp.hit(row, lx, if boxed { lx + lw } else { e.max(lx + 20) }, HitAction::Select(k));
         }
         g.cursor = Some((lx, ly + self.cur - top));
+        let fo = if boxed { self.focus } else { dlg::Focus::new(0) };
         let by = if boxed { y + h - 2 } else { g.rows - 1 };
         let typing = match (&self.other, &self.search) {
             (Some(t), _) => Some(format!("Drive or directory: {t}")),
@@ -277,11 +303,20 @@ impl Screen for Tree {
         if boxed {
             let cx = lx + lw + 4;
             for (r, (k, l)) in COMMANDS.iter().enumerate() {
-                dlg::choice(wp, g, cx, ly + 2 + r, *k, l, r == 0);
+                dlg::choice_focus(wp, g, cx, ly + 2 + r, *k, l, r == 0, fo.is(r + 1));
+                if fo.is(r + 1) {
+                    g.cursor = Some((cx + 3, ly + 2 + r));
+                }
             }
-            let e = g.text(cx, ly + 8, "Print Tree Shft+F7", st);
+            let e = g.text(cx, ly + 8, "Print Tree Shft+F7", if fo.is(6) { sel } else { st });
             wp.hit(ly + 8, cx, e, HitAction::Input(Input::Func(Func::Print)));
-            dlg::button(wp, g, (x + w).saturating_sub(11), by, "Cancel", false, Input::Func(Func::Cancel));
+            let bx = (x + w).saturating_sub(11);
+            dlg::button(wp, g, bx, by, "Cancel", fo.is(7), Input::Func(Func::Cancel));
+            match fo.at {
+                6 => g.cursor = Some((cx, ly + 8)),
+                7 => g.cursor = Some((bx + 1, by)),
+                _ => {}
+            }
             match typing {
                 Some(t) => g.cursor = Some((g.text(x + 3, by, &t, st), by)),
                 None => {
@@ -342,7 +377,7 @@ mod tests {
     }
 
     fn tree(dir: &Path) -> Tree {
-        let mut t = Tree { nodes: Vec::new(), cur: 0, done: None, other: None, search: None };
+        let mut t = Tree { nodes: Vec::new(), cur: 0, done: None, other: None, search: None, focus: dlg::Focus::new(0) };
         t.show(dir);
         t
     }

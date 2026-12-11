@@ -186,7 +186,7 @@ mod tests {
         assert!(has_chosen(&g) && has_letters(&g), "{}", text(&g));
         // its button between parentheses, the chosen one in reverse
         let t = text(&g);
-        let (r, line) = t.lines().enumerate().find(|(_, l)| l.contains("( Close )")).unwrap_or_else(|| panic!("{t}"));
+        let (r, line) = t.lines().enumerate().find(|(_, l)| l.contains("( OK )")).unwrap_or_else(|| panic!("{t}"));
         let c = line.chars().position(|c| c == '(').unwrap();
         let cell = |k: usize| g.cells[r * g.cols + c + k];
         assert!(cell(0).bg == pal::BLACK && cell(2).bg == pal::WHITE && cell(2).fg == pal::BLACK && cell(8).bg == pal::BLACK, "{t}");

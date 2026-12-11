@@ -190,6 +190,14 @@ impl Screen for DirPrompt {
         true
     }
     fn take_file(&mut self, wp: &mut Wp, path: &str, select: bool) -> Outcome {
+        // (6.x: the new default directory from the box Change Default Directory)
+        if let Some(spec) = path.strip_prefix(crate::chdir62::NEW_DIR) {
+            self.text = spec.chars().collect();
+            self.first = true;
+            self.drop = None;
+            self.focus62 = crate::dlg::Focus::new(0);
+            return Outcome::Keep;
+        }
         // (QuickList, Select on a file: it is retrieved, as before)
         let p = normalize(&wp.resolve_path(path));
         if select && !path.contains(['*', '?']) && p.is_file() {
@@ -248,6 +256,16 @@ impl Screen for DirPrompt {
                 wp.last_list = None;
                 return Outcome::Keep;
             }
+        }
+        // (6.x, as in 6.2: typing goes nowhere while the focus is on a button)
+        if crate::dlg::on() && self.focus62.at != 0 && crate::open62::types_into_field(i) {
+            return Outcome::Keep;
+        }
+        // (6.x: "=" in the field opens the box Change Default Directory over
+        // this one: in 6.2 wherever the cursor stands in the field, so that
+        // "=" cannot be typed there)
+        if crate::dlg::on() && *i == Input::Char('=') && !self.change_default {
+            return Outcome::Push(crate::chdir62::open(wp));
         }
         let first = std::mem::replace(&mut self.first, false);
         match i {
@@ -338,7 +356,7 @@ impl Screen for DirPrompt {
         };
         let c = g.text(0, row, label, st);
         let s: String = self.text.iter().collect();
-        let avail = g.cols - c - 1;
+        let avail = g.cols.saturating_sub(c + 1);
         let shown: String = if s.chars().count() > avail { s.chars().skip(s.chars().count() - avail).collect() } else { s.clone() };
         let end = g.text(c, row, &shown, st);
         if self.first && !self.change_default {
@@ -926,7 +944,7 @@ impl FileList {
             None => format!("Directory {head}"),
         };
         let x = if dtitle.chars().count() + 20 < g.cols { 20 } else { 0 };
-        let dshow: String = dtitle.chars().take(g.cols - x).collect();
+        let dshow: String = dtitle.chars().take(g.cols.saturating_sub(x)).collect();
         g.text(x, 0, &dshow, hst);
         let docsize = wp.ed_ref().doc.plain_text(0, wp.ed_ref().doc.len()).len();
         let (free, _total) = crate::sys::disk_space(&self.dir).unwrap_or((0, 0));
@@ -1155,7 +1173,7 @@ impl Screen for Look {
         g.clear(st);
         g.text(0, 0, &self.title, st);
         g.fill_row(1, 0, g.cols, '─', st);
-        for (r, l) in self.lines.iter().skip(self.top).take(g.rows - 3).enumerate() {
+        for (r, l) in self.lines.iter().skip(self.top).take(g.rows.saturating_sub(3)).enumerate() {
             g.text(1, 2 + r, l, st);
         }
         g.text(0, g.rows - 1, "Look: 1 Next Doc; 2 Prev Doc: 0", st);

@@ -161,6 +161,12 @@ pub struct ViewDoc {
     geom: Cell<Geom>,
     /// Home pressed once or twice before an arrow (as in the document)
     home: u8,
+    /// the page shown first: leaving from another page puts the cursor
+    /// at the top of that one (as 5.1)
+    start: usize,
+    /// the number of each page as the document numbers it (a New Page
+    /// Number counts on from its number)
+    nums: Vec<u32>,
 }
 
 impl ViewDoc {
@@ -168,12 +174,45 @@ impl ViewDoc {
         let pages = crate::print::pages_of(wp);
         let idx = (page as usize).saturating_sub(1).min(pages.len().saturating_sub(1));
         let booklet = crate::pagex::booklet() && crate::pagex::booklet_paper(&wp.ed_ref().layout).is_some();
-        ViewDoc::of(pages, if booklet { 0 } else { idx }, booklet, wp.cols, wp.rows)
+        let infos = {
+            let e = wp.ed();
+            e.ensure_layout();
+            crate::fmt::page_infos(&e.doc, &e.layout)
+        };
+        let mut v = ViewDoc::of(pages, if booklet { 0 } else { idx }, booklet, wp.cols, wp.rows);
+        // (sheets of labels and of a booklet count by sheet)
+        if !booklet && !infos.is_empty() && v.pages.len() >= infos.len() {
+            let last = infos[infos.len() - 1].num;
+            v.nums = (0..v.pages.len()).map(|k| infos.get(k).map_or(last + (k + 1 - infos.len()) as u32, |i| i.num)).collect();
+        }
+        v
+    }
+
+    /// The number of page `k` as the document numbers it.
+    fn num(&self, k: usize) -> u32 {
+        self.nums.get(k).copied().or_else(|| self.pages.get(k).map(|p| p.number)).unwrap_or(1)
+    }
+
+    /// Leaving: on another page than the one shown first, the cursor goes
+    /// to the top of the page shown (as 5.1).
+    fn leave(&self, wp: &mut Wp) {
+        if self.page == self.start || self.booklet {
+            return;
+        }
+        let Some(n) = self.pages.get(self.page).map(|p| p.number) else { return };
+        let e = wp.ed();
+        e.ensure_layout();
+        // (sheets of labels hold several pages: no page of the text to go to)
+        if self.pages.len() < e.layout.pages as usize {
+            return;
+        }
+        e.goto_page(n);
     }
 
     fn of(pages: Vec<Page>, page: usize, booklet: bool, cols: usize, rows: usize) -> ViewDoc {
         let geom = Cell::new(Geom { w: cols * 13, h: rows * 26, ch: 26, cols, rows });
-        ViewDoc { pages, page, mode: Mode::Full, scroll_y: 0, scroll_x: 0, booklet, sub: Sub::None, black_white: false, note: None, geom, home: 0 }
+        let nums = pages.iter().map(|p| p.number).collect();
+        ViewDoc { pages, page, mode: Mode::Full, scroll_y: 0, scroll_x: 0, booklet, sub: Sub::None, black_white: false, note: None, geom, home: 0, start: page, nums }
     }
 
     /// The rows the menu bar and the Button Bar take (6.x interface).
@@ -209,7 +248,7 @@ impl ViewDoc {
                 l.scale = fit(2, 1);
                 let (pw, ph) = size(page, l.scale);
                 // even on the left, odd on the right
-                let (lf, rt) = if page.number % 2 == 0 { (Some(self.page), (self.page + 1 < self.pages.len()).then_some(self.page + 1)) } else { (self.page.checked_sub(1), Some(self.page)) };
+                let (lf, rt) = if self.num(self.page) % 2 == 0 { (Some(self.page), (self.page + 1 < self.pages.len()).then_some(self.page + 1)) } else { (self.page.checked_sub(1), Some(self.page)) };
                 let x0 = (aw - (pw * 2 + GAP)) / 2;
                 if let Some(k) = lf {
                     l.pages.push((k, x0, PAD, pw, ph));
@@ -438,7 +477,7 @@ impl ViewDoc {
                 if let Ok(n) = text.parse::<usize>() {
                     if goto {
                         // the page with this number, else the n-th page
-                        let k = self.pages.iter().position(|p| p.number as usize == n).unwrap_or(n.saturating_sub(1));
+                        let k = (0..self.pages.len()).find(|&k| self.num(k) as usize == n).unwrap_or(n.saturating_sub(1));
                         self.go(k);
                     } else if n >= 1 {
                         self.set_mode(Mode::Thumbs(n.min(255) as u32));
@@ -501,8 +540,10 @@ impl ViewDoc {
             Input::Func(Func::Right | Func::Down) if thumbs => self.go(self.page + 1),
             Input::Func(Func::Left | Func::Up) if thumbs => self.go(self.page.saturating_sub(1)),
             Input::Func(Func::Enter) if thumbs => self.set_mode(Mode::Full),
-            Input::Func(Func::Down) => self.scroll_y += 60,
-            Input::Func(Func::Up) => self.scroll_y = (self.scroll_y - 60).max(0),
+            Input::Func(Func::Down) => self.arrow(wp, true),
+            Input::Func(Func::Up) => self.arrow(wp, false),
+            // Ctrl-minus (Ctrl-+ and Ctrl-Shift-minus come by `zoom`)
+            Input::Func(Func::SoftHyphen) => return self.cmd(wp, Cmd::Out),
             Input::Func(Func::Right) => self.scroll_x += 60,
             Input::Func(Func::Left) => self.scroll_x = (self.scroll_x - 60).max(0),
             Input::Func(Func::ScreenDown) => self.scroll_y += 400,
@@ -537,6 +578,37 @@ impl ViewDoc {
         Outcome::Keep
     }
 
+    /// Up/Down: a page taller than the window scrolls; at its bottom (or
+    /// top), or when the page is seen whole, the next (or previous) page,
+    /// from its top (or bottom).
+    fn arrow(&mut self, wp: &Wp, down: bool) {
+        let max = self.max_scroll_y(wp);
+        let y = self.scroll_y.clamp(0, max);
+        let last = self.pages.len().saturating_sub(1);
+        if down && y < max {
+            self.scroll_y = (y + 60).min(max);
+        } else if !down && y > 0 {
+            self.scroll_y = (y - 60).max(0);
+        } else if down && self.page < last {
+            self.go(self.page + self.step());
+        } else if !down && self.page > 0 {
+            self.go(self.page.saturating_sub(self.step()));
+            self.scroll_y = self.max_scroll_y(wp);
+        } else {
+            self.scroll_y = y;
+        }
+    }
+
+    /// One step of the zoom: in (1), out (-1), the whole page (0).
+    fn zoom_step(&mut self, wp: &mut Wp, delta: i32) {
+        let c = match delta {
+            0 => Cmd::Reset,
+            d if d > 0 => Cmd::In,
+            _ => Cmd::Out,
+        };
+        self.cmd(wp, c);
+    }
+
     fn mode_name(&self) -> &'static str {
         match self.mode {
             Mode::Zoom(_) => "Zoom",
@@ -545,13 +617,7 @@ impl ViewDoc {
             Mode::Thumbs(_) => "Thumbnails",
         }
     }
-}
-
-impl Screen for ViewDoc {
-    fn full_screen(&self) -> bool {
-        true
-    }
-    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+    fn input_here(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         self.note = None;
         match self.sub.clone() {
             Sub::None => self.main_input(wp, i),
@@ -574,6 +640,17 @@ impl Screen for ViewDoc {
                 self.cmd(wp, c)
             }
             Sub::Zoom => {
+                // the arrows (and + -) zoom step by step and the line stays
+                let step = match i {
+                    Input::Func(Func::Up) | Input::Char('+' | '=') => 1,
+                    Input::Func(Func::Down | Func::SoftHyphen) | Input::Char('-') => -1,
+                    _ => 0,
+                };
+                if step != 0 {
+                    self.zoom_step(wp, step);
+                    self.sub = Sub::Zoom;
+                    return Outcome::Keep;
+                }
                 let c = match i {
                     Input::Char('1' | 'i' | 'I') => Cmd::In,
                     Input::Char('2' | 'o' | 'O') => Cmd::Out,
@@ -588,6 +665,54 @@ impl Screen for ViewDoc {
                 self.cmd(wp, c)
             }
         }
+    }
+}
+
+impl Screen for ViewDoc {
+    fn full_screen(&self) -> bool {
+        true
+    }
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        let out = self.input_here(wp, i);
+        if matches!(out, Outcome::Close | Outcome::CloseAll) {
+            self.leave(wp);
+        }
+        out
+    }
+    fn zoom(&mut self, wp: &mut Wp, delta: i32) -> bool {
+        let keep = self.sub == Sub::Zoom;
+        if matches!(self.sub, Sub::None | Sub::Zoom) {
+            self.note = None;
+            self.zoom_step(wp, delta);
+            if keep {
+                self.sub = Sub::Zoom;
+            }
+        }
+        // (the letters of the screen keep their size meanwhile)
+        true
+    }
+    fn wheel(&mut self, wp: &mut Wp, n: i32) -> bool {
+        if self.sub == Sub::Zoom {
+            for _ in 0..n.unsigned_abs().min(10) {
+                self.zoom_step(wp, n.signum());
+            }
+            self.sub = Sub::Zoom;
+            return true;
+        }
+        if self.sub != Sub::None {
+            return false;
+        }
+        self.note = None;
+        self.home = 0;
+        let f = if n < 0 { Func::Down } else { Func::Up };
+        for _ in 0..n.unsigned_abs().min(10) {
+            // a notch: a page when it is seen whole, else three lines' worth
+            let k = if self.max_scroll_y(wp) == 0 { 1 } else { 3 };
+            for _ in 0..k {
+                self.main_input(wp, &Input::Func(f));
+            }
+        }
+        true
     }
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
         if n < CELL {
@@ -625,7 +750,7 @@ impl Screen for ViewDoc {
         let row = g.rows - 1;
         let six = crate::dlg::on();
         let top = self.top_rows(wp);
-        let pg = self.pages.get(self.page).map(|p| p.number).unwrap_or(1);
+        let pg = self.num(self.page);
         let right = format!("{}Doc {} Pg {}", if self.booklet { "Booklet sheets  " } else { "" }, wp.cur + 1, pg);
         // the bottom line: what is asked, else the choices (5.1) or the state (6.x)
         let mut cursor = None;
@@ -670,7 +795,11 @@ impl Screen for ViewDoc {
                 g.text(c, row, n, st)
             }
         };
-        if left_end + 1 + right.chars().count() < g.cols {
+        // (5.1 with the extras: the zoom in use too, where there is room)
+        let zoomed = format!("{}%  {right}", self.percent(wp));
+        if !six && crate::dlg::extras() && left_end + 1 + zoomed.chars().count() < g.cols {
+            g.text(g.cols - zoomed.chars().count() - 1, row, &zoomed, st);
+        } else if left_end + 1 + right.chars().count() < g.cols {
             g.text(g.cols - right.chars().count() - 1, row, &right, st);
         } else if left_end + 8 < g.cols {
             let short = format!("Pg {pg}");
@@ -1060,6 +1189,219 @@ mod tests {
         v.input(&mut wp, &Input::Func(Func::AltLetter('f')));
         assert!(matches!(v.input(&mut wp, &Input::Char('c')), Outcome::Close));
         crate::dlg::set(false);
+    }
+
+    /// A document of four pages (aaa, bbb, ccc, ddd), its numbering
+    /// starting at `start` when given.
+    fn four_pages(start: Option<u32>) -> Wp {
+        use crate::doc::{Code, El};
+        let mut wp = Wp::new(80, 25);
+        let mut els = vec![];
+        if let Some(n) = start {
+            els.push(El::Code(Code::PageNumber(n)));
+        }
+        for (k, w) in ["aaa", "bbb", "ccc", "ddd"].iter().enumerate() {
+            if k > 0 {
+                els.push(El::Code(Code::HPg));
+            }
+            els.extend(w.chars().map(El::Ch));
+        }
+        let e = wp.ed();
+        e.doc.els = els;
+        e.cursor = 0;
+        e.relayout();
+        wp
+    }
+
+    fn cursor_page(wp: &mut Wp) -> u32 {
+        crate::print::current_page(wp)
+    }
+
+    /// Issue 23: leaving the preview on another page puts the cursor at the
+    /// top of that page (as 5.1); leaving on the page it opened on moves
+    /// nothing.
+    #[test]
+    fn leaving_goes_to_the_page_shown() {
+        crate::dlg::set(false);
+        let mut wp = four_pages(None);
+        // the cursor in the middle of "bbb" stays there when nothing is paged
+        let b = wp.ed_ref().doc.els.iter().position(|e| *e == crate::doc::El::Ch('b')).unwrap() + 1;
+        wp.ed().cursor = b;
+        let pg = cursor_page(&mut wp);
+        let mut v = ViewDoc::new(&mut wp, pg);
+        assert_eq!(v.page, 1);
+        keys(&mut v, &mut wp, "2");
+        assert!(matches!(v.input(&mut wp, &Input::Func(Func::Exit)), Outcome::CloseAll));
+        assert_eq!(wp.ed_ref().cursor, b);
+        // to page 4 and back out with Esc (to the Print menu): page 4, at its top
+        let pg = cursor_page(&mut wp);
+        let mut v = ViewDoc::new(&mut wp, pg);
+        v.input(&mut wp, &Input::Func(Func::PgDn));
+        v.input(&mut wp, &Input::Func(Func::PgDn));
+        assert!(matches!(v.input(&mut wp, &Input::Func(Func::Cancel)), Outcome::Close));
+        assert_eq!(cursor_page(&mut wp), 4);
+        assert_eq!(wp.ed_ref().doc.els[wp.ed_ref().cursor], crate::doc::El::Ch('d'));
+        // Go To page 1, F7: the top of the document
+        let pg = cursor_page(&mut wp);
+        let mut v = ViewDoc::new(&mut wp, pg);
+        v.input(&mut wp, &Input::Func(Func::GoTo));
+        keys(&mut v, &mut wp, "1");
+        v.input(&mut wp, &Input::Func(Func::Enter));
+        v.input(&mut wp, &Input::Func(Func::Exit));
+        assert_eq!(wp.ed_ref().cursor, 0);
+        // 6.x: File, Close does the same
+        crate::dlg::set(true);
+        let pg = cursor_page(&mut wp);
+        let mut v = ViewDoc::new(&mut wp, pg);
+        v.input(&mut wp, &Input::Func(Func::PgDn));
+        v.input(&mut wp, &Input::Func(Func::AltLetter('f')));
+        assert!(matches!(v.input(&mut wp, &Input::Char('c')), Outcome::Close));
+        assert_eq!(cursor_page(&mut wp), 2);
+        crate::dlg::set(false);
+    }
+
+    /// Issue 23: a document numbered from 30 shows "Pg 30" and Go To takes
+    /// the document's numbers (as 5.1).
+    #[test]
+    fn page_numbers_of_the_document() {
+        crate::dlg::set(false);
+        crate::dlg::set_extras(false);
+        let mut wp = four_pages(Some(30));
+        let mut v = ViewDoc::new(&mut wp, 1);
+        assert!(bottom(&v, &wp).ends_with("Doc 1 Pg 30"), "{}", bottom(&v, &wp));
+        v.input(&mut wp, &Input::Func(Func::PgDn));
+        assert!(bottom(&v, &wp).ends_with("Doc 1 Pg 31"), "{}", bottom(&v, &wp));
+        v.input(&mut wp, &Input::Func(Func::GoTo));
+        keys(&mut v, &mut wp, "33");
+        v.input(&mut wp, &Input::Func(Func::Enter));
+        assert_eq!(v.page, 3);
+        assert!(bottom(&v, &wp).ends_with("Doc 1 Pg 33"), "{}", bottom(&v, &wp));
+        // Facing Pages: the even number (30) on the left
+        keys(&mut v, &mut wp, "4");
+        v.page = 0;
+        let l = v.lay(v.geom.get(), 0);
+        assert_eq!(l.pages.iter().map(|p| p.0).collect::<Vec<_>>(), [0, 1]);
+        // and a document without the code counts from 1
+        let mut wp = four_pages(None);
+        let v = ViewDoc::new(&mut wp, 3);
+        assert!(bottom(&v, &wp).ends_with("Doc 1 Pg 3"), "{}", bottom(&v, &wp));
+        crate::dlg::set_extras(true);
+    }
+
+    /// Issue 23: Ctrl-+ / Ctrl-minus zoom the pages step by step (not the
+    /// letters of the screen); in the Zoom line Up and Down step on and
+    /// the line stays until another choice.
+    #[test]
+    fn zoom_that_repeats() {
+        crate::dlg::set(false);
+        crate::dlg::set_extras(true);
+        let mut wp = Wp::new(80, 25);
+        let size = wp.settings.zoom_px;
+        let mut v = view(&wp, 3);
+        bottom(&v, &wp);
+        let full = v.percent(&wp);
+        assert!(v.zoom(&mut wp, 1));
+        assert_eq!(v.mode, Mode::Zoom(full + full.div_ceil(4)));
+        v.zoom(&mut wp, 1);
+        let Mode::Zoom(z2) = v.mode else { panic!() };
+        assert!(z2 > full + full.div_ceil(4));
+        // Ctrl-minus (the soft hyphen key) and Ctrl-Shift-minus: out
+        v.input(&mut wp, &Input::Func(Func::SoftHyphen));
+        v.zoom(&mut wp, -1);
+        assert!(matches!(v.mode, Mode::Zoom(z) if z < z2), "{:?}", v.mode);
+        // Ctrl-0: the whole page
+        v.zoom(&mut wp, 0);
+        assert_eq!(v.mode, Mode::Full);
+        assert_eq!(wp.settings.zoom_px, size);
+        // through the Wp: the screen on top takes the zoom
+        wp.push(Box::new(view(&wp, 3)));
+        assert!(wp.screen_zoom(1));
+        wp.screens.clear();
+        assert!(!wp.screen_zoom(1));
+        // 6 Zoom, then Up Up Up Down: the line stays, the zoom shows on it
+        keys(&mut v, &mut wp, "1");
+        keys(&mut v, &mut wp, "6");
+        for f in [Func::Up, Func::Up, Func::Up, Func::Down] {
+            v.input(&mut wp, &Input::Func(f));
+            assert_eq!(v.sub, Sub::Zoom);
+        }
+        let Mode::Zoom(z) = v.mode else { panic!() };
+        assert_eq!(z, 158);
+        let b = bottom(&v, &wp);
+        assert!(b.starts_with("Zoom: 1 In; 2 Out; 3 Area; 4 Select Area; 5 Reset: 0") && b.ends_with("158%  Doc 1 Pg 1"), "{b}");
+        // the wheel there zooms too
+        v.wheel(&mut wp, 1);
+        assert!(matches!(v.mode, Mode::Zoom(z) if z > 158) && v.sub == Sub::Zoom);
+        // 5 Reset ends it
+        keys(&mut v, &mut wp, "5");
+        assert_eq!((v.mode, v.sub.clone()), (Mode::Full, Sub::None));
+        // the main line unchanged, the zoom where there is room
+        assert!(!bottom(&v, &wp).contains('%') || bottom(&v, &wp).starts_with("1 100%"));
+        let mut g = Grid::new(100, 25, wp.theme.normal);
+        v.draw(&wp, &mut g);
+        let line: String = (0..100).map(|c| g.get(c, 24).unwrap().ch).collect();
+        assert!(line.trim_end().ends_with(&format!("{}%  Doc 1 Pg 1", v.percent(&wp))), "{line}");
+    }
+
+    /// Issue 23: Up and Down scroll a zoomed page and go on over the
+    /// page's end to the next or previous page; a page seen whole goes by
+    /// pages; the wheel does the same.
+    #[test]
+    fn arrows_scroll_across_pages() {
+        crate::dlg::set(false);
+        let mut wp = Wp::new(80, 25);
+        let mut v = view(&wp, 3);
+        bottom(&v, &wp);
+        let k = |v: &mut ViewDoc, wp: &mut Wp, f: Func, n: usize| {
+            for _ in 0..n {
+                v.input(wp, &Input::Func(f));
+            }
+        };
+        // the whole page: Down and Up are the next and previous page
+        k(&mut v, &mut wp, Func::Down, 1);
+        assert_eq!(v.page, 1);
+        k(&mut v, &mut wp, Func::Up, 1);
+        assert_eq!(v.page, 0);
+        k(&mut v, &mut wp, Func::Up, 1);
+        assert_eq!(v.page, 0);
+        // 200%: Down scrolls to the bottom, then the top of the next page
+        keys(&mut v, &mut wp, "2");
+        let max = v.max_scroll_y(&wp);
+        assert!(max > 60);
+        k(&mut v, &mut wp, Func::Down, 1);
+        assert_eq!((v.page, v.scroll_y), (0, 60));
+        k(&mut v, &mut wp, Func::Down, 1000);
+        assert_eq!((v.page, v.scroll_y), (2, max), "the last page stays at its bottom");
+        k(&mut v, &mut wp, Func::Up, (max as usize).div_ceil(60));
+        assert_eq!((v.page, v.scroll_y), (2, 0));
+        // at the top Up goes to the bottom of the previous page
+        k(&mut v, &mut wp, Func::Up, 1);
+        assert_eq!((v.page, v.scroll_y), (1, max));
+        k(&mut v, &mut wp, Func::Down, 1);
+        assert_eq!((v.page, v.scroll_y), (2, 0));
+        // PgUp and PgDn: a page, from its top
+        v.input(&mut wp, &Input::Func(Func::PgUp));
+        assert_eq!((v.page, v.scroll_y), (1, 0));
+        // the wheel: three steps a notch, over the end of the page too
+        v.wheel(&mut wp, -1);
+        assert_eq!((v.page, v.scroll_y), (1, 180));
+        v.wheel(&mut wp, 4);
+        // (3 Ups to the top, 1 to the bottom of page 1, 8 more)
+        assert!(max > 480);
+        assert_eq!((v.page, v.scroll_y), (0, max - 480));
+        // a page seen whole: a page a notch
+        keys(&mut v, &mut wp, "3");
+        v.go(0);
+        v.wheel(&mut wp, -2);
+        assert_eq!(v.page, 2);
+        v.wheel(&mut wp, 1);
+        assert_eq!(v.page, 1);
+        // Facing Pages go by two
+        let mut v = view(&wp, 6);
+        keys(&mut v, &mut wp, "4");
+        bottom(&v, &wp);
+        k(&mut v, &mut wp, Func::Down, 1);
+        assert_eq!(v.page, 2);
     }
 
     /// The pages are painted below the bars and above the bottom line;

@@ -323,6 +323,14 @@ fn clock() -> (i64, i64) {
 }
 
 pub const VARS: &[(&str, SV)] = &[
+    // QuickCorrect's options (Writing Tools)
+    ("CapBeginSentence", |wp| n(wp.settings.ext.qc.capitalize)),
+    ("IrregularCap", |wp| n(wp.settings.ext.qc.two_caps(wp.settings.ext.autocorrect))),
+    ("SingleSpaceInSentence", |wp| n(wp.settings.ext.qc.double_space)),
+    ("EndOfSentenceSpacing", |wp| n(wp.settings.ext.qc.sentence)),
+    ("UseRegQuotesWithNumbers", |wp| n(wp.settings.ext.qc.regular_numbers)),
+    // QuickFormat is waiting for the text to take the format (not in the manual)
+    ("QuickFormatMode", |_| n(u8::from(crate::extras::quick_armed().is_some()))),
     // ---- the cursor: where it is, what stands beside it
     ("LeftChar", |wp| {
         let e = wp.ed_ref();
@@ -547,6 +555,9 @@ pub const VARS: &[(&str, SV)] = &[
     ("PathBackup", |wp| dir(&wp.settings.backup_dir())),
     ("PathMacroPersonal", |wp| wp.macro_dirs.first().map_or(s(""), |p| dir(p))),
     ("PathSetfile", |_| dir(&crate::settings::config_dir())),
+    // (not in the manual: the template folder of Setup; no shared one here)
+    ("PathTemplatePersonal", |wp| dir(&crate::templates::dir(wp))),
+    ("PathTemplateShared", |_| s("")),
     ("PathShared", |_| std::env::current_exe().ok().and_then(|p| p.parent().map(dir)).unwrap_or(s(""))),
     ("PathUnshared", |_| dir(&std::env::temp_dir())),
     ("PathWritingToolsPersonal", |_| dir(&crate::settings::config_dir())),
@@ -635,8 +646,8 @@ mod tests {
             run("Type(\"<\"+?DocBlank+?DocModified+?ReadOnlyDoc+?EditScreen+?Substructure+?TypeoverActive+?RevealCodesActive+?MacroPlaying+?MacroRecord+?MacroEdit+?InColumn+?InMath+?InTable+?BlockActive+\"/\"+?Name+\"/\"+?Path+\">\") Typeover(On!) RevealCodes(On!) Type(\"<\"+?TypeoverActive+?RevealCodesActive+?DocBlank+?DocModified+\">\")"),
             "<10010001000000//><1101>"
         );
-        // as the real 6.2 on its 80 x 25 screen
-        assert_eq!(run("Type(\"<\"+?MajorVersion+\"/\"+?MinorVersion+\"/\"+?InterimRelease+\"/\"+?ScreenWide+\"/\"+?ScreenHigh+\"/\"+?Units+\"/\"+?Network+\"/\"+?Direction+\"/\"+?DocNumber+\">\")"), "<6/2/0/79/24/\"/0/0/1>");
+        // as the real 6.2 on its 80 x 25 screen (the inch mark typed as a smart quote, as there)
+        assert_eq!(run("Type(\"<\"+?MajorVersion+\"/\"+?MinorVersion+\"/\"+?InterimRelease+\"/\"+?ScreenWide+\"/\"+?ScreenHigh+\"/\"+?Units+\"/\"+?Network+\"/\"+?Direction+\"/\"+?DocNumber+\">\")"), "<6/2/0/79/24/\u{201d}/0/0/1>");
         assert_eq!(run("IF(?DateMonth>=1 AND ?DateMonth<=12 AND ?DateDay>=1 AND ?DateDay<=31 AND ?DateYear>2024 AND ?DateWeekday<=6 AND ?TimeHour<24 AND ?TimeMinute<60 AND ?TimeSecond<60 AND ?TimeHundredth<100 AND ?Random<1) Type(\"ok\") ENDIF"), "ok");
         // directories end with the separator
         let t = run("Type(?PathBackup) HardReturn Type(?PathSetfile)");

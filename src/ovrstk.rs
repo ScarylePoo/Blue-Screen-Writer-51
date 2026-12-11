@@ -487,6 +487,9 @@ pub struct OvrPrompt {
     other: Option<Other>,
     /// the focus of the 6.x box: 0 the characters, 1 Attributes, 2 OK, 3 Cancel
     focus: crate::dlg::Focus,
+    /// the focus of the box Overstrike Attributes (6.x): its three groups
+    /// and Cancel, or in an open group its choices and Cancel
+    box_focus: crate::dlg::Focus,
 }
 
 pub struct Other {
@@ -499,7 +502,7 @@ pub struct Other {
 impl OvrPrompt {
     pub fn new(edit: bool, init: &str, f: impl FnOnce(&mut Wp, Option<String>) -> Next + 'static) -> OvrPrompt {
         let items = items(init);
-        OvrPrompt { edit, pos: items.len(), items, menu: Menu::None, compose: None, on_done: Some(Box::new(f)), other: None, focus: crate::dlg::Focus::new(0) }
+        OvrPrompt { edit, pos: items.len(), items, menu: Menu::None, compose: None, on_done: Some(Box::new(f)), other: None, focus: crate::dlg::Focus::new(0), box_focus: crate::dlg::Focus::new(3) }
     }
 
     /// The same prompt for another field (see [`Other`]).
@@ -616,12 +619,30 @@ impl Screen for OvrPrompt {
         if self.menu == Menu::None { ScreenKind::Prompt } else { ScreenKind::Menu(0) }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // (6.x, the box Overstrike Attributes) the focus: Tab and the
+        // arrows move it, Enter or Space chooses what has it
+        if self.menu != Menu::None && crate::dlg::on() {
+            let n = self.box_places();
+            if self.box_focus.key(i, n) {
+                return Outcome::Keep;
+            }
+            if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+                let at = self.box_focus.at;
+                let k = if at + 1 >= n { Input::Func(Func::Cancel) } else { Input::Char(char::from(b'1' + at as u8)) };
+                return self.input(wp, &k);
+            }
+        }
         if self.menu != Menu::None {
+            let was = self.menu;
             match i {
                 Input::Char(c) => self.menu_key(*c),
                 // (6.x: a group left with Cancel is the box again)
                 Input::Func(Func::Cancel | Func::Esc) if crate::dlg::on() && self.menu != Menu::Font => self.menu = Menu::Font,
                 _ => self.menu = Menu::None,
+            }
+            // (a box or group opened: the box on Cancel, a group on its first choice)
+            if self.menu != was {
+                self.box_focus = crate::dlg::Focus::new(if self.menu == Menu::Font { 3 } else { 0 });
             }
             return Outcome::Keep;
         }
@@ -651,7 +672,10 @@ impl Screen for OvrPrompt {
             }
             if at > 0 && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
                 match at {
-                    1 => self.menu = Menu::Font,
+                    1 => {
+                        self.menu = Menu::Font;
+                        self.box_focus = crate::dlg::Focus::new(3);
+                    }
                     2 => return self.finish(wp, true),
                     _ => return self.finish(wp, false),
                 }
@@ -676,7 +700,10 @@ impl Screen for OvrPrompt {
                     'U' => self.toggle(Attr::Underline),
                     _ => self.normal(),
                 },
-                Func::Font => self.menu = Menu::Font,
+                Func::Font => {
+                    self.menu = Menu::Font;
+                    self.box_focus = crate::dlg::Focus::new(3);
+                }
                 Func::Compose => self.compose = Some(None),
                 Func::Left => self.pos = self.pos.saturating_sub(1),
                 Func::Right => self.pos = (self.pos + 1).min(self.items.len()),
@@ -776,6 +803,16 @@ impl Screen for OvrPrompt {
 }
 
 impl OvrPrompt {
+    /// The places of the focus of the box Overstrike Attributes.
+    fn box_places(&self) -> usize {
+        1 + match self.menu {
+            Menu::Size => 2,
+            Menu::Rel => SIZE.len() - 2,
+            Menu::Appear => APPEAR.len(),
+            _ => 3,
+        }
+    }
+
     /// 6.x: the box Overstrike Attributes (1 Position, 2 Size, 3 Appearance).
     fn draw_box(&self, wp: &Wp, g: &mut Grid) {
         use crate::dlg::{BOX, MN};
@@ -784,13 +821,21 @@ impl OvrPrompt {
         crate::dlg::frame(g, x, y, w, h, "Overstrike Attributes");
         let groups: [(Menu, char, &str, &[(&str, &str, Attr)], usize, usize, usize); 3] =
             [(Menu::Size, '1', "Position", &SIZE[..2], x + 2, y + 2, 4), (Menu::Rel, '2', "Size", &SIZE[2..], x + 2, y + 6, 7), (Menu::Appear, '3', "Appearance", &APPEAR, x + 26, y + 2, 11)];
-        for (m, key, title, list, gx, gy, gh) in groups {
+        let fo = self.box_focus;
+        let cancel = fo.at + 1 >= self.box_places();
+        g.cursor = Some((x + w - 10, y + h - 2));
+        for (n, (m, key, title, list, gx, gy, gh)) in groups.into_iter().enumerate() {
             crate::dlg::inner(g, gx, gy, 23, gh, "");
             let open = self.menu == m;
             let c = if open { gx + 4 } else { g.text(gx + 1, gy, &format!("{key}. "), MN) };
-            g.text(c, gy, title, if open { MN } else { BOX });
             if self.menu == Menu::Font {
+                crate::dlg::label(g, c, gy, title, fo.is(n));
                 wp.hit(gy, gx, gx + 23, HitAction::Input(Input::Char(key)));
+                if fo.is(n) {
+                    g.cursor = Some((c, gy));
+                }
+            } else {
+                g.text(c, gy, title, if open { MN } else { BOX });
             }
             for (k, l) in list.iter().enumerate() {
                 let row = gy + 1 + k;
@@ -798,10 +843,13 @@ impl OvrPrompt {
                     g.text(gx + 2, row, &format!("{}.", k + 1), MN);
                     wp.hit(row, gx + 1, gx + 22, HitAction::Input(Input::Char(char::from_digit(k as u32 + 1, 10).unwrap_or('0'))));
                 }
-                g.text(gx + 5, row, l.1, BOX);
+                let focused = open && fo.is(k);
+                g.text(gx + 5, row, l.1, if focused { crate::dlg::SEL } else { BOX });
+                if focused {
+                    g.cursor = Some((gx + 5, row));
+                }
             }
         }
-        crate::dlg::button(wp, g, x + w - 11, y + h - 2, "Cancel", true, Input::Func(Func::Cancel));
-        g.cursor = Some((x + w - 10, y + h - 2));
+        crate::dlg::button(wp, g, x + w - 11, y + h - 2, "Cancel", cancel, Input::Func(Func::Cancel));
     }
 }

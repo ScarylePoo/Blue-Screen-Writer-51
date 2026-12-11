@@ -94,6 +94,7 @@ Keys are for the 6.2 interface. "Differences" names only what a 6.2 user would s
 |---|---|---|
 | Undo (Ctrl+Z), Undelete (Esc) | The same keys | Undo goes back many steps. **Edit**, **Redo** puts a step back; **Ctrl-Y** does it too, unless the Ctrl-letter keys of 6.2 are on (then Ctrl-Y is the next document, as in 6.2). |
 | Cut, Copy, Paste | **Ctrl-F4** Move; **Shift-Del**, **Ctrl-Ins**, **Shift-Ins** with the clipboard of your system | Ctrl+X, Ctrl+C and Ctrl+V work when the Ctrl-letter keys of 6.2 are on. Without them, Ctrl-V is Compose, as in 5.1. |
+| Cut and Paste (Ctrl+Del), Copy and Paste (Ctrl+Ins) | The same keys and Edit menu items in the 6.2 interface | With Block on, as in 6.2: Enter puts the text where the cursor is. Without a block Ctrl-Del deletes the word and Ctrl-Ins copies nothing; in the 5.1 interface Ctrl-Ins copies the Block to the clipboard of your system. |
 | Block (Alt+F4), Select | The same; **Shift** with the cursor keys also blocks | |
 | Convert Case | **Shift-F3** with Block on | 1 Uppercase, 2 Lowercase, 3 Initial Caps. |
 | Search, Replace | **F2**, **Shift-F2**, **Alt-F2** | The boxes Search and Search and Replace: Backward, Case Sensitive, Whole Words Only, Extended Search, Confirm Replacement, Limit Number of Matches, Codes (F5) and Specific Codes (Shift-F5). With Case Sensitive off the rule of 5.1 holds: small letters find capitals too, capitals only capitals. Codes with a value: margins, font, font size, justification, line spacing, advance, overstrike. |
@@ -169,7 +170,7 @@ See the table under *The screen* above. **View**, **Screen Setup** (also Shift-F
 | In 6.2 | Here | Differences |
 |---|---|---|
 | Create, Edit | **Alt-F7**, **2**; **Alt-F7** in a table | Table Edit has the 6.2 frame and letters. |
-| Cell, Column, Row, Table Format | **1** to **4** in Table Edit | Appearance and size of the text of a cell or column, justification with decimal align and its position, vertical alignment, number type, lock, ignore when calculating, column width and fixed width, row height, single-line rows and row margins, header rows, position. The boxes are lists of numbered choices, not the panels of 6.2; Use Column is one choice, Header Rows a number. |
+| Cell, Column, Row, Table Format | **1** to **4** in Table Edit | Appearance and size of the text of a cell or column, justification with decimal align and its position, vertical alignment, number type, lock, ignore when calculating, column width and fixed width, row height, single-line rows and row margins, header rows, position. The boxes are lists of numbered choices, not the panels of 6.2; Use Column is one choice. |
 | Lines/Fill | **6** in Table Edit | Seven line styles and a grey shading at once; every line style and a colour under **8** More, fill styles with colours under **F**, **4**. **1** Default Line and **2** Border/Fill for the whole table. |
 | Formulas, Functions, Names, Calculate | **5**, **N**, **A** in Table Edit | 109 functions. In the 6.2 way of calculating, multiplication comes before addition, and a result is shown as it is (5, not 5.00). The Work Like preset sets both; alone they are **Shift-F1**, **L**, **F** and **D**. |
 | Data Fill | **U** AutoFill in Table Edit | |
@@ -237,7 +238,7 @@ Your macros of WordPerfect 6.0 to 6.2 for DOS work here: the program has the mac
 | Play a macro | **Alt-F10**, the name. Or **Tools**, **Macro**, **Play**. A macro of 6.x is recognised by its file, whatever Work Like says. |
 | Record a macro as commands | With the Work Like preset, **Ctrl-F10** records commands. Alone: **Shift-F1**, **L**, **M**, **2**. |
 | Edit a macro | **Home**, **Ctrl-F10**, the name. A command macro opens as text in the macro editor of 6.x. |
-| Use your 6.x macro files | Put them in the macros folder (**Shift-F1**, **5** Location of Files, **2**). The program reads the text of the macro that WordPerfect keeps in the file. A macro that exists in compiled form only cannot be played. |
+| Use your 6.x macro files | Put them in the macros folder (**Shift-F1**, **5** Location of Files, **2**). The program reads the text of the macro that WordPerfect keeps in the file. A macro that exists in compiled form only is read from that form (see [WordPerfect 6 Macros](WordPerfect-6-Macros)). |
 | Turn a 5.1 keystroke macro into commands | **Ctrl-F10**, the name of the macro, **4** Convert to commands. |
 
 What you should know:
@@ -257,10 +258,13 @@ What the keys of such a file do:
 
 - Keys that type a character, and the keys that type a text (as in the Equation keyboard), type it.
 - Keys bound to a command of 6.2 do the same command here: the function keys, the cursor keys, Ctrl-letter commands such as Bold or Paste, the Alt-letter macros (`ALTx.WPM`).
-- Keys bound to a macro of the keyboard play that macro (the macros of 6.x, see [Macros](#macros)). A macro that the file holds only in compiled form cannot be played; the key says so.
+- Keys bound to a macro of the keyboard play that macro (the macros of 6.x, see [Macros](#macros)). A macro that the file holds only in compiled form is read from that form; if it uses something the program cannot read from it, the key names it.
+- Keys bound to a command of 6.2 that has no key of its own here (Line Draw, Screen Left and Right, and others) carry out that command as a macro command would; Alt with a digit does nothing, as in 6.2.
 - Keys the file leaves alone are those of 6.2: F1 Help, Esc Cancel, F3 Switch To (with the original keyboard of Setup: F1 Cancel, F3 Help, Esc Repeat).
 
-When the file binds keys to commands this program does not have, Select names those keys; they keep their usual action. Edit and Map open only keyboards of 5.1 (**2** Create makes one).
+When the file binds keys to commands this program does not have, Select names those keys with the command's number; they keep their usual action.
+
+**Edit, Copy, Rename, Delete and Map** work on keyboards of 6.2 too. Edit lists the keys the file changes, with what they do: a character or a text, the name of a command of 6.2 (for example `GoToDlg`), or `MACRO` with the macro's description. You can change, add and remove keys as in a keyboard of 5.1, give a key a macro of 6.x (**Retrieve Macro**) and save a key's macro as a file. A key that does more than type a text becomes a small macro of 6.x. When you leave Edit with OK, the file is written again **as a keyboard of WordPerfect 6** that WordPerfect 6.2 can read; the macros of the keyboard are kept byte for byte. What the file holds that this program does not show (its other key tables, button bar and other parts, the keys you did not change) stays as it was. The new file is written beside the old one and only then put in its place. The first time a keyboard of 6.2 is saved, the file as it was is kept beside it as `NAME.WPK.original` (rename it to `NAME.WPK` to get it back); the message line says whether a copy was kept. A key whose action cannot be held by a keyboard of 6.x, or a text with characters a keyboard of 6.x cannot hold, is named, and nothing is written.
 
 ## Merge
 
@@ -299,7 +303,7 @@ So that you do not search for them. This list was made again for version 2.0 by 
 | Summary | Choosing which fields a summary has, and their order. |
 | Compare Documents | The choice of comparing by word, phrase, sentence or paragraph. |
 | File Manager | The speedup file for descriptive names; a list of drives in the Directory Tree (the drive is typed). |
-| QuickFinder | Personal and shared index lists in folders of your choice (one list, in the settings folder); Previous Results Levels and the summary fields in the search box (use `/Summary`, `/Author` and the other operators). Indexes made by WordPerfect cannot be used; the program makes its own. |
+| QuickFinder | The creation and revision dates among the summary fields of the search box (File Date Range instead); Directory Tree and QuickList buttons in the box QuickFinder Index Files, File List and QuickList in the box Create Index Definition, Previous and Next there. Indexes made by WordPerfect cannot be used; the program makes its own. |
 | Print | The Print Setup box (**Shift-F1** in Print) and a Print Color choice in the Print box. Rush Job (see below). |
 | Print Preview | Editing its Button Bar. An area is marked with two clicks, not by dragging. |
 | Save | Fast Save is a check box that is remembered and changes nothing. |
@@ -349,8 +353,8 @@ So that you do not search for them. This list was made again for version 2.0 by 
 |---|---|
 | Speller, Thesaurus | The dictionaries and the thesaurus of WordPerfect. The words come from Hunspell dictionaries and LibreOffice thesaurus files. |
 | Document Information | Sentences, average word length, words per sentence, the approximate size of the document. Words, characters, lines, pages and more are there. |
-| Macros | The debugger (`STEP`); commands for the features on this list; macros that exist in compiled form only, without their text. |
-| Keyboards | Editing a keyboard file of 6.x: it can be selected and used (see [Keyboards of 6.2](#keyboards-of-62)), but Edit and Map work only on keyboards of 5.1, which **2** Create makes. Keys bound to a command this program does not have keep their usual action. |
+| Macros | The debugger (`STEP`); commands for the features on this list; in macros that exist in compiled form only, `FOREACH` and the few instructions the program cannot read from that form (the macro then names what it cannot read). |
+| Keyboards | Keys bound to a command this program does not have keep their usual action. A keyboard of 6.2 edited here is written again as one of 6.2; the first original is kept as `NAME.WPK.original` (see [Keyboards of 6.2](#keyboards-of-62)). |
 | Outline | The outline style Legal 2; outline styles in libraries. The definition screen is that of 5.1. |
 | Cross-Reference | References to counters and to captions. |
 | Hypertext | Edit Hypertext Style: the look of a link is fixed. |

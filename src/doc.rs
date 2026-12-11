@@ -858,7 +858,7 @@ impl Default for InitialFormat {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Summary {
     pub descriptive_name: String,
     pub subject: String,

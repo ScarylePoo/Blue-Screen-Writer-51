@@ -218,11 +218,39 @@ pub fn list_rows(g_rows: usize) -> usize {
     if crate::dlg::on() { g_rows.saturating_sub(10).clamp(3, 14) } else { g_rows.saturating_sub(5).max(3) }
 }
 
+/// The focus of a list box of `draw_list_focus` (6.2 interface): the list (0),
+/// the choices (1 …), Close.  Tab and Shift-Tab go round; away from the
+/// list the arrows move it too.  None: not a key of the focus; an empty
+/// list: the focus moved; else the keys that Enter or Space on a choice
+/// (or Close) stand for.
+pub fn focus_key(focus: &mut crate::dlg::Focus, i: &Input, choices: &[(char, &str)], searching: bool) -> Option<Vec<Input>> {
+    use crate::dlg;
+    if !dlg::on() || searching {
+        return None;
+    }
+    let n = choices.len() + 2;
+    let at = focus.at;
+    if matches!(i, Input::Func(Func::Tab | Func::MarRel)) || at != 0 && dlg::focus_step(i).is_some() {
+        focus.key(i, n);
+        return Some(vec![]);
+    }
+    if at == 0 || !matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+        return None;
+    }
+    Some(match choices.get(at - 1) {
+        // (Home,* : Home, then *)
+        Some(('H', l)) if l.starts_with("Home,") => vec![Input::Func(Func::Home), Input::Char('*')],
+        Some((k, _)) => vec![Input::Char(k.to_ascii_lowercase())],
+        None => vec![Input::Func(Func::Exit)],
+    })
+}
+
 /// A list of `rows` with `sel` chosen: in 6.2 a box with the list on the
 /// left and the `choices` on the right; in 5.1 the whole screen with the
-/// `choices` on the last line.  `info` stands under the list.
+/// `choices` on the last line.  `info` stands under the list.  `focus`:
+/// the place with the focus in the box of 6.2 (`focus_key`).
 #[allow(clippy::too_many_arguments)]
-pub fn draw_list(wp: &Wp, g: &mut Grid, title: &str, head: &str, rows: &[String], sel: usize, top: usize, choices: &[(char, &str)], info: &str, search: Option<&str>) {
+pub fn draw_list_focus(wp: &Wp, g: &mut Grid, title: &str, head: &str, rows: &[String], sel: usize, top: usize, choices: &[(char, &str)], info: &str, search: Option<&str>, focus: crate::dlg::Focus) {
     let vis = list_rows(g.rows);
     if crate::dlg::on() {
         use crate::dlg::{self, BOX, MN, SEL};
@@ -234,13 +262,13 @@ pub fn draw_list(wp: &Wp, g: &mut Grid, title: &str, head: &str, rows: &[String]
         dlg::inner(g, x + 2, y + 1, lw, vis + 2, head);
         for (r, row) in rows.iter().enumerate().skip(top).take(vis) {
             let ry = y + 2 + r - top;
-            let t: String = format!(" {row}").chars().take(lw - 2).collect();
+            let t: String = format!(" {row}").chars().take(lw.saturating_sub(2)).collect();
             g.fill_row(ry, x + 3, x + lw + 1, ' ', if r == sel { SEL } else { BOX });
             g.text(x + 3, ry, &t, if r == sel { SEL } else { BOX });
             wp.hit(ry, x + 3, x + lw + 1, HitAction::Select(r));
         }
         for (k, (key, l)) in choices.iter().enumerate() {
-            dlg::choice(wp, g, x + lw + 4, y + 2 + k, *key, l, k == 0);
+            dlg::choice_focus(wp, g, x + lw + 4, y + 2 + k, *key, l, k == 0, focus.is(k + 1));
         }
         let iy = y + vis + 3;
         match search {
@@ -250,11 +278,15 @@ pub fn draw_list(wp: &Wp, g: &mut Grid, title: &str, head: &str, rows: &[String]
                 g.cursor = Some((e, iy));
             }
             None => {
-                g.text(x + 3, iy, &info.chars().take(w - 6).collect::<String>(), BOX);
+                g.text(x + 3, iy, &info.chars().take(w.saturating_sub(6)).collect::<String>(), BOX);
                 g.cursor = Some((x + 3, y + 2 + sel.saturating_sub(top).min(vis - 1)));
             }
         }
-        dlg::button(wp, g, x + w - 11, y + h - 2, "Close", false, Input::Func(Func::Exit));
+        let close = choices.len() + 1;
+        dlg::button(wp, g, x + w - 11, y + h - 2, "Close", focus.is(close), Input::Func(Func::Exit));
+        if search.is_none() && focus.at > 0 {
+            g.cursor = Some(if focus.at == close { (x + w - 10, y + h - 2) } else { (x + lw + 7, y + 1 + focus.at) });
+        }
     } else {
         let st = wp.theme.normal;
         g.clear(st);
@@ -292,6 +324,18 @@ pub fn draw_list(wp: &Wp, g: &mut Grid, title: &str, head: &str, rows: &[String]
 
 fn dlg_len(s: &str) -> usize {
     crate::dlg::width(s)
+}
+
+/// Give `keys` to `s` one after the other (what a choice with the focus
+/// stands for); stops at the first that does more than keep the screen.
+pub fn feed(s: &mut dyn Screen, wp: &mut Wp, keys: Vec<Input>) -> Outcome {
+    for k in keys {
+        match s.input(wp, &k) {
+            Outcome::Keep => {}
+            o => return o,
+        }
+    }
+    Outcome::Keep
 }
 
 /// The moves common to the lists: arrows, pages, Home/End; Name Search
@@ -342,6 +386,7 @@ pub struct FontFilter {
     top: usize,
     search: Option<String>,
     home: bool,
+    focus: crate::dlg::Focus,
 }
 
 const FILTER_KEYS: [(char, &str); 3] = [('*', "(Un)mark Font"), ('N', "~Name Search"), ('H', "Home,* (Un)mark All")];
@@ -349,7 +394,7 @@ const FILTER_KEYS: [(char, &str); 3] = [('*', "(Un)mark Font"), ('N', "~Name Sea
 impl FontFilter {
     pub fn new(wp: &Wp, names: Vec<String>) -> FontFilter {
         let shown = names.iter().map(|n| !wp.settings.font.is_hidden(n)).collect();
-        FontFilter { names, shown, sel: 0, top: 0, search: None, home: false }
+        FontFilter { names, shown, sel: 0, top: 0, search: None, home: false, focus: crate::dlg::Focus::new(0) }
     }
 
     fn save(&self, wp: &mut Wp) {
@@ -372,6 +417,9 @@ impl Screen for FontFilter {
         if double { self.input(wp, &Input::Char('*')) } else { Outcome::Keep }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if let Some(keys) = focus_key(&mut self.focus, i, &FILTER_KEYS, self.search.is_some()) {
+            return feed(self, wp, keys);
+        }
         let home = std::mem::take(&mut self.home);
         if self.search.is_none() {
             match i {
@@ -412,7 +460,7 @@ impl Screen for FontFilter {
         let info = if self.names.is_empty() { "No TrueType/OpenType fonts were found.".to_string() } else { format!("* = in the font lists ({n} hidden; documents keep using hidden fonts)") };
         let title = if crate::dlg::on() { "Select Graphics Fonts" } else { "Font: Fonts in the Lists" };
         let choices: &[(char, &str)] = if crate::dlg::on() { &FILTER_KEYS } else { &[('*', "(Un)mark"), ('N', "~Name Search"), ('H', "~Home,* (Un)mark All")] };
-        draw_list(wp, g, title, "System Fonts", &rows, self.sel, self.top, choices, &info, self.search.as_deref());
+        draw_list_focus(wp, g, title, "System Fonts", &rows, self.sel, self.top, choices, &info, self.search.as_deref(), self.focus);
     }
 }
 

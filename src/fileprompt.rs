@@ -348,6 +348,8 @@ impl Screen for FilePrompt {
                 Outcome::Push(crate::quickfinder::quicklist(None, dir))
             }
             Input::Func(Func::Enter | Func::Exit) => self.finish(wp),
+            // (as in 6.2: typing goes nowhere while the focus is on a button)
+            _ if self.focus.at != 0 && crate::open62::types_into_field(i) => Outcome::Keep,
             _ => self.inner.input(wp, i),
         }
     }

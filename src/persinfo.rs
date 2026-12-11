@@ -79,14 +79,9 @@ pub fn open_template(wp: &mut Wp, k: usize) {
         wp.push(Box::new(Info::new(wp, Some(k))));
         return;
     }
-    if wp.doc_in_use(wp.cur) {
-        match (0..wp.docs.len()).find(|&j| !wp.doc_in_use(j)) {
-            Some(j) => wp.switch_to(j),
-            None => {
-                wp.flash("ERROR: All documents are in use — exit one first (F7)");
-                return;
-            }
-        }
+    // (all in use, or a footnote, header … open: the message says so)
+    if !crate::open62::free_doc(wp) {
+        return;
     }
     let date = crate::menus::format_date(&wp.date_format(), wp.german_dates());
     let (els, at) = build(k, &wp.settings.personal, &date);

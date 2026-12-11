@@ -35,6 +35,9 @@ pub struct Editor {
     pub path: Option<PathBuf>,
     pub cursor: usize,
     pub block_anchor: Option<usize>,
+    /// The last block that was on (anchor, cursor): ReselectLastBlock of
+    /// the 6.x macros (noted after each key and each macro step).
+    pub last_block: Option<(usize, usize)>,
     pub typeover: bool,
     pub modified: bool,
     pub layout: Layout,
@@ -83,6 +86,7 @@ impl Editor {
             path: None,
             cursor: 0,
             block_anchor: None,
+            last_block: None,
             typeover: false,
             modified: false,
             layout,
@@ -177,6 +181,18 @@ impl Editor {
         self.cursor = self.cursor.min(self.doc.els.len());
         self.dirty();
         self.relayout();
+    }
+
+    /// The steps for Undo and Redo as they are now (a box that can be
+    /// cancelled keeps them, see `undo_restore`).
+    pub(crate) fn undo_save(&self) -> UndoLog {
+        self.undo.clone()
+    }
+
+    /// Undo and Redo as `undo_save` found them.
+    pub(crate) fn undo_restore(&mut self, log: UndoLog) {
+        self.undo = log;
+        self.typed_at = None;
     }
 
     pub fn undo(&mut self) -> bool {
@@ -532,6 +548,32 @@ impl Editor {
         self.settle();
     }
 
+    /// Go To by the page number the status line shows, as 5.1 does
+    /// (checked): from the cursor's page up while the number at the top of
+    /// a page is above `n`, or down while it is below; then the top of the
+    /// page reached.  Without New Page Numbers this is the physical page.
+    /// (Go To of 5.1 leaves its cursor before a New Page Number at the top
+    /// of a page, where the status line still shows the old number; here
+    /// the cursor goes behind such codes while Reveal Codes is off, and the
+    /// status line shows the new number.)
+    pub fn goto_page_number(&mut self, n: u32) {
+        self.ensure_layout();
+        let tops = crate::fmt::page_top_nums(&self.doc, &self.layout);
+        let now = crate::fmt::page_num_at(&self.doc, &self.layout, self.cursor);
+        let li = self.cur_line();
+        let mut p = (self.layout.lines[li].page.max(1) as usize).min(tops.len().max(1));
+        if n < now {
+            while p > 1 && tops[p - 1] > n {
+                p -= 1;
+            }
+        } else if n > now {
+            while p < tops.len() && tops[p - 1] < n {
+                p += 1;
+            }
+        }
+        self.goto_page(p as u32);
+    }
+
     pub fn page_top(&mut self) {
         let li = self.cur_line();
         let page = self.layout.lines[li].page;
@@ -593,7 +635,9 @@ impl Editor {
                 self.doc.els[at] = El::Code(c);
             } else {
                 self.doc.els.insert(at, El::Code(c));
-                self.cursor += 1;
+                if at <= self.cursor {
+                    self.cursor += 1;
+                }
             }
             self.dirty();
             self.goal_col = None;
@@ -882,6 +926,13 @@ impl Editor {
         }
     }
 
+    /// Note the block that is on (for ReselectLastBlock).
+    pub fn note_block(&mut self) {
+        if let Some(a) = self.block_anchor {
+            self.last_block = Some((a, self.cursor));
+        }
+    }
+
     pub fn block_range(&self) -> Option<(usize, usize)> {
         let a = self.block_anchor?;
         let (s, e) = if a <= self.cursor { (a, self.cursor) } else { (self.cursor, a) };
@@ -1039,7 +1090,7 @@ fn apply(state: &[El], d: &Delta) -> Vec<El> {
 
 /// Memory-friendly undo/redo: one full copy of the last snapshot plus small
 /// deltas, so long documents don't multiply in memory.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct UndoLog {
     last: Option<(Vec<El>, usize)>,
     back: Vec<Delta>,

@@ -329,7 +329,7 @@ impl PrintScreen {
         dlg::button_hit(wp, g, x + w - 5 - sel_w, y + 3, "~Select...", self.focus.is(0), Some(key('s')));
         // Print: what to print, radio buttons
         let pw = 29;
-        let (ox, ow) = (x + 3 + pw, w - 5 - pw);
+        let (ox, ow) = (x + 3 + pw, w.saturating_sub(5 + pw));
         dlg::group(g, x + 2, y + 5, pw, 7, "Print");
         let block = wp.ed_ref().block_anchor.is_some();
         for (k, (label, _)) in WHAT.iter().enumerate() {
@@ -483,7 +483,7 @@ impl PrintScreen {
                 crate::setup::change(wp, |s| s.print_graphically = on);
                 Outcome::Keep
             }
-            'u' => Outcome::Push(Box::new(crate::printx::OutputBox)),
+            'u' => Outcome::Push(Box::new(crate::printx::OutputBox::new())),
             'l' => {
                 PRINT_BLACK.with(|b| b.set(!b.get()));
                 Outcome::Keep
@@ -613,7 +613,7 @@ impl PrintScreen {
             // s: the document summary (d: last page first)
             '5' | 'm' => Outcome::Push(Prompt::new("Page(s):", "", move |wp, s| {
                 let s = s?;
-                crate::printx::print_multi(wp, &crate::printx::parse_51(&s));
+                crate::printx::print_multi_51(wp, &crate::printx::parse_51(&s));
                 None
             })),
             // Print Job Graphically, Output Options (6.x), and on the 5.1
@@ -623,7 +623,7 @@ impl PrintScreen {
                 crate::setup::change(wp, |s| s.print_graphically = on);
                 Outcome::Keep
             }
-            'o' if crate::dlg::on() => Outcome::Push(Box::new(crate::printx::OutputBox)),
+            'o' if crate::dlg::on() => Outcome::Push(Box::new(crate::printx::OutputBox::new())),
             'l' if crate::dlg::extras() && !crate::dlg::on() => {
                 let on = !wp.settings.print_collate;
                 crate::setup::change(wp, |s| s.print_collate = on);

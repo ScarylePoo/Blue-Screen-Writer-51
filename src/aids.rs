@@ -572,6 +572,30 @@ pub fn autocorrect_now(wp: &mut Wp) -> bool {
     true
 }
 
+/// The quotation mark a macro of 6.x types (`Type("…")`) at the cursor:
+/// the real 6.2 makes it a smart quote as when typed (QuickCorrect's
+/// setting), but behind a digit always a straight mark, as the real 6.2
+/// types `5"` from a macro whatever the user's setting.  None: as it is.
+pub(crate) fn macro_quote(wp: &Wp, c: char) -> Option<Vec<El>> {
+    let ext = &wp.settings.ext;
+    let e = wp.ed_ref();
+    if !matches!(c, '"' | '\'') || !ext.smart_quotes || e.typeover || e.doc.track {
+        return None;
+    }
+    if matches!(prev_visible(&e.doc.els, e.cursor), Some(El::Ch(d)) if d.is_ascii_digit()) {
+        return None;
+    }
+    // (behind a slash a closing mark, as the real 6.2 types `/"`)
+    let at = e.cursor;
+    let mut els = smart_quote(&quote_lang_at(wp, at), &e.doc.els, at, c);
+    if matches!(prev_visible(&e.doc.els, at), Some(El::Ch('/'))) {
+        let mut tail = e.doc.els[..at].to_vec();
+        tail.push(El::Ch('x'));
+        els = smart_quote(&quote_lang_at(wp, at), &tail, tail.len(), c);
+    }
+    Some(els)
+}
+
 /// Typing hook for the edit screen.  Returns the input to process
 /// normally, or None if it was handled here.
 pub fn before_input(wp: &mut Wp, i: Input) -> Option<Input> {

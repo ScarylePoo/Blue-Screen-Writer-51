@@ -1,6 +1,6 @@
 # Footnotes, Endnotes, Headers and Footers
 
-Footnotes, endnotes, headers, footers and watermarks all contain text of their own. You write that text on a separate editing screen, exactly as in WordPerfect 5.1: the normal editor, with a title such as *Footnote: Press Exit when done* on the status line. You can use all the usual keys there (bold, fonts, Reveal Codes…). Press **F7** (Exit) to finish and return to the document.
+Footnotes, endnotes, headers, footers and watermarks all contain text of their own. You write that text on a separate editing screen, exactly as in WordPerfect 5.1: the normal editor, with a title such as *Footnote: Press Exit when done* on the status line. You can use all the usual keys there (bold, fonts, Reveal Codes…). Press **F7** (Exit) to finish and return to the document. While such a screen is open, no other document can be switched to, opened, made or closed (Shift-F3, Home and a number, Open, Open as Copy, New, a template, a merge into a new document, a file dropped on the window, the macro commands): the status line says `Exit the footnote or header first (F7)`. Retrieving a file is allowed: its text goes into the note or header at the cursor.
 
 The keys on this page are those of the 5.1 interface. Where the 6.2 interface differs, its keys are given as *6.2 interface: …*; the complete list is in [The 6.2 Interface](The-6.2-Interface).
 
@@ -119,7 +119,7 @@ Footnote Options
 
 The first press of an attribute key puts the code that turns it on, the second the code that turns it off. Press **Enter** to keep the style, **F1** or **Esc** to leave it as it was. A style must hold [Note Num]. The style is used for the number in the text and in the note, on screen, in View Document, in print and in a PDF. Codes of Shift-F8 (line spacing, margins …) cannot go into a style.
 
-Press **F7** when done. If you changed something, one code **[Ftn Opt]** is placed at the cursor; it holds all nine settings and applies to the footnotes from there on. Put it at the top of the document (or in Initial Codes) for the whole document. The separator line and choice 9 are taken from the options in effect at the first footnote of a page. To change the options later, put the cursor behind the code and open the screen again, or delete the code to return to the standard settings.
+Press **F7** when done. If you changed something, one code **[Ftn Opt]** is placed at the cursor; it holds all nine settings and applies to the footnotes from there on. Put it at the top of the document (or in Initial Codes) for the whole document: in the Initial Codes screen (**Shift-F8**, **3**, **2**, or for all new documents **Shift-F1**, **4**, **5**) press **Ctrl-F7**, **1** Footnote (or **2** Endnote), **4** Options, as in 5.1. New Number and Endnote Placement work there too; Create and Edit do nothing there. The separator line and choice 9 are taken from the options in effect at the first footnote of a page. To change the options later, put the cursor behind the code and open the screen again, or delete the code to return to the standard settings.
 
 **Ctrl-F7**, **2**, **4** shows the *Endnote Options* with the first five choices (code **[End Opt]**). Endnotes start with `1.` in front of the text and no extra room between them.
 
@@ -187,6 +187,10 @@ The 6.2 Page box (**Shift-F8**, **3**) has them too, as **H** Headers, **O** Foo
 5. Type the text of the header or footer. Use the normal keys: **Shift-F6** to centre, **Alt-F6** for flush right, **F6** for bold, and so on.
 6. Press **F7** (Exit) twice: once to finish the header, once more to leave the Format menu.
 
+As in 5.1, the first **F7** brings you back to *Format: Page*, so you can go on with another header, a footer or the margins at once (also when you opened the header by double-clicking its code in Reveal Codes); **Esc** (Cancel) there goes back one menu, to *Format*. *6.2 interface: **F7** in the header returns to the text, as in WordPerfect 6.2.*
+
+*Format: Page* shows beside **3 - Headers** and **4 - Footers** which ones are in force at the cursor, as 5.1 does, for example `HA Every page, HB Even pages` or `FA Odd pages`; a discontinued one is no longer named.
+
 A code such as **[Header A:Every page;text…]** is inserted (at the cursor, or at the start of the paragraph when the Work Like row **A** Auto Code Placement is set the 6.2 way; see [Setup](Setup#l-work-like)). The header or footer is printed from this page on, until it is discontinued or replaced. It is not shown on the editing screen; use **View Document** (Shift-F7, 6) to see it.
 
 ### Page numbers in a header or footer
@@ -207,7 +211,7 @@ Simple page numbers without a header or footer are set with **Shift-F8**, **2**,
 2. Press **Shift-F8**, **2**, **3** (or **4**), choose **A** or **B**, then **5** (Edit).
 3. Change the text and press **F7**.
 
-The last such header or footer **before the cursor** is edited. If there is none, the message `ERROR: Header A not found` (or similar) appears at once. In the 5.1 interface the Format menu closes and the message stands on the status line.
+The last such header or footer **before the cursor** is edited. When the cursor is before the first one (at the top of the document, say), the first one after the cursor is edited, as in 5.1: so **Home**, **Home**, **Up** and Edit always finds the first header A of the document. Afterwards the cursor stands right behind the code that was edited. If the document has none, the message `ERROR: Header A not found` (or similar) appears at once. In the 5.1 interface the Format menu closes and the message stands on the status line. Watermarks are found the same way.
 
 ### Stopping a header or footer
 

@@ -201,11 +201,43 @@ pub fn format_line() -> Box<dyn Screen> {
     // 5 Paragraph Borders, 6 Hyphenation, 7 Hyphenation Zone, 8 Line Height
     // (Widow/Orphan is in Other Format there)
     if crate::dlg::on() {
-        let items: Vec<Item> = items.into_iter().filter(|it| it.key != '9' && it.key != 'P').collect();
+        // (the left and right margins are in Margin Format there, as in 6.2)
+        let items: Vec<Item> = items.into_iter().filter(|it| it.key != '9' && it.key != 'P' && it.key != '7').collect();
         let items = crate::menus::rekey(items, &[('8', '1'), ('3', '2'), ('6', '3'), ('5', '4'), ('B', '5'), ('1', '6'), ('2', '7'), ('4', '8')]);
-        return Form::new("Line Format", items);
+        // (the labels of 6.2; the zone under a heading of its own)
+        let mut items = crate::menus::relabel(items, &[('1', "~Tab Set..."), ('3', "Line ~Spacing:"), ('4', "Line ~Numbering..."), ('5', "Paragraph ~Borders..."), ('6', "H~yphenation")]);
+        for it in items.iter_mut() {
+            match it.key {
+                '4' => it.value = Rc::new(|wp| vec![(if fx(wp).ln_num.is_some() { "On" } else { "Off" }).into()]),
+                '7' => headed(it, vec!["Hyphenation ~Zone", "     Left:", "     Right:"]),
+                // (6.2: `1.0`, with a spinner)
+                '3' => {
+                    it.value = Rc::new(|wp| {
+                        let s = fs(wp).spacing;
+                        vec![if s % 10 == 0 { format!("{:.1}", s as f64 / 100.0) } else { format!("{:.2}", s as f64 / 100.0) }]
+                    })
+                }
+                _ => {}
+            }
+        }
+        let mut form = Form::new("Line Format", items);
+        form.headings = true;
+        form.spin = vec![('3', 0.1)];
+        return crate::fmtbox62::ok_cancel(form);
     }
     Form::new("Format: Line", items)
+}
+
+/// An item of several values given a first line of its own, without a
+/// value (`Form::headings`): `labels`, the heading first.
+fn headed(it: &mut Item, labels: Vec<&'static str>) {
+    let v = it.value.clone();
+    it.value = Rc::new(move |wp| std::iter::once(String::new()).chain(v(wp)).collect());
+    if let Edit::Fields(f) = &it.edit {
+        let f = f.clone();
+        it.edit = Edit::Fields(Rc::new(move |wp, v| f(wp, v.into_iter().skip(1).collect())));
+    }
+    it.labels = labels;
 }
 
 fn widow_item(key: char, label: &'static str) -> Item {
@@ -241,8 +273,21 @@ pub fn format_margins() -> Box<dyn Screen> {
         item('3', "~Top Margin", |wp| vec![fmt_inches(fs(wp).top)], tb(true)),
         item('4', "~Bottom Margin", |wp| vec![fmt_inches(fs(wp).bottom)], tb(false)),
     ];
-    let items = items.into_iter().chain(para_items(['5', '6', '7', '8'])).collect();
-    Form::new("Margin Format", items)
+    let items: Vec<Item> = items.into_iter().chain(para_items(['5', '6', '7', '8'])).collect();
+    // (6.2: a colon after each label)
+    let items = if crate::dlg::on() {
+        crate::menus::relabel(
+            items,
+            &[('1', "~Left Margin:"), ('2', "~Right Margin:"), ('3', "~Top Margin:"), ('4', "~Bottom Margin:"), ('5', "L~eft Margin Adjustment:"), ('6', "R~ight Margin Adjustment:"), ('7', "~First Line Indent:"), ('8', "~Paragraph Spacing:")],
+        )
+    } else {
+        items
+    };
+    let form = Form::new("Margin Format", items);
+    if crate::dlg::on() {
+        return crate::fmtbox62::ok_cancel(form);
+    }
+    form
 }
 
 /// A paragraph format code: it stands at the start of the paragraph the
@@ -319,15 +364,9 @@ pub fn para_margins() -> Box<dyn Screen> {
 }
 
 /// 6.x, Shift-F8, 5: headers, footers and watermarks in one box.
+/// (fmtbox62.rs: the lists Headers, Footers, Watermarks as 6.2 has them)
 pub fn format_header_footer() -> Box<dyn Screen> {
-    let items = vec![
-        item('1', "~Headers", |_| vec![], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(0)))),
-        item('2', "~Footers", |_| vec![], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(2)))),
-        item('3', "~Watermarks", |_| vec![], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(4)))),
-    ];
-    let mut items = items;
-    items.extend(hf_items(['B', 'A']));
-    Form::new("Header/Footer/Watermark", items)
+    crate::fmtbox62::hfw_box()
 }
 
 pub(crate) fn line_numbering(wp: &Wp) -> Box<dyn Screen> {
@@ -374,6 +413,27 @@ pub fn insert_page_number(wp: &mut Wp) {
     wp.after_edit();
 }
 
+/// Beside 3 Headers and 4 Footers of Format: Page, as 5.1 shows them: the
+/// headers (`base` 0), footers (2) or watermarks (4) in force at the cursor, A before B,
+/// "HA Every page, HB Even pages"; a discontinued one is not named.
+pub(crate) fn headfoot_state(wp: &Wp, base: u8) -> String {
+    let e = wp.ed_ref();
+    let mut occ = [None, None];
+    for x in e.doc.initial_codes.iter().chain(&e.doc.els[..e.cursor.min(e.doc.els.len())]) {
+        if let El::Code(Code::HeadFoot { which, occ: o, .. }) = x {
+            if (base..base + 2).contains(which) {
+                occ[(which - base) as usize] = (*o != Occurrence::Discontinue).then_some(*o);
+            }
+        }
+    }
+    let names = match base {
+        0 => ["HA", "HB"],
+        2 => ["FA", "FB"],
+        _ => ["WA", "WB"],
+    };
+    occ.iter().zip(names).filter_map(|(o, n)| o.map(|o| format!("{n} {}", o.name()))).collect::<Vec<_>>().join(", ")
+}
+
 pub fn format_page() -> Box<dyn Screen> {
     let items = vec![
         item(
@@ -393,8 +453,8 @@ pub fn format_page() -> Box<dyn Screen> {
             })),
         ),
         item('2', "~Force Odd/Even Page", |_| vec![], Edit::Choice(vec!["Odd", "Even"], Rc::new(|wp, k| ins(wp, Fmt::Force { odd: k == 0 })))),
-        item('3', "~Headers", |_| vec![], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(0)))),
-        item('4', "F~ooters", |_| vec![], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(2)))),
+        item('3', "~Headers", |wp| vec![headfoot_state(wp, 0)], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(0)))),
+        item('4', "F~ooters", |wp| vec![headfoot_state(wp, 2)], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(2)))),
         item2(
             '5',
             vec!["~Margins - Top", "            Bottom"],
@@ -423,7 +483,7 @@ pub fn format_page() -> Box<dyn Screen> {
         ),
         item('8', "S~uppress (this page only)", |_| vec![], Edit::Sub(Rc::new(|_| suppress_form()))),
         // not in 5.1: text printed behind the body text
-        item('W', "~Watermarks", |_| vec![], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(4)))),
+        item('W', "~Watermarks", |wp| vec![headfoot_state(wp, 4)], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(4)))),
         // from 6.x: every page centred until it is switched off; the
         // room between headers, footers and the text
         item(
@@ -481,8 +541,43 @@ pub fn format_page() -> Box<dyn Screen> {
         let items: Vec<Item> = items.into_iter().filter(|it| !matches!(it.key, 'T' | '3' | '4' | '5' | 'W')).collect();
         let items = crate::menus::rekey(items, &[('A', '5'), ('G', '3'), ('6', '1'), ('1', '2'), ('7', '4'), ('E', '7'), ('8', '9'), ('2', 'F'), ('B', 'B'), ('V', '6'), ('L', '8'), ('D', 'D')]);
         // (the two Center choices stand in the frame Center Page (Top to Bottom))
-        let items = crate::menus::relabel(items, &[('2', "Center ~Current Page"), ('3', "Center Pa~ges"), ('4', "Paper ~Size/Type...")]);
-        return Form::new("Page Format", items);
+        let items = crate::menus::relabel(
+            items,
+            &[
+                ('1', "Page ~Numbering..."),
+                ('2', "Center ~Current Page"),
+                ('3', "Center Pa~ges"),
+                ('4', "Paper ~Size/Type..."),
+                ('7', "~Envelope..."),
+                ('8', "D~ouble-sided Printing"),
+                ('9', "S~uppress... (Page Numbering, Headers, etc.)"),
+                ('D', "~Delay Codes..."),
+                ('B', "Page ~Borders..."),
+            ],
+        );
+        // (6.2 has D. Delay Codes before B. Page Borders)
+        let mut items = items;
+        if let (Some(b), Some(d)) = (items.iter().position(|it| it.key == 'B'), items.iter().position(|it| it.key == 'D')) {
+            items.swap(b, d);
+        }
+        // (the values and controls of 6.2: fmtbox62.rs)
+        for it in items.iter_mut() {
+            match it.key {
+                '1' => it.value = pos_item('1', "").value.clone(),
+                '4' => {
+                    it.labels = vec!["Paper ~Size/Type..."];
+                    it.value = Rc::new(|wp| {
+                        let (w, h, ty) = cur_paper(wp);
+                        vec![format!("{} ({})", ty.trim_end_matches(" - Wide"), if w > h { "Landscape" } else { "Portrait" })]
+                    });
+                }
+                'F' => crate::fmtbox62::force_item(it),
+                '6' => crate::fmtbox62::subdivide_item(it),
+                _ => {}
+            }
+        }
+        crate::fmtbox62::center_items(&mut items);
+        return crate::fmtbox62::ok_cancel(Form::new("Page Format", items));
     }
     Form::new("Format: Page", items)
 }
@@ -1403,7 +1498,7 @@ pub fn format_document() -> Box<dyn Screen> {
                 e.modified = true;
             }),
         ),
-        item('2', "~Initial Codes", |_| vec![], Edit::Action(Rc::new(crate::subedit::edit_initial_codes))),
+        item('2', "~Initial Codes", |_| vec![], Edit::Sub(Rc::new(|wp| crate::subedit::as_screen(wp, crate::subedit::edit_initial_codes)))),
         item(
             '3',
             "Initial Base ~Font",
@@ -1459,7 +1554,7 @@ pub fn format_document() -> Box<dyn Screen> {
             'x',
             "Initial Codes Se~tup...",
             |wp| vec![format!("{} code(s)", wp.settings.initial_code_els().len())],
-            Edit::Action(Rc::new(crate::setup::edit_initial_codes)),
+            Edit::Sub(Rc::new(|wp| crate::subedit::as_screen(wp, crate::setup::edit_initial_codes))),
         ));
         items.push(baseline_item('y'));
         items.push(item('r', "Red~line Character:", |wp| vec![wp.ed_ref().doc.opts.redline_char.to_string()], fields(|wp, v| set_redline_char(wp, &v[0]))));
@@ -1468,7 +1563,7 @@ pub fn format_document() -> Box<dyn Screen> {
             items,
             &[('1', "Document Initial ~Codes..."), ('3', "Initial ~Font..."), ('4', "~Summary..."), ('7', "~Display Pitch - Automatic")],
         );
-        return Form::new("Document Format", items);
+        return crate::fmtbox62::ok_cancel(Form::new("Document Format", items));
     }
     Form::new("Format: Document", items)
 }
@@ -1567,7 +1662,7 @@ pub fn format_other() -> Box<dyn Screen> {
         items.push(widow_item('x', "~Widow/Orphan Protect"));
         let items = crate::menus::rekey(items, &[('2', '2'), ('x', '3'), ('E', '4'), ('F', '5'), ('1', '6'), ('4', '7'), ('R', '8'), ('6', '9')]);
         let items = crate::menus::relabel(items, &[('5', "Insert ~Filename..."), ('6', "~Advance..."), ('7', "~Language..."), ('8', "Ba~r Code..."), ('9', "~Printer Functions...")]);
-        return Form::new("Other Format", items);
+        return crate::fmtbox62::ok_cancel(Form::new("Other Format", items));
     }
     Form::new("Format: Other", items)
 }
@@ -1619,7 +1714,11 @@ pub fn format_character() -> Box<dyn Screen> {
         item('V', "Con~vert Overstrike to a Character", |_| vec![], over(2)),
         item('8', "Dro~p Cap...", |_| vec![], Edit::Action(Rc::new(crate::extras::drop_cap))),
     ];
-    Form::new("Character Format", items)
+    let form = Form::new("Character Format", items);
+    if crate::dlg::on() {
+        return crate::fmtbox62::ok_cancel(form);
+    }
+    form
 }
 
 pub(crate) fn advance_menu() -> Box<dyn Screen> {

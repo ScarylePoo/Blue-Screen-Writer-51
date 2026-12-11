@@ -121,11 +121,13 @@ pub fn graphics_menu(wp: &mut Wp) {
     // 6.x: 1 Graphics Boxes (the kind of box is chosen there), 2 Graphics Lines, 3 Borders
     if crate::dlg::on() {
         wp.push(
-            MenuLine::new(&["Graphics ~Boxes", "Graphics ~Lines", "B~orders"], |_wp, k| match k {
-                // (Create, Edit, Numbering, Styles as 6.2 has them: gboxdlg.rs)
+            MenuLine::new(&["Graphics ~Boxes", "Graphics ~Lines", "B~orders", "~Fill Styles..."], |wp, k| match k {
+                // (Create, Edit, Numbering, Styles as 6.2 has them: gboxdlg.rs;
+                // the lines, borders and fills with their styles: fmtbox62.rs)
                 0 => Some(crate::gboxdlg::boxes_menu()),
-                1 => Some(line_menu()),
-                _ => Some(crate::borders::menu()),
+                1 => Some(crate::fmtbox62::lines62()),
+                2 => Some(crate::fmtbox62::borders62()),
+                _ => Some(crate::fmtbox62::fill_styles62(wp)),
             })
             .title62("Graphics"),
         );

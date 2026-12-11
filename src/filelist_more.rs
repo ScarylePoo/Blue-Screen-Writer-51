@@ -402,7 +402,7 @@ impl FileList {
 
     /// Sort/Setup (a list of found files keeps its own two orders).
     pub(crate) fn sort_setup(&self) -> Outcome {
-        Outcome::Replace(Box::new(FmSetup { back: self.clone(), o: opts(), long: self.long, group: 0 }))
+        Outcome::Replace(Box::new(FmSetup { back: self.clone(), o: opts(), long: self.long, group: 0, focus: dlg::Focus::new(SETUP_OK) }))
     }
 
     /// The directory tree, to list another directory.
@@ -500,7 +500,13 @@ struct FmSetup {
     long: bool,
     /// 1: choosing in Sort List by, 2: in Display List Mode.
     group: u8,
+    /// (6.x box) the place with the focus: Sort List by, Display List
+    /// Mode, the four check boxes, Save Defaults, OK, Cancel
+    focus: dlg::Focus,
 }
+
+/// The place of OK among the places of the focus of Sort/Setup (6.x).
+const SETUP_OK: usize = 7;
 
 const MODES: [&str; 2] = ["~File Names", "Descriptive ~Names and Types"];
 
@@ -537,6 +543,34 @@ impl Screen for FmSetup {
     }
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // (6.x box) the focus: Tab, Shift-Tab and the arrows go round; in
+        // the two groups Up and Down choose; Enter or Space on a check box
+        // or a button presses it (Enter elsewhere is OK)
+        if dlg::on() && self.group == 0 {
+            let at = self.focus.at;
+            if at <= 1 && matches!(i, Input::Func(Func::Up | Func::Down)) {
+                self.group = at as u8 + 1;
+                let o = self.input(wp, i);
+                self.group = 0;
+                return o;
+            }
+            if self.focus.key(i, SETUP_OK + 2) {
+                return Outcome::Keep;
+            }
+            if matches!(i, Input::Char(' ') | Input::Func(Func::Enter)) {
+                let k = match at {
+                    2..=5 => Input::Char(char::from(b'1' + at as u8)),
+                    6 => Input::Char('d'),
+                    8 => Input::Func(Func::Cancel),
+                    _ if *i == Input::Char(' ') && at != SETUP_OK => return Outcome::Keep,
+                    // (Enter in a group and on OK, Space on OK: OK)
+                    _ => Input::Func(Func::Enter),
+                };
+                if k != *i {
+                    return self.input(wp, &k);
+                }
+            }
+        }
         if self.group != 0 {
             let (n, cur) = if self.group == 1 { (SORTS.len(), self.o.sort as usize) } else { (2, self.o.names as usize) };
             let labels: Vec<&str> = if self.group == 1 { SORTS.iter().map(|s| s.1).collect() } else { MODES.to_vec() };
@@ -564,8 +598,14 @@ impl Screen for FmSetup {
             Input::Func(Func::Cancel | Func::Esc) => return Outcome::Replace(Box::new(self.back.clone())),
             Input::Func(Func::Enter | Func::Exit) | Input::Char('0') => return self.done(wp, false),
             Input::Char(c) => match (c.to_ascii_lowercase(), dlg::on()) {
-                ('1' | 's', _) => self.group = 1,
-                ('2' | 'm', _) => self.group = 2,
+                ('1' | 's', _) => {
+                    self.group = 1;
+                    self.focus.at = 0;
+                }
+                ('2' | 'm', _) => {
+                    self.group = 2;
+                    self.focus.at = 1;
+                }
                 ('3' | 'e', _) => self.o.descending = !self.o.descending,
                 ('4' | 'w', _) => self.o.wp_only = !self.o.wp_only,
                 ('5' | 'p', _) => self.o.compressed = !self.o.compressed,
@@ -592,11 +632,13 @@ impl Screen for FmSetup {
         let e = g.text(e, y + 2, " ", dlg::BOX);
         g.text_mn(e, y + 2, "~Sort List by", dlg::BOX, dlg::MN);
         wp.hit(y + 2, x + 4, x + 20, HitAction::Input(Input::Char('1')));
+        let fo = self.focus;
+        let in_group = |n: u8| self.group == n || self.group == 0 && fo.is(n as usize - 1);
         for (k, s) in SORTS.iter().enumerate() {
             let on = self.o.sort as usize == k;
             g.text(x + 7, y + 3 + k, if on { "(■)" } else { "( )" }, dlg::BOX);
-            g.text_mn(x + 11, y + 3 + k, s.1, dlg::BOX, dlg::MN);
-            if self.group == 1 && on {
+            dlg::label(g, x + 11, y + 3 + k, s.1, in_group(1) && on);
+            if in_group(1) && on {
                 g.cursor = Some((x + 8, y + 3 + k));
             }
         }
@@ -608,8 +650,8 @@ impl Screen for FmSetup {
         for (k, label) in MODES.iter().enumerate() {
             let on = self.o.names as usize == k;
             g.text(x + 34, y + 3 + k, if on { "(■)" } else { "( )" }, dlg::BOX);
-            g.text_mn(x + 38, y + 3 + k, label, dlg::BOX, dlg::MN);
-            if self.group == 2 && on {
+            dlg::label(g, x + 38, y + 3 + k, label, in_group(2) && on);
+            if in_group(2) && on {
                 g.cursor = Some((x + 35, y + 3 + k));
             }
         }
@@ -617,16 +659,26 @@ impl Screen for FmSetup {
         for (k, (key, label, on)) in checks.iter().enumerate() {
             let c = g.text(x + 32, y + 6 + k, &format!("{key}."), dlg::MN);
             let c = g.text(c + 1, y + 6 + k, if *on { "[X] " } else { "[ ] " }, dlg::BOX);
-            let e = g.text_mn(c, y + 6 + k, label, dlg::BOX, dlg::MN);
+            let focused = self.group == 0 && fo.is(k + 2);
+            let e = dlg::label(g, c, y + 6 + k, label, focused);
             wp.hit(y + 6 + k, x + 32, e, HitAction::Input(Input::Char(*key)));
+            if focused {
+                g.cursor = Some((c - 3, y + 6 + k));
+            }
         }
         let by = y + h - 2;
-        let e = g.text_mn(x + 4, by, "Save ~Defaults to Setup File", dlg::BOX, dlg::MN);
+        let e = dlg::label(g, x + 4, by, "Save ~Defaults to Setup File", self.group == 0 && fo.is(6));
         wp.hit(by, x + 4, e, HitAction::Input(Input::Char('d')));
-        let e = dlg::button(wp, g, x + w - 20, by, "OK", self.group == 0, Input::Func(Func::Enter));
-        dlg::button(wp, g, e + 4, by, "Cancel", false, Input::Func(Func::Cancel));
+        let ok = self.group == 0 && !fo.is(6) && !fo.is(SETUP_OK + 1);
+        let e = dlg::button(wp, g, x + w - 20, by, "OK", ok, Input::Func(Func::Enter));
+        dlg::button(wp, g, e + 4, by, "Cancel", self.group == 0 && fo.is(SETUP_OK + 1), Input::Func(Func::Cancel));
         if self.group == 0 {
-            g.cursor = Some((x + w - 19, by));
+            match fo.at {
+                6 => g.cursor = Some((x + 4, by)),
+                SETUP_OK => g.cursor = Some((x + w - 19, by)),
+                8 => g.cursor = Some((e + 5, by)),
+                _ => {}
+            }
         }
     }
 }

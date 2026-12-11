@@ -1062,7 +1062,7 @@ impl Writer {
         for (k, w) in t.cols.iter().take(n).enumerate() {
             // column: width, attributes, justification (4 = decimal
             // align) with the digits behind the decimal point
-            p = p.w(base + 24 + 2 * k, *w).w(base + 24 + 2 * n + 2 * k, attr_word(fx.col(k).attrs)).b(base + 24 + 4 * n + k, digits(k) << 4 | if fx.col(k).dec { 4 } else { 0 });
+            p = p.w(base + 24 + 2 * k, *w).w(base + 24 + 2 * n + 2 * k, attr_word(fx.col(k).attrs)).b(base + 24 + 4 * n + k, digits(k) << 4 | if fx.col(k).dec { 4 } else { fx.col(k).just.map_or(0, just_code) });
         }
         p.put(o, 0xD2, 0x0B);
 
@@ -1174,7 +1174,9 @@ impl Writer {
                 // (those of a decimal aligned cell: justification 4)
                 let dec = fx.dec(r, c).is_some();
                 let j = if dec { 4 } else { just_code(st.just) };
-                let own_j = j != 0 || fx.col(c).dec;
+                // (a cell that has what its column has follows the column)
+                let col_j = if fx.col(c).dec { 4 } else { fx.col(c).just.map_or(0, just_code) };
+                let own_j = j != col_j || fx.col(c).dec;
                 Pay::new(15).b(4, own_j as u8 | if attrs != attr_word(fx.col(c).attrs) { 2 } else { 0 }).b(5, c as u8).b(6, if hidden { 0x80 | cs.min(63) as u8 } else { cs.min(63) as u8 }).b(7, if hidden { 1 } else { rs.min(255) as u8 }).w(12, attrs).b(14, digits(c) << 4 | j).put(o, 0xDC, 0);
                 st.line_tabs = 0;
                 o.extend(self.stream(&body, st, depth));

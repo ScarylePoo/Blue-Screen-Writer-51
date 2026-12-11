@@ -243,3 +243,29 @@ fn the_replacement_list_adds_edits_and_deletes() {
     crate::aids::reload_user_list();
     crate::dlg::set(false);
 }
+
+/// A quote typed after a digit stays curly unless the user asks for regular
+/// quotes with numbers (both interfaces); a macro's `Type` puts a straight
+/// mark behind a digit whatever the setting (as the real 6.2).
+#[test]
+fn quotes_after_a_number_are_curly_by_default() {
+    assert!(!QcOpts::default().regular_numbers);
+    for six_two in [false, true] {
+        let mut wp = if six_two { six() } else { Wp::new(80, 25) };
+        wp.settings.ext.smart_quotes = true;
+        wp.settings.ext.quote_lang = "US".into();
+        keys(&mut wp, "'born in 1995'");
+        assert_eq!(text(&wp), "‘born in 1995’", "6.2: {six_two}");
+        crate::dlg::set(false);
+    }
+    // a macro: straight behind a digit, with the option off and on
+    for on in [false, true] {
+        let mut wp = Wp::new(80, 25);
+        wp.settings.ext.smart_quotes = true;
+        wp.settings.ext.quote_lang = "US".into();
+        wp.settings.ext.qc.regular_numbers = on;
+        crate::mac6_tests::start(&mut wp, "Type(\"5\"+NTOC(34)+\" \"+NTOC(34)+\"a\"+NTOC(34))");
+        crate::mac6_tests::pump(&mut wp);
+        assert_eq!(text(&wp), "5\" “a”", "option {on}");
+    }
+}

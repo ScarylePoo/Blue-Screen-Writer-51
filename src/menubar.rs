@@ -227,8 +227,13 @@ const MATH: &[Mi] = &[
     it("O~ff", "", &[f(F::ColumnsTable), c('3'), c('2')]),
     it("~Define", "", &[f(F::ColumnsTable), c('3'), c('3')]),
     it("~Calculate", "", &[f(F::ColumnsTable), c('3'), c('4')]),
-    it("Floating Ce~ll...", "", &[f(F::ColumnsTable), c('3'), c('5')]),
+    // (6.2 has Floating Cell as a group of its own, not under Math)
+    call("Floating Ce~ll...", "", floating_cell),
 ];
+fn floating_cell(wp: &mut Wp) {
+    let s = crate::math::floating_cell(wp);
+    wp.push(s);
+}
 const FOOTNOTE: &[Mi] = &[
     it("~Create", "", &[f(F::Footnote), c('1'), c('1')]),
     it("~Edit", "", &[f(F::Footnote), c('1'), c('2')]),
@@ -467,8 +472,13 @@ const SETUP62: &[Mi] = &[
 ];
 /// File, New: the first document that is not in use.
 fn file_new(wp: &mut Wp) {
+    if wp.refuse_in_sub_editor() {
+        return;
+    }
     match (0..wp.docs.len()).find(|&k| !wp.doc_in_use(k)) {
-        Some(k) => wp.switch_to(k),
+        Some(k) => {
+            let _ = wp.switch_to(k);
+        }
         None => wp.flash("ERROR: All documents are in use — exit one first (F7)"),
     }
 }
@@ -503,14 +513,9 @@ pub(crate) fn open_as_copy(wp: &mut Wp) {
             wp.flash(&format!("ERROR: File not found — {}", p.display()));
             return None;
         }
-        if wp.doc_in_use(wp.cur) {
-            match (0..wp.docs.len()).find(|&k| !wp.doc_in_use(k)) {
-                Some(k) => wp.switch_to(k),
-                None => {
-                    wp.flash("ERROR: All documents are in use — exit one first (F7)");
-                    return None;
-                }
-            }
+        // (not while a footnote, header … is open: the message says so)
+        if !crate::open62::free_doc(wp) {
+            return None;
         }
         wp.retrieve(&p);
         let e = wp.ed();
@@ -527,11 +532,15 @@ pub(crate) fn open_as_copy(wp: &mut Wp) {
 /// otherwise go to the first document with unsaved changes and ask for
 /// it as F7 does (nothing is ever dropped without being asked about).
 pub(crate) fn exit_all(wp: &mut Wp) {
+    // (in a footnote, header …: the document itself is kept aside, its changes unseen here)
+    if wp.refuse_in_sub_editor() {
+        return;
+    }
     match (0..wp.docs.len()).find(|&k| wp.docs[k].modified && wp.doc_in_use(k)) {
         None => wp.quit = true,
         Some(k) => {
-            if k != wp.cur {
-                wp.switch_to(k);
+            if k != wp.cur && !wp.switch_to(k) {
+                return;
             }
             wp.exit_flow();
             wp.message = Some(format!("Doc {} has unsaved changes — answer for it, then choose Exit All again", k + 1));
@@ -588,16 +597,21 @@ const EDIT62: &[Mi] = &[
     Mi { label: "U~ndelete...", key: "F1", act: Act::Keys(&[f(F::Cancel)]), when: When::NoBlock },
     nob("~Repeat...", "^Ctrl+R", &[f(F::Esc)]),
     SEP,
-    blk("Cu~t", "^Ctrl+X", &[f(F::Move), c('1'), c('1')]),
-    blk("~Copy", "^Ctrl+C", &[f(F::Move), c('1'), c('2')]),
-    nob("~Paste", "^Ctrl+V", &[f(F::Move), c('4'), c('1')]),
+    // (as 6.2: Cut and Paste, Copy and Paste wait for Enter where the text
+    // goes, as the box Move Block; Cut and Copy put the block on the
+    // clipboard at once, Paste puts back what was cut or copied last)
+    blk("Cut and Past~e", "Ctrl+Del", &[f(F::Other(crate::keys::K62_CUT_PASTE))]),
+    blk("Cop~y and Paste", "Ctrl+Ins", &[f(F::Other(crate::keys::K62_COPY_PASTE))]),
+    Mi { label: "Cu~t", key: "^Ctrl+X", act: Act::Call(crate::move62::cut), when: When::Block },
+    Mi { label: "~Copy", key: "^Ctrl+C", act: Act::Call(crate::move62::copy), when: When::Block },
+    Mi { label: "~Paste", key: "^Ctrl+V", act: Act::Call(crate::move62::paste), when: When::NoBlock },
     sub("~Append", "", APPEND62),
     SEP,
     it("~Block", "Alt+F4", &[f(F::Block)]),
-    sub("S~elect", "", SELECT),
+    sub("~Select", "", SELECT),
     sub("Con~vert Case", "Shft+F3", CASE),
     SEP,
-    it("~Search...", "F2", &[f(F::SearchFwd)]),
+    it("Searc~h...", "F2", &[f(F::SearchFwd)]),
     it("Rep~lace...", "Alt+F2", &[f(F::Replace)]),
     it("Boo~kmark...", "Shft+F12", &[f(F::Other(crate::keys::K62_BOOKMARK))]),
     it("Set ~QuickMark", "Ctrl+Q", &[f(F::CtrlLetter('Q'))]),
@@ -606,13 +620,13 @@ const EDIT62: &[Mi] = &[
 ];
 // View, Zoom: the Screen Size choices of Setup, Display
 const ZOOM62: &[Mi] = &[
-    it("~Automatic (large letters)", "", &[f(F::Setup), c('d'), c('s'), c('z'), c('1'), f(F::Exit)]),
-    it("~Whole Page Width", "", &[f(F::Setup), c('d'), c('s'), c('z'), c('2'), f(F::Exit)]),
-    it("~Classic 80 Columns", "", &[f(F::Setup), c('d'), c('s'), c('z'), c('3'), f(F::Exit)]),
+    it("~Automatic (large letters)", "", &[f(F::Setup), c('d'), c('4'), c('1'), f(F::Exit)]),
+    it("~Whole Page Width", "", &[f(F::Setup), c('d'), c('4'), c('2'), f(F::Exit)]),
+    it("~Classic 80 Columns", "", &[f(F::Setup), c('d'), c('4'), c('3'), f(F::Exit)]),
     // (Ctrl+= and Ctrl+Shift+- zoom the page in Page and Graphics Mode)
-    it("~Larger Text", "@Ctrl+=", &[f(F::Setup), c('d'), c('s'), c('z'), c('4'), f(F::Exit)]),
-    it("~Smaller Text", "@Ctrl+Shift+-", &[f(F::Setup), c('d'), c('s'), c('z'), c('5'), f(F::Exit)]),
-    it("S~mallest Text", "", &[f(F::Setup), c('d'), c('s'), c('z'), c('6'), f(F::Exit)]),
+    it("~Larger Text", "@Ctrl+=", &[f(F::Setup), c('d'), c('4'), c('4'), f(F::Exit)]),
+    it("~Smaller Text", "@Ctrl+Shift+-", &[f(F::Setup), c('d'), c('4'), c('5'), f(F::Exit)]),
+    it("S~mallest Text", "", &[f(F::Setup), c('d'), c('4'), c('6'), f(F::Exit)]),
 ];
 const BBAR_SETUP62: &[Mi] = &[
     call("~Edit...", "", crate::bbar::edit_in_use),
@@ -714,9 +728,9 @@ const OUTLINE62: &[Mi] = &[
 ];
 // The Mark box of 6.x (Alt-F5) has other numbers: its letters are fed.
 const XREF62: &[Mi] = &[
-    it("~Reference", "", &[f(F::MarkText), c('t'), c('r'), c('1')]),
-    it("~Target", "", &[f(F::MarkText), c('t'), c('r'), c('2')]),
-    it("~Both", "", &[f(F::MarkText), c('t'), c('r'), c('3')]),
+    it("~Reference", "", &[f(F::MarkText), c('t'), c('r')]),
+    it("~Target", "", &[f(F::MarkText), c('t'), c('t')]),
+    it("~Both", "", &[f(F::MarkText), c('t'), c('b')]),
 ];
 const TOA62: &[Mi] = &[
     blk("Mark ~Short", "", &[f(F::MarkText), c('4')]),
@@ -745,7 +759,8 @@ const MARK62: &[Mi] = &[
     sub("Cross-~Reference", "Alt+F5", XREF62),
     sub("Table of ~Authorities", "", TOA62),
     SEP,
-    it("~Define...", "Alt+F5", &[f(F::MarkText), c('d')]),
+    // (the letter of a group of the box twice: its own box)
+    it("~Define...", "Alt+F5", &[f(F::MarkText), c('d'), c('d')]),
     it("~Generate...", "Alt+F5", &[f(F::MarkText), c('g')]),
     SEP,
     it("~Bookmark...", "Alt+F5", &[f(F::MarkText), c('b')]),
@@ -767,7 +782,7 @@ const TOOLS62: &[Mi] = &[
     sub("Mar~k Text", "Alt+F5", MARK62),
     SEP,
     sub("Mat~h", "Alt+F7", MATH),
-    it("S~preadsheet...", "Alt+F7", &[f(F::ColumnsTable), c('s')]),
+    it("S~preadsheet...", "Alt+F7", &[f(F::ColumnsTable), c('s'), c('s')]),
     it("H~ypertext...", "Alt+F5", &[f(F::MarkText), c('h')]),
 ];
 // With the cursor in a table, Alt-F7 goes straight to Table Edit, and
@@ -791,7 +806,8 @@ const TABLE62: &[Mi] = &[
     SEP,
     tbl("C~alculate", "", &[f(F::ColumnsTable), c('a')]),
     tbl("For~mula...", "", &[f(F::ColumnsTable), c('5')]),
-    tbl("F~unctions...", "", &[f(F::ColumnsTable), c('5'), c('u')]),
+    // (the box Table Formula: F5 Functions)
+    tbl("F~unctions...", "", &[f(F::ColumnsTable), c('5'), f(F::List)]),
     tbl("~Names...", "", &[f(F::ColumnsTable), c('n')]),
 ];
 /// Edit, Redo: what Undo took back last.
@@ -815,7 +831,8 @@ const WINDOW62: &[Mi] = &[
     call("Ne~xt", "^Ctrl+Y", |wp| crate::frames::next(wp, false)),
     call("~Previous", "", |wp| crate::frames::next(wp, true)),
     it("~Switch", "Shft+F3", &[f(F::Switch)]),
-    it("Switch t~o...", "Home,Shft+F3", &[f(F::Home), f(F::Switch)]),
+    // (6.2: F3, the box Switch to Document)
+    call("S~witch to...", "%Home,Shft+F3", crate::doclist::open),
     SEP,
     call("Mo~ve", "", crate::frames::move_keys),
     call("Si~ze", "", crate::frames::size_keys),
@@ -1077,6 +1094,11 @@ pub(crate) fn shown_key(wp: &Wp, k: &'static str) -> &'static str {
     let like62 = crate::compat::is62("shortcuts");
     // (a key marked "^" is the 6.2 key itself: Paste stays Ctrl-V; only Compose moves to Ctrl-W)
     let own = k.starts_with('^');
+    // "%": Switch To, which is F3 on the keyboard of 6.2 (Setup, Keyboard
+    // Layout); with the keys of 5.1 (F3 Help) the key given opens the same box
+    if let Some(k) = k.strip_prefix('%') {
+        return if wp.keyboard.is_none() && wp.alternate_keys { "F3" } else { k };
+    }
     // "@": a zoom key, which zooms the page instead in Page and Graphics Mode
     if let Some(k) = k.strip_prefix('@') {
         return if crate::pagemode::active(wp) { "" } else { k };
@@ -1778,11 +1800,11 @@ mod tests {
     fn table_menu_of_6_2_reaches_table_edit() {
         let cases: &[(&str, &str)] = &[
             ("Insert", "1. (•) Columns"),
-            ("Delete", "1. Columns"),
-            ("Move/Copy", "R. Retrieve"),
-            ("Cell Format", "9. Ignore When Calculating"),
+            ("Delete", "1. (■) Columns"),
+            ("Move/Copy", " Retrieve "),
+            ("Cell Format", "9. [ ] Ignore When Calculating"),
             ("Column Format", "8. Width"),
-            ("Row Format", "7. Header Rows"),
+            ("Row Format", "7. [ ] Header Row"),
             ("Table Format", "P. Position"),
             ("Lines/Fill", "Table Lines"),
             ("Calculate", "1 Cell  2 Column  3 Row"),
@@ -1794,7 +1816,8 @@ mod tests {
         ];
         for &(item, want) in cases {
             // a table, the cursor in its first cell
-            let mut wp = fed(true, false, &[f(F::Enter), f(F::ColumnsTable), c('2'), c('1'), c('3'), f(F::Enter), c('3'), f(F::Enter), f(F::Exit)]);
+            // (the box Create Table: Enter on OK, then F7 out of Table Edit)
+            let mut wp = fed(true, false, &[f(F::Enter), f(F::ColumnsTable), c('2'), c('1'), c('3'), f(F::Enter), c('3'), f(F::Enter), f(F::Enter), f(F::Exit)]);
             for k in keys_of(TABLE62, &[item]) {
                 wp.input(k.clone());
             }
@@ -1926,8 +1949,10 @@ mod tests {
     fn reach_of(boxes: bool, when: When, k: &[Input]) -> String {
         // (a table item: a table first, the cursor in its first cell)
         const TABLE: &[Input] = &[f(F::Enter), f(F::ColumnsTable), c('2'), c('1'), c('3'), f(F::Enter), c('3'), f(F::Enter), f(F::Exit)];
+        // (6.x: the box Create Table, Enter on OK)
+        const TABLE62: &[Input] = &[f(F::Enter), f(F::ColumnsTable), c('2'), c('1'), c('3'), f(F::Enter), c('3'), f(F::Enter), f(F::Enter), f(F::Exit)];
         let block = when == When::Block;
-        let pre: &[Input] = if when == When::Table { TABLE } else { &[] };
+        let pre: &[Input] = if when != When::Table { &[] } else if boxes { TABLE62 } else { TABLE };
         // (an item for a recording: a macro being recorded, into a file of the temp directory)
         let recording = |mut wp: Wp| {
             if when == When::Recording {
@@ -2024,7 +2049,6 @@ mod tests {
         (false, "Layout > Math > Off", "[Math Off]"),
         (false, "Layout > Math > Define", "Math Definition           Use arrow keys"),
         (false, "Layout > Math > Calculate", ""),
-        (false, "Layout > Math > Floating Cell", "Floating cell formula:"),
         (false, "Layout > Footnote > Create", ""),
         (false, "Layout > Footnote > Edit", "Footnote number? 1"),
         (false, "Layout > Footnote > New Number", "Footnote number?"),
@@ -2167,9 +2191,8 @@ mod tests {
         (true, "Edit > Undo", ""),
         (true, "Edit > Undelete", ""),
         (true, "Edit > Repeat", "Repeat Value = 8"),
-        (true, "Edit > Cut", ""),
-        (true, "Edit > Copy", "Move cursor; press Enter to retrieve."),
-        (true, "Edit > Paste", ""),
+        (true, "Edit > Cut and Paste", ""),
+        (true, "Edit > Copy and Paste", "Move cursor; press Enter to retrieve.   "),
         (true, "Edit > Block", "Block on"),
         (true, "Edit > Select > Sentence", "═ Move ═"),
         (true, "Edit > Select > Paragraph", "═ Move ═"),
@@ -2264,24 +2287,23 @@ mod tests {
         (true, "Tools > Math > Off", "[Math Off]"),
         (true, "Tools > Math > Define", "Math Definition           Use arrow keys"),
         (true, "Tools > Math > Calculate", ""),
-        (true, "Tools > Math > Floating Cell", "═ Floating cell formula ═"),
         (true, "Tools > Spreadsheet", "═ Spreadsheet ═"),
         (true, "Tools > Hypertext", "═ Hypertext ═"),
         (true, "Font > Font", "═ Font ═"),
         (true, "Font > Characters", "═ WordPerfect Characters ═"),
-        (true, "Table > Create Table", "═ Number of Columns ═"),
+        (true, "Table > Create Table", "═ Create Table ═"),
         (true, "Table > Edit", "ERROR: Not in a table"),
         (true, "Table > Insert", "═ Insert ═"),
         (true, "Table > Delete", "═ Delete ═"),
         (true, "Table > Move/Copy", "═ Move ═"),
-        (true, "Table > Join Cells", "═ Table Edit ═"),
-        (true, "Table > Split Cell(s)", "═ Table Edit ═"),
+        (true, "Table > Join Cells", "═ Table_A ═"),
+        (true, "Table > Split Cell(s)", "═ Table_A ═"),
         (true, "Table > Cell Format", "═ Cell Format ═"),
         (true, "Table > Column Format", "═ Column Format ═"),
         (true, "Table > Row Format", "═ Row Format ═"),
         (true, "Table > Table Format", "═ Table Format ═"),
         (true, "Table > Lines/Fill", "═ Table Lines ═"),
-        (true, "Table > Calculate", "═ Table Edit ═"),
+        (true, "Table > Calculate", "═ Table_A ═"),
         (true, "Table > Formula", "═ Table Formula ═"),
         (true, "Table > Functions", "═ Functions ═"),
         (true, "Table > Names", "═ Names ═"),
@@ -2302,7 +2324,6 @@ mod tests {
         (true, "Graphics > Borders > Page", "═ Page Border ═"),
         (true, "Graphics > Line Draw", "1 │; 2 ║; 3 *; 4 Change; 5 Erase; 6 Move"),
         (true, "Window > Switch", ""),
-        (true, "Window > Switch to", "Documents"),
         (true, "Help > Contents", "═ Help ═"),
     ];
 
@@ -2496,7 +2517,7 @@ mod tests {
     fn table_items_need_a_table() {
         crate::dlg::set(true);
         let plain = fed(true, false, &[]);
-        let table = fed(true, false, &[f(F::Enter), f(F::ColumnsTable), c('2'), c('1'), c('3'), f(F::Enter), c('3'), f(F::Enter), f(F::Exit)]);
+        let table = fed(true, false, &[f(F::Enter), f(F::ColumnsTable), c('2'), c('1'), c('3'), f(F::Enter), c('3'), f(F::Enter), f(F::Enter), f(F::Exit)]);
         for m in TABLE62.iter().filter(|m| !matches!(m.act, Act::Sep)) {
             let always = ["~Create Table...", "~Edit..."].contains(&m.label);
             assert_eq!(MenuBar::enabled(&plain, m), always, "{}", m.label);

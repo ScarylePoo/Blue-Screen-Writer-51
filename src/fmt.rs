@@ -1299,6 +1299,63 @@ impl NumState {
     }
 }
 
+/// The page number the status line shows at element `idx` (as 5.1 and
+/// 6.2): the number of the physical page as the codes before `idx` leave
+/// it (a New Page Number code counts from where it stands; the number is
+/// always written in digits there).
+pub fn page_num_at(doc: &Document, layout: &crate::layout::Layout, idx: usize) -> u32 {
+    let page_of = |k: usize| layout.lines.get(layout.line_of(k)).map_or(1, |l| l.page.max(1));
+    let page = page_of(idx);
+    let cares = |e: &El| matches!(e, El::Code(c) if NumState::cares(c));
+    // (the status line is drawn on every key: the codes are looked for
+    // once a layout, not in the whole text each time)
+    let codes = layout.num_codes.get_or_init(|| doc.els.iter().enumerate().filter(|(_, e)| cares(e)).map(|(k, _)| k).collect());
+    let before = &codes[..codes.partition_point(|&k| k < idx)];
+    if before.is_empty() && !doc.initial_codes.iter().any(cares) {
+        return page;
+    }
+    let mut s = NumState::start(doc);
+    for &k in before {
+        if let Some(El::Code(c)) = doc.els.get(k) {
+            if NumState::cares(c) {
+                s.apply(c, page_of(k));
+            }
+        }
+    }
+    s.num(0, page)
+}
+
+/// The number the status line shows at the very top of each physical
+/// page, before the codes there: what Go To of 5.1 compares.
+pub fn page_top_nums(doc: &Document, layout: &crate::layout::Layout) -> Vec<u32> {
+    let pages = layout.pages.max(1) as usize;
+    let mut st = NumState::start(doc);
+    let mut out = Vec::with_capacity(pages);
+    let mut k = 0;
+    for l in &layout.lines {
+        let p = (l.page.max(1) as usize).min(pages);
+        while out.len() + 1 < p {
+            out.push(st.num(0, out.len() as u32 + 1));
+        }
+        while k < l.end.min(doc.els.len()) {
+            let e = &doc.els[k];
+            if out.len() < p {
+                out.push(st.num(0, p as u32));
+            }
+            if let El::Code(c) = e {
+                if NumState::cares(c) {
+                    st.apply(c, p as u32);
+                }
+            }
+            k += 1;
+        }
+    }
+    while out.len() < pages {
+        out.push(st.num(0, out.len() as u32 + 1));
+    }
+    out
+}
+
 /// Suppress bits (WP 5.x): 1 page numbering, 2 page number at bottom
 /// centre, 4 header A, 8 header B, 0x10 footer A, 0x20 footer B; from
 /// 6.x: 0x40 watermark A, 0x80 watermark B.

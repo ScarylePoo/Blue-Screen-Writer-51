@@ -14,17 +14,45 @@ pub struct SubEdit {
     title: String,
     /// The text of a footnote or endnote (Ctrl-F7 puts its number in).
     note: bool,
+    /// Initial Codes (of the document or of Setup): Ctrl-F7 gives the
+    /// note menu for New Number, Options and Endnote Placement.
+    initial: bool,
     on_done: Option<Box<dyn FnOnce(&mut Wp, Vec<El>)>>,
+}
+
+thread_local! {
+    /// A key of the sub-editor is being handled by the edit screen: the
+    /// screen itself is off the stack meanwhile (`Wp::in_sub_editor`).
+    static IN_KEY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Is a key of a sub-editor being handled right now?
+pub fn handling_key() -> bool {
+    IN_KEY.with(|c| c.get() > 0)
+}
+
+/// What the edit screen does with a key of the sub-editor.
+fn edit_key(wp: &mut Wp, i: Input) {
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            IN_KEY.with(|c| c.set(c.get().saturating_sub(1)));
+        }
+    }
+    IN_KEY.with(|c| c.set(c.get() + 1));
+    let _done = Done;
+    wp.edit_input(i);
 }
 
 /// Open the sub-editor with `els`; `on_done` receives the edited elements
 /// when the user presses Exit.
 pub fn open(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, on_done: impl FnOnce(&mut Wp, Vec<El>) + 'static) {
     let at = els.len();
-    open_at(wp, title, els, reveal, None, at, on_done);
+    open_at(wp, title, els, reveal, None, at, false, on_done);
 }
 
-fn open_at(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, note_label: Option<String>, cursor: usize, on_done: impl FnOnce(&mut Wp, Vec<El>) + 'static) {
+#[allow(clippy::too_many_arguments)]
+fn open_at(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, note_label: Option<String>, cursor: usize, initial: bool, on_done: impl FnOnce(&mut Wp, Vec<El>) + 'static) {
     let mut d = Document::new();
     d.init = wp.ed_ref().doc.init.clone();
     d.els = els;
@@ -36,8 +64,14 @@ fn open_at(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, note_label: Opt
     // (one Undelete for all: what was deleted in the text comes back here, and the other way)
     ed.undelete = wp.ed_ref().undelete.clone();
     let saved = std::mem::replace(&mut wp.docs[wp.cur], ed);
-    wp.push(Box::new(SubEdit { saved: Some(saved), title: title.to_string(), note, on_done: Some(Box::new(on_done)) }));
+    wp.push(Box::new(SubEdit { saved: Some(saved), title: title.to_string(), note, initial, on_done: Some(Box::new(on_done)) }));
     wp.after_edit();
+}
+
+/// Open Initial Codes (Format: Document or Setup) in the sub-editor.
+pub fn open_initial(wp: &mut Wp, title: &str, els: Vec<El>, on_done: impl FnOnce(&mut Wp, Vec<El>) + 'static) {
+    let at = els.len();
+    open_at(wp, title, els, true, None, at, true, on_done);
 }
 
 /// Open a footnote or endnote on its editing screen, as 5.1 shows it: its
@@ -49,7 +83,7 @@ pub fn open_note(wp: &mut Wp, kind: NoteKind, at: usize, n: u32, els: Vec<El>, o
     let (shown, cursor) = crate::notes::for_editing(&o, &els);
     let title = if kind == NoteKind::Foot { "Footnote" } else { "Endnote" };
     let label = o.label(n);
-    open_at(wp, title, shown, false, Some(label), cursor, move |wp, els| on_done(wp, crate::notes::after_editing(&o, els)));
+    open_at(wp, title, shown, false, Some(label), cursor, false, move |wp, els| on_done(wp, crate::notes::after_editing(&o, els)));
 }
 
 /// The codes of a paired style (an empty `[Comment]` stands for the
@@ -111,10 +145,27 @@ impl Screen for SubEdit {
                 );
                 Outcome::Keep
             }
-            // Nested notes/headers inside a note are not allowed in WP.
+            // In Initial Codes, as in 5.1: the note menu, for the options
+            // ([Ftn Opt], [End Opt]), New Number and Endnote Placement
+            Input::Func(Func::Footnote) if self.initial => {
+                footnote_menu_in(wp, true);
+                Outcome::Keep
+            }
+            // In Initial Codes 5.1 ignores Style, Screen, Merge/Sort, End
+            // Field, Save, Setup, Switch, Print and Merge Codes; 6.2 the same
+            // but Style and Screen (both checked)
+            Input::Func(Func::MergeSort | Func::EndField | Func::Save | Func::Setup | Func::Print | Func::MergeCodes) if self.initial => Outcome::Keep,
+            Input::Func(Func::Style | Func::Screen) if self.initial && !crate::dlg::on() => Outcome::Keep,
+            // Nested notes/headers inside a note are not allowed in WP;
+            // another document cannot be switched to from here (the real
+            // 5.1 can; here it would mix up the texts): the message says so
+            Input::Func(Func::Switch) if wp.ed_ref().block_anchor.is_none() => {
+                wp.flash(crate::ui::SUB_EDITOR_OPEN);
+                Outcome::Keep
+            }
             Input::Func(Func::Footnote) | Input::Func(Func::Switch) => Outcome::Keep,
             other => {
-                wp.edit_input(other.clone());
+                edit_key(wp, other.clone());
                 Outcome::Keep
             }
         }
@@ -123,7 +174,7 @@ impl Screen for SubEdit {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         // WP shows the title on the status line, replacing the file name
         // (a waiting Move or Copy says so there instead)
-        if wp.move_pending.is_some() {
+        if wp.move_pending.is_some() || wp.message.is_some() {
             return;
         }
         let row = wp.status_row();
@@ -167,8 +218,15 @@ fn find_note(wp: &Wp, kind: NoteKind, typed: &str) -> Option<usize> {
 }
 
 pub(crate) fn note_menu(kind: NoteKind) -> Box<dyn Screen> {
+    note_menu_in(kind, false)
+}
+
+/// The note menu; in Initial Codes (`initial`) Create and Edit do
+/// nothing, as in 5.1, where no note can be there.
+fn note_menu_in(kind: NoteKind, initial: bool) -> Box<dyn Screen> {
     let label = if kind == NoteKind::Foot { "Footnote" } else { "Endnote" };
     MenuLine::new(&["~Create", "~Edit", "~New Number", "~Options"], move |wp, k| match k {
+        0 | 1 if initial => None,
         0 => {
             wp.ed().ensure_layout();
             let e = wp.ed_ref();
@@ -219,23 +277,27 @@ pub(crate) fn note_menu(kind: NoteKind) -> Box<dyn Screen> {
 }
 
 pub fn footnote_menu(wp: &mut Wp) {
+    footnote_menu_in(wp, false)
+}
+
+fn footnote_menu_in(wp: &mut Wp, initial: bool) {
     // 6.x: Notes — 1 Footnote, 2 Comment (5.1: Ctrl-F5, 4), 3 Endnote,
     // 4 Endnote Placement
     if crate::dlg::on() {
         wp.push(
-            MenuLine::new(&["~Footnote", "~Comment", "~Endnote", "Endnote ~Placement..."], |_wp, k| match k {
-                0 => Some(note_menu(NoteKind::Foot)),
+            MenuLine::new(&["~Footnote", "~Comment", "~Endnote", "Endnote ~Placement..."], move |_wp, k| match k {
+                0 => Some(note_menu_in(NoteKind::Foot, initial)),
                 1 => Some(crate::comments::menu()),
-                2 => Some(note_menu(NoteKind::End)),
+                2 => Some(note_menu_in(NoteKind::End, initial)),
                 _ => Some(crate::notes::placement()),
             })
             .title62("Notes"),
         );
         return;
     }
-    wp.push(MenuLine::new(&["~Footnote", "~Endnote", "Endnote ~Placement"], |_wp, k| match k {
-        0 => Some(note_menu(NoteKind::Foot)),
-        1 => Some(note_menu(NoteKind::End)),
+    wp.push(MenuLine::new(&["~Footnote", "~Endnote", "Endnote ~Placement"], move |_wp, k| match k {
+        0 => Some(note_menu_in(NoteKind::Foot, initial)),
+        1 => Some(note_menu_in(NoteKind::End, initial)),
         _ => Some(crate::notes::placement()),
     }));
 }
@@ -268,11 +330,9 @@ pub fn headfoot_menu(which_base: u8) -> Box<dyn Screen> {
                 2 => Occurrence::Odd,
                 3 => Occurrence::Even,
                 _ => {
-                    // edit the last such code before the cursor
-                    let cur = wp.ed_ref().cursor;
-                    let found = wp.ed_ref().doc.els[..cur].iter().rposition(
-                        |e| matches!(e, El::Code(Code::HeadFoot { which: w, occ, .. }) if *w == which && *occ != Occurrence::Discontinue),
-                    );
+                    // edit the last such code before the cursor; before
+                    // the first one, the first after it (as 5.1 does)
+                    let found = find_headfoot(wp, which);
                     let Some(idx) = found else {
                         // (the 5.1 menus cover the status line: back to the text, where it shows at once)
                         if !crate::dlg::on() {
@@ -285,6 +345,8 @@ pub fn headfoot_menu(which_base: u8) -> Box<dyn Screen> {
                         El::Code(Code::HeadFoot { els, .. }) => els.clone(),
                         _ => vec![],
                     };
+                    // (5.1 leaves the cursor right behind the code it edited)
+                    wp.ed().cursor = idx + 1;
                     open(wp, name, els, false, move |wp, els| {
                         let e = wp.ed();
                         if let Some(El::Code(Code::HeadFoot { els: old, .. })) = e.doc.els.get_mut(idx) {
@@ -292,12 +354,14 @@ pub fn headfoot_menu(which_base: u8) -> Box<dyn Screen> {
                             e.modified = true;
                             e.relayout();
                         }
+                        back_from_headfoot(wp);
                     });
                     return None;
                 }
             };
             open(wp, name, vec![], false, move |wp, els| {
                 wp.ed().insert_code(Code::HeadFoot { which, occ, els });
+                back_from_headfoot(wp);
             });
             None
         })
@@ -307,10 +371,37 @@ pub fn headfoot_menu(which_base: u8) -> Box<dyn Screen> {
     .title62(["Headers", "Footers", "Watermarks"][(which_base as usize / 2).min(2)])
 }
 
+/// Exit from a header, footer or watermark: 5.1 is back in Format: Page
+/// (the menus stay under the sub-editor); 6.2 is back in the text.
+fn back_from_headfoot(wp: &mut Wp) {
+    if crate::dlg::on() {
+        wp.close_menus();
+    }
+}
+
+/// The header, footer or watermark `which` that Edit takes: the nearest
+/// code before the cursor, else the first after it (5.1 looks forward when
+/// the cursor is before the first one).  Discontinue codes are skipped.
+fn find_headfoot(wp: &Wp, which: u8) -> Option<usize> {
+    let e = wp.ed_ref();
+    let is = |x: &El| matches!(x, El::Code(Code::HeadFoot { which: w, occ, .. }) if *w == which && *occ != Occurrence::Discontinue);
+    let cur = e.cursor.min(e.doc.els.len());
+    e.doc.els[..cur].iter().rposition(is).or_else(|| e.doc.els[cur..].iter().position(is).map(|k| k + cur))
+}
+
+/// The sub-editor `open` opens, as a screen a menu item pushes over its
+/// menu: Exit then returns to that menu (Initial Codes: to Format: Document
+/// or Setup: Initial Settings, as in 5.1; to the Document Format box, as
+/// in 6.2).
+pub fn as_screen(wp: &mut Wp, open: fn(&mut Wp)) -> Box<dyn Screen> {
+    open(wp);
+    wp.screens.pop().expect("the sub-editor")
+}
+
 /// Format → Document → Initial Codes.
 pub fn edit_initial_codes(wp: &mut Wp) {
     let els = wp.ed_ref().doc.initial_codes.clone();
-    open(wp, "Initial Codes", els, true, |wp, els| {
+    open_initial(wp, "Initial Codes", els, |wp, els| {
         let e = wp.ed();
         // only codes belong in initial codes
         e.doc.initial_codes = els.into_iter().filter(|e| !e.is_char()).collect();
@@ -359,7 +450,8 @@ mod tests {
 
     /// While a header is edited nothing of the menus that led to it is on
     /// the screen, in both interfaces; Exit returns to the menu it came from
-    /// (as in 5.1: Exit twice to be back in the document).
+    /// in 5.1 (Exit twice to be back in the document), to the text in 6.2
+    /// (both checked on the real programs).
     #[test]
     fn menus_are_not_drawn_over_the_sub_editor() {
         fn screen(wp: &Wp) -> String {
@@ -369,7 +461,7 @@ mod tests {
         }
         // (5.1: Format, Page, Headers, Header A, Every Page; 6.2: Format,
         // Header/Footer/Watermark, Headers, Header A, All Pages)
-        for (boxes, path, menu) in [(false, "2312", "Format: Page"), (true, "5111", "Header/Footer/Watermark")] {
+        for (boxes, path, menu) in [(false, "2312", "Format: Page"), (true, "5111c", "Header/Footer/Watermark")] {
             crate::dlg::set(boxes);
             let mut wp = Wp::new(80, 25);
             wp.input(Input::Func(Func::Format));
@@ -384,12 +476,132 @@ mod tests {
             assert!(s.contains("Line") && s.matches('╔').count() == usize::from(boxes), "{boxes}: {s}");
             wp.input(Input::Func(Func::Cancel));
             wp.input(Input::Func(Func::Exit));
-            assert!(screen(&wp).contains(menu), "{boxes}: {}", screen(&wp));
+            if boxes {
+                assert!(!wp.has_screens() && !screen(&wp).contains(menu), "{boxes}: {}", screen(&wp));
+            } else {
+                assert!(screen(&wp).contains(menu), "{boxes}: {}", screen(&wp));
+                // Cancel: one menu back, as in 5.1 (Format, then the text)
+                wp.input(Input::Func(Func::Cancel));
+                assert!(screen(&wp).contains("4 - Other") && !screen(&wp).contains(menu), "{}", screen(&wp));
+            }
             while wp.has_screens() {
                 wp.input(Input::Func(Func::Exit));
             }
             assert_eq!(wp.ed_ref().doc.els, vec![El::Code(Code::HeadFoot { which: 0, occ: Occurrence::Every, els: text("my header") })], "{boxes}");
             assert!(!screen(&wp).contains("my header"));
+        }
+        crate::dlg::set(false);
+    }
+
+    /// Edit takes the nearest header before the cursor; before the first
+    /// one it takes the first after the cursor (as 5.1), and the cursor is
+    /// left right behind the code edited.  The same for footers.
+    #[test]
+    fn edit_finds_a_header_after_the_cursor_before_the_first() {
+        let hf = |which, s: &str| El::Code(Code::HeadFoot { which, occ: Occurrence::Every, els: text(s) });
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            let mut wp = Wp::new(80, 25);
+            let mut els = text("aaa");
+            els.extend([hf(0, "H1"), hf(2, "F1")]);
+            els.extend(text("bbb"));
+            els.extend([hf(0, "H2"), hf(2, "F2")]);
+            els.extend(text("ccc"));
+            wp.ed().doc.els = els;
+            wp.ed().relayout();
+            // (5.1: Format, 2 Page, 3 Headers or 4 Footers, 1 A, 5 Edit;
+            // 6.2: Format, 5 Header/Footer/Watermark, 1 Headers or 2 Footers, 1 A, Edit)
+            let edit = |wp: &mut Wp, foot: bool| {
+                wp.input(Input::Func(Func::Format));
+                let path = match (boxes, foot) {
+                    (false, false) => "2315",
+                    (false, true) => "2415",
+                    (true, false) => "511e",
+                    (true, true) => "521e",
+                };
+                keys(wp, path);
+                let got: String = wp.ed_ref().doc.els.iter().filter_map(|e| if let El::Ch(c) = e { Some(*c) } else { None }).collect();
+                while wp.has_screens() {
+                    wp.input(Input::Func(Func::Exit));
+                }
+                got
+            };
+            for (cur, foot, want, after) in [(0, false, "H1", 4), (0, true, "F1", 5), (11, false, "H2", 9), (11, true, "F2", 10), (14, true, "F2", 10), (6, false, "H1", 4)] {
+                wp.ed().cursor = cur;
+                assert_eq!(edit(&mut wp, foot), want, "{boxes} {cur} {foot}");
+                assert_eq!(wp.ed_ref().cursor, after, "{boxes} {cur} {foot}");
+            }
+            // nothing there: the error
+            wp.ed().doc.els = text("abc");
+            wp.ed().relayout();
+            wp.ed().cursor = 0;
+            wp.input(Input::Func(Func::Format));
+            keys(&mut wp, if boxes { "511e" } else { "2315" });
+            assert_eq!(wp.message.as_deref(), Some("ERROR: Header A not found"), "{boxes}");
+        }
+        crate::dlg::set(false);
+    }
+
+    /// Ctrl-F7 in Initial Codes (of the document and of Setup), as in 5.1:
+    /// the note menu, whose Options, New Number and Endnote Placement put
+    /// their codes there; Create and Edit do nothing there.
+    #[test]
+    fn note_options_in_initial_codes() {
+        use crate::fmt::Fmt;
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        for boxes in [false, true] {
+            crate::dlg::set(boxes);
+            let (f, e) = if boxes { ("1", "3") } else { ("1", "2") };
+            let mut wp = Wp::new(80, 25);
+            keys(&mut wp, "x");
+            if boxes {
+                edit_initial_codes(&mut wp);
+            } else {
+                // Format, 3 Document, 2 Initial Codes
+                wp.input(Input::Func(Func::Format));
+                keys(&mut wp, "32");
+            }
+            let depth = wp.screens.len();
+            // Ctrl-F7, Footnote, 4 Options, 5 Method, 2 Letters
+            wp.input(Input::Func(Func::Footnote));
+            keys(&mut wp, &format!("{f}452"));
+            wp.input(Input::Func(Func::Exit));
+            assert_eq!(wp.screens.len(), depth, "{boxes}: back in Initial Codes");
+            // Endnote, 3 New Number
+            wp.input(Input::Func(Func::Footnote));
+            keys(&mut wp, &format!("{e}37"));
+            wp.input(Input::Func(Func::Enter));
+            // Create and Edit: nothing
+            for k in ["1", "2"] {
+                wp.input(Input::Func(Func::Footnote));
+                keys(&mut wp, &format!("{f}{k}"));
+                assert_eq!(wp.screens.len(), depth, "{boxes} {k}");
+            }
+            assert_eq!(wp.ed_ref().doc.els.len(), 2, "{boxes}: {:?}", wp.ed_ref().doc.els);
+            wp.input(Input::Func(Func::Exit));
+            if !boxes {
+                // (5.1: back in Format: Document)
+                let mut g = Grid::new(80, 25, wp.theme.normal);
+                wp.draw(&mut g);
+                assert!((0..80).map(|c| g.get(c, 0).unwrap().ch).collect::<String>().contains("Format: Document"));
+            }
+            while wp.has_screens() {
+                wp.input(Input::Func(Func::Exit));
+            }
+            let d = &wp.ed_ref().doc;
+            assert!(matches!(&d.initial_codes[..], [El::Code(Code::Fmt(Fmt::NoteOpt(o))), El::Code(Code::Fmt(Fmt::NoteNum { end: true, n: 7 }))] if o.method == 1 && !o.end), "{boxes}: {:?}", d.initial_codes);
+            assert_eq!(d.els, text("x"));
+            assert_eq!(crate::notes::opts_at(d, 1, false).method, 1, "in effect in the document");
+            // Setup Initial Codes: the same, kept for new documents
+            crate::setup::edit_initial_codes(&mut wp);
+            wp.input(Input::Func(Func::Footnote));
+            keys(&mut wp, &format!("{e}452"));
+            wp.input(Input::Func(Func::Exit));
+            wp.input(Input::Func(Func::Exit));
+            assert!(!wp.has_screens());
+            let codes = wp.settings.initial_code_els();
+            assert!(codes.iter().any(|c| matches!(c, El::Code(Code::Fmt(Fmt::NoteOpt(o))) if o.end && o.method == 1)), "{boxes}: {codes:?}");
+            wp.settings.initial_codes.clear();
         }
         crate::dlg::set(false);
     }
@@ -479,5 +691,164 @@ mod tests {
         let l = layout(&plain, &MonoMetrics);
         let p = crate::page::build_pages(&plain, &l, &MonoMetrics);
         assert_eq!((p[0].runs[0].x, p[0].runs[0].y, p[0].runs[0].gray), (p[0].runs[1].x, y, crate::page::WATERMARK_GRAY));
+    }
+
+    /// From a footnote no other document is opened, made, closed or
+    /// switched to by any way (the message says so), and nothing of the
+    /// documents or the note changes: Open, Open as Copy, the File Manager's
+    /// Open into New Document, a merge into a new document, a template, a
+    /// dropped file, the macro commands, Home 2, Ctrl-Y, Exit All, closing the window.
+    #[test]
+    fn nothing_opens_or_closes_another_document_from_a_footnote() {
+        use crate::ui::SUB_EDITOR_OPEN;
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        let dir = std::env::temp_dir().join(format!("bsw51-subdoc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("other.txt");
+        std::fs::write(&file, "from the file").unwrap();
+        let plain = |e: &Editor| e.doc.els.iter().filter_map(|x| if let El::Ch(c) = x { Some(*c) } else { None }).collect::<String>();
+        // Doc 1 with a footnote being edited, Doc 2 in use, the rest free
+        let setup = |boxes: bool| {
+            crate::dlg::set(boxes);
+            let mut wp = Wp::new(80, 25);
+            wp.settings.interface = if boxes { "62" } else { "51" }.into();
+            wp.cwd = dir.clone();
+            keys(&mut wp, "doc one");
+            assert!(wp.switch_to(1));
+            keys(&mut wp, "doc two");
+            assert!(wp.switch_to(0));
+            crate::subedit::open_note(&mut wp, NoteKind::Foot, 7, 1, vec![], |wp, els| wp.ed().insert_code(Code::Note { kind: NoteKind::Foot, els }));
+            keys(&mut wp, "note");
+            wp.message = None;
+            wp
+        };
+        // what must hold after each try, then the note is finished
+        let check = |wp: &mut Wp, what: &str| {
+            assert_eq!(wp.cur, 0, "{what}");
+            assert!(wp.in_sub_editor(), "{what}: still in the footnote");
+            assert!(plain(wp.ed_ref()).ends_with("note"), "{what}: the note is {:?}", plain(wp.ed_ref()));
+            assert!(wp.ed_ref().path.is_none(), "{what}: the note has no file name");
+            assert_eq!(plain(&wp.docs[1]), "doc two", "{what}");
+            assert!((2..wp.docs.len()).all(|k| !wp.doc_in_use(k)), "{what}: no other document opened");
+            assert!(!wp.quit, "{what}");
+            // close what the try left open (a message box of a macro), down to the footnote
+            while wp.screens.last().is_some_and(|s| s.kind() != crate::ui::ScreenKind::SubEdit) {
+                wp.screens.pop();
+            }
+            wp.input(Input::Func(Func::Exit));
+            assert!(!wp.in_sub_editor(), "{what}");
+            assert_eq!(plain(&wp.docs[0]), "doc one", "{what}");
+            let note = wp.docs[0].doc.els.iter().find_map(|x| if let El::Code(Code::Note { els, .. }) = x { Some(els.clone()) } else { None });
+            let note: String = note.unwrap_or_else(|| panic!("{what}: no note")).iter().filter_map(|x| if let El::Ch(c) = x { Some(*c) } else { None }).collect();
+            assert!(note.ends_with("note"), "{what}: {note:?}");
+            crate::dlg::set(false);
+        };
+        let refused = |wp: &Wp, what: &str| assert_eq!(wp.message.as_deref(), Some(SUB_EDITOR_OPEN), "{what}");
+        for boxes in [false, true] {
+            let mut wp = setup(boxes);
+            crate::open62::open_file(&mut wp, &file, 0);
+            refused(&wp, "Open into New Document");
+            check(&mut wp, "Open into New Document");
+
+            let mut wp = setup(boxes);
+            crate::open62::open_file(&mut wp, &file, 2);
+            refused(&wp, "Open as Copy (6.2 box)");
+            check(&mut wp, "Open as Copy (6.2 box)");
+
+            let mut wp = setup(boxes);
+            crate::menubar::open_as_copy(&mut wp);
+            keys(&mut wp, &file.display().to_string());
+            wp.input(Input::Func(Func::Enter));
+            refused(&wp, "File, Open as Copy");
+            check(&mut wp, "File, Open as Copy");
+
+            let mut wp = setup(boxes);
+            let o = crate::merge::merge62::RunOpts { output: 1, ..Default::default() };
+            if let Some(s) = crate::merge::merge62::run(&mut wp, &o) {
+                wp.push(s);
+            }
+            refused(&wp, "merge into a new document");
+            check(&mut wp, "merge into a new document");
+
+            let mut wp = setup(boxes);
+            crate::templates::open(&mut wp, &file);
+            refused(&wp, "template");
+            check(&mut wp, "template");
+
+            let mut wp = setup(boxes);
+            wp.settings.personal = "Maria".into();
+            crate::persinfo::open_template(&mut wp, 0);
+            refused(&wp, "built-in template");
+            check(&mut wp, "built-in template");
+
+            // the File Manager (6.2) or List Files (5.1): Open into New Document / Retrieve
+            let mut wp = setup(boxes);
+            wp.input(Input::Func(Func::List));
+            wp.input(Input::Func(Func::Enter));
+            wp.input(Input::Func(Func::End));
+            wp.input(Input::Char('1'));
+            if boxes {
+                refused(&wp, "File Manager, Open into New Document");
+                check(&mut wp, "File Manager, Open into New Document");
+            } else {
+                // (5.1: 1 Retrieve, into the note)
+                for _ in 0..4 {
+                    if wp.screens.last().is_some_and(|s| s.kind() != crate::ui::ScreenKind::SubEdit) {
+                        wp.input(Input::Char('y'));
+                    }
+                }
+                assert!(plain(wp.ed_ref()).ends_with("from the file"), "{}", plain(wp.ed_ref()));
+            }
+
+            let mut wp = setup(boxes);
+            wp.open_dropped(&file);
+            refused(&wp, "dropped file");
+            check(&mut wp, "dropped file");
+
+            let mut wp = setup(boxes);
+            wp.input(Input::Func(Func::Home));
+            wp.input(Input::Char('2'));
+            refused(&wp, "Home, 2");
+            check(&mut wp, "Home, 2");
+
+            let mut wp = setup(boxes);
+            wp.input(Input::Func(Func::Switch));
+            refused(&wp, "Switch");
+            check(&mut wp, "Switch");
+
+            let mut wp = setup(boxes);
+            wp.input(Input::Func(Func::CtrlLetter('Y')));
+            check(&mut wp, "Ctrl-Y");
+
+            let mut wp = setup(boxes);
+            crate::menubar::exit_all(&mut wp);
+            refused(&wp, "Exit All");
+            check(&mut wp, "Exit All");
+
+            let mut wp = setup(boxes);
+            wp.input(Input::Func(Func::CloseWindow));
+            refused(&wp, "the window's close button");
+            check(&mut wp, "the window's close button");
+
+            // the macro commands of 6.x: an error, nothing changed
+            let name = file.display().to_string().replace('\\', "\\\\");
+            for m in [format!("FileOpen(\"{name}\")"), format!("FileOpenAsCopy(\"{name}\")"), "FileNew".into(), "Close".into(), "ClearDoc".into(), "CloseAllDocuments".into(), "SwitchDoc(2)".into(), "WindowNext".into()] {
+                let mut wp = setup(boxes);
+                crate::mac6_tests::start(&mut wp, &format!("{m} Type(\"!\")"));
+                crate::mac6_tests::pump(&mut wp);
+                assert!(!plain(wp.ed_ref()).contains('!'), "{m}: the macro stops");
+                check(&mut wp, &m);
+            }
+        }
+        // a file retrieved in the footnote goes into its text (and gets no name)
+        let mut wp = setup(false);
+        wp.retrieve(&file);
+        if wp.screens.last().is_some_and(|s| s.kind() != crate::ui::ScreenKind::SubEdit) {
+            wp.input(Input::Char('y'));
+        }
+        assert!(plain(wp.ed_ref()).contains("from the file"), "{}", plain(wp.ed_ref()));
+        assert!(wp.ed_ref().path.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

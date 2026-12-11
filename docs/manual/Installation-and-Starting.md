@@ -150,7 +150,7 @@ To open it, type that line into the address bar of Windows Explorer and press En
 | `papers.txt` | Paper sizes and label definitions you made or changed. |
 | `paperfeed.txt` | How each paper is fed (Location, Prompt to Load). |
 | `quicklist.txt` | Your QuickList. |
-| `quickfinder.txt`, `qfgroups.txt`, folder `quickfinder` | Your QuickFinder indexes: their definitions, their groups, and the index files themselves (`.qfx`). |
+| `quickfinder.txt`, `qfgroups.txt`, `qflocations.txt`, folder `quickfinder` | Your QuickFinder indexes: their definitions, their groups, the folders of the Personal and Shared lists, and the index files themselves (`.qfx`; the Personal ones, unless you chose another folder; the Shared list keeps its definitions and index files in its own folder). |
 | `tutorial.txt` | Where you are in the Tutorial. |
 | `bars` | Button Bars you made (`.bar` files). |
 | `Palettes` | Colour printing palettes you made (`.pal` files). |

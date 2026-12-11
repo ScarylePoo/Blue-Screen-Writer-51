@@ -245,7 +245,7 @@ impl Screen for WritingTools {
 
 /// The options of QuickCorrect that are not the list or the smart quotes
 /// (settings.txt: `qc_...`; what is not written is the standard).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct QcOpts {
     /// Capitalize First Letter (of a sentence).
     pub capitalize: bool,
@@ -258,6 +258,14 @@ pub struct QcOpts {
     pub sentence: u8,
     /// Use Regular Quotes with Numbers (5' 10").
     pub regular_numbers: bool,
+}
+
+/// All off, as the program typed before the option existed (the straight
+/// mark a macro's `Type` puts behind a digit is `aids::macro_quote`'s own).
+impl Default for QcOpts {
+    fn default() -> Self {
+        QcOpts { capitalize: false, two: None, double_space: false, sentence: 0, regular_numbers: false }
+    }
 }
 
 impl QcOpts {
@@ -758,7 +766,7 @@ impl Screen for QcList {
                 Some(l) => format!("{l}:{}", e.word),
                 None => e.word.clone(),
             };
-            let word: String = word.chars().take(col - 1).collect();
+            let word: String = word.chars().take(col.saturating_sub(1)).collect();
             g.text(x + 4, row, &word, st);
             let repl: String = e.repl.chars().take(lw.saturating_sub(col + 3)).collect();
             g.text(x + 4 + col, row, &repl, st);

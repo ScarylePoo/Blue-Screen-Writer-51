@@ -163,7 +163,7 @@ pub(crate) fn display() -> Box<dyn Screen> {
         // (the pages of Page and Graphics Mode have no colours to set: dim)
         let graphics = item('1', "~Graphics Mode Screen Type/Colors...", |_| vec![], Edit::None);
         let mut items = vec![graphics, sub('2', "~Text Mode Screen Type/Colors...", text_mode62), sub('3', "~Screen Setup...", screen_setup62)];
-        items.extend(pick(display_items(), &[('5', '4', "~Zoom (Screen Size)"), ('I', '5', ""), ('A', '6', "")]));
+        items.extend(pick(display_items(), &[('5', '4', "~Zoom (Screen Size)"), ('I', '5', ""), ('A', '6', ""), ('M', '7', "")]));
         return Form::new("Display", items);
     }
     Form::new("Setup: Display", in_order(display_items()))
@@ -175,35 +175,108 @@ pub(crate) fn text_mode62() -> Box<dyn Screen> {
     Form::new("Text Mode Screen Type/Colors", items)
 }
 
-/// 6.x's Screen Setup: 1 Screen Options, 2 Display Characters, 4 Window
-/// Options, 5 Reveal Codes, 6 Zoom (3, Display of Merge Codes, is not
-/// here), then 7 Window Margin of our own.  Inside, the numbers 6.2 gives
-/// the items of the group; what 6.2 has and we do not keeps its number free.
+/// 6.x's Screen Setup as 6.2 has it: 1 Screen Options, 2 Display
+/// Characters, 3 Display of Merge Codes, 4 Window Options, 5 Reveal Codes,
+/// 6 Zoom.  Inside, the numbers 6.2 gives the entries of the group; what
+/// 6.2 has and we do not is there, dim.  OK keeps the settings, Cancel
+/// puts them back.
 pub(crate) fn screen_setup62() -> Box<dyn Screen> {
-    let mut items = vec![
-        sub('1', "~Screen Options...", || {
-            // 1 and 2 as in 6.2; the bar off leaves Alt-= and the right mouse button
-            let mut items = vec![
-                item('1', "~Pull-Down Menus", |wp| vec![yn(wp.settings.pull_down62)], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.pull_down62 = y)))),
-                alt_menu_item('2', "~Alt Key Activates Menus"),
-            ];
-            // (6.2: 3 and 6 are the Ribbon and the Button Bar of Graphics Mode)
-            items.extend(pick(display_items(), &[('N', '4', "~Ribbon"), ('O', '5', "~Outline Bar"), ('B', '7', "~Button Bar")]));
-            items.push(item('8', "Select Button Bar...", |wp| vec![crate::bbar::name_shown(wp)], Edit::Sub(Rc::new(|_| crate::bbar::select_screen()))));
-            items.push(item('9', "Button Bar Options...", |_| vec![], Edit::Sub(Rc::new(|wp| crate::bbar::options_screen(wp)))));
-            // (for the 5.1 menus: the 6.x boxes do not use them)
-            items.push(sub('M', "5.1 ~Menu Options...", menu_options));
-            Form::new("Screen Options", items)
-        }),
-        sub('4', "~Window Options...", || {
-            // (6.2: 2 and 4 are the scroll bars of Graphics Mode, 9 Quick Table Lines)
-            let keys = [('W', '1', "Framed ~Window"), ('H', '3', "~Hor. Scroll Bar"), ('V', '5', "~Vert. Scroll Bar"), ('U', '6', "~Ruler"), ('8', '7', "Display ~Comments"), ('7', '8', "Status Line ~Filename")];
-            Form::new("Window Options", pick(display_items(), &keys))
-        }),
-    ];
+    let mut items = vec![sub('1', "~Screen Options...", || -> Box<dyn Screen> { screen_options62() }), sub('4', "~Window Options...", || -> Box<dyn Screen> { window_options62() })];
     items.insert(1, sub('2', "~Display Characters...", crate::envx::display_characters));
-    items.extend(pick(display_items(), &[('6', '5', "~Reveal Codes Window Size"), ('5', '6', "~Zoom"), ('M', '7', "")]));
-    Form::new("Screen Setup", items)
+    items.insert(
+        2,
+        item(
+            '3',
+            "Display of ~Merge Codes",
+            |wp| vec![MERGE62[wp.settings.merge_display.min(2) as usize].replace('~', "")],
+            Edit::Choice(MERGE62.to_vec(), Rc::new(|wp, k| set(wp, |s| s.merge_display = k as u8))),
+        ),
+    );
+    items.push(sub('5', "~Reveal Codes...", || -> Box<dyn Screen> { reveal62() }));
+    items.push(item(
+        '6',
+        "~Zoom",
+        |wp| vec![(if wp.settings.page_zoom == 0 { "Page Width" } else { "Percentage" }).into()],
+        Edit::Choice(
+            vec!["~Percentage", "~Margin Width", "Page ~Width", "~Full Page"],
+            Rc::new(|wp, k| match k {
+                0 => {
+                    let cur = if wp.settings.page_zoom == 0 { 100 } else { wp.settings.page_zoom };
+                    wp.push(crate::screens::Prompt::new("Zoom in percent:", &cur.to_string(), |wp, s| {
+                        if let Some(n) = s.and_then(|s| s.trim().trim_end_matches('%').parse::<u32>().ok()).filter(|&n| n > 0) {
+                            crate::pagemode::set_zoom(wp, n);
+                        }
+                        None
+                    }));
+                }
+                2 => crate::pagemode::set_zoom(wp, 0),
+                _ => wp.flash("Only Page Width or a percentage: Page Mode and Graphics Mode show the page that way"),
+            }),
+        ),
+    ));
+    let mut form = Form::new("Screen Setup", items);
+    // (the groups' entries shown and chosen in place, as in 6.2)
+    form.inline = vec![('1', screen_options62()), ('2', crate::envx::display_characters_form()), ('4', window_options62()), ('5', reveal62())];
+    form.inline_typed = true;
+    crate::fmtbox62::ok_cancel_settings(form)
+}
+
+/// Screen Setup, 3 Display of Merge Codes (the choices of 6.2).
+const MERGE62: [&str; 3] = ["Show ~Full Codes", "Show Codes as ~Icons", "~Hide Codes"];
+
+/// A choice of 6.2's Screen Setup this program does not have (a setting of
+/// Graphics Mode alone): shown dim, as 6.2 shows what is not available.
+fn not_here(key: char, label: &'static str) -> Item {
+    item(key, label, |_| vec![], Edit::None)
+}
+
+/// The same for a check box (shown dim, `[ ]`).
+fn not_here_box(key: char, label: &'static str) -> Item {
+    item(key, label, |_| vec!["No".into()], Edit::None)
+}
+
+/// Screen Setup, 1: 1 and 2 as in 6.2; the bar off leaves Alt-= and the
+/// right mouse button.  The Ribbon and the Button Bar of this program are
+/// those of 6.2's Text Mode.
+fn screen_options62() -> Box<Form> {
+    let mut items = vec![
+        item('1', "~Pull-Down Menus", |wp| vec![yn(wp.settings.pull_down62)], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.pull_down62 = y)))),
+        alt_menu_item('2', "~Alt Key Activates Menus"),
+        not_here_box('3', "~Ribbon (Graphics)"),
+    ];
+    items.extend(pick(display_items(), &[('N', '4', "R~ibbon (Text)"), ('O', '5', "~Outline Bar")]));
+    items.push(not_here_box('6', "~Button Bar (Graphics)"));
+    items.extend(pick(display_items(), &[('B', '7', "B~utton Bar (Text)")]));
+    items.push(item('8', "~Select Button Bar...", |wp| vec![crate::bbar::name_shown(wp)], Edit::Sub(Rc::new(|_| crate::bbar::select_screen()))));
+    items.push(item('9', "Bu~tton Bar Options...", |_| vec![], Edit::Sub(Rc::new(|wp| crate::bbar::options_screen(wp)))));
+    items.push(not_here('G', "Show ~Graphics"));
+    Form::new("Screen Options", items)
+}
+
+/// Screen Setup, 4 (6.2: 2 and 4 are the scroll bars of Graphics Mode, 9
+/// Quick Table Lines: dim).  The Status Line shows the file name or nothing.
+fn window_options62() -> Box<Form> {
+    let mut items = pick(display_items(), &[('W', '1', "~Framed Window")]);
+    items.push(not_here_box('2', "~Hor. Scroll Bar (Graphics)"));
+    items.extend(pick(display_items(), &[('H', '3', "H~or. Scroll Bar (Text)")]));
+    items.push(not_here_box('4', "~Vert. Scroll Bar (Graphics)"));
+    items.extend(pick(display_items(), &[('V', '5', "V~ert. Scroll Bar (Text)"), ('U', '6', "~Ruler (Graphics)"), ('8', '7', "~Display Comments")]));
+    items.push(item(
+        '8',
+        "~Status Line",
+        |wp| vec![format!("[{:<9}↕]", if wp.settings.filename_on_status { "Filename" } else { "Nothing" })],
+        Edit::Choice(vec!["~Filename", "~Nothing"], Rc::new(|wp, k| set(wp, |s| s.filename_on_status = k == 0))),
+    ));
+    items.push(not_here_box('9', "~Quick Table Lines (Graphics)"));
+    Form::new("Window Options", items)
+}
+
+/// Screen Setup, 5 Reveal Codes: Display Details (dim: Reveal Codes shows
+/// the codes in full) and the size of its window, in lines.
+fn reveal62() -> Box<Form> {
+    let mut items = vec![not_here_box('1', "~Display Details")];
+    items.extend(pick(display_items(), &[('6', '2', "~Window Size (Lines):")]));
+    Form::new("Reveal Codes", items)
 }
 
 fn display_items() -> Vec<Item> {
@@ -598,7 +671,7 @@ fn initial_settings() -> Box<dyn Screen> {
             '5',
             "~Initial Codes",
             |wp| vec![format!("{} code(s)", wp.settings.initial_code_els().len())],
-            Edit::Action(Rc::new(edit_initial_codes)),
+            Edit::Sub(Rc::new(|wp| crate::subedit::as_screen(wp, edit_initial_codes))),
         ),
         item(
             '6',
@@ -630,7 +703,7 @@ fn initial_settings() -> Box<dyn Screen> {
 /// in 6.x: Format, Document, 2 Initial Codes Setup).
 pub fn edit_initial_codes(wp: &mut Wp) {
     let els = wp.settings.initial_code_els();
-    crate::subedit::open(wp, "Initial Codes (all new documents)", els, true, |wp, els| {
+    crate::subedit::open_initial(wp, "Initial Codes (all new documents)", els, |wp, els| {
         let codes: Vec<_> = els.into_iter().filter(|e| !e.is_char()).collect();
         set(wp, |s| s.set_initial_code_els(&codes));
     });
@@ -777,7 +850,11 @@ pub(crate) fn locations() -> Box<dyn Screen> {
             ('T', 'T', ""),
             ('8', 'E', ""),
         ];
-        return Form::new("Location of Files", pick(items, &keys));
+        let mut items = pick(items, &keys);
+        // 9 QuickFinder Files: the Personal and the Shared path of the indexes
+        let at = items.iter().position(|it| it.key == 'T').unwrap_or(items.len());
+        items.insert(at, sub('9', "~QuickFinder Files...", || crate::qfbox::locations_box("QuickFinder Files")));
+        return Form::new("Location of Files", items);
     }
     Form::new("Setup: Location of Files", items)
 }

@@ -46,10 +46,93 @@ fn menu_off(wp: &Wp) -> Vec<char> {
     }
 }
 
+/// Which lower box a state of the Speller shows (for its focus): 1 Word
+/// Not Found, 2 Double Word, 3 Irregular Case, 4 Look Up Word (also the
+/// field at the foot of Word Not Found), 5 Select Dictionary; 0 none.
+pub(super) fn low_code(st: &St) -> u8 {
+    match st {
+        St::NotFound => 1,
+        St::Double => 2,
+        St::Case(_) => 3,
+        St::Ask(Ask::LookUp, _) => 4,
+        St::Lang => 5,
+        _ => 0,
+    }
+}
+
+/// The places of the focus of a lower box, and where it starts: Word Not
+/// Found the suggestions, the eight choices, Cancel; Double Word and
+/// Irregular Case the four choices, Cancel; Look Up Word the field and
+/// Close (Cancel); Select Dictionary the dictionaries and Cancel (there).
+fn low_places(code: u8) -> (usize, usize) {
+    match code {
+        1 => (NOT_FOUND.len() + 2, 0),
+        2 | 3 => (DOUBLE.len() + 1, 0),
+        4 => (2, 0),
+        _ => (langs().len() + 1, langs().len()),
+    }
+}
+
 impl Spell {
+    /// The focus of the lower box shown now.
+    fn low_focus(&self) -> crate::dlg::Focus {
+        let code = low_code(&self.st);
+        if self.low_for == code { self.low } else { crate::dlg::Focus::new(low_places(code).1) }
+    }
+
+    /// A key of the focus of a lower box: Tab and Shift-Tab go round; away
+    /// from the suggestions and the field Up and Down move it too (Left and
+    /// Right stay Edit Word, as in 5.1; in Select Dictionary and Look Up
+    /// Word they move it as well); Enter or Space presses what has it.
+    /// Some: the key it stands for (or `None` inside: moved).
+    fn low_key(&mut self, i: &Input) -> Option<Option<Input>> {
+        let code = low_code(&self.st);
+        if code == 0 {
+            return None;
+        }
+        let (n, start) = low_places(code);
+        if self.low_for != code {
+            self.low_for = code;
+            self.low = crate::dlg::Focus::new(start);
+        }
+        let at = self.low.at;
+        let typing = matches!(code, 1 | 4) && at == 0;
+        let steps = match code {
+            1..=3 => matches!(i, Input::Func(Func::Up | Func::Down)),
+            _ => dlg::focus_step(i).is_some(),
+        };
+        if matches!(i, Input::Func(Func::Tab | Func::MarRel)) || !typing && steps {
+            let off = if code == 1 { self.not_found_off() } else { Vec::new() };
+            for _ in 0..n {
+                self.low.key(i, n);
+                let a = self.low.at;
+                if !(1..=NOT_FOUND.len()).contains(&a) || !off.contains(&char::from(b'0' + a as u8)) {
+                    break;
+                }
+            }
+            return Some(None);
+        }
+        if typing || !matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+            return None;
+        }
+        let cancel = Input::Func(Func::Cancel);
+        Some(Some(match code {
+            1 if at <= NOT_FOUND.len() => Input::Char(char::from(b'0' + at as u8)),
+            2 if at < DOUBLE.len() => Input::Char(DOUBLE[at].0),
+            3 if at < CASE.len() => Input::Char(CASE[at].0),
+            5 if at < langs().len() => Input::Char(lang_key(at)),
+            _ => cancel,
+        }))
+    }
+
     /// A key in the 6.x interface: the key of 5.1 that does the same, or
     /// `None` when it was done here.
     pub(super) fn key62(&mut self, wp: &mut Wp, i: &Input) -> Option<Input> {
+        match self.low_key(i) {
+            Some(None) => return None,
+            Some(Some(k)) => return self.key62(wp, &k),
+            None => {}
+        }
         let same = || Some(i.clone());
         let shown = self.list.len().saturating_sub(self.page * PER_PAGE).min(PER_PAGE);
         // the Speller box: Tab and the arrows move the focus, Enter acts on it
@@ -213,18 +296,28 @@ impl Spell {
                 let side = 30;
                 let lw = g.cols.saturating_sub(side + 4);
                 let cx = lw + 5;
+                let fo = self.low_focus();
+                let mut cursor = None;
                 match &self.st {
-                    St::Double => Self::choices(wp, g, 3, y + 3, &DOUBLE, &[], None),
+                    St::Double => {
+                        Self::choices(wp, g, 3, y + 3, &DOUBLE, &[], Some(fo.at));
+                        cursor = (fo.at < DOUBLE.len()).then_some((6, y + 3 + fo.at));
+                    }
                     St::Case(fix) => {
                         let c = g.text(3, y + 2, "Replace with: ", dlg::BOX);
                         g.text(c, y + 2, fix, dlg::MN);
-                        Self::choices(wp, g, 3, y + 4, &CASE, &[], None);
+                        Self::choices(wp, g, 3, y + 4, &CASE, &[], Some(fo.at));
+                        cursor = (fo.at < CASE.len()).then_some((6, y + 4 + fo.at));
                     }
                     _ => {
                         g.text(2, y + 2, "Suggestions:", dlg::BOX);
                         self.words62(wp, g, 2, y + 3, lw, true);
                         let items: Vec<(char, &str)> = NOT_FOUND.iter().enumerate().map(|(k, l)| ((b'1' + k as u8) as char, *l)).collect();
-                        Self::choices(wp, g, cx, y + 3, &items, &self.not_found_off(), None);
+                        let at = if self.st == St::NotFound { fo.at } else { 0 };
+                        Self::choices(wp, g, cx, y + 3, &items, &self.not_found_off(), at.checked_sub(1));
+                        if (1..=NOT_FOUND.len()).contains(&at) {
+                            cursor = Some((cx + 3, y + 2 + at));
+                        }
                     }
                 }
                 let by = y + LOWER - 2;
@@ -236,7 +329,15 @@ impl Spell {
                 } else if let Some(m) = &self.msg {
                     g.text(3, by, &truncate(m, g.cols.saturating_sub(16)), dlg::BOX);
                 }
-                dlg::button(wp, g, g.cols.saturating_sub(12), by, "Cancel", false, Input::Func(Func::Cancel));
+                // (Cancel: the last place of the focus)
+                let cancel = fo.at + 1 == low_places(low_code(&self.st)).0;
+                dlg::button(wp, g, g.cols.saturating_sub(12), by, "Cancel", cancel, Input::Func(Func::Cancel));
+                if cancel {
+                    cursor = Some((g.cols.saturating_sub(11), by));
+                }
+                if let Some(c) = cursor {
+                    g.cursor = Some(c);
+                }
             }
             // 5 Look Up Word from the Speller box: the pattern and what it found
             St::Ask(Ask::LookUp, t) => {
@@ -247,8 +348,9 @@ impl Spell {
                 g.put(e, y + 1, ' ', dlg::BTN);
                 g.text(3, y + 2, self.msg.as_deref().unwrap_or("* stands for any letters, ? for one letter"), dlg::BOX);
                 self.words62(wp, g, 2, y + 3, g.cols - 4, false);
-                dlg::button(wp, g, g.cols.saturating_sub(11), y + LOWER - 2, "Close", false, Input::Func(Func::Cancel));
-                g.cursor = Some((e, y + 1));
+                let close = self.low_focus().is(1);
+                dlg::button(wp, g, g.cols.saturating_sub(11), y + LOWER - 2, "Close", close, Input::Func(Func::Cancel));
+                g.cursor = Some(if close { (g.cols.saturating_sub(10), y + LOWER - 2) } else { (e, y + 1) });
             }
             St::Ask(Ask::SupName, t) => {
                 let w = 70.min(g.cols);
@@ -266,14 +368,18 @@ impl Spell {
                 let (w, h) = (60.min(g.cols), per + 5);
                 let (x, y) = dlg::place(g, w, h);
                 dlg::frame(g, x, y, w, h, "Select Dictionary");
+                let fo = self.low_focus();
+                g.cursor = Some((x + w - 10, y + h - 2));
                 for (k, l) in langs().iter().enumerate() {
                     let (cx, cy) = (x + 3 + (k / per) * ((w - 6) / 2), y + 1 + k % per);
                     let c = g.text(cx, cy, &format!("{}. ", lang_key(k)), dlg::MN);
-                    let e = g.text(c, cy, &truncate(&l.shown(), (w - 6) / 2 - 4), dlg::BOX);
+                    let e = dlg::label(g, c, cy, &truncate(&l.shown(), (w - 6) / 2 - 4).replace('~', ""), fo.is(k));
                     wp.hit(cy, cx, e, HitAction::Input(Input::Char(lang_key(k))));
+                    if fo.is(k) {
+                        g.cursor = Some((c, cy));
+                    }
                 }
-                dlg::button(wp, g, x + w - 11, y + h - 2, "Cancel", true, Input::Func(Func::Cancel));
-                g.cursor = Some((x + w - 10, y + h - 2));
+                dlg::button(wp, g, x + w - 11, y + h - 2, "Cancel", fo.is(langs().len()), Input::Func(Func::Cancel));
             }
             St::Done(n) => {
                 let (w, h) = (40.min(g.cols), 6);
@@ -293,7 +399,7 @@ impl Spell {
                 g.text(x + 20, y + 2 + 7, &truncate(&lang.shown(), w.saturating_sub(23)), dlg::BOX);
                 let by = y + h - 2;
                 if let Some(m) = &self.msg {
-                    g.text(x + 2, by - 1, &truncate(m, w - 4), dlg::BOX);
+                    g.text(x + 2, by - 1, &truncate(m, w.saturating_sub(4)), dlg::BOX);
                 }
                 dlg::key_button(wp, g, x + 3, by, "Setup...", "Shft+F1", false, Some(HitAction::Input(Input::Func(Func::Setup))));
                 dlg::button(wp, g, x + w - 10, by, "Close", self.focus62.is(MENU62), Input::Func(Func::Exit));
@@ -489,6 +595,41 @@ mod tests {
         }
         keys(&mut wp, "3");
         assert!(text(&wp).contains("and There it ends"), "{}", text(&wp));
+        crate::dlg::set(false);
+    }
+
+    /// The lower boxes have the focus: Tab goes from the suggestions to
+    /// the choices and Cancel, Up and Down along them there, Enter or
+    /// Space presses; Look Up Word and Select Dictionary too.
+    #[test]
+    fn the_lower_boxes_have_the_focus() {
+        let Some(mut wp) = speller("This is tesst text with tesst again.") else { return };
+        let on = |wp: &Wp, s: &str| cell(wp, s).bg == dlg::SEL.bg;
+        keys(&mut wp, "3");
+        assert!(screen(&wp).contains("═ Word Not Found ═"));
+        // Tab: 1 Skip Once; Down: 2 Skip in this Document, Enter skips them all
+        f(&mut wp, Func::Tab);
+        assert!(on(&wp, "Skip Once"), "{}", screen(&wp));
+        f(&mut wp, Func::Down);
+        assert!(on(&wp, "Skip in this Document") && !on(&wp, "Skip Once"), "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
+        assert!(!screen(&wp).contains("Word: tesst"), "{}", screen(&wp));
+        // Look Up Word of the Speller box: Tab to Close, Enter goes back
+        let Some(mut wp) = speller("This is tesst text.") else { return };
+        keys(&mut wp, "5");
+        assert!(screen(&wp).contains("═ Look Up Word ═"));
+        f(&mut wp, Func::Tab);
+        assert!(on(&wp, " Close "), "{}", screen(&wp));
+        f(&mut wp, Func::Enter);
+        assert!(screen(&wp).contains("═ Speller ═") && !screen(&wp).contains("Look Up Word ═"), "{}", screen(&wp));
+        // Select Dictionary: on Cancel; Down goes round to the first, Up back
+        keys(&mut wp, "n");
+        assert!(on(&wp, " Cancel "), "{}", screen(&wp));
+        f(&mut wp, Func::Down);
+        assert!(!on(&wp, " Cancel "), "{}", screen(&wp));
+        f(&mut wp, Func::Up);
+        keys(&mut wp, " ");
+        assert!(screen(&wp).contains("═ Speller ═"), "{}", screen(&wp));
         crate::dlg::set(false);
     }
 

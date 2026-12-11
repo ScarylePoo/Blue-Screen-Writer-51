@@ -803,7 +803,7 @@ The code **[Delay:1]** now stands at the top of the current page. When the page 
 | Option | What it does |
 |---|---|
 | **1 Display Pitch** | How wide one screen column is (Automatic Yes/No, and the width). Only affects the screen. |
-| **2 Initial Codes** | Opens an editing screen (with Reveal Codes) for codes that apply to the whole document, for example margins, justification or line spacing. Put your codes there and press F7. These codes cannot be deleted by accident in the text. |
+| **2 Initial Codes** | Opens an editing screen (with Reveal Codes) for codes that apply to the whole document, for example margins, justification, line spacing or the footnote and endnote options (**Ctrl-F7**, **1** or **2**, **4** Options). Put your codes there and press F7: you are back in *Format: Document*, as in 5.1. These codes cannot be deleted by accident in the text. As in 5.1 these keys do nothing there: Style (**Alt-F8**), Screen (**Ctrl-F3**), Merge/Sort (**Ctrl-F9**), End Field (**F9**), Save (**F10**), Setup (**Shift-F1**), Switch (**Shift-F3**), Print (**Shift-F7**) and Merge Codes (**Shift-F9**); in the 6.2 interface Style and Screen work, as in 6.2. |
 | **3 Initial Base Font** | The font and size of the whole document. Choose from the font list, then type the point size. |
 | **4 Redline Method** | How redlined text is marked when printed: Printer Dependent, Left, Alternating or Right (a character in the margin). See [Redline Method](#redline-method) below. |
 | **5 Summary** | Descriptive Name, Subject/Account, Author, Typist and Comments. These are saved with the document (and appear in Word's document properties). |

@@ -97,7 +97,12 @@ mod tests {
             f(&mut wp, Func::Right);
         }
         f(&mut wp, Func::Move);
-        keys(&mut wp, if copy { "12" } else { "11" });
+        // (the box Move Block of the 6.2 interface: 1 Cut and Paste, 2 Copy and Paste)
+        let k = match (crate::dlg::on(), copy) {
+            (true, c) => if c { "2" } else { "1" },
+            (false, c) => if c { "12" } else { "11" },
+        };
+        keys(&mut wp, k);
         wp
     }
 

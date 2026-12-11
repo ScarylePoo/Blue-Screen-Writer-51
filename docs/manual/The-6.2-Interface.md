@@ -21,7 +21,8 @@ With the 6.2 interface the way back is the same keys: **Shift-F1**, **2**, **I**
 - A **number** or the **highlighted letter** of a choice selects it, as in the 5.1 menus. The mouse works too.
 - One item of a box has the **focus**, shown in reverse (in Black & White reverse between the parentheses of a button). As in 6.2 it starts on the button Enter presses (Close, OK, or the answer Enter gives in a Yes/No box). **Tab** and **Down** (or Right) move it to the next item and on to the buttons, **Shift-Tab** and **Up** (or Left) back; **Enter** (or Space) acts on the item with the focus: *Shift-F8, Down, Down, Enter* opens Margins. In a Yes/No box the arrows and Tab only go from Yes to No; nothing is chosen until Enter. A box that asks for a text (Date Format and the like) has OK and Cancel buttons, which Tab reaches. In the **Print** box (Shift-F7) the focus starts on Print and Tab goes round Select, the five things to print (Blocked Text only with a block), the output options, 6 to 8, the qualities and Print Color, then Setup, Print, Close and Cancel; Enter or Space does what has it (a click on Print prints what is marked). In the **Font** box Tab goes from group to group (the arrows stay in the group), then to Setup, Normal, Color, OK and Cancel and to the Font and Size lists (Space or Down opens a list); Enter is OK except on a button. In **Keyboard Layout**, Edit Keyboard and Keyboard Map the focus starts on the list (or the map), whose arrows stay its own, and Tab goes on to the choices and the buttons. The same holds in the file prompt box (the field, File List, QuickList, OK, Cancel), Select List, File List, Specify File Manager List, Look at Document (from the text to its choices and Close), QuickCorrect's Replacement Word List, the QuickFinder search box (it starts on OK), the File Indexer and QuickFinder Operators. The file prompts of Print (Document on Disk) and of Keyboard Layout (Create, Copy, Rename, Save as Macro, Retrieve Macro) are such boxes, with File List F5 and QuickList F6 (in 5.1 F5 at them is List Files).
 - In a box with a **list** (Counters, Paper Size/Type, Labels, Outline Style List, Color Schemes, Edit Text Screen Colors, a list to choose from) the focus starts on the list, where Up and Down move the bar as before and Enter does what the default button does; Tab leaves the list for the choices and the buttons, and on them the arrows move the focus too. In **Tab Set** the arrows stay on the ruler and Tab goes on to Absolute, Relative, Dot Leader, the four kinds, Set Tab, Repeat Every, Clear One, Clear All, OK and Cancel, as 6.2 does. In **WordPerfect Characters** Tab goes Set, Number, Characters, Insert, Close; in the **Equation Editor** Tab goes from the text to Set, the list, Keyword and Symbol (the arrows stay the text's and the list's). In **Help** Tab and Shift-Tab go over the buttons (the focus starts on Look) while the arrows move the bar. In **Personal Information** Tab out of the last field reaches OK and Cancel.
-- The same holds in Select Button Bar, Edit Button Bar, Button Bar Options, the Style List's Create Style and Style Options, Sort (both boxes), the merge boxes Field Names, Mark Data Records and Define Conditions, Document Summary, the Speller's dictionary lists, Hypertext and Create/Edit Hypertext Link, Hidden Text, Make It Fit, Bookmark, the Thesaurus, the table boxes Appearance, Size and Row Format, Create Overstrike, Which Box to Edit and the file name of Create Graphics Box. Where a box has a list (button bars, bookmarks, marked records, dictionary words, the Thesaurus columns) it is one stop of Tab: Up and Down stay the list's keys. A text field is one stop too: typing goes into it, Tab leaves it, and Enter at the end of the typing takes the focus to the default button (OK, Make It Fit), so a second Enter accepts. In Document Summary Tab goes through the eight fields and then the buttons; in Define Conditions it goes through the three columns, then OK and Cancel.
+- The same holds in the **Directory Tree** (the tree, whose arrows stay its own, then the five choices, Print Tree and Cancel), the lists of **Font Setup** (Select Graphics Fonts, Color Printing Palette and its colours: the list, the choices, Close), **Open Document** (the field, Method, where Up and Down choose, Templates, File Manager, QuickList, OK, Cancel), **Output Options** and **Control Printer** (the job list, the commands, Close), **File Manager Sort/Setup** (it starts on OK; in Sort List by and Display List Mode Up and Down choose), the Thesaurus **History List** (the list, Select, Cancel), the boxes of the Speller under the text and **Overstrike Attributes** (the three groups and Cancel, where it starts; in an open group its choices).
+- The same holds in Select Button Bar, Edit Button Bar, Button Bar Options, the Style List's Create Style and Style Options, Sort (both boxes), the merge boxes Field Names, Mark Data Records and Define Conditions, Document Summary, the Speller's dictionary lists, Hypertext and Create/Edit Hypertext Link, Hidden Text, Make It Fit, Bookmark, the Thesaurus, the table boxes Appearance, Size and Row Format, Create Overstrike, Which Box to Edit, the file name of Create Graphics Box and Print Multiple Pages (Shift-F7, 4: the focus starts on OK and goes round the eight choices). Where a box has a list (button bars, bookmarks, marked records, dictionary words, the Thesaurus columns) it is one stop of Tab: Up and Down stay the list's keys. A text field is one stop too: typing goes into it, Tab leaves it, and Enter at the end of the typing takes the focus to the default button (OK, Make It Fit), so a second Enter accepts. In Document Summary Tab goes through the eight fields and then the buttons; in Define Conditions it goes through the three columns, then OK and Cancel.
 - A box that has opened another one is shown **inactive** behind it, as in 6.2: a single frame, dim text, no coloured letters (in Black & White plain text, no bright letters, no reverse bar), and a click on it does nothing. The box on top is always drawn whole and active, also where its frame lies on the frame of the box under it. The box under it is active again when the box over it closes.
 - **F7** accepts and returns to the document. **Cancel** (Esc, or F1 with the original keyboard) closes one box.
 - A choice that 6.2 has and this program does not is simply missing: its number stays free. That is why a box can show 1, 2, 5, 7.
@@ -54,7 +55,7 @@ With the 6.2 interface the way back is the same keys: **Shift-F1**, **2**, **I**
 | Hyphenation | 1 | 6 |
 | Hyphenation Zone | 2 | 7 |
 | Line Height | 4 | 8 |
-| Margins Left/Right | 7 | M (or Shift-F8, 2) |
+| Margins Left/Right | 7 | Shift-F8, 2, 1 / 2 (Margin Format) |
 | Paragraph Margins | P | Shift-F8, 2, 5 to 8 (Margin Format) |
 | Widow/Orphan Protection | 9 | Shift-F8, 7, 3 (Other Format) |
 
@@ -98,10 +99,14 @@ See [Formatting](Formatting#paragraph-margins).
 | Page Borders | B | B |
 | Force Odd/Even Page | 2 | F |
 | Headers, Footers, Watermarks | 3, 4, W | Shift-F8, 5 (Header/Footer/Watermark) |
-| Header/Footer Distance (Space Below Header, Space Above Footer) | T, then 1 / 2 | Shift-F8, 5, then B / A |
+| Header/Footer Distance (Space Below Header, Space Above Footer) | T, then 1 / 2 | Shift-F8, 5, 1, 3 / Shift-F8, 5, 2, 3 |
 | Margins Top/Bottom | 5 | Shift-F8, 2, 3 / 4 (Margin Format) |
 
-As in 6.2, the box draws titled frames around its groups: *Center Page (Top to Bottom)* around 2 and 3, *Paper Sizes* around 4 to 7. Line Format has the frame *Hyphenation* around 6 and 7, Margin Format the frames *Document Margins* (1 to 4) and *Paragraph Margins* (5 to 8). Where 6.2 sets groups side by side, so does the box: in Page Format the frame *F. Force Page* stands beside *Center Page*; in Line Format *2. Justification* and *8. Line Height* are frames of radio buttons, `( ) Left`, `(■) Full`, beside the frame *Hyphenation*. The number of such a group (or Tab to it and Enter) puts the bar on the button marked: the arrows move it, Enter or the number of a button chooses, Esc leaves it as it was; a click on a button chooses it at once. The same is done for the boxes of choices that 6.2 lays out in frames: **Screen Setup** (Shift-F1, 2, 3: the frames *1. Screen Options* and *2. Display Characters* beside *4. Window Options*, *Reveal Codes* and *Zoom*), **Columns/Tables** (Alt-F7: *2. Tables* beside *4. Floating Cell*, *3. Math* beside *5. Spreadsheet*), **Notes** (Ctrl-F7: *1. Footnote* beside *3. Endnote*, then *2. Comment*), **Mark** (Alt-F5: *1. Mark Text*, *2. Define* beside *3. Master Document*, *Compare Documents* around 8 and 9) and **Graphics** (Alt-F9: two columns with a line between them); the **Window** box (Ctrl-F3, 1) has lines between its groups. A frame lists what its number opens; the number (or a click in the frame) opens it, and the focus of Tab goes from group to group in the order of the numbers. Black & White draws the frames as plain lines with the titles in plain text and their numbers bright. On a screen too short or too narrow for them the boxes are drawn in one column without the frames.
+As in 6.2, the box draws titled frames around its groups: *Center Page (Top to Bottom)* around 2 and 3, *Paper Sizes* around 4 to 7. Line Format has the frame *Hyphenation* around 6 and 7, Margin Format the frames *Document Margins* (1 to 4) and *Paragraph Margins* (5 to 8). Where 6.2 sets groups side by side, so does the box: in Page Format the frame *F. Force Page* stands beside *Center Page*; in Line Format *2. Justification* and *8. Line Height* are frames of radio buttons, `( ) Left`, `(■) Full`, beside the frame *Hyphenation*. The number of such a group (or Tab to it and Enter) puts the bar on the button marked: the arrows move it, Enter or the number of a button chooses, Esc leaves it as it was; a click on a button chooses it at once. The same is done for the boxes of choices that 6.2 lays out in frames: **Screen Setup** (Shift-F1, 2, 3: the frames *1. Screen Options*, *2. Display Characters* and *3. Display of Merge Codes* beside *4. Window Options*, *5. Reveal Codes* and *6. Zoom*; Status Line is a drop-down list, Display of Merge Codes and Zoom radio buttons, and what belongs to Graphics Mode (the graphic Ribbon and Button Bar, the graphic scroll bars, Quick Table Lines) is dim), **Columns/Tables** (Alt-F7: *2. Tables* beside *4. Floating Cell*, *3. Math* beside *5. Spreadsheet*), **Notes** (Ctrl-F7: *1. Footnote* beside *3. Endnote*, then *2. Comment*), **Mark** (Alt-F5: *1. Mark Text*, *2. Define* beside *3. Master Document*, *Compare Documents* around 8 and 9) and **Graphics** (Alt-F9: two columns with a line between them); the **Window** box (Ctrl-F3, 1) has lines between its groups and, as in 6.2, no Split Screen (View, Split Window and Window, Split Screen have it). A frame lists what its number opens, and the focus of Tab goes from group to group in the order of the numbers. As in 6.2 the number of a group (or Tab to it and Enter) opens it in place: its entries are numbered 1, 2, 3… with their highlighted letters, the other numbers of the box disappear while it is open, and the number or the letter of an entry, or the arrows and Enter, choose it: *Ctrl-F7, 2, 1* creates a comment, *Alt-F7, 3, F* turns Math off. Tab or Shift-Tab close the group and go on to the next (or the one before); Esc closes only the group, with the numbers of the box back, and a second Esc closes the box. A click on an entry chooses it at once. The letter of an open group pressed again (where none of its entries has that letter) opens the group's own box, as the menu bar does: *Alt-F5, D, D* is the Define box. In **Screen Setup** the entries are the settings themselves: an on/off setting is a check box, `[X] Pull-Down Menus`, which its number, its letter, Space or a click turns on and off without leaving the box (*Shift-F1, 2, 3, 1, 4* turns the Ribbon on or off); *Display Characters* shows the two characters, and the other entries open their boxes over Screen Setup.
+
+The Format boxes (Line, Margin, Page, Document, Header/Footer/Watermark, Other and Character Format) and Screen Setup have the buttons **OK** and **Cancel**, as 6.2 has them. OK (or F7) keeps what was changed in the box, and Undo takes it all back in one step (a box closed with OK where nothing changed leaves the document unchanged); Cancel (or Esc) takes back the codes the box put in, the settings of the document changed there (Redline Method and Character, Display Pitch, Initial Font, Summary), leaves Undo and Redo as they were, and in Screen Setup the settings changed there. As in 6.2, Document Initial Codes and Initial Codes Setup, once closed with F7, stay when the Document Format box is cancelled. Columns/Tables, Notes and Mark also have OK and Cancel; the Graphics box has **Retrieve Image... Shft+F10** and **Close**. **Line Spacing** in Line Format is shown as `1.0` with ▲▼ beside it: a click on ▲ or ▼, or Up and Down while the value is typed, change it by a tenth. In Page Format Page Numbering shows the position in use, **F. Force Page** has the radio buttons Odd, Even, New and None (New puts in a hard page, None takes a force code of this page away; *F, O*, *F, E*, *F, W* and *F, N* choose them by their highlighted letters, as in every list of radio buttons of the 6.2 boxes; the box also sees the codes right after the cursor, as after Home, Home, Home, Up at the top of the page), and **6** Subdivide Page opens a box of its own with the number of columns and rows, ▲▼ beside each, and Off, OK, Cancel.
+
+The on/off items of the Format boxes are check boxes too, as in 6.2: `6. [ ] Hyphenation` in Line Format, `2. [ ] Center Current Page` and `3. [ ] Center Pages` in Page Format. The number, Enter or Space on it, or a click turns it on or off at once, without the Yes/No question of the 5.1 menus. The labels are 6.2's: *Tab Set...*, *Line Spacing:*, *Line Numbering...* with Off or On, the Hyphenation Zone and the margins of Line Format with *Left:* and *Right:* under a line of their own; *Left Margin:* and the rest with a colon in Margin Format; *Page Numbering...*, *Envelope...*, *Suppress... (Page Numbering, Headers, etc.)*, and *D. Delay Codes...* before *B. Page Borders...* in Page Format. Black & White draws the frames as plain lines with the titles in plain text and their numbers bright. On a screen too short or too narrow for them the boxes are drawn in one column without the frames, with Yes and No as values.
 
 Page Numbering:
 
@@ -145,14 +150,14 @@ Suppress (this page only):
 
 ### Header/Footer/Watermark
 
-**Shift-F8, 5**, then **1** Headers, **2** Footers or **3** Watermarks, then **1** (A) or **2** (B). The same box has **B** Space Below Header and **A** Space Above Footer (5.1: Shift-F8, 2, T).
+**Shift-F8, 5** opens one box with three lists, as in 6.2: **1** Headers (Header A, Header B, Space Below Header), **2** Footers (Footer A, Footer B, Space Above Footer) and **3** Watermarks (Watermark A, Watermark B). The number of a list opens it in place and numbers its entries. Header A (and the others) opens a small box: the radio buttons **1** All Pages, **2** Even Pages, **3** Odd Pages, and the buttons **Create** (where Enter starts), **Edit**, **Off** and **Cancel**. Create and Edit open the screen of the header; F7 there goes back to the text. Edit takes the header in force at the cursor, or the first one after it; with none, the status line says so. Off ends the header and goes back to the list. The space below the header and above the footer is typed in place, in the list (5.1: Shift-F8, 2, T).
 
 | Choice | 5.1 | 6.2 |
 |---|---|---|
-| Every Page | 2 | 1 All Pages |
+| Every Page | 2 | 1 All Pages, then C Create |
 | Even Pages | 4 | 2 |
 | Odd Pages | 3 | 3 |
-| Discontinue | 1 | F Off |
+| Discontinue | 1 | F Off (the button) |
 | Edit | 5 | E |
 
 ### Character Format
@@ -229,7 +234,7 @@ Work Like is described in [Setup](Setup#l-work-like).
 
 ### Display
 
-In 6.2, Display has **1** Graphics Mode Screen Type/Colors and **2** Text Mode Screen Type/Colors. Here **1** is shown dim (Page Mode and Graphics Mode have no colours of their own to set), **2** is as in 6.2, and the choices of this program follow with numbers of their own: **3** Screen Setup, **4** Zoom (Screen Size), **5** Interface, **6** Window at Start. Everything else the 5.1 Display menu holds is in **Screen Setup** (also **View**, **Screen Setup**, and **Ctrl-F3**, **Shift-F1**): **1** Screen Options, **2** Display Characters, **4** Window Options, **5** Reveal Codes Window Size, **6** Zoom, **7** Window Margin (3, Display of Merge Codes in 6.2, is free). Inside Screen Options and Window Options the items carry the numbers 6.2 gives them; the numbers of what 6.2 has and this program does not (the bars of Graphics Mode, Quick Table Lines) are free. The letters of the items work too.
+In 6.2, Display has **1** Graphics Mode Screen Type/Colors and **2** Text Mode Screen Type/Colors. Here **1** is shown dim (Page Mode and Graphics Mode have no colours of their own to set), **2** is as in 6.2, and the choices of this program follow with numbers of their own: **3** Screen Setup, **4** Zoom (Screen Size), **5** Interface, **6** Window at Start. Everything else the 5.1 Display menu holds is in **Screen Setup** (also **View**, **Screen Setup**, and **Ctrl-F3**, **Shift-F1**): **1** Screen Options, **2** Display Characters, **3** Display of Merge Codes, **4** Window Options, **5** Reveal Codes, **6** Zoom; Window Margin is **7** of Display itself. Inside Screen Options and Window Options the items carry the numbers 6.2 gives them; what 6.2 has and this program does not (the bars of Graphics Mode, Quick Table Lines) is shown dim. The letters of the items work too.
 
 | Choice | 5.1 (Shift-F1, 2, …) | 6.2 (Shift-F1, 2, …) |
 |---|---|---|
@@ -241,7 +246,7 @@ In 6.2, Display has **1** Graphics Mode Screen Type/Colors and **2** Text Mode S
 | Outline Bar | O | 3, 1, 5 |
 | Button Bar | B | 3, 1, 7 |
 | Select Button Bar, Button Bar Options | T, 2 and T, 3 | 3, 1, 8 and 3, 1, 9; View menu, Button Bar Setup |
-| Menu Options (for the 5.1 menus) | 4 | 3, 1, M |
+| Menu Options (for the 5.1 menus) | 4 | (in the 5.1 interface only) |
 | Pull-Down Menus (the menu bar of the 6.2 interface stays visible) | — | 3, 1, 1; View menu |
 | Alt Key Activates Menus | 4, 4 | 3, 1, 2 |
 | Framed Window | W | 3, 4, 1; Ctrl-F3, 1, 2 |
@@ -355,7 +360,8 @@ In this interface the function keys are those of the keyboard template of 6.2 (H
 
 | Key | 5.1 interface | 6.2 interface |
 |---|---|---|
-| F3 | Repeat (Alternate keyboard) / Help (original) | Switch To: the list of the open documents (Alternate keyboard, the keyboard of 6.2) / Help (original) |
+| F3 | Repeat (Alternate keyboard) / Help (original) | Switch To: the box Switch to Document (Alternate keyboard, the keyboard of 6.2) / Help (original) |
+| Ctrl-Del, Ctrl-Ins | (nothing) / copy the Block to the clipboard | With Block on: Cut and Paste, Copy and Paste (the text goes where the cursor is when Enter is pressed); without a block Ctrl-Del deletes the word, Ctrl-Ins does what it does in 5.1 |
 | Ctrl-R | (nothing, or Repeat with the Ctrl-letter keys of 6.2) | Repeat |
 | Ctrl-F5 | Text In/Out | Outline (the Outline box of Shift-F5, O) |
 | F10 | Save | Save As: the box Save Document |
@@ -365,6 +371,8 @@ In this interface the function keys are those of the keyboard template of 6.2 (H
 | Alt-F11 | Reveal Codes | Table Edit (in a table; outside one it asks for the table, as Table, Edit) |
 | Shift-F12 | Block | Bookmark |
 | Alt-F12 | Block | Envelope |
+
+**Switch to Document** (F3 with the keyboard of 6.2, Home, Shift-F3 with either keyboard, Window, Switch to, or 8 in the Window box) is the box of 6.2: lines **1.** to **9.**, each with the path of the document open there, `(Untitled)` for one without a name, nothing for a number not in use; and the button Cancel, where the focus starts (Enter leaves the box). The number of a line goes to that document; one not in use is opened there, empty, as in 6.2. Tab and the arrows move the focus over the nine lines (the line with it has the cursor, as 6.2 shows it) and Cancel, Enter or Space on a line goes there; a click on a line does too. Shift-F3 alone still goes to the document used before; the 5.1 interface keeps its list of documents.
 
 The names of the boxes follow 6.2 too: Alt-F1 Writing Tools, Ctrl-F2 Speller, F5 File Manager, Shift-F5 Date, Alt-F5 Mark, Ctrl-F6 Decimal Tab, Ctrl-F7 Notes, Shift-F10 Open/Retrieve. A keyboard file chosen in Setup, Keyboard Layout still decides first. A macro of 5.1 recorded with these keys keeps them as `{Ctrl F11}`, `{Shft F12}` and so on (`{Switch To}` and `{Outline}` for F3 and Ctrl-F5), and plays them so in this interface; in the 5.1 interface `{Shft F11}`, `{Alt F11}`, `{Ctrl F11}` are Reveal Codes and the F12 ones Block, as before.
 
@@ -377,11 +385,13 @@ The names of the boxes follow 6.2 too: Alt-F1 Writing Tools, Ctrl-F2 Speller, F5
 | Endnote | Ctrl-F7, 2 | Ctrl-F7, 3 |
 | Endnote Placement | Ctrl-F7, 3 | Ctrl-F7, 4 |
 
-Below Footnote and Endnote the choices are the same in both: 1 Create, 2 Edit, 3 New Number, 4 Options. The Footnote Options and Endnote Options appear as a box with 5.1's numbers. Comment has 1 Create, 2 Edit, 3 Convert to Text (5.1: Ctrl-F5, 4, the same numbers). Endnote Placement first asks `Restart endnote numbering?`.
+Below Footnote and Endnote the choices are the same in both: 1 Create, 2 Edit, 3 New Number, 4 Options. 6.2's Notes box adds **5** Edit Style in Document and **6** Edit Style in Note, which go straight to the styles of the number in the text and in the note (Options, 3 and 4 in this program); Insert Style in Note is dim. The Footnote Options and Endnote Options appear as a box with 5.1's numbers. Comment has 1 Create, 2 Edit, 3 Convert to Text (5.1: Ctrl-F5, 4, the same numbers). Endnote Placement first asks `Restart endnote numbering?`.
 
 ### Move (Ctrl-F4)
 
-The Move boxes keep 5.1's numbers. Without Block: **1** Sentence, **2** Paragraph, **3** Page, **4** Retrieve (then 1 Block, 2 Tabular Column, 3 Rectangle). With Block on: 1 Block, 2 Tabular Column, 3 Rectangle, then 1 Move, 2 Copy, 3 Delete, 4 Append, 5 Append to Clipboard.
+Ctrl-F4 opens the boxes of 6.2. With Block on it is **Move Block**: *Type* (Block, Tabular Column, Rectangle; Block is marked) beside *Action*: **1** Cut and Paste, **2** Copy and Paste, **3** Delete, **4** Append... (to the end of a file), **5** Delete and Append...; the buttons are Help and Cancel. The focus starts on Cut and Paste: Up and Down move it among the actions, Enter or Space does the one it is on. Tab goes on to Help, Cancel and Type, where Up and Down choose the type (B or R too; C is Copy and Paste, as in 6.2; a tabular column or a rectangle is highlighted as soon as it is chosen), then back to the actions. Cut and Paste and Copy and Paste then wait for Enter as before: `Move cursor; press Enter to retrieve.` Delete and Append... takes the text out only once it has been added to the file: Esc, an empty name or a file that cannot be written leave it where it was.
+
+Without a block the box is **Move**: *Select* (**1** Sentence, **2** Paragraph, **3** Page) beside the same actions, which are dim and have no numbers until a choice of Select has blocked the sentence, paragraph or page around the cursor; then the actions have the numbers 1 to 5 and the focus (*Ctrl-F4, 2, 3* deletes the paragraph). Once something has been cut or copied the box has the button **Paste Block** (Paste Columns, Paste Rectangle for what was cut or copied last), P, which puts it in at the cursor; it takes the place of 5.1's 4 Retrieve. Close leaves the box with what Select blocked still blocked, Cancel (or Esc) takes that block away again. Tab goes Select, Paste Block, Action, Close, Cancel; a click chooses a choice or button. Edit, Cut and Paste and Copy and Paste of the menu bar, and Ctrl-Del and Ctrl-Ins with Block on, do what 1 and 2 do, without the box; Edit, Cut and Copy and Ctrl-X and Ctrl-C put the block on the clipboard at once, without waiting for Enter, and Edit, Paste and Ctrl-V put it in, as the Paste button does. Append to Clipboard is Edit, Append, To Clipboard.
 
 ### Date (Shift-F5)
 
@@ -402,6 +412,7 @@ The Move boxes keep 5.1's numbers. Without Block: **1** Sentence, **2** Paragrap
 | Balanced Newspaper columns | Alt-F7, 1, 3, 1, 4 | Alt-F7, 1, 1, 2 |
 | Column Borders | Alt-F9, 7, 3; or Alt-F7, 1, 3, B | Alt-F7, 1, 5; or Alt-F9, 3, 3 |
 | Floating Cell | Alt-F7, 3, 5 | Alt-F7, 4 |
+| Tables: Create, Edit, Join, Split, Calculate All | Alt-F7, 2, 1 / 2, then Alt-F7 in the table (Join, Split) or Alt-F7, 3, 4 (Calculate) | Alt-F7, 2, 1 to 5 (Reformat All Numbers is dim) |
 | Spreadsheet | Ctrl-F5, 5 | Alt-F7, 5 |
 
 ### Table Edit (Alt-F7 in a table)
@@ -438,36 +449,36 @@ The numbers, the letters shown in red (**C**ell, C**o**lumn, **R**ow, **T**able,
 | Justification of every cell | — | 4 (Table), 4 |
 | Number Type of the table | 6, 5 | 4, 6 |
 | Space left and right of the text of the cells | 6, 1 (Left, Right) | 4, 7 |
-| Position of Table | 6, 3 | 4, P |
-| Display Negative Results | 6, 2 | 4, D |
-| Size (number of rows and columns) | 1 | 4, S |
-| Join with the next table, split the table | 1, 3 / 4 | 4, J / H |
-| Formula | 5, 2 | 5 (Formula), 1 |
+| Position of Table | 6, 3 | 4, P (a list: Left, Right, Center, Full, Set Position) |
+| Display Negative Results | 6, 2 | 4, 6 (Number Type) |
+| Size (number of rows and columns) | 1 | Ins and Del |
+| Join with the next table, split the table | 1, 3 / 4 | 4, O / H (buttons of Table Format) |
+| Formula | 5, 2 | 5 (Formula): the box opens typing it; Enter, Enter (OK) |
 | Point Mode (show the cell instead of typing it) | F4 in the formula | F4 in the formula |
-| Formula Recognition while Typing | 6, 6 | 5, 2 |
-| Copy Formula | 5, 3 | 5, P |
-| + Subtotal, = Total, * Grand Total | 5, 4 / 5 / 6 | 5, + / = / * |
-| Functions | 5, 7 | 5, U |
+| Formula Recognition while Typing | 6, 6 | 5, Enter, 2 |
+| Copy Formula | 5, 3 | Ctrl-F4 (Move), 4 Cell, Copy: the box Copy Cell, 2 Down / 3 Right, 4 How Many |
+| + Subtotal, = Total, * Grand Total | 5, 4 / 5 / 6 | 5, then + / = / * as the formula |
+| Functions | 5, 7 | 5, F5 |
 | Calculate | 5, 1 | A (Calc) |
 | Names | 5, 8 | N (Names): 1 Cell, 2 Column, 3 Row, 4 Table, B Block, L List |
 | Fill a block with a series | 5, 9 | U (AutoFill) |
-| Lines: Left, Right, Top, Bottom, Inside, Outside | 3, 1–6 | 6 (Lines/Fill), 3–8 |
-| Lines: All | 3, 7 | 6, A |
-| Shading On / Off | 3, 8 | 6, F, 1 / 2 |
-| A line with any style and a colour | 3, the side, 8 More | 6, the side, 8 More |
-| A fill style with colours | 3, 8, 3 | 6, F, 4 |
-| Gray Shading (% of black) | 6, 4 | 6, F, 3 |
+| Lines: Left, Right, Top, Bottom, Inside, Outside | 3, 1–6 | 6 (Lines/Fill), 3–8, then the line style from the list |
+| Lines: All | 3, 7 | 6, 1 Default Line (all lines of the table) |
+| Shading On / Off | 3, 8 | 6, F, a shading or [None] |
+| A line with any style and a colour | 3, the side, 8 More | 6, the side; 9 Line Color, 2 Choose Color |
+| A fill style with colours | 3, 8, 3 | 6, 2 Border/Fill |
+| Gray Shading (% of black) | 6, 4 | 6, F, 10% to 100% Shaded Fill |
 | Join, Split | 7, 8 | 7, 8 |
-| Insert rows / columns | Ins, 1 / 2, then the number | Ins opens the box **Insert**: 1 Columns, 2 Rows, 3 How Many?, 4 Before Cursor Position, 5 After Cursor Position; Enter inserts |
-| Delete rows / columns | Del, 1 / 2 | Del, 2 / 1 |
-| Move/Copy: Block, Row, Column | Ctrl-F4, 1 / 2 / 3 | Ctrl-F4 or M, 1 / 2 / 3; 4 is the single cell |
-| Move/Copy: Retrieve | Ctrl-F4, 4 | Ctrl-F4 or M, R |
+| Insert rows / columns | Ins, 1 / 2, then the number | Ins opens the box **Insert**: 1 Columns, 2 Rows, 3 How Many?, 4 Before Cursor Position, 5 After Cursor Position; Enter inserts. New rows and columns take the settings of the cursor's row or column. |
+| Delete rows / columns | Del, 1 / 2 | Del opens the box **Delete**: 1 Columns, 2 Rows, 3 Cell Contents (with Block on: Block), 4 How Many?; Enter on OK (or F7) deletes |
+| Move/Copy: Block, Row, Column | Ctrl-F4, 1 / 2 / 3 | Ctrl-F4 or M opens the box **Move**: 1 Block, 2 Row, 3 Column, 4 Cell, then the button Move (M) or Copy (P) |
+| Move/Copy: Retrieve | Ctrl-F4, 4 | Ctrl-F4 or M, the part, Retrieve (E) |
 
-Free numbers: 7 in Column Format; 1, 2, 3, 5 and 8 in Table Format. Header Rows is the number of rows repeated at the top of each page, not a mark on one row. In the 5.1 interface Ins inserts at the cursor; the 6.2 Insert box also inserts after it (5).
+Cell Format, Column Format and Table Format are boxes with the frames of 6.2; a number opens its group, whose entries are then numbered (1, 1 is Bold). What they change shows at once; OK or F7 keeps it as one undo step, Cancel or Esc takes it back. While a box is open over Table Edit, its frame is single-lined and without titles, as in 6.2. Row Format, 7 Header Row marks the row of the cursor; the rows above it become header rows too (the header rows are always the first rows of the table). In the 5.1 interface Ins inserts at the cursor; the 6.2 Insert box also inserts after it (5).
 
 ### File Manager (F5)
 
-F5 opens the box **Specify File Manager List** with the directory and pattern (`*.*`): type another, or press Enter. **Down** (or a click on `↓`) opens the list of the directories and patterns listed before. **F6** QuickList and **F4** QuickFinder are there too, **=** changes the default (or home) directory, **F8** shows the Directory Tree, and **F5** (Redo) shows the last list again, with its marked files and the bar where it was; Redo is dim while there is no list to bring back. In Black & White the buttons stand in parentheses, `(QuickList... F6)`, with the key bright. The list then stands in the box **File Manager**, the commands in a column at its right. **Enter** (or 1, or a double click) on a directory lists it at once; on `..  Parent` it goes up one level with the bar on the directory just left. A choice that can do nothing on what the bar stands on is dim (dark grey, in Black & White plain without the bright letter): on `.` and `..` Copy, Move/Rename, Delete and Print; on a directory Copy and Print; marked files are copied or deleted wherever the bar is.
+F5 opens the box **Specify File Manager List** with the directory and pattern (`*.*`): type another, or press Enter. **Down** (or a click on `↓`) opens the list of the directories and patterns listed before. **F6** QuickList and **F4** QuickFinder are there too, **F8** shows the Directory Tree, and **F5** (Redo) shows the last list again, with its marked files and the bar where it was; Redo is dim while there is no list to bring back. In Black & White the buttons stand in parentheses, `(QuickList... F6)`, with the key bright. The list then stands in the box **File Manager**, the commands in a column at its right. **Enter** (or 1, or a double click) on a directory lists it at once; on `..  Parent` it goes up one level with the bar on the directory just left. A choice that can do nothing on what the bar stands on is dim (dark grey, in Black & White plain without the bright letter): on `.` and `..` Copy, Move/Rename, Delete and Print; on a directory Copy and Print; marked files are copied or deleted wherever the bar is.
 
 | Choice | 5.1 keys in List Files | 6.2 keys in the File Manager |
 |---|---|---|
@@ -492,6 +503,8 @@ F5 opens the box **Specify File Manager List** with the directory and pattern (`
 | Directory Tree° | T or F8; F8 at the Dir prompt | F8; F8 in Specify File Manager List |
 | (Un)mark | * | * |
 | (Un)mark All | Alt-F5 | Home, * or Alt-F5 |
+
+Typing **=** in the field of Specify File Manager List opens the box **Change Default Directory** over it, as in 6.2 (H in the File Manager opens it over the list): the field *New Directory* with the present directory, selected (what is typed replaces it), and the buttons **Directory Tree... F8**, **QuickList... F6**, **OK** and **Cancel**. OK makes the directory the default one (with a home directory set in Location of Files, the box is called Change Home Directory and changes that one); a directory that is not there is created first if Yes is the answer to `Create Directory …?` (No goes back to the box). Specify File Manager List then shows the new directory with `*.*`. Tab and Shift-Tab go round the field and the buttons, on the buttons the arrows too. As in 6.2, **=** opens the box wherever the cursor stands in the field, but not while a button has the focus; and in Specify File Manager List, Change Default Directory, Open Document and the file prompts (Append To and the like) typing does nothing while the focus is on a button or a choice: Tab back to the field first. At the other file prompts `=` is an ordinary character, as in 6.2.
 
 The long display shows the name, the size (large sizes as K, M or G) and the date; the short display the names alone, so that long names fit. The bottom of the list counts the files and the marked ones, and the top of its frame names the order (`Sort by: Date/Time, Descending`). Choices marked ° are extras of the 5.1 interface: they disappear when the extras are hidden.
 
@@ -551,7 +564,7 @@ When a word is not in the dictionary, the text stands in the upper part of the s
 
 A double word and a word with irregular case get boxes of their own with the numbers of 5.1 (1 Skip, 3 Delete 2nd Word or Replace Word, 4 Edit Word, 5 Disable). The mouse chooses a suggestion or a choice. Esc ends the check and shows the word count.
 
-A choice that can do nothing at the moment is dim (dark grey without the coloured letter; in Black & White plain text without the bright letter), and its key does nothing: in the Speller box Word, Page, Document, From Cursor and Count Words while the document has no word, Word and From Cursor when no word stands at or after the cursor; in Word Not Found Replace Word when there is no suggestion, Ignore Numbers once numbers are ignored. In the Speller box Tab and the arrows move the focus from Close to the choices, and Enter starts the one with the focus.
+A choice that can do nothing at the moment is dim (dark grey without the coloured letter; in Black & White plain text without the bright letter), and its key does nothing: in the Speller box Word, Page, Document, From Cursor and Count Words while the document has no word, Word and From Cursor when no word stands at or after the cursor; in Word Not Found Replace Word when there is no suggestion, Ignore Numbers once numbers are ignored. In the Speller box Tab and the arrows move the focus from Close to the choices, and Enter starts the one with the focus. The boxes under the text have the focus too: in Word Not Found Tab goes from the suggestions (whose keys Up and Down stay) to the eight choices and Cancel, and on them Up and Down move it as well (Left and Right stay Edit Word, as in 5.1); Double Word and Irregular Case start on their first choice; Look Up Word goes from the field to Close; Select Dictionary starts on Cancel and the arrows go over the dictionaries. Enter or Space does what has the focus.
 
 ### Writing Tools (Alt-F1)
 
@@ -650,6 +663,8 @@ The styles of the document stand in the box **Style List**, the choices under th
 | Enter Key Action (HRt, Off, Off/On) | 5 | 6 |
 
 The letters N, D, T, C and E are the same in both.
+
+In the Style List the focus is on the list, where Up and Down move the bar; Tab (or Shift-Tab) goes to Close and back, as in 6.2, and on Close the arrows move it too. Enter or Space on the list selects the style, on Close closes the box. Edit Style starts on OK; Tab and Shift-Tab (and Up and Down) go round Style Name, Description, Style Type, Based On, Style Contents, Show Style Off Codes, Enter Key Action, OK and Cancel. On Style Name or Description the text is typed at once, and Tab takes it and goes on; on the others Enter or Space does what the number does (opens the type list, the contents, ticks Show Style Off Codes …).
 
 ### Tab Set (Shift-F8, 1, 1)
 
@@ -757,8 +772,9 @@ In 6.2 **1** Graphics Boxes has **1** Create, **2** Edit, **3** Numbering and **
 | Box options of a kind | Alt-F9, the kind, 4 | Alt-F9, 1, 5 Options, then the kind |
 | Box styles | Alt-F9, 8 | Alt-F9, 1, 4 Styles |
 | Retrieve Image | Alt-F9, 1, 1, 1 and the name | Graphics menu, Retrieve Image |
-| Line | Alt-F9, 5 | Alt-F9, 2 |
-| Borders | Alt-F9, 7 | Alt-F9, 3 |
+| Line | Alt-F9, 5 | Alt-F9, 2 (5 Styles: the line styles of the document) |
+| Borders | Alt-F9, 7 | Alt-F9, 3 (4 Styles: border styles of the document) |
+| Fill styles | in the border of a box or paragraph | Alt-F9, 4 Fill Styles |
 
 The settings of a box, on the Definition screen of 5.1 and in the box of 6.2:
 
@@ -784,7 +800,8 @@ The settings of a box, on the Definition screen of 5.1 and in the box of 6.2:
 |---|---|---|
 | Index | Alt-F5, 3 | Alt-F5, 1, 1 |
 | ToA Short Form | Alt-F5, 4 | Alt-F5, 1, 2 |
-| Cross-Reference | Alt-F5, 1 | Alt-F5, 1, 3 |
+| Edit ToA Full Form | Alt-F5, 5, 4, 2 | Alt-F5, 1, 3 |
+| Cross-Reference: Reference, Target, Both | Alt-F5, 1, then 1 / 2 / 3 | Alt-F5, 1, 4 / 5 / 6 |
 | Define | Alt-F5, 5 | Alt-F5, 2 |
 | Expand Master Document | Alt-F5, 6, 3 | Alt-F5, 3, 1 |
 | Condense Master Document | Alt-F5, 6, 4 | Alt-F5, 3, 2 |
@@ -865,15 +882,17 @@ With the 6.2 interface the bar has the ten menus of 6.2. Each item does what the
 | Menu | Items |
 |---|---|
 | **File** | New, Open, Retrieve, Open as Copy, Template, Close, Save, Save As; File Manager, Master Document (Expand, Condense, Subdocument), Compare Documents (Add Markings, Remove Markings, Compare with Disk Document, Accept All Changes, Reject All Changes, Revisions), Summary, Password (Add/Change, Remove); Setup (Mouse, Display, Environment, Keyboard Layout, Location of Files, Color Printing Palette, Initial Settings, Work Like), Print, Print Preview; Go to Shell, Exit, Exit All Docs |
-| **Edit** | Undo, Redo, Undelete, Repeat; Cut, Copy, Paste, Append (To File, To Clipboard); Block, Select (Sentence, Paragraph, Page), Convert Case (To Upper, To Lower); Search, Replace, Bookmark, Set QuickMark, Find QuickMark, Go to |
+| **Edit** | Undo, Redo, Undelete, Repeat; Cut and Paste (Ctrl+Del), Copy and Paste (Ctrl+Ins), Cut, Copy, Paste, Append (To File, To Clipboard); Block, Select (Sentence, Paragraph, Page), Convert Case (To Upper, To Lower); Search, Replace, Bookmark, Set QuickMark, Find QuickMark, Go to |
 | **View** | Text Mode, Graphics Mode, Page Mode (the one in use has a check mark); Reveal Codes, Split Window, Print Preview; Button Bar, Button Bar Setup (Edit, Select, Options), Zoom (Automatic, Whole Page Width, Classic 80 Columns, Larger Text, Smaller Text, Smallest Text; in Text Mode Ctrl+= and Ctrl+Shift+- do the last two, in Page and Graphics Mode they zoom the page), Ribbon, Outline Bar, Ruler, Pull-Down Menus, Horizontal Scroll Bar, Vertical Scroll Bar; Screen Setup |
 | **Layout** | Character, Line, Page, Document, Columns; Envelope, Make It Fit, Other; Margins, Justification (Left, Center, Right, Full, Full, All Lines), Tab Set, Alignment (`Indent ->`, `Indent -><-`, `Margin Rel <-`, Center, Flush Right, Tab Align, Hard Page); Header/Footer/Watermark, Footnote and Endnote (Create, Edit, New Number, Options; Endnote also Placement), Comment (Create, Edit, Convert to Text); Styles, QuickFormat |
 | **Tools** | Writing Tools (the Writing Tools box, as Alt-F1), Macro (Play, Record, Control; Stop and Edit), Outline (On, Off, Move Family, Copy Family, Delete Family, Outline Style; Edit Outline, Show Levels, Hide/Show Body Text, Hide Family, Show Family, Change to Body Text / Outline Level), Merge Codes, Merge, Sort, Date (Text, Code, Format); Mark Text (Index, Table of Contents, List, Cross-Reference, Table of Authorities; Define, Generate; Bookmark, Hypertext, Hidden Text; Track Changes); Math (On, Off, Define, Calculate, Floating Cell), Spreadsheet, Hypertext |
 | **Font** | Font, Normal, Size/Position (Superscript, Subscript; Fine, Small, Large, Very Large, Extra Large); Bold, Underline, Double Underline, Italics, Outline, Shadow, Small Caps, Redline, Strikeout; Characters, Hidden Text, Drop Cap, Print Color |
 | **Table** | Create Table, Edit; Insert, Delete, Move/Copy, Join Cells, Split Cell(s); Cell Format, Column Format, Row Format, Table Format, Lines/Fill; Calculate, Formula, Functions, Names |
 | **Graphics** | Retrieve Image, Graphics Boxes (Create, Edit, Numbering, Styles, Options), Graphics Lines (Create Horizontal, Create Vertical, Edit Horizontal, Edit Vertical), Borders (Paragraph, Page), Line Styles, Line Draw |
-| **Window** | Minimize, Frame, Maximize; Tile, Cascade; Next, Previous, Switch, Switch to; Move, Size, Split Screen |
+| **Window** | Minimize, Frame, Maximize; Tile, Cascade; Next, Previous, Switch, Switch to (the box Switch to Document; F3 with the keyboard of 6.2); Move, Size, Split Screen |
 | **Help** | Contents, Index, How Do I, Template; Coaches, Macros, Tutorial; System Information |
+
+In the Edit menu, as in 6.2, **Cut and Paste** and **Copy and Paste** take the block and wait for Enter where it goes (`Move cursor; press Enter to retrieve.`), while **Cut** and **Copy** put it on the clipboard at once (and of your system's); **Paste** puts back what was cut or copied last. The highlighted letters are those of 6.2: Cut and Past**e**, Cop**y** and Paste, Cu**t**, **C**opy, **P**aste, **S**elect, Searc**h**.
 
 **Help, How Do I** presses the right keys for the interface in use and shows them; **Help, Coaches** teaches a task step by step.
 
@@ -903,7 +922,6 @@ The list is in [For WordPerfect 6 Users](For-WordPerfect-6-Users#not-here). In t
 | Other Format (Shift-F8, 7) | 1 | Block Protect (here: Shift-F8 with Block on) |
 | Print (Shift-F7) | 9 | Fax Services |
 | Text Columns (Alt-F7, 1) | 4 | |
-| Column Format, Table Format (Table Edit) | 7; 1, 2, 3, 5, 8 | |
 | Shell (Ctrl-F1) | 2 | |
 | Hypertext (Alt-F5, 6) | 8 | |
 | Sort | 6 | Allow Undo (a sort can always be undone) |

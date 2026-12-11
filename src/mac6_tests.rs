@@ -205,13 +205,27 @@ fn labels_go_call_return() {
 fn procedures_and_functions() {
     // locals of the main body are not seen in a function; GLOBAL ones are
     assert_eq!(run("g1:=5 Type(F1(2)) P1(9)\nQUIT\nFUNCTION F1(a) Type(EXISTS(g1)) RETURN(a*2) ENDFUNC\nPROCEDURE P1(a) Type(\"p\"+a) a:=3 ENDPROC"), "04p9");
-    assert_eq!(run("GLOBAL(g) g:=5 Show()\nPROCEDURE Show() Type(g) g:=6 ENDPROC\nType(g)"), "56");
+    assert_eq!(run("GLOBAL(g) g:=5 Show() Type(g)\nPROCEDURE Show() Type(g) g:=6 ENDPROC"), "56");
+    // the main body ends where a PROCEDURE or FUNCTION begins (as the real 6.2: "after" is not typed)
+    assert_eq!(run("Stars(3) Type(\" \") Type(Twice(21))\nPROCEDURE Stars(n) LOCAL(i) FORNEXT(i;1;n) Type(\"*\") ENDFOR ENDPROC\nFUNCTION Twice(x) RETURN(x*2) ENDFUNC\nType(\"after\")"), "*** 42");
     assert_eq!(run("Type(Fact(5))\nFUNCTION Fact(n) IF(n<=1) RETURN(1) ENDIF RETURN(n*Fact(n-1)) ENDFUNC"), "120");
     assert_eq!(run("Type(Add(Twice(2);Twice(3))+Twice(1))\nFUNCTION Twice(a) RETURN(a*2) ENDFUNC\nFUNCTION Add(a;b) RETURN(a+b) ENDFUNC"), "12");
     assert_eq!(run("x:=1 Bump(&x) Type(x)\nPROCEDURE Bump(&v) v:=v+1 ENDPROC"), "2");
     assert_eq!(run("A:={4;5;6} Type(Sum(A[]))\nFUNCTION Sum(L[]) LOCAL(t;i) t:=0 FORNEXT(i;1;L[0]) t:=t+L[i] ENDFOR RETURN(t) ENDFUNC"), "15");
     // a label inside a procedure, a CALL inside it
-    assert_eq!(run("P()\nPROCEDURE P() CALL(In) Type(\"b\") RETURN LABEL(In) Type(\"a\") RETURN ENDPROC Type(\"c\")"), "abc");
+    assert_eq!(run("P()\nPROCEDURE P() CALL(In) Type(\"b\") RETURN LABEL(In) Type(\"a\") RETURN ENDPROC Type(\"c\")"), "ab");
+}
+
+/// Where the main body of a macro stands beside its procedures, checked on
+/// the real 6.2 (each macro compiled and played there): main first, then
+/// the procedures, runs whole; procedures first, then main, types nothing
+/// (the main body ends at the first PROCEDURE); main, a procedure, more
+/// main: the part behind the procedure is not played.
+#[test]
+fn the_main_body_ends_at_the_first_procedure_as_in_6_2() {
+    assert_eq!(run("Type(\"a1\")\nP()\nType(\"a3\")\nPROCEDURE P()\nType(\"a2\")\nENDPROC\n"), "a1a2a3");
+    assert_eq!(run("PROCEDURE P()\nType(\"b2\")\nENDPROC\nType(\"b1\")\nP()\nType(\"b3\")\n"), "");
+    assert_eq!(run("Type(\"c1\")\nP()\nPROCEDURE P()\nType(\"c2\")\nENDPROC\nType(\"c3\")\nP()\nType(\"c4\")\n"), "c1c2");
 }
 
 #[test]
@@ -486,18 +500,33 @@ fn dump_real() {
     if std::env::var("BSW_MAC6_REAL").is_err() {
         return;
     }
-    let dir = std::path::Path::new("test-out/mac6/real");
+    let d = std::env::var("BSW_MAC6_DIR").unwrap_or_else(|_| "test-out/mac6/real".into());
+    let dir = std::path::Path::new(&d);
     let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "WPD")).collect();
     names.sort();
     let mut report = String::new();
+    // both documents as our reader sees them, with the initial format the reader takes from the top
+    let norm = |d: &crate::doc::Document| {
+        let i = &d.init;
+        format!("{{{},{},{},{},{:?},{}}}", i.left, i.right, i.top, i.bottom, i.justify, i.line_spacing) + &els_text(&d.els).replace("[Bookmark:QuickMark]", "")
+    };
     for p in names {
-        let real = match crate::fmt_wp6::read(&std::fs::read(&p).unwrap()) {
+        let real_doc = crate::fmt_wp6::read(&std::fs::read(&p).unwrap());
+        let real = match &real_doc {
             Ok(d) => els_text(&d.els).replace("[Bookmark:QuickMark]", ""),
             Err(e) => format!("READ ERROR {e}"),
         };
         std::fs::write(p.with_extension("codes"), &real).unwrap();
-        let src = std::fs::read_to_string(p.with_extension("src")).unwrap_or_default();
+        // the folder the real program saved into (C:\OUT): a folder of our own
+        let out = std::env::temp_dir().join("bsw_mac6_real_out");
+        let _ = std::fs::create_dir_all(&out);
+        let src = std::fs::read_to_string(p.with_extension("src")).unwrap_or_default().replace("C:\\OUT\\", &format!("{}\\", out.display()));
         let mut w = wp();
+        // the ways of 6.2 (Auto Code Placement, results of formulas, Left justification), not its interface
+        crate::compat::set_all(&mut w.settings, true);
+        crate::compat::set(&mut w.settings, "interface", false);
+        crate::compat::load(&w.settings);
+        *w.ed() = w.fresh_editor();
         let ours = match run_source(&mut w, "T", &src) {
             Ok(()) => {
                 pump(&mut w);
@@ -510,11 +539,19 @@ fn dump_real() {
         };
         std::fs::write(p.with_extension("ours"), &ours).unwrap();
         let name = p.file_stem().unwrap().to_string_lossy().into_owned();
-        report.push_str(&format!("{} {name}\n", if real == ours { "same" } else { "DIFF" }));
-        if real != ours {
+        let (rn, on) = match &real_doc {
+            Ok(d) if !ours.contains(" ERROR ") => (norm(d), crate::fmt_wp6::read(&crate::fmt_wp6w::write(&w.ed_ref().doc)).map(|d| norm(&d)).unwrap_or_default()),
+            _ => (String::new(), "-".into()),
+        };
+        report.push_str(&format!("{} {name}\n", if real == ours { "same" } else if rn == on { "same*" } else { "DIFF" }));
+        if real != ours && rn != on {
             report.push_str(&format!("  real: {real:?}\n  ours: {ours:?}\n"));
+            if !on.starts_with('-') {
+                report.push_str(&format!("  real*: {rn:?}\n  ours*: {on:?}\n"));
+            }
         }
     }
+    crate::compat::load(&crate::settings::Settings::default());
     std::fs::write(dir.join("report.txt"), report).unwrap();
     // a macro file of our writer, for the real program to play (test-out/mac6: ENC.WPM)
     let src = "// written by the program's own writer\nx:=3\nFORNEXT(i;1;x)\n  Type(\"Line \"+i) HardReturn\nENDFOR\nIF(x=3) Type(\"\u{e4}\u{f6}\u{fc} done\") ENDIF\n";
@@ -822,4 +859,212 @@ fn tab_moves_the_focus_in_the_macro_boxes() {
     assert!(source_of_file(&p).starts_with("WHILE(1)"));
     let _ = std::fs::remove_dir_all(&dir);
     crate::dlg::set(false);
+}
+
+/// The macros that come with 6.2 and those inside its keyboards (read
+/// only, when the private copy is there): each is compiled here (a
+/// compiled-only one decoded first) and the outcome printed, with the
+/// product commands it names that are not carried out here.  Offline:
+/// `cargo test --release shipped_macros_compile -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn shipped_macros_compile() {
+    let dirs = ["I:\\Claude Space\\wp62\\COREL\\WP62\\MACROS", "/mnt/i/Claude Space/wp62/COREL/WP62/MACROS", "test-out/wp62/run5/c/WP62/MACROS"];
+    let Some(dir) = dirs.iter().map(std::path::PathBuf::from).find(|p| p.is_dir()) else { return };
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
+    files.sort();
+    let loader = |n: &str| {
+        let p = files.iter().find(|p| p.file_stem().is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case(n.trim_end_matches(".wpm").trim_end_matches(".WPM"))))?;
+        let d = std::fs::read(p).ok()?;
+        match crate::mac6::kind_of(&d) {
+            crate::mac6::Kind::Wp6(s) => Some(s),
+            crate::mac6::Kind::Compiled => crate::mac6_dec::decompile(&d).ok(),
+            _ => None,
+        }
+    };
+    let (mut ok, mut total) = (0, 0);
+    // (BSW_MAC6_DUMP=folder: the decoded texts are written there, outside the project)
+    let dump = std::env::var("BSW_MAC6_DUMP").ok();
+    let mut check = |name: String, src: Result<String, String>| {
+        total += 1;
+        if let (Some(d), Ok(s)) = (&dump, &src) {
+            let _ = std::fs::write(std::path::Path::new(d).join(name.replace(['/', '\\', ' ', '(', ')'], "_") + ".txt"), s);
+        }
+        let outcome = match src.map(|s| crate::mac6::compile(&s, &loader).map_err(|e| format!("line {}: {}", e[0].line, e[0].msg))) {
+            Err(why) => format!("NOT DECODED: {why}"),
+            Ok(Err(why)) => format!("DOES NOT COMPILE: {why}"),
+            Ok(Ok(prog)) => {
+                ok += 1;
+                let mut missing: Vec<String> = prog
+                    .ins
+                    .iter()
+                    .filter_map(|i| if let crate::mac6::Ins::Cmd(n, _) = i { Some(n.clone()) } else { None })
+                    .filter(|n| crate::mac6::cmd_index(n).is_some_and(|k| crate::mac6_table::CMDS[k].name.chars().any(|c| c.is_lowercase())) && !n.eq_ignore_ascii_case("error") && !crate::mac6c::has(n) && !prog.procs.contains_key(&n.to_uppercase()))
+                    .collect();
+                missing.sort();
+                missing.dedup();
+                if missing.is_empty() { "compiles".into() } else { format!("compiles; not carried out here: {}", missing.join(" ")) }
+            }
+        };
+        println!("SHIPPED {name}: {outcome}");
+    };
+    for p in &files {
+        let ext = p.extension().map(|x| x.to_string_lossy().to_uppercase()).unwrap_or_default();
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        let d = std::fs::read(p).unwrap();
+        if ext == "WPM" {
+            match crate::mac6::kind_of(&d) {
+                crate::mac6::Kind::Wp6(s) => check(name, Ok(s)),
+                crate::mac6::Kind::Compiled => check(name, crate::mac6_dec::decompile(&d)),
+                _ => println!("SHIPPED {name}: not a macro of 6.x"),
+            }
+        } else if ext == "WPK" {
+            let kb = crate::wpk::load(p).unwrap();
+            let mut m: Vec<_> = kb.map.iter().filter_map(|(k, a)| if let crate::wpk::KeyAction::Macro6 { name, src } = a { Some((crate::wpk::key_label(k), name.clone(), src.clone())) } else { None }).collect();
+            m.sort_by(|a, b| a.0.cmp(&b.0));
+            for (key, mname, src) in m {
+                check(format!("{name} {key} ({mname})"), src);
+            }
+        }
+    }
+    println!("SHIPPED {ok} of {total} compile");
+}
+
+/// A macro that cannot go on says why and where: a command this program
+/// does not carry out (with its line), a wrong parameter, a file that is
+/// not there, a compiled-only macro with an instruction not decoded.
+#[test]
+fn a_stopped_macro_says_why_and_where() {
+    let mut w = wp();
+    start(&mut w, "Type(\"a\")\nSoundStopPlay\nType(\"b\")");
+    assert_eq!(last_error(&w).as_deref(), Some("Macro command SoundStopPlay is not available"));
+    assert!(w.message.as_deref().is_some_and(|m| m.contains("line 2") && m.contains("SoundStopPlay")), "{:?}", w.message);
+    assert_eq!(text(&w), "a");
+    let mut w = wp();
+    start(&mut w, "EndOfSentenceSpacing(7)");
+    assert!(w.message.as_deref().is_some_and(|m| m.contains("line 1") && m.contains("Invalid parameter") && m.contains("EndOfSentenceSpacing")), "{:?}", w.message);
+    let mut w = wp();
+    start(&mut w, "NEST(\"nosuchm5\")");
+    assert!(last_error(&w).is_some_and(|m| m.contains("File not found") && m.to_uppercase().contains("NOSUCHM5")), "{:?}", last_error(&w));
+    // a name the language does not know: the compiler says which and where
+    let e = run_source(&mut wp(), "T", "Type(\"x\")\nNoSuchCommand(1)").unwrap_err();
+    assert!(e[0].line == 2 && e[0].msg.contains("NoSuchCommand"), "{e:?}");
+    // with a USE, 6.2 accepts an unknown name (a PROCEDURE of a used file?): it stops the macro when reached
+    let dir = temp_dir("use");
+    std::fs::write(dir.join("LIBM5.WPM"), "PROCEDURE Hello() Type(\"hi\") ENDPROC").unwrap();
+    let mut w = wp();
+    w.macro_dirs = vec![dir.clone()];
+    start(&mut w, "USE(\"libm5\") Hello() IF(0) Helo() ENDIF Type(\"!\") Helo()");
+    assert_eq!((text(&w).as_str(), last_error(&w).as_deref()), ("hi!", Some("PROCEDURE/FUNCTION label not found: Helo")));
+    // as in the real 6.2 (two of its coaches call such names): ONERROR does not take it
+    let mut w = wp();
+    w.macro_dirs = vec![dir.clone()];
+    start(&mut w, "USE(\"libm5\") ONERROR(e) Type(\"a\") FormatDialog() Type(\"b\") QUIT LABEL(e) Type(\"caught\")");
+    assert_eq!((text(&w).as_str(), last_error(&w).as_deref()), ("a", Some("PROCEDURE/FUNCTION label not found: FormatDialog")));
+    let _ = std::fs::remove_dir_all(&dir);
+    // compiled form only, with an instruction not decoded
+    let dir = temp_dir("why");
+    let p = dir.join("ODD.WPM");
+    std::fs::write(&p, crate::mac6_dec::tests::compiled(&[&[0x3D, 4], &[0x7777], &[0x12]], &[])).unwrap();
+    let mut w = wp();
+    run_file(&mut w, &p);
+    let m = last_error(&w).unwrap_or_default();
+    assert!(m.contains("ODD") && m.contains("compiled form only") && m.contains("7777") && m.contains("line 4"), "{m}");
+    assert!(w.message.as_deref().is_some_and(|x| x.contains("7777")), "{:?}", w.message);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// ONCANCEL(), ONERROR(), ONNOTFOUND(): the condition stops the macro again.
+#[test]
+fn a_condition_without_a_label() {
+    assert_eq!(run("ONNOTFOUND(N) ONNOTFOUND() Type(\"a\") QUIT LABEL(N) Type(\"n\")"), "a");
+    let mut w = wp();
+    start(&mut w, "ONNOTFOUND(N) ONNOTFOUND() SearchString(\"zz\") SearchNext Type(\"after\") QUIT LABEL(N) Type(\"n\")");
+    assert_eq!(text(&w), "");
+    let mut w = wp();
+    start(&mut w, "ONNOTFOUND(N) SearchString(\"zz\") SearchNext QUIT LABEL(N) Type(\"n\")");
+    assert_eq!(text(&w), "n");
+}
+
+/// Commands added for macros users bring along: QuickCorrect's options,
+/// Writing Tools, Repeat, Auto Row Insert, the names 6.2 knows besides
+/// those of its manual.
+#[test]
+fn writing_tools_repeat_and_other_names() {
+    let mut w = wp();
+    start(&mut w, "CapBeginSentence(Off!) IrregularCap(On!) SingleSpaceInSentence(On!) EndOfSentenceSpacing(DoubleToSingle!) UseRegQuotesWithNumbers(Off!) Type(?CapBeginSentence+\",\"+?IrregularCap+\",\"+?SingleSpaceInSentence+\",\"+?EndOfSentenceSpacing+\",\"+?UseRegQuotesWithNumbers)");
+    assert_eq!(last_error(&w), None);
+    let q = &w.settings.ext.qc;
+    assert!(!q.capitalize && q.two == Some(true) && q.double_space && q.sentence == 2 && !q.regular_numbers);
+    assert_eq!(text(&w), "0,1,1,2,0");
+    // Disable Speller/Grammar: the code of Writing Tools, 5
+    assert_eq!(run("Type(\"a\") SpellerGrammatikDisable Type(\"b\")"), format!("a{}b", crate::reveal::code_text(&crate::wtools::proof(true))));
+    // the Writing Tools box: the macro waits until it is closed
+    let mut w = wp();
+    start(&mut w, "WritingToolsDlg Type(\"done\")");
+    assert!(w.has_screens() && is_running(&w));
+    press(&mut w, Input::Func(Func::Cancel));
+    assert_eq!(text(&w), "done");
+    // Repeat: the count is asked for, the next key is repeated
+    let mut w = wp();
+    start(&mut w, "RepeatDlg");
+    assert!(w.message.as_deref().is_some_and(|m| m.starts_with("Repeat Value")), "{:?}", w.message);
+    keys(&mut w, "3x");
+    assert_eq!(text(&w), "xxx");
+    // Auto Row Insert of the table's options; outside a table it says so
+    let mut w = wp();
+    start(&mut w, "TableCreate(2;1) TableAutoRowInsert(No!)");
+    assert_eq!(last_error(&w), None);
+    let e = w.ed_ref();
+    let t = crate::tables::table_at(&e.doc.els, e.cursor).unwrap();
+    assert!(crate::tables::opt_at(&e.doc.els, t.def).no_auto_row);
+    let mut w = wp();
+    start(&mut w, "TableAutoRowInsert(Yes!)");
+    assert_eq!(last_error(&w).as_deref(), Some("Not in a table"));
+    // the block that was on last, on again
+    assert_eq!(run("Type(\"abcd\") PosLineBeg BlockOn(CharMode!) PosCharNext PosCharNext BlockOff PosLineEnd ReselectLastBlock BlockDelete"), "cd");
+    let mut w = wp();
+    keys(&mut w, "xyz");
+    press(&mut w, Input::Func(Func::Home));
+    press(&mut w, Input::Func(Func::Left));
+    press(&mut w, Input::Func(Func::Block));
+    press(&mut w, Input::Func(Func::Right));
+    press(&mut w, Input::Func(Func::Block));
+    start(&mut w, "ReselectLastBlock BlockDelete");
+    assert_eq!(text(&w), "yz");
+    // a block noted before the text got shorter: kept inside the document
+    let mut w = wp();
+    start(&mut w, "Type(\"abcdefgh\") PosLineBeg BlockOn(CharMode!) PosLineEnd BlockOff PosLineBeg DeleteToEndOfLine Type(\"ab\") ReselectLastBlock");
+    assert_eq!(last_error(&w), None);
+    let e = w.ed_ref();
+    assert!(e.cursor <= e.doc.els.len() && e.block_anchor.is_some_and(|a| a <= e.doc.els.len()));
+    // names of 6.2 besides those of its manual
+    assert_eq!(run("Type(\"abc\") PosLineBeg SelectOn(CharMode!) PosCharNext SelectDelete"), "bc");
+    assert!(crate::mac6::compile("TemplateSelectionDlg TabLeft SelectRectangle ReplaceAll", &|_| None).is_ok());
+    let mut w = wp();
+    start(&mut w, "ReplaceAll");
+    assert_eq!(last_error(&w).as_deref(), Some("Macro command ReplaceAll is not available"));
+}
+
+/// The boxes of GETSTRING, GETNUMBER, MENULIST and DLGCREATE look as 6.2 draws them.
+#[test]
+fn macro_boxes_look_as_in_6_2() {
+    let lines = |src: &str| {
+        let mut w = wp();
+        start(&mut w, src);
+        screen(&w).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect::<Vec<_>>()
+    };
+    let s = lines("GETSTRING(v;\"Your name:\";\"Name Box\";20) Type(v)");
+    let at = s.iter().position(|l| l.contains("Name Box")).unwrap();
+    assert_eq!(&s[at + 1..at + 7], ["║                        ║", "║ Your name:             ║", "║┌────────────────────┐  ║", "║│                    │  ║", "║└────────────────────┘  ║", "║       OK      Cancel   ║"]);
+    let s = lines("GETNUMBER(n;\"How many?\";\"Count\") Type(n)");
+    assert!(s.iter().any(|l| l == "║┌───────────────────┐ ║"), "{s:?}");
+    let s = lines("MENULIST(m;{\"~Letter\";\"~Memo\";\"~Fax cover\"};\"Choose\") Type(m)");
+    let at = s.iter().position(|l| l.contains("Choose")).unwrap();
+    assert_eq!(&s[at + 1..at + 7], ["║                      ║", "║ 1. Letter            ║", "║ 2. Memo              ║", "║ 3. Fax cover         ║", "║                      ║", "║     OK      Cancel   ║"]);
+    let s = lines("Draft:=1 Copies:=2 DLGCREATE(Res;\"Print Options\") DLGCONTROL(CtrlLabel!;;\"How shall it be printed?\") DLGCONTROL(CtrlCheckbox!;Draft;\"~Draft quality\") DLGCONTROL(CtrlNumber!;Copies;\"~Copies\") DLGEND Type(Res)");
+    let at = s.iter().position(|l| l.contains("Print Options")).unwrap();
+    assert!(s[at + 1] == "║                                 ║" || s[at + 1].trim_matches(['║', ' ']).is_empty(), "{s:?}");
+    assert!(s[at + 2].starts_with("║ How shall it be printed?") && s[at + 4].starts_with("║ 1. [X] Draft quality") && s[at + 6].starts_with("║ 2. Copies  2"), "{s:?}");
+    assert!(s[at + 8].ends_with("OK      Cancel   ║"), "{s:?}");
 }

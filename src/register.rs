@@ -249,8 +249,19 @@ mod reg {
     }
 }
 
+/// Tests and headless runs (a key sweep reaches Setup, 7) leave the
+/// registry and the desktop alone.
+fn inert() -> bool {
+    cfg!(test) || crate::links::HEADLESS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Register the program for all supported file types (current user).
+/// (In a test or headless run: nothing, and Ok.)
 pub fn register(exe: &Path) -> Result<(), String> {
+    if inert() {
+        let _ = exe;
+        return Ok(());
+    }
     #[cfg(windows)]
     {
         let ico = icon_path();
@@ -290,6 +301,9 @@ pub fn register(exe: &Path) -> Result<(), String> {
 }
 
 pub fn unregister() {
+    if inert() {
+        return;
+    }
     #[cfg(windows)]
     {
         reg::delete_tree(&format!("Software\\Classes\\{PROG_ID}"));
@@ -305,6 +319,9 @@ pub fn unregister() {
 
 /// Open Windows' Default apps page for this program.
 pub fn open_default_apps() {
+    if inert() {
+        return;
+    }
     #[cfg(windows)]
     reg::open("ms-settings:defaultapps?registeredAppUser=Blue%20Screen%20Writer%2051");
 }
@@ -312,6 +329,26 @@ pub fn open_default_apps() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Setup, 7 (a key sweep reaches it): in a test or headless run the
+    /// registry and Windows' Default apps are left alone, and the program
+    /// says what it would have done.
+    #[test]
+    fn a_test_never_registers_the_program() {
+        assert!(inert());
+        assert_eq!(register(Path::new("C:\\no\\such\\bsw51-test.exe")), Ok(()));
+        unregister();
+        open_default_apps();
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        crate::dlg::set(false);
+        let mut wp = crate::ui::Wp::new(80, 25);
+        for k in [crate::keys::Input::Func(crate::keys::Func::Setup), crate::keys::Input::Char('7'), crate::keys::Input::Char('2')] {
+            wp.input(k);
+        }
+        assert_eq!(wp.message.as_deref(), Some("Registration removed."));
+        // (the shell runs nothing either)
+        assert!(crate::shell::run_command(&wp, "echo x").starts_with("* Not run"));
+    }
     #[test]
     fn icon_builds() {
         let ico = icon_ico();

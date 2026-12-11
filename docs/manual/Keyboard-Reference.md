@@ -132,7 +132,7 @@ The function keys are the same in both interfaces, except those in the table abo
 | **Home**, **Tab** | Hard left tab |
 | **Home**, **Shift-F6** / **Home**, **Alt-F6** / **Home**, **Ctrl-F6** | Hard centre / right / decimal tab |
 | **Alt-F6**, **Alt-F6** | Flush right with dot leader |
-| **Ctrl-V** or **Ctrl-2** | Compose a special character (the prompt `Key =`): two characters, `set,number` and **Enter**, or a Unicode number such as `U+1E62` and **Enter**; pressed twice: the table of characters. In the 6.2 interface **Ctrl-V** opens the table at once. With the Ctrl-letter keys of 6.2, **Ctrl-V** is Paste; use **Ctrl-2**, **Ctrl-W** or **Ctrl-A**. |
+| **Ctrl-V** or **Ctrl-2** | Compose a special character (the prompt `Key =`): two characters, `set,number` and **Enter**, or a Unicode number such as `U+1E62` (or `U,1E62`) and **Enter**; pressed twice: the table of characters. In the 6.2 interface **Ctrl-V** opens the table at once. With the Ctrl-letter keys of 6.2, **Ctrl-V** is Paste; use **Ctrl-2**, **Ctrl-W** or **Ctrl-A**. |
 
 ## The Ctrl-letter keys of 6.2
 

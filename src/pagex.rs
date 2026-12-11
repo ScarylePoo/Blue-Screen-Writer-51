@@ -981,8 +981,11 @@ mod tests {
         crate::dlg::set(true);
         let mut wp = wp_with(five_pages());
         wp.input(Input::Func(Func::Format));
-        keys(&mut wp, "362,2");
+        // (6.2's Subdivide Page box: 1 columns, 2 rows, then OK)
+        keys(&mut wp, "3612");
         wp.input(Input::Func(Func::Enter));
+        keys(&mut wp, "22");
+        wp.input(Input::Func(Func::Exit));
         keys(&mut wp, "83");
         wp.input(Input::Func(Func::Exit));
         crate::dlg::set(false);

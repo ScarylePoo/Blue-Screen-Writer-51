@@ -562,9 +562,24 @@ pub fn enum_value(cmd: Option<usize>, param: usize, name: &str) -> Option<i32> {
 /// Functions of the language that give a value.
 pub const FUNCS: [&str; 18] = ["STRLEN", "SUBSTR", "STRPOS", "STRNUM", "STRUNIT", "NUMSTR", "UNITSTR", "TOUPPER", "TOLOWER", "CTON", "NTOC", "FRACTION", "INTEGER", "EXISTS", "INDIRECT", "SHELLVARIABLE", "KTON", "NTOK"];
 
-/// Words of the language that are not commands of the table's kind.
-/// (SelectOn/SelectOff: used by the shipped keyboards, not in the manual.)
-const WORDS: [&str; 10] = ["ERROR", "RUN", "TYPE", "ONCANCEL", "ONERROR", "ONNOTFOUND", "ENDSWITCH", "IFPLATFORM", "SELECTON", "SELECTOFF"];
+/// Words of the language that are not commands of the table's kind; then
+/// product commands that 6.2 knows but its manual does not name (SelectOn
+/// and SelectOff are used by its own keyboards).
+const WORDS: &[&str] = &[
+    "ERROR", "RUN", "TYPE", "ONCANCEL", "ONERROR", "ONNOTFOUND", "ENDSWITCH", "IFPLATFORM", "SELECTON", "SELECTOFF",
+    "SelectRectangle", "SelectTabularColumn", "SelectDelete", "TemplateSelectionDlg", "TabLeft", "PosSentencePrevious", "PosSentenceNext",
+    "SearchInSelection", "SearchWrap", "ReplaceAll", "ReplaceCurrent", "MatchWithAttributes", "MatchWithFont", "MatchWithFontSize",
+    "MatchExtendSelection", "MatchPositionBefore", "MatchPositionAfter", "MatchSelection", "ReplaceWithCase", "ReplaceWithAttributes",
+    "ReplaceWithFont", "ReplaceWithFontSize", "PasteSpecial", "Append", "PrintJobGraphicallySetup", "FaxDialOutCreate", "FaxDialOutEdit",
+    "FaxDialOutDelete", "FaxDialOutDeSelect", "DropCapContourWrap", "QuickCorrectListDlg", "TableCutDlg", "TableCopyDlg", "TableCut",
+    "TableCopyNoMode", "LeaveTableBlockOn",
+];
+
+/// A name of the language or of a command 6.2 knows (not a PROCEDURE
+/// or FUNCTION a macro may define).
+pub fn known_name(name: &str) -> bool {
+    cmd_index(name).is_some() || WORDS.iter().any(|w| w.eq_ignore_ascii_case(name))
+}
 
 enum Block {
     If { jz: usize, jend: Vec<usize> },
@@ -1176,7 +1191,15 @@ impl<'a> Compiler<'a> {
                 if call {
                     self.i += 1;
                 }
-                let n = self.paren_name()?;
+                // without a label (`ONERROR()`): the condition stops the macro again
+                let n = if !call && (!self.is_p("(") || matches!(self.t.get(self.i + 1), Some((Tok::P(")"), _)))) {
+                    if self.eat("(") {
+                        self.expect(")")?;
+                    }
+                    String::new()
+                } else {
+                    self.paren_name()?
+                };
                 self.emit(Ins::On(c, n, call), line);
             }
             "PROCEDURE" | "FUNCTION" => {
@@ -1200,6 +1223,11 @@ impl<'a> Compiler<'a> {
                             return self.err("; or ) expected");
                         }
                     }
+                }
+                // (the main body that runs into a PROCEDURE or FUNCTION ends there, as in the real 6.2;
+                // what stands behind its end is reached only by a jump)
+                if self.main_scope == 0 {
+                    self.emit(Ins::End, line);
                 }
                 let skip = self.emit(Ins::Jmp(0), line);
                 let outer = self.scope;
@@ -1347,12 +1375,18 @@ pub fn compile(src: &str, loader: &dyn Fn(&str) -> Option<String>) -> Result<Pro
     // every label that is jumped to, every command that is called
     for (k, ins) in c.p.ins.iter().enumerate() {
         let (Ins::Go(n) | Ins::Call(n) | Ins::On(_, n, _)) = ins else { continue };
+        if n.is_empty() && matches!(ins, Ins::On(..)) {
+            continue;
+        }
         let is_proc = matches!(ins, Ins::On(_, _, true)) && c.p.procs.contains_key(&n.to_uppercase());
         if c.p.label(c.p.scopes[k], n).is_none() && !is_proc {
             c.errs.push(CompileError { line: c.p.lines[k], msg: format!("The label {n} is not defined") });
         }
     }
-    for (n, line) in &c.used {
+    // (with a USE, 6.2 takes an unknown name for a PROCEDURE of a used
+    // file, looked for when it is called: so here; it then stops the
+    // macro, named, if it is reached)
+    for (n, line) in c.used.iter().filter(|_| c.used_files.is_empty()) {
         let is_label = c.p.labels.keys().any(|(_, l)| l.eq_ignore_ascii_case(n));
         if !c.p.procs.contains_key(&n.to_uppercase()) && !known_command(n) && !is_label {
             c.errs.push(CompileError { line: *line, msg: format!("{n} is not a macro command") });

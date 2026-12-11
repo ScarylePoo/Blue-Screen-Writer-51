@@ -64,7 +64,7 @@ Press **Ctrl-Home**, or choose **Alt-=**, **Search**, **Go to**. The status line
 
 | Then press | Effect |
 |---|---|
-| a page number and **Enter** | Jumps to the top of that page |
+| a page number and **Enter** | Jumps to the top of that page. The number is the one the status line shows: in a document that starts with page 30, type `31` for its second page. As in 5.1 the search goes from the page of the cursor up (to a lower number) or down (to a higher one) and stops at the first page that has the number, or passes it; a number past the last page goes to the last page, one before the first to the first. |
 | a character (for example **.**) | Jumps to just after the next occurrence of that character |
 | **Up arrow** | Top of the current page |
 | **Down arrow** | Bottom of the current page |
@@ -383,7 +383,7 @@ Initial Caps comes from WordPerfect 6; with the extras hidden (**Shift-F1**, **2
 
 Press **Ctrl-V** (or **Ctrl-2**). The status line shows `Key =`. Type two characters that make up the one you want, for example **a** and **"** for ä, or a WordPerfect character number such as `4,23` and **Enter**. The list of pairs is in [The Screen and Keyboard](The-Screen-and-Keyboard#typing-special-characters-and-other-languages).
 
-**Any Unicode character by its number** (not in 5.1). At `Key =` type `U+` and the number in hexadecimal, then **Enter**: `U+1E62` gives Ṣ (S with dot below), `U+1E6E` gives Ṯ (T with line below). `u1e62` and `x1E62` work too: **u** or **x** and two to six hexadecimal digits. The number is the one Word shows in *Insert Symbol* (*Character code*, from *Unicode (hex)*). A pair of two characters still comes first: **x** and **\*** is ×. A number that is no character (a surrogate, a non-character, a control character) gives `ERROR: Invalid entry`.
+**Any Unicode character by its number** (not in 5.1). At `Key =` type `U+` and the number in hexadecimal, then **Enter**: `U+1E62` gives Ṣ (S with dot below), `U+1E6E` gives Ṯ (T with line below). The number may also follow a comma, like the `set,number` of the WordPerfect characters: `U,1E62` is the same as `U+1E62`. `u1e62`, `u,1e62` and `x1E62` work too: **u** or **x** and two to six hexadecimal digits (small or capital letters). The number is the one Word shows in *Insert Symbol* (*Character code*, from *Unicode (hex)*). A pair of two characters still comes first: **x** and **\*** is ×. A number that is no character (a surrogate, a non-character, a control character) gives `ERROR: Invalid entry`.
 
 With the Ctrl-letter keys of 6.2 switched on (Work Like row **C**), Ctrl-V is Paste; Compose is then **Ctrl-2**, **Ctrl-W** or **Ctrl-A**. See [Setup](Setup#l-work-like).
 
@@ -399,7 +399,7 @@ With the Ctrl-letter keys of 6.2 switched on (Work Like row **C**), Ctrl-V is Pa
 A table of all WordPerfect characters, set by set, for when you do not know the two keys of a character. After the WordPerfect sets the list goes on with Unicode blocks (not in 6.2): Latin-1 Supplement, Latin Extended-A and -B, Latin Extended Additional (Ṣ, Ṯ and the other letters with dots and lines below), Greek, Cyrillic, Armenian, Hebrew, Arabic, punctuation, currency, arrows, mathematical operators, box drawing, shapes, dingbats, Hiragana, Katakana and more: 31 blocks in all.
 
 1. Press **Ctrl-V**, and at `Key =` press **Ctrl-V** again. The box *Characters* opens (6.2 interface: *WordPerfect Characters*, at once).
-2. Find the character: the arrows move in the table, **PgUp** and **PgDn** change the character set, **1** Set opens the list of the sets. In the list, a line `— Unicode —` divides the thirteen WordPerfect sets from the Unicode blocks; the arrows or a letter choose, **Enter** goes to the table. **2** Number takes a number such as `4,23` or a Unicode number such as `U+1E62`. The Number field shows the set and number of the character under the cursor (in a Unicode block: its `U+` number). The bottom line shows the Unicode number of that character.
+2. Find the character: the arrows move in the table, **PgUp** and **PgDn** change the character set, **1** Set opens the list of the sets. In the list, a line `— Unicode —` divides the thirteen WordPerfect sets from the Unicode blocks; the arrows or a letter choose, **Enter** goes to the table. **2** Number takes a number such as `4,23` or a Unicode number such as `U+1E62` or `U,1E62`. The Number field shows the set and number of the character under the cursor (in a Unicode block: its `U+` number). The bottom line shows the Unicode number of that character.
 3. Press **Enter**, or double-click the character, to put it in the text. **Esc** closes the box without a character.
 
 The box opens where it was left last, until the program ends. In a Unicode block, places that Unicode leaves unassigned are blank and insert nothing. A combining accent is shown on a dotted circle (◌́); it goes on the letter before it in the text. A character the screen font cannot draw is shown as the font draws it elsewhere, often as an empty box; it is still the right character, and Word shows it.
@@ -418,7 +418,7 @@ The cursor stops just after the text found (searching forward) or at its start (
 
 - **Lowercase** letters find both lower- and uppercase. **Uppercase** letters find only uppercase.
 - **Codes** can be searched for by pressing their keys at the prompt: **Enter** gives [HRt], **Tab** [Tab], **F6** [BOLD] (press again for [bold]), **F8** [UND], **F4** [→Indent], **Shift-F6** [Center], **Ctrl-Enter** [HPg]. You can also type a code name in brackets, for example `[HRt]`.
-- **Special characters**: press **Ctrl-V** (Compose) at the prompt, as in the document: two characters (`e'` gives é), a set and number (`1,41`), a code (`U+1E62`), or **Ctrl-V** again for the table of characters. The character goes into the prompt. This works at `Replace with:` too, so a character can be replaced with another (for example an overstrike with the single Unicode character).
+- **Special characters**: press **Ctrl-V** (Compose) at the prompt, as in the document: two characters (`e'` gives é), a set and number (`1,41`), a code (`U+1E62` or `U,1E62`), or **Ctrl-V** again for the table of characters. The character goes into the prompt. This works at `Replace with:` too, so a character can be replaced with another (for example an overstrike with the single Unicode character).
 
 ### Options, the list of codes and codes with a value
 

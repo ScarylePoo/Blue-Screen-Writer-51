@@ -52,14 +52,16 @@ In the 6.2 interface the keys above open the box **QuickFinder Search** (as in 6
 
 The box shows your indexes on the left (**Index Description**), the choices beside them, and below the **Index Details** of the highlighted index: its file, when it was generated, how many files and words it holds, its folders and its options.
 
+**List Indexes from** at the top switches between two lists, as in 6.2: **P** Personal (your own indexes) and **S** Shared (indexes several people use from a network folder). Each list keeps its index files in its own folder, set with **6** Location of Files. The Personal list starts in the folder `quickfinder` of the settings folder; the Shared list has no folder until you give it one, and then its definitions are kept in that folder too (`quickfinder.txt`), so that everyone who sets the same folder sees the same indexes. A search finds the indexes of both lists by their description.
+
 | Choice | What it does |
 |---|---|
-| **1** Create Index Definition | Type a description (the name of the index, for example `Letters`). The box *Create Index Definition* follows. |
+| **1** Create Index Definition | The box *Create Index Definition* (below), for an index of the list shown. |
 | **2** Edit | The same box for the highlighted index. |
 | **3** Generate Marked Indexes | Generates the indexes marked with **\*** and **+**; with none marked, the highlighted one. |
 | **4** Delete | Removes the index. No document is touched. |
 | **5** Rename | Gives the index another description. Its index file keeps its name. |
-| **6** Location of Files | Tells the folder the indexes are kept in: the folder `quickfinder` in the settings folder. |
+| **6** Location of Files | The box *QuickFinder Index Files*: **1** Personal Path and **2** Shared Path, the folders of the two lists. A folder that does not exist is made after `Create Directory …?` (Yes). When the Personal path changes, the index files of your Personal indexes move along; one whose name is already taken by a file in the new folder moves under another name (that file stays as it was), and a file that cannot be moved is named in the message with the reason. The Personal and the Shared path must be two different folders. Empty Personal Path: the standard folder; empty Shared Path: no Shared list. The same box is **9** QuickFinder Files in Setup, Location of Files. |
 | **N** Name Search | Type the start of a description. |
 | **\*** (Un)mark to Regenerate | Marks the index to be read again entirely. |
 | **+** (Un)mark to Update | Marks the index to be brought up to date: only new and changed files are read. |
@@ -69,27 +71,29 @@ The box shows your indexes on the left (**Index Description**), the choices besi
 
 ### Make an index
 
-In the 6.2 interface:
+In the 6.2 interface (as in 6.2):
 
-1. In the box QuickFinder Search press **F4** (Indexer), then **1** Create Index Definition.
-2. Type a description, for example `Letters`, and press Enter. The box **Create Index Definition** appears:
+1. In the box QuickFinder Search press **F4** (Indexer), then **1** Create Index Definition. The box **Create Index Definition** appears and asks for the **Index Description**, for example `Letters`; Enter. The **Index Filename** follows, made from the description (`letters`); change it or press Enter.
+2. The list **Directories and Files to Index** now has the focus, with its own choices: **1** Add, **2** Delete, **3** Edit, **N** Name Search. **1** Add opens *Add QuickFinder Index Directory Pattern*: type a folder or a pattern (`C:\Docs\Letters\*.wpd`), Enter, and **2** Include Subdirectories **Y** if the folders below it count too (the list shows such a line with ` /s` at its end). **F7** adds it. Add as many as you like.
+3. **Esc** takes the focus out of the list; the box then shows its own numbers:
 
 | Item | What it is |
 |---|---|
 | **1** Index Description | The name of the index, as it is listed. |
-| **2** Index Filename | The file the index is kept in (`letters.qfx`). Made from the description; you may change it. |
-| **3** Directories and Files to Index | The folders, each with a pattern if you like. The folder you were looking at is suggested. Several with `;` between them: `C:\Docs\Letters; C:\Docs\Old\*.wpd`. |
-| **4** Include Subdirectories | **Yes**: the folders below them as well. |
-| **5** Options | The box **QuickFinder Index Options**, below. |
+| **2** Index Filename | The file the index is kept in, shown with its folder (`…\quickfinder\letters.qfx`). |
+| **3** Directories and Files to Index | The list above (**3** gives it the focus again). |
+| **4** Options | The box **QuickFinder Index Options**, below. |
 
-3. Press **F7** (or Enter on OK). **Esc** (Cancel) takes a new definition away again, or puts an edited one back as it was.
-4. Back in the File Indexer, press **3** (or **Generate**). The bottom line shows how far it is; **Esc** (Cancel) stops, and what has been read is kept.
+4. Press **F7** (or Enter on OK): the definition is kept. Nothing is kept before; **Esc** (Cancel) leaves a new definition out, or an edited one as it was.
+5. Back in the File Indexer, press **3** (or **Generate**). The bottom line shows how far it is; **Esc** (Cancel) stops, and what has been read is kept.
 
 In the 5.1 interface press **2** Create in the list of indexes, type a name, the folders, and answer **Y** or **N** for the subdirectories: the index is generated at once. **3** Edit shows the menu line `Name; Directories and Files; Subdirectories; Leave Out; Options`; **Options** opens the same items as the box below, as a menu.
 
 A file that cannot be read is counted as "not readable". Files that are no documents are counted as "no documents" (see *Index Documents Only*).
 
 ### Index Options
+
+In the 6.2 interface the box has the numbers of 6.2: **1** Level (a list: Enter, then the level), **2** Exclude Files, **3** to **7** what of a document is indexed (Entire Document, Entire Document: Summary Fields, Text Only, Summary Fields Only, Filename Only, as radio buttons), **8** Index Documents Only, **9** Include Numbers, **M** Manual Update Only (check boxes); OK keeps, Cancel puts back. A new index of the 6.2 interface starts with the settings of 6.2: Level **Document**, Exclude Files `*.exe; *.com`, **Entire Document**, Index Documents Only **off**, Include Numbers **on**, Manual Update Only **off**. Change the level to Sentence or finer before the first Generate if you want to search with `/Sentence`, `/Line` and the like. The 5.1 interface lists the same options as a menu, numbered 1 to 6, and a new index there starts as described in the table.
 
 | Option | Choices | What it means |
 |---|---|---|
@@ -195,9 +199,10 @@ They can be combined: `/Sentence (rent | lease) increase ! /Summary draft` looks
 
 | Item | What it does |
 |---|---|
-| **1** Previous Results Levels | Dim: Redo keeps the last results only. |
+| **1** Previous Results Levels | How many lists of found files are kept, 1 to 9 (standard 3, as in 6.2). With more than one kept, **Redo** shows them in a box, the newest first: choose one with the arrows or its number and Enter. Search In Search Results and Add Matching Files take the newest. |
 | **2** Documents Only | **Yes**: a search without words lists only documents, no pictures or programs. (A search for words always reads documents only.) Standard: No. |
-| **3** Document Summary, **4** Default Document Summary | Dim: use the operators `/Summary`, `/Author` and the others instead. |
+| **3** Document Summary | **Yes**: the search box gets the line **7** Document Summary Fields (**S**). It opens a box with the fields of the summary: type words at a field, and only documents whose summary has those words in that field are found (`Author: Maria` is the same as the operator `/Author Maria`). Clear empties them. |
+| **4** Default Document Summary | **Yes**: those fields in the order of the document summary (Descriptive Name, Descriptive Type, Author, …); **No**: in alphabetical order, as 6.2 lists all its fields. The creation and revision dates of 6.2 are not among them: use File Date Range. |
 | **5** Add Matching Files to Search Results | **Yes**: the files the next search finds are added to those of the last search, so that the list grows search by search. |
 
 The setup holds until the program ends.

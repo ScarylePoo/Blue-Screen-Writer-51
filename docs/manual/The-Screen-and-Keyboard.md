@@ -18,7 +18,7 @@ C:\Users\...\Letter.docx                             Doc 1 Pg 1 Ln 1" Pos 1"
 |---|---|
 | left side | The file name of the document (can be switched off: **Shift-F1**, **2** Display, **7**; *6.2 interface: **Shift-F1**, **2**, **S**, **4**, **F***). Messages and prompts also appear here. A message (such as `* Not found *`) goes away at the next key you press, or by itself after a few seconds (an error message after a little longer); a prompt stays until you answer it. |
 | **Doc 1** … **Doc 9** | Which document you are working in. |
-| **Pg** | The page the cursor is on. |
+| **Pg** | The page the cursor is on, numbered as the document numbers it: after a New Page Number (**Shift-F8**, **2**, **6**, **1**) of 30 it shows `Pg 30`, the next page `Pg 31`, as in 5.1 and 6.2. The number counts from where the code stands: on the lines above a code in the middle of a page the old number is shown. Roman page numbers are shown in digits (`iv` as `Pg 4`). |
 | **Ln** | The distance of the cursor line from the top of the page. |
 | **Pos** | The distance of the cursor from the left edge of the paper. The number is shown in the colour or style of the text attributes at the cursor (for example bold), as in 5.1. |
 | **Col** | Shown in front of "Doc" when the cursor is inside text columns. |
@@ -190,7 +190,7 @@ For Chinese, Japanese and Korean, use the Windows input method (IME). See [Spell
 
 **A table of characters.** Press the Compose key a second time at `Key =` (**Ctrl-V**, **Ctrl-V**) to pick a character from a table of the WordPerfect character sets and of Unicode blocks. In the 6.2 interface Compose opens that box at once.
 
-**Any Unicode character by its number.** At `Key =` type `U+` and the number, then **Enter**: `U+1E62` gives Ṣ. See [Editing Basics](Editing-Basics#the-table-of-characters).
+**Any Unicode character by its number.** At `Key =` type `U+` (or `U,`) and the number, then **Enter**: `U+1E62` or `U,1E62` gives Ṣ. See [Editing Basics](Editing-Basics#the-table-of-characters).
 
 ## The mouse (optional)
 

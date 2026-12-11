@@ -106,10 +106,11 @@ pub fn set_len(set: u8) -> usize {
     (0..256u16).rev().find(|&i| defined(set, i)).map_or(0, |i| i as usize + 1)
 }
 
-/// `U+1E62`, `u1e62` or `x1E62` (two to six hexadecimal digits): the number.
+/// `U+1E62`, `U,1E62` (with a comma, as `set,number`), `u1e62` or
+/// `x1E62` (two to six hexadecimal digits): the number.
 pub fn hex_number(s: &str) -> Option<u32> {
     let s = s.trim();
-    let h = s.strip_prefix("U+").or_else(|| s.strip_prefix("u+")).or_else(|| s.strip_prefix(['u', 'U', 'x', 'X']))?;
+    let h = ["U+", "u+", "U,", "u,"].iter().find_map(|p| s.strip_prefix(p)).or_else(|| s.strip_prefix(['u', 'U', 'x', 'X']))?;
     if !(2..=6).contains(&h.len()) || !h.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
@@ -125,10 +126,10 @@ pub fn insertable(u: u32) -> Option<char> {
     (!nonchar && !c.is_control() && !matches!(u, 0x2028 | 0x2029)).then_some(c)
 }
 
-/// Can `a` and then `b` begin a code typed at Compose (`U+`, `u1`, `x4` …)?
-/// A digraph of the two comes first.
+/// Can `a` and then `b` begin a code typed at Compose (`U+`, `U,`, `u1`,
+/// `x4` …)?  A digraph of the two comes first.
 pub fn starts_hex(a: char, b: char) -> bool {
-    crate::menus::compose_pair(a, b).is_none() && matches!(a, 'u' | 'U' | 'x' | 'X') && (b.is_ascii_hexdigit() || (b == '+' && matches!(a, 'u' | 'U')))
+    crate::menus::compose_pair(a, b).is_none() && matches!(a, 'u' | 'U' | 'x' | 'X') && (b.is_ascii_hexdigit() || (matches!(b, '+' | ',') && matches!(a, 'u' | 'U')))
 }
 
 /// A combining mark (shown on a dotted circle).
@@ -213,6 +214,16 @@ impl CharGrid {
     /// inserted; two characters compose.
     fn number(&mut self, wp: &mut Wp) -> Outcome {
         let Some(t) = self.typed.take() else { return self.done(wp) };
+        // (a code first: `U,1E24` has a comma too)
+        let code = hex_number(&t).and_then(insertable);
+        if let Some(c) = code {
+            if let Some(set) = block_of(c as u32) {
+                self.set = set;
+                self.idx = (c as u32 - block(set).unwrap().origin()) as usize;
+            }
+            put(wp, &c.to_string());
+            return self.close();
+        }
         if let Some((s, n)) = t.split_once(',') {
             if let (Ok(s), Ok(n)) = (s.trim().parse::<u8>(), n.trim().parse::<u16>()) {
                 if (s as usize) < SETS.len() && defined(s, n) {
@@ -221,13 +232,6 @@ impl CharGrid {
                     return self.done(wp);
                 }
             }
-        } else if let Some(c) = hex_number(&t).and_then(insertable) {
-            if let Some(set) = block_of(c as u32) {
-                self.set = set;
-                self.idx = (c as u32 - block(set).unwrap().origin()) as usize;
-            }
-            put(wp, &c.to_string());
-            return self.close();
         }
         wp.flash("No such character");
         Outcome::Keep
@@ -248,9 +252,9 @@ impl CharGrid {
         Outcome::Close
     }
 
-    /// The code of the place under the cursor (`U+1E62`).
+    /// The code of the place under the cursor (`U,1E62`).
     fn code(&self) -> String {
-        text_at(self.set, self.idx).map(|s| s.chars().map(|c| format!("U+{:04X}", c as u32)).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+        text_at(self.set, self.idx).map(|s| s.chars().map(|c| format!("U,{:04X}", c as u32)).collect::<Vec<_>>().join(" ")).unwrap_or_default()
     }
 
     /// The Set list as lines: the WordPerfect sets, the divider, the blocks
@@ -435,7 +439,7 @@ impl Screen for CharGrid {
         let c = label(g, x + 45, '2', "~Number");
         let num = self.typed.clone().unwrap_or_else(|| match block(self.set) {
             None => format!("{},{}", self.set, self.idx),
-            Some(b) => format!("U+{:04X}", b.origin() + self.idx as u32),
+            Some(b) => format!("U,{:04X}", b.origin() + self.idx as u32),
         });
         let ne = g.text(c, y + 2, &format!("{num:<9}"), if boxed { dlg::BTN } else { sel });
         g.text_mn(x + 3, y + 3, "3 ~Characters", st, hi);
@@ -570,10 +574,10 @@ mod tests {
 
     #[test]
     fn codes_typed_in_hexadecimal() {
-        for (t, u) in [("U+1E62", 0x1E62), ("u1e62", 0x1E62), ("x1E62", 0x1E62), ("u+e9", 0xE9), ("U+1F600", 0x1F600), ("x10FFFF", 0x10FFFF)] {
+        for (t, u) in [("U+1E62", 0x1E62), ("u1e62", 0x1E62), ("x1E62", 0x1E62), ("u+e9", 0xE9), ("U+1F600", 0x1F600), ("x10FFFF", 0x10FFFF), ("U,1E24", 0x1E24), ("u,1e24", 0x1E24), (" U,00E9 ", 0xE9)] {
             assert_eq!(hex_number(t), Some(u), "{t}");
         }
-        for t in ["U+", "u1", "x1234567", "1E62", "u+12g4", "y1E62", "U+-12"] {
+        for t in ["U+", "U,", "u1", "x1234567", "1E62", "u+12g4", "y1E62", "U+-12", "x,1E24", "U,+1E24", "1,23"] {
             assert_eq!(hex_number(t), None, "{t}");
         }
         assert_eq!(insertable(0x1E62), Some('Ṣ'));
@@ -582,6 +586,7 @@ mod tests {
         }
         // no digraph begins a code
         assert!(starts_hex('u', '1') && starts_hex('U', '+') && starts_hex('x', 'E') && !starts_hex('x', '*') && !starts_hex('a', '1') && !starts_hex('x', '+'));
+        assert!(starts_hex('U', ',') && starts_hex('u', ',') && !starts_hex('x', ',') && !starts_hex('c', ','));
     }
 
     #[test]
@@ -605,7 +610,7 @@ mod tests {
         }
         assert!(want.chars().count() > 150);
         // the codes
-        for (t, ch) in [("U+1E62", 'Ṣ'), ("u1e6e", 'Ṯ'), ("x1E62", 'Ṣ'), ("X00e9", 'é'), ("U+1F600", '😀')] {
+        for (t, ch) in [("U+1E62", 'Ṣ'), ("u1e6e", 'Ṯ'), ("x1E62", 'Ṣ'), ("X00e9", 'é'), ("U+1F600", '😀'), ("U,1E24", 'Ḥ'), ("u,1e25", 'ḥ')] {
             f(&mut wp, Func::Compose);
             keys(&mut wp, t);
             assert!(screen(&wp).contains(&format!("Key = {t}")), "{}", screen(&wp));
@@ -689,6 +694,20 @@ mod tests {
         assert_eq!(text(&wp), "aöb");
     }
 
+    /// A code with a comma (`U,1E24`) as well as with a plus, in the box
+    /// of 6.2 as at the Compose prompt of 5.1.
+    #[test]
+    fn a_code_with_a_comma_in_the_box_of_6_2() {
+        let mut wp = start(true);
+        for t in ["U,1E24", "u,1e25", "U+1E24"] {
+            f(&mut wp, Func::Compose);
+            keys(&mut wp, t);
+            f(&mut wp, Func::Enter);
+        }
+        assert!(!wp.has_screens());
+        assert_eq!(text(&wp), "ḤḥḤ");
+    }
+
     #[test]
     fn compose_twice_opens_the_table_in_the_5_1_interface() {
         let mut wp = start(false);
@@ -701,7 +720,7 @@ mod tests {
         for _ in 0..8 {
             f(&mut wp, Func::Right);
         }
-        assert!(screen(&wp).contains("1,31") && screen(&wp).contains("U+00E4"));
+        assert!(screen(&wp).contains("1,31") && screen(&wp).contains("U,00E4"));
         f(&mut wp, Func::Enter);
         assert!(!wp.has_screens());
         assert_eq!(text(&wp), "ä");
@@ -741,7 +760,7 @@ mod tests {
             f(&mut wp, Func::Right);
         }
         let s = screen(&wp);
-        assert!(s.contains("U+1E62") && s.contains('Ṣ'), "{s}");
+        assert!(s.contains("U,1E62") && s.contains('Ṣ'), "{s}");
         f(&mut wp, Func::Enter);
         assert_eq!(text(&wp), "Ṣ");
         // the block is remembered; Number takes a code and goes to its block
@@ -754,7 +773,7 @@ mod tests {
         assert_eq!(text(&wp), "ṢΩ");
         f(&mut wp, Func::Compose);
         f(&mut wp, Func::Compose);
-        assert!(screen(&wp).contains("Greek and Coptic") && screen(&wp).contains("U+03A9"), "{}", screen(&wp));
+        assert!(screen(&wp).contains("Greek and Coptic") && screen(&wp).contains("U,03A9"), "{}", screen(&wp));
         // an unassigned place (U+0378) inserts nothing; a combining mark is on a circle
         f(&mut wp, Func::Home);
         for _ in 0..8 {

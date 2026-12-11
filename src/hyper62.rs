@@ -126,14 +126,19 @@ pub fn follow(wp: &mut Wp, url: &str) {
 
 /// The document of file `p`: the one open already, else a free one.
 fn open_other(wp: &mut Wp, p: &std::path::Path) -> bool {
+    // (not from a footnote, header …: the message says so)
+    if wp.refuse_in_sub_editor() {
+        return false;
+    }
     let same = |q: &Option<PathBuf>| q.as_ref().is_some_and(|q| crate::history::same_path(q, p));
     if let Some(k) = (0..wp.docs.len()).find(|&k| same(&wp.docs[k].path)) {
-        wp.switch_to(k);
-        return true;
+        return wp.switch_to(k);
     }
     match (0..wp.docs.len()).find(|&k| !wp.doc_in_use(k)) {
         Some(k) => {
-            wp.switch_to(k);
+            if !wp.switch_to(k) {
+                return false;
+            }
             wp.retrieve(p);
             wp.after_edit();
             true
@@ -147,10 +152,12 @@ fn open_other(wp: &mut Wp, p: &std::path::Path) -> bool {
 
 /// Return from Jump: back to where the last jump started.
 pub fn back(wp: &mut Wp) {
+    if wp.refuse_in_sub_editor() {
+        return;
+    }
     match BACK.with(|b| b.borrow_mut().pop()) {
         Some((d, c)) => {
-            if d < wp.docs.len() {
-                wp.switch_to(d);
+            if d < wp.docs.len() && wp.switch_to(d) {
                 let e = wp.ed();
                 e.block_anchor = None;
                 e.cursor = c.min(e.doc.els.len());

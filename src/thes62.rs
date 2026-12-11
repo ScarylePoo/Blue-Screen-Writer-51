@@ -82,10 +82,27 @@ impl Thes {
     /// `Ok`: the key of the 5.1 screen that does the same.
     pub(super) fn input_more(&mut self, wp: &mut Wp, i: &Input) -> Result<Input, Outcome> {
         if let TSt::History(sel) = self.st {
+            // (6.x) the focus: Tab and Shift-Tab go from the list to Select
+            // and Cancel; there the arrows move it too, Enter or Space presses
+            if crate::dlg::on() {
+                let at = self.hist_focus.at;
+                if matches!(i, Input::Func(Func::Tab | Func::MarRel)) || at != 0 && dlg::focus_step(i).is_some() {
+                    self.hist_focus.key(i, 3);
+                    return Err(Outcome::Keep);
+                }
+                if at != 0 && matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
+                    let k = if at == 1 { Input::Func(Func::Enter) } else { Input::Func(Func::Cancel) };
+                    self.history_input(wp, &k, sel);
+                    return Err(Outcome::Keep);
+                }
+            }
             self.history_input(wp, i, sel);
             return Err(Outcome::Keep);
         }
-        let open_history = |t: &mut Thes| t.st = TSt::History(history().len().saturating_sub(1));
+        let open_history = |t: &mut Thes| {
+            t.st = TSt::History(history().len().saturating_sub(1));
+            t.hist_focus = dlg::Focus::new(0);
+        };
         if !crate::dlg::on() {
             if self.st == TSt::Main && *i == Input::Char('5') && crate::dlg::extras() {
                 open_history(self);
@@ -194,7 +211,7 @@ impl Thes {
         for (k, w) in history().iter().enumerate().skip(first).take(n) {
             let y = top + 1 + k - first;
             g.put(3, y, (b'A' + (k - first) as u8) as char, wp.theme.bold);
-            let e = g.text(6, y, &truncate(w, g.cols - 8), if k == sel { wp.theme.block } else { st });
+            let e = g.text(6, y, &truncate(w, g.cols.saturating_sub(8)), if k == sel { wp.theme.block } else { st });
             wp.hit(y, 3, e, HitAction::Select(k));
         }
         "History: letter or Enter looks the word up again; Exit returns".into()
@@ -226,7 +243,7 @@ impl Thes {
             let col = self.cols.get(ci);
             dlg::inner(g, x, y + 2, cw, LIST + 2, "");
             let Some(c) = col else { continue };
-            g.text(x + 2, y + 2, &truncate(&c.head, cw - 4), if ci == self.active { dlg::SEL } else { dlg::MN });
+            g.text(x + 2, y + 2, &truncate(&c.head, cw.saturating_sub(4)), if ci == self.active { dlg::SEL } else { dlg::MN });
             for (r, (li, l)) in c.lines.iter().enumerate().skip(c.scroll).take(LIST).enumerate() {
                 let yy = y + 3 + r;
                 match l {
@@ -282,7 +299,7 @@ impl Thes {
             let (w, hh) = (40.min(g.cols), n + 6);
             let (x, py) = (g.cols.saturating_sub(w) / 2, y.saturating_sub(2).max(1));
             dlg::frame(g, x, py, w, hh, "Thesaurus History List");
-            dlg::inner(g, x + 2, py + 1, w - 4, n + 2, "");
+            dlg::inner(g, x + 2, py + 1, w.saturating_sub(4), n + 2, "");
             let first = (sel + 1).saturating_sub(n);
             for (k, word) in h.iter().enumerate().skip(first).take(n) {
                 let ry = py + 2 + k - first;
@@ -292,8 +309,14 @@ impl Thes {
                     cursor = Some((x + 5, ry));
                 }
             }
-            let b = dlg::button(wp, g, x + w - 21, py + hh - 2, "Select", true, Input::Char('s'));
-            dlg::button(wp, g, b + 1, py + hh - 2, "Cancel", false, Input::Func(Func::Cancel));
+            let fo = self.hist_focus;
+            let b = dlg::button(wp, g, x + w - 21, py + hh - 2, "Select", !fo.is(2), Input::Char('s'));
+            dlg::button(wp, g, b + 1, py + hh - 2, "Cancel", fo.is(2), Input::Func(Func::Cancel));
+            match fo.at {
+                1 => cursor = Some((x + w - 20, py + hh - 2)),
+                2 => cursor = Some((b + 2, py + hh - 2)),
+                _ => {}
+            }
         }
         g.cursor = cursor;
     }
@@ -400,6 +423,16 @@ mod tests {
             wp.input(Input::Func(Func::Right));
         }
         wp.input(Input::Func(Func::Enter));
+        assert!(screen(&wp).contains("═ Thesaurus History List ═"), "{}", screen(&wp));
+        // the History List has the focus too: the list, Tab Select, Right Cancel, Space leaves
+        wp.input(Input::Func(Func::Tab));
+        assert_eq!(bg(&wp, " Select "), dlg::SEL.bg, "{}", screen(&wp));
+        wp.input(Input::Func(Func::Right));
+        assert_eq!(bg(&wp, " Cancel "), dlg::SEL.bg, "{}", screen(&wp));
+        assert_ne!(bg(&wp, " Select "), dlg::SEL.bg);
+        wp.input(Input::Char(' '));
+        assert!(!screen(&wp).contains("History List"), "{}", screen(&wp));
+        keys(&mut wp, "h");
         assert!(screen(&wp).contains("═ Thesaurus History List ═"), "{}", screen(&wp));
         wp.input(Input::Func(Func::Cancel));
         // Shift-Tab four times: the columns again, Up and Down choose there

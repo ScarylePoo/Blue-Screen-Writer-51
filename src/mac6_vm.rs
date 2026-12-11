@@ -516,8 +516,19 @@ impl Vm {
         }
         match crate::mac6c::lookup(&name.to_lowercase()) {
             Some(h) => Ok(h(wp, &a)?),
+            None if !crate::mac6::known_name(name) => Err(self.no_procedure(name)),
             None => Err(Stop::Error(format!("Macro command {name} is not available")).into()),
         }
+    }
+
+    /// A PROCEDURE or FUNCTION that is nowhere (a name the compiler let
+    /// through for a USE): as the real 6.2, the macro ends with this
+    /// error, whatever ONERROR says.
+    fn no_procedure(&mut self, name: &str) -> Ev {
+        for f in &mut self.frames {
+            f.handlers[Cond::Error as usize] = None;
+        }
+        Stop::Error(format!("PROCEDURE/FUNCTION label not found: {name}")).into()
     }
 
     // ---------------------------------------------------- instructions
@@ -625,7 +636,7 @@ impl Vm {
             }
             Ins::Quit => return Err(Ev::Quit),
             Ins::On(c, l, call) => {
-                self.frames.last_mut().unwrap().handlers[*c as usize] = Some((l.clone(), *call));
+                self.frames.last_mut().unwrap().handlers[*c as usize] = Some((l.clone(), *call)).filter(|h| !h.0.is_empty());
             }
             Ins::Tmp(n, e) => {
                 let v = self.eval(wp, e)?;
@@ -960,6 +971,9 @@ impl Vm {
             }
             _ => {
                 let Some(h) = crate::mac6c::lookup(&name.to_lowercase()) else {
+                    if !crate::mac6::known_name(name) {
+                        return Err(self.no_procedure(name));
+                    }
                     return Err(Stop::Error(format!("Macro command {name} is not available")).into());
                 };
                 self.product_done(wp, |wp| h(wp, &a))?;
@@ -1150,6 +1164,7 @@ impl Vm {
             Err(Ev::Quit) => self.stop_all(wp),
             Err(Ev::Stop(s)) => self.raise(wp, s, true),
         }
+        wp.ed().note_block();
         if let (Some(s), None) = (&self.status, &wp.message) {
             wp.message = Some(s.clone());
         }
@@ -1263,8 +1278,11 @@ pub enum Loaded {
 /// The source of a macro file by name, looked for like any macro.
 fn source_by_name(wp: &Wp, name: &str) -> Option<String> {
     let p = crate::macros::find_macro(wp, name)?;
-    match file_kind(&p, &std::fs::read(&p).ok()?) {
+    let d = std::fs::read(&p).ok()?;
+    match file_kind(&p, &d) {
         Kind::Wp6(s) | Kind::Text(s) => Some(s),
+        // a file in compiled form only (the coaches USE one): its decoded text
+        Kind::Compiled => crate::mac6_dec::decompile(&d).ok(),
         _ => None,
     }
 }
@@ -1306,7 +1324,11 @@ fn load_path(wp: &Wp, p: &Path) -> Result<Loaded, String> {
             Ok(prog) => Ok(Loaded::Program(Rc::new(prog), name)),
             Err(errs) => Err(first_error(&name, &errs)),
         },
-        Kind::Compiled => Err(format!("Macro {name} is in compiled form only and cannot be played")),
+        // only the compiled form: its decoded text (mac6_dec)
+        Kind::Compiled => match crate::mac6_dec::decompile(&d) {
+            Ok(s) => compile_for(wp, &s).map(|prog| Loaded::Program(Rc::new(prog), name.clone())).map_err(|errs| first_error(&name, &errs)),
+            Err(why) => Err(format!("Macro {name} is in compiled form only and cannot be played: {why}")),
+        },
         Kind::Unknown => Err(format!("{} is not a macro", p.display())),
     }
 }

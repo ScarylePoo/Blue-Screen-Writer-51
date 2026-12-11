@@ -73,6 +73,9 @@ impl Screen for Revisions {
             Input::Char('2') | Input::Char('r') | Input::Char('R') => {
                 // open the old version in the other document (Doc 2 / Doc 1)
                 if let Some(mut d) = history::load_revision(&self.list[self.sel].file) {
+                    if wp.refuse_in_sub_editor() {
+                        return Outcome::Keep;
+                    }
                     // the first document that is not in use
                     let Some(other) = (0..wp.docs.len()).find(|&k| k != wp.cur && !wp.doc_in_use(k)) else {
                         wp.flash("ERROR: All documents are in use — exit one first (F7)");
@@ -82,7 +85,7 @@ impl Screen for Revisions {
                     let mut ed = crate::editor::Editor::with_doc(d, None);
                     ed.settle();
                     wp.docs[other] = ed;
-                    wp.switch_to(other);
+                    let _ = wp.switch_to(other);
                     wp.flash("Old version opened as a new document — Shift-F3 switches back");
                     return Outcome::CloseAll;
                 }

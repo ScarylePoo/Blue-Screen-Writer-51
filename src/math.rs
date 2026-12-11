@@ -2204,7 +2204,8 @@ mod tests {
         func(&mut wp, Func::Up);
         func(&mut wp, Func::Right);
         func(&mut wp, Func::ColumnsTable);
-        keys(&mut wp, "5u"); // (6.2: 5 Formula, Functions)
+        keys(&mut wp, "5"); // (6.2: 5 Formula, F5 Functions)
+        func(&mut wp, Func::List);
         func(&mut wp, Func::End);
         let s = screen(&mut wp);
         crate::dlg::set(false);

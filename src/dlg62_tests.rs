@@ -54,7 +54,7 @@ fn has(wp: &Wp, f: impl Fn(&Code) -> bool) -> bool {
 #[test]
 fn format_boxes_have_the_numbers_of_6_2() {
     shows(F::Format, "", &["1. Line...", "2. Margins...", "3. Page...", "4. Document...", "5. Header/Footer/Watermark...", "6. Character...", "7. Other...", "8. Make It Fit...", "9. QuickFormat..."]);
-    let wp = shows(F::Format, "1", &["Line Format", "1. Tab Set", "2. Justification", "3. Line Spacing", "4. Line Numbering", "5. Paragraph Borders", "6. Hyphenation", "8. Line Height"]);
+    let wp = shows(F::Format, "1", &["Line Format", "1. Tab Set", "2. Justification", "3. Line Spacing", "4. Line Numbering", "5. Paragraph Borders", "6. [ ] Hyphenation", "8. Line Height"]);
     assert!(!screen(&wp).contains("Widow"), "Widow/Orphan is in Other Format");
     shows(F::Format, "14y", &["Line Numbering Format", "2. Starting Number", "4. Number Every", "6. Position of Number", "7. Restart Numbering", "8. Count Blank Lines"]);
     shows(F::Format, "2", &["Margin Format", "1. Left Margin", "4. Bottom Margin"]);
@@ -62,7 +62,7 @@ fn format_boxes_have_the_numbers_of_6_2() {
     shows(F::Format, "39", &["Suppress (This Page Only)", "1. Header A", "2. Header B", "3. Footer A", "4. Footer B", "7. Page Numbering", "8. Print Page Number at Bottom Center", "A. Suppress All"]);
     shows(F::Format, "4", &["Document Format", "1. Document Initial Codes...", "2. Initial Codes Setup...", "3. Initial Font...", "4. Summary...", "5. Redline Method", "7. Display Pitch", "8. Baseline Placement"]);
     shows(F::Format, "5", &["Header/Footer/Watermark", "1. Headers", "2. Footers", "3. Watermarks"]);
-    shows(F::Format, "51a", &["Header A", "1. All Pages", "2. Even Pages", "3. Odd Pages", "F. Off", "E. Edit"]);
+    shows(F::Format, "51a", &["Header A", "1. (■) All Pages", "2. ( ) Even Pages", "3. ( ) Odd Pages", "Create", "Edit", "Off", "Cancel"]);
     shows(F::Format, "6", &["Character Format", "1. Decimal/Align Character", "2. Thousands Separator", "5. Create Overstrike...", "6. Edit Overstrike...", "8. Drop Cap..."]);
     let wp = shows(F::Format, "7", &["Other Format", "2. Conditional End of Page", "3. Widow/Orphan Protect", "6. Advance...", "7. Language...", "9. Printer Functions...", "U. Underline", "B. Border Options"]);
     assert!(!screen(&wp).contains("Overstrike") && !screen(&wp).contains("Decimal"), "they are in Character Format");
@@ -127,8 +127,8 @@ fn format_numbers_of_6_2_do_what_they_name() {
     let mut wp = open(true, F::Format, "391y7y");
     wp.input(Input::Func(F::Exit));
     assert!(has(&wp, |c| matches!(c, Code::Suppress(b) if *b == (4 | crate::fmt::SUP_PGNUM))), "{}", codes(&wp));
-    // Header A: 2 Even Pages opens the header to type it
-    let mut wp = open(true, F::Format, "51a2");
+    // Header A: 2 Even Pages, C Create opens the header to type it
+    let mut wp = open(true, F::Format, "51a2c");
     keys(&mut wp, "head");
     wp.input(Input::Func(F::Exit));
     assert!(has(&wp, |c| matches!(c, Code::HeadFoot { which: 0, occ: crate::doc::Occurrence::Even, .. })), "{}", codes(&wp));
@@ -147,9 +147,10 @@ fn setup_boxes_have_the_numbers_of_6_2() {
     shows(F::Setup, "", &["1. Mouse...", "2. Display...", "3. Environment...", "4. Keyboard Layout...", "5. Location of Files...", "I. Initial Settings..."]);
     shows(F::Setup, "2", &["Display", "1. Graphics Mode Screen Type/Colors...", "2. Text Mode Screen Type/Colors...", "3. Screen Setup...", "4. Zoom (Screen Size)", "5. Interface", "6. Window at Start"]);
     shows(F::Setup, "22", &["Text Mode Screen Type/Colors", "1. Screen Type", "2. Color Schemes", "F. Screen Font Attributes"]);
-    shows(F::Setup, "23", &["Screen Setup", "1. Screen Options", "2. Display Characters", "4. Window Options", "5. Reveal Codes Window Size", "6. Zoom", "7. Window Margin"]);
-    shows(F::Setup, "231", &["Screen Options", "1. Pull-Down Menus", "2. Alt Key Activates Menus", "4. Ribbon", "5. Outline Bar", "7. Button Bar", "8. Select Button Bar...", "9. Button Bar Options...", "M. 5.1 Menu Options..."]);
-    shows(F::Setup, "234", &["Window Options", "1. Framed Window", "3. Hor. Scroll Bar", "5. Vert. Scroll Bar", "6. Ruler", "7. Display Comments", "8. Status Line Filename"]);
+    shows(F::Setup, "23", &["Screen Setup", "1. Screen Options", "2. Display Characters", "3. Display of Merge Codes", "4. Window Options", "5. Reveal Codes", "6. Zoom"]);
+    // (the groups open in place, their entries numbered in order, on/off ones as check boxes)
+    shows(F::Setup, "231", &["Screen Options", "1. [", "] Pull-Down Menus", "] Alt Key Activates Menus", "3. [", "] Ribbon (Text)", "] Outline Bar", "] Button Bar (Text)", "8. Select Button Bar...", "9. Button Bar Options..."]);
+    shows(F::Setup, "234", &["Window Options", "1. [", "] Framed Window", "] Hor. Scroll Bar (Text)", "] Vert. Scroll Bar (Text)", "4. [", "] Ruler (Graphics)", "] Display Comments", "8. Status Line"]);
     // the letters work as before
     shows(F::Setup, "2s4", &["Window Options"]);
     shows(F::Setup, "3", &["Environment", "1. Backup Options...", "2. Beep Options...", "3. Units of Measure...", "7. Prompt for Hyphenation", "K. Alternate Keyboard", "V. Leave Block On", "Y. Typing Replaces Blocked Text", "Q. Typing Aids", "S. Default Save Format"]);
@@ -160,13 +161,16 @@ fn setup_boxes_have_the_numbers_of_6_2() {
     shows(F::Setup, "4", &["Keyboard Layout"]);
     shows(F::Setup, "i", &["Initial Settings", "Date Format", "Repeat Value"]);
     // the numbers set what they name
-    let mut wp = open(true, F::Setup, "2s57");
+    let mut wp = open(true, F::Setup, "2s527");
     wp.input(Input::Func(F::Enter));
     assert_eq!(wp.settings.reveal_rows, 7);
-    let wp = open(true, F::Setup, "2s4rY");
-    assert!(wp.settings.ruler);
-    let wp = open(true, F::Setup, "2s4rN");
-    assert!(!wp.settings.ruler);
+    // (a check box turns on and off in place)
+    let mut wp = open(true, F::Setup, "2s4");
+    let was = wp.settings.ruler;
+    keys(&mut wp, "r");
+    assert_eq!(wp.settings.ruler, !was);
+    keys(&mut wp, "r");
+    assert_eq!(wp.settings.ruler, was);
     let mut wp = open(true, F::Setup, "31215");
     wp.input(Input::Func(F::Enter));
     assert_eq!(wp.settings.backup_minutes, 15);
@@ -223,19 +227,21 @@ fn menu_boxes_have_the_numbers_of_6_2() {
     wp.input(Input::Func(F::Cancel));
     assert!(!has(&wp, |c| matches!(c, Code::ColDef { .. })), "{}", codes(&wp));
     shows(F::ColumnsTable, "2", &["Tables", "1. Create"]);
-    shows(F::ColumnsTable, "4", &["Floating cell formula"]);
+    // (a group opens in place; its entry, or its letter again, opens its box)
+    shows(F::ColumnsTable, "41", &["Floating cell formula"]);
     shows(F::ColumnsTable, "5", &["Spreadsheet", "1. Import"]);
     shows(F::Graphics, "", &["Graphics", "1. Graphics Boxes", "2. Graphics Lines", "3. Borders"]);
     // (Graphics Boxes as 6.2 has it: Create, Edit, Numbering, Styles; the box options after them)
     shows(F::Graphics, "1", &["Graphics Boxes", "1. Create", "2. Edit", "3. Numbering", "4. Styles", "5. Options"]);
     shows(F::Graphics, "15", &["Box Options", "1. Figure Box", "5. Equation Box"]);
     shows(F::Graphics, "11", &["Create Graphics Box", "1. Filename...", "2. Contents", "Y. Box Style...", "Figure Box"]);
-    shows(F::Graphics, "2", &["Graphics Lines", "1. Horizontal"]);
-    shows(F::Graphics, "3", &["Borders", "1. Paragraph", "2. Page", "3. Columns"]);
+    shows(F::Graphics, "2", &["Graphics Lines", "1. Create Horizontal...", "4. Edit Vertical..."]);
+    shows(F::Graphics, "3", &["Borders", "1. Paragraph", "2. Page", "3. Column"]);
     shows(F::MarkText, "", &["Mark", "1. Mark Text", "2. Define", "3. Master Document", "4. Generate...", "5. Bookmark...", "6. Hypertext...", "7. Hidden Text...", "8. Add Markings...", "9. Remove Markings...", "C. Track Changes..."]);
-    shows(F::MarkText, "1", &["Mark Text", "1. Index...", "2. ToA Short Form...", "3. Cross-Reference..."]);
+    shows(F::MarkText, "1", &["Mark Text", "1. Index...", "2. ToA Short Form...", "4. Cross-Reference..."]);
     shows(F::MarkText, "11", &["Index heading"]);
-    shows(F::MarkText, "2", &["Define", "1. Define Table of Contents"]);
+    shows(F::MarkText, "2", &["Define", "1. Table of Contents..."]);
+    shows(F::MarkText, "dd", &["Define", "1. Define Table of Contents"]);
     shows(F::MarkText, "3", &["Master Document", "1. Expand", "2. Condense", "3. Subdocument..."]);
     shows(F::MarkText, "33", &["Include Subdocument"]);
     shows(F::MarkText, "4", &["Continue?"]);
@@ -252,9 +258,9 @@ fn menu_boxes_have_the_numbers_of_6_2() {
     shows(F::Shell, "", &["Shell", "1. Go to Shell", "6. Shell Command"]);
     shows(F::Shell, "6", &["Shell Command"]);
     shows(F::Screen, "", &["Screen", "1. Window", "5. Line Draw", "R. Rewrite"]);
-    shows(F::Screen, "1", &["Window", "2. Frame", "S. Size", "L. Split Screen..."]);
-    shows(F::Screen, "1l", &["Number of lines in this window"]);
-    shows(F::Move, "", &["Move", "1. Sentence", "2. Paragraph", "3. Page"]);
+    shows(F::Screen, "1", &["Window", "2. Frame", "S. Size"]);
+    // (Split Screen: View, Split Window; Window, Split Screen — not in 6.2's Window box)
+    shows(F::Move, "", &["Move", "1. ( ) Sentence", "2. ( ) Paragraph", "3. ( ) Page"]);
     shows(F::TextInOut, "", &["Text In/Out", "3. Save As"]);
     shows(F::MergeCodes, "", &["Merge Codes", "1. Form", "2. Data [Text]", "3. Data [Table]"]);
     shows(F::MergeCodes, "1", &["Merge Codes (Form File)", "1. Field"]);
@@ -363,10 +369,10 @@ fn window_margin_is_a_choice_of_setup_display() {
     let wp = open(false, F::Setup, "2");
     assert!(!screen(&wp).contains("Window Margin"));
     crate::dlg::set_extras(true);
-    // 6.2: Screen Setup, 7 (and its letter)
-    let wp = open(true, F::Setup, "2373");
+    // 6.2: Display, 7 (and its letter)
+    let wp = open(true, F::Setup, "273");
     assert_eq!(wp.settings.window_margin, 8);
-    let wp = open(true, F::Setup, "2sm1");
+    let wp = open(true, F::Setup, "2m1");
     assert_eq!(wp.settings.window_margin, 0);
     assert!(crate::settings::Settings::parse(&wp.settings.text()).window_margin == 0 && crate::settings::Settings::parse("").window_margin == 4);
     crate::dlg::set(false);
@@ -495,9 +501,9 @@ fn the_ctrl_letter_keys_of_6_2() {
         // the next document that is in use
         ctrl(&mut wp, 'Y');
         assert!(wp.cur == 0 && wp.message.as_deref() == Some("No other document is open"));
-        wp.switch_to(1);
+        assert!(wp.switch_to(1));
         keys(&mut wp, "two");
-        wp.switch_to(0);
+        assert!(wp.switch_to(0));
         ctrl(&mut wp, 'Y');
         assert_eq!(wp.cur, 1);
         ctrl(&mut wp, 'Y');
@@ -853,8 +859,8 @@ fn a_missing_header_is_said_at_once() {
 /// Password, Border Options (without the "Format:" of 5.1).
 #[test]
 fn boxes_have_their_6_2_titles() {
-    shows(F::Move, "", &["═ Move ═", "1. Sentence"]);
-    shows(F::Move, "1", &["═ Move ═", "1. Move", "2. Copy"]);
+    shows(F::Move, "", &["═ Move ═", "1. ( ) Sentence"]);
+    shows(F::Move, "1", &["═ Move ═", "1. Cut and Paste", "2. Copy and Paste"]);
     shows(F::TextInOut, "2", &["═ Password ═", "1. Add/Change", "2. Remove"]);
     // Other Format covers the Format box: no piece of its frame beside it
     let wp = shows(F::Format, "7", &["═ Other Format ═"]);
@@ -865,10 +871,7 @@ fn boxes_have_their_6_2_titles() {
     wp.input(Input::Func(F::Left));
     wp.input(Input::Func(F::Move));
     let s = screen(&wp);
-    assert!(s.contains("═ Move ═") && s.contains("1. Block") && s.contains("2. Tabular Column"), "{s}");
-    keys(&mut wp, "1");
-    let s = screen(&wp);
-    assert!(s.contains("═ Move ═") && s.contains("1. Move"), "{s}");
+    assert!(s.contains("═ Move Block ═") && s.contains("(■) Block") && s.contains("( ) Tabular Column") && s.contains("1. Cut and Paste"), "{s}");
     crate::dlg::set(false);
 }
 
@@ -976,7 +979,7 @@ fn screen_setup_is_in_the_screen_box() {
     drop(wp);
     let mut wp = open(true, F::Screen, "");
     wp.input(Input::Func(F::Setup));
-    assert!(screen(&wp).contains("═ Screen Setup ═") && screen(&wp).contains("7. Window Margin"), "{}", screen(&wp));
+    assert!(screen(&wp).contains("═ Screen Setup ═") && screen(&wp).contains("6. Zoom"), "{}", screen(&wp));
     shows(F::Screen, "s", &["═ Screen Setup ═"]);
     crate::dlg::set(false);
     // 5.1: Ctrl-F3 as it was

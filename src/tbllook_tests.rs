@@ -65,6 +65,10 @@ fn edit(boxes: bool) -> Wp {
     f(&mut wp, Func::Enter);
     keys(&mut wp, "3");
     f(&mut wp, Func::Enter);
+    if boxes {
+        // (the box Create Table: OK)
+        f(&mut wp, Func::Enter);
+    }
     wp
 }
 

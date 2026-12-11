@@ -176,14 +176,14 @@ mod tests {
         let s = screen(&wp);
         assert!(s.contains("1 Move; 2 Copy; 3 Delete; 4 Append: 0"), "{s}");
         crate::dlg::set_extras(true);
-        // a paragraph: the same five
+        // the box Move of the 6.2 interface has the actions of 6.2 (its
+        // Edit, Append, To Clipboard does that there)
         let mut wp = blocked(true, "abc");
         wp.ed().block_anchor = None;
         wp.input(Input::Func(F::Move));
         keys(&mut wp, "2");
-        assert!(screen(&wp).contains("5. Append to Clipboard"), "{}", screen(&wp));
-        keys(&mut wp, "5");
-        assert_eq!(wp.block_buffer.as_ref().map(|b| b.len()), Some(3));
+        let s = screen(&wp);
+        assert!(s.contains("5. Delete and Append...") && !s.contains("Append to Clipboard"), "{s}");
         crate::dlg::set(false);
     }
 }

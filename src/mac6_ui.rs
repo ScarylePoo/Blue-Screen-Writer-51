@@ -144,22 +144,36 @@ impl Screen for GetBox {
             }
         }
     }
+    // (as 6.2 draws it: a blank line, the prompt, the field in a box of
+    // its own as wide as its length (else as the box), OK and Cancel at the right)
     fn draw(&self, wp: &Wp, g: &mut Grid) {
-        let inner = self.prompt.iter().map(|l| l.chars().count()).max().unwrap_or(0).max(dlg::width(&self.title) + 2).max(36);
-        let (w, h) = (inner + 4, self.prompt.len() + 6);
+        let text = self.prompt.iter().map(|l| l.chars().count()).max().unwrap_or(0).max(dlg::width(&self.title) + 4);
+        let (inner, fw) = match self.field.max {
+            Some(m) => {
+                let fw = m.clamp(1, 70);
+                (text.max(fw + 4).max(22), fw)
+            }
+            None => {
+                let inner = (text + 2).max(22);
+                (inner, inner - 3)
+            }
+        };
+        let (w, h) = (inner + 2, self.prompt.len() + 7);
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, &self.title);
         for (k, l) in self.prompt.iter().enumerate() {
-            g.text(x + 2, y + 1 + k, l, dlg::BOX);
+            g.text(x + 2, y + 2 + k, l, dlg::BOX);
         }
-        let fy = y + 1 + self.prompt.len();
+        let fy = y + 2 + self.prompt.len();
         let at = self.focus.at;
-        self.field.draw(g, x + 2, fy, inner, at == 0);
-        let c = dlg::button(wp, g, x + w - 22, fy + 2, "OK", at != 2, Input::Func(Func::Enter));
-        dlg::button(wp, g, c + 2, fy + 2, "Cancel", at == 2, Input::Func(Func::Cancel));
+        dlg::inner(g, x + 1, fy, fw + 2, 3, "");
+        self.field.draw(g, x + 2, fy + 1, fw, at == 0);
+        let bx = x + w - 19;
+        dlg::button(wp, g, bx, fy + 3, "OK", at != 2, Input::Func(Func::Enter));
+        dlg::button(wp, g, bx + 8, fy + 3, "Cancel", at == 2, Input::Func(Func::Cancel));
         match at {
-            1 => g.cursor = Some((x + w - 21, fy + 2)),
-            2 => g.cursor = Some((c + 3, fy + 2)),
+            1 => g.cursor = Some((bx + 1, fy + 3)),
+            2 => g.cursor = Some((bx + 9, fy + 3)),
             _ => {}
         }
     }
@@ -213,24 +227,30 @@ impl Screen for MenuList {
     fn mouse_select(&mut self, _wp: &mut Wp, n: usize, _double: bool) -> Outcome {
         if n < self.items.len() { self.pick(n) } else { Outcome::Keep }
     }
+    // (as 6.2 draws it: the numbered choices between blank lines, OK and Cancel below)
     fn draw(&self, wp: &Wp, g: &mut Grid) {
-        let inner = self.items.iter().map(|l| dlg::width(l) + 4).max().unwrap_or(0).max(dlg::width(&self.title) + 2).max(16);
-        let (w, h) = (inner + 4, self.items.len() + 2);
+        let inner = self.items.iter().map(|l| dlg::width(l) + 6).max().unwrap_or(0).max(dlg::width(&self.title) + 4).max(22);
+        let (w, h) = (inner + 2, self.items.len() + 5);
         let (x, y) = match self.pos {
             Some((x, y)) => (x.min(g.cols.saturating_sub(w)), y.min(g.rows.saturating_sub(h))),
             None => dlg::place(g, w, h),
         };
         dlg::frame(g, x, y, w, h, &self.title);
         for (k, it) in self.items.iter().enumerate() {
-            let r = y + 1 + k;
+            let r = y + 2 + k;
             if r + 1 >= g.rows {
                 break;
             }
-            let num = if k < 9 { format!("{}.", k + 1) } else { "  ".to_string() };
+            let num = if k < 9 { format!("{}. ", k + 1) } else { "   ".to_string() };
             let c = g.text(x + 2, r, &num, dlg::MN);
-            let c = g.text(c, r, if k == self.sel { "→" } else { " " }, dlg::BOX);
-            g.text_mn(c, r, it, dlg::BOX, dlg::MN);
+            let st = if k == self.sel { dlg::SEL } else { dlg::BOX };
+            g.text_mn(c, r, it, st, if k == self.sel { dlg::SEL } else { dlg::MN });
             wp.hit(r, x + 1, x + w - 1, HitAction::Select(k));
+        }
+        let (bx, by) = (x + w - 19, y + h - 2);
+        if by + 1 < g.rows {
+            dlg::button(wp, g, bx, by, "OK", false, Input::Func(Func::Enter));
+            dlg::button(wp, g, bx + 8, by, "Cancel", false, Input::Func(Func::Cancel));
         }
     }
 }
@@ -331,7 +351,8 @@ fn is_entry(kind: i64) -> bool {
 impl DlgState {
     pub fn new(def: DlgDef) -> DlgState {
         let mut places = Vec::new();
-        let (mut row, mut num) = (0usize, 0usize);
+        // (controls without a place of their own: one under the other, a blank line between, as in 6.2)
+        let (mut row, mut num) = (1usize, 0usize);
         let (mut maxw, mut maxh) = (dlg::width(&def.title) + 4, 0usize);
         for c in &def.controls {
             let numbered = !matches!(c.kind, CTL_LABEL | CTL_BUTTON) && c.style & STY_NO_NUMBER == 0;
@@ -339,14 +360,14 @@ impl DlgState {
                 num += 1;
             }
             let y = c.y.filter(|y| *y >= 0).map(|y| y as usize).unwrap_or(row);
-            let x = c.x.filter(|x| *x >= 0).map(|x| x as usize).unwrap_or(2);
+            let x = c.x.filter(|x| *x >= 0).map(|x| x as usize).unwrap_or(1);
             let lines = c.title.split('\n').count().max(1);
             let list_rows = match &c.value {
                 CtlVal::List(items, _) => c.h.map(|h| h.max(1) as usize).unwrap_or(items.len().min(6)),
                 _ => 0,
             };
             let hh = c.h.filter(|h| *h > 0).map(|h| h as usize).unwrap_or(1).max(lines + list_rows);
-            row = y + hh;
+            row = y + hh + 1;
             let label_w = c.title.split('\n').map(dlg::width).max().unwrap_or(0) + if numbered { 3 } else { 0 };
             let field_w = if is_entry(c.kind) { c.w.filter(|w| *w > 0).map(|w| w as usize).unwrap_or(20) + 1 } else { 0 };
             let list_w = match &c.value {
@@ -354,7 +375,7 @@ impl DlgState {
                 _ => 0,
             };
             maxw = maxw.max(x + (label_w + field_w).max(list_w) + 2);
-            maxh = maxh.max(row);
+            maxh = maxh.max(y + hh);
             places.push(Place { x, y, num: numbered.then_some(num) });
         }
         let buttons = def.style & (DLG_NO_OK | DLG_NO_CANCEL) != (DLG_NO_OK | DLG_NO_CANCEL);
@@ -576,8 +597,7 @@ impl Screen for MacroDialog {
             let focus = st.focus == k;
             let mut col = cx;
             if let Some(num) = p.num {
-                col = g.text(col, cy, &format!("{num}."), dlg::MN);
-                col = g.text(col, cy, if focus { "→" } else { " " }, dlg::BOX);
+                col = g.text(col, cy, &format!("{num}. "), dlg::MN);
             }
             let mark = match (&c.value, c.kind) {
                 (CtlVal::Check(on), CTL_CHECK) => Some(if *on { "[X] " } else { "[ ] " }),
@@ -592,13 +612,13 @@ impl Screen for MacroDialog {
                 end = end.max(if c.kind == CTL_BUTTON {
                     dlg::button(wp, g, col, cy + j, line.trim(), focus, Input::Char('\0'))
                 } else {
-                    g.text_mn(col, cy + j, line.trim_start_matches(' '), if focus && p.num.is_none() { dlg::SEL } else { dlg::BOX }, dlg::MN)
+                    g.text_mn(col, cy + j, line.trim_start_matches(' '), if focus { dlg::SEL } else { dlg::BOX }, dlg::MN)
                 });
             }
             if let Some(f) = &st.fields[k] {
                 let fw = c.w.filter(|w| *w > 0).map(|w| w as usize).unwrap_or(20).min((x + w).saturating_sub(end + 3));
-                f.draw(g, end + 1, cy, fw, focus);
-                end += 1 + fw;
+                f.draw(g, end + 2, cy, fw, focus);
+                end += 2 + fw;
             }
             if let CtlVal::List(items, sel) = &c.value {
                 let rows = c.h.map(|h| h.max(1) as usize).unwrap_or(items.len().min(6));
@@ -614,10 +634,11 @@ impl Screen for MacroDialog {
         }
         // OK and Cancel
         let by = y + h - 2;
-        let mut bx = x + w.saturating_sub(22);
+        // (as in 6.2: `OK      Cancel` three cells from the right side)
+        let mut bx = x + w.saturating_sub(19);
         if st.def.style & DLG_NO_OK == 0 {
-            let e = dlg::button_hit(wp, g, bx, by, "OK", st.focus == n, Some(HitAction::Select(n)));
-            bx = e + 2;
+            dlg::button_hit(wp, g, bx, by, "OK", st.focus == n, Some(HitAction::Select(n)));
+            bx += 8;
         }
         if st.def.style & DLG_NO_CANCEL == 0 {
             dlg::button_hit(wp, g, bx, by, "Cancel", st.focus == n + 1, Some(HitAction::Select(n + 1)));

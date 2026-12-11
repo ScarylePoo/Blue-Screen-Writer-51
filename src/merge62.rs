@@ -307,7 +307,7 @@ impl Screen for FieldNames {
         if !dlg::on() {
             for r in y + 4..y + 16 {
                 for cx in x + 2..x + w - 2 {
-                    let ch = g.cells[r * g.cols + cx].ch;
+                    let Some(ch) = g.get(cx, r).map(|c| c.ch) else { continue };
                     g.put(cx, r, ch, st);
                 }
             }
@@ -937,6 +937,10 @@ pub fn start(wp: &mut Wp) -> Next {
 
 /// A merge with these choices.
 pub fn run(wp: &mut Wp, o: &RunOpts) -> Next {
+    // (into a new document: not while a footnote, header … is open)
+    if o.output == 1 && wp.refuse_in_sub_editor() {
+        return None;
+    }
     let on_screen = o.form.trim().is_empty();
     let mut shell = if on_screen {
         let d = &wp.ed_ref().doc;
@@ -1104,8 +1108,10 @@ fn finish(wp: &mut Wp, mut job: Job) {
         1 => {
             let k = if !job.on_screen && !wp.doc_in_use(wp.cur) { Some(wp.cur) } else { (0..wp.docs.len()).find(|&k| k != wp.cur && !wp.doc_in_use(k)) };
             match k {
-                Some(k) => {
-                    wp.switch_to(k);
+                // (the sub-editor's text is not the new document)
+                Some(_) if wp.refuse_in_sub_editor() => {}
+                Some(k) if !wp.switch_to(k) => {}
+                Some(_) => {
                     let e = wp.ed();
                     e.doc.init = d.init.clone();
                     e.set_els(d.els);
