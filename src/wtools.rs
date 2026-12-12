@@ -338,7 +338,7 @@ pub fn sentence_start(els: &[El], idx: usize) -> bool {
     while k > 0 {
         match &els[k - 1] {
             El::Code(Code::HRt | Code::HPg | Code::Cell | Code::Row) => return true,
-            El::Code(Code::Tab | Code::Indent | Code::DblIndent | Code::Center | Code::FlushRight) => spaces += 1,
+            El::Code(Code::Tab | Code::Indent | Code::DblIndent | Code::Center | Code::CenterDot | Code::FlushRight) => spaces += 1,
             El::Ch(c) if c.is_whitespace() => spaces += 1,
             e if crate::editor::is_invisible(e) => {}
             // (a closing quote or bracket after the end of the sentence)

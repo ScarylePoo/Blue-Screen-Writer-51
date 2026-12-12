@@ -14,6 +14,12 @@ use crate::ui::{Outcome, Screen, Wp};
 pub(crate) mod table62;
 #[path = "table_move.rs"]
 mod table_move;
+
+/// Line style `k` of document `key` was deleted: the rows, columns and
+/// blocks of a table taken from it read as before (carry.rs).
+pub(crate) fn clips_line_deleted(key: u64, k: usize) {
+    table_move::line_deleted(key, k);
+}
 #[path = "tblx.rs"]
 pub(crate) mod tblx;
 #[path = "tblui.rs"]
@@ -41,7 +47,9 @@ pub struct Table {
 impl Table {
     /// Content range of a cell (after its [Cell] code up to the next table code).
     pub fn cell_range(&self, els: &[El], r: usize, c: usize) -> (usize, usize) {
-        let start = self.rows[r][c] + 1;
+        // (no such cell in a table that is not whole: an empty range at its end)
+        let Some(&cell) = self.rows.get(r).and_then(|row| row.get(c)) else { return (self.off.min(els.len()), self.off.min(els.len())) };
+        let start = cell + 1;
         let mut end = start;
         while end < els.len() && !matches!(els[end], El::Code(Code::Cell | Code::Row | Code::TblOff)) {
             end += 1;
@@ -239,7 +247,7 @@ pub fn table_at(els: &[El], pos: usize) -> Option<Table> {
 }
 
 pub fn parse(els: &[El], def: usize) -> Option<Table> {
-    let El::Code(Code::TblDef { cols }) = &els[def] else { return None };
+    let Some(El::Code(Code::TblDef { cols })) = els.get(def) else { return None };
     let mut rows: Vec<Vec<usize>> = vec![];
     let mut row_codes = vec![];
     let mut off = els.len();
@@ -626,6 +634,43 @@ pub fn copy_range(els: &[El], from: usize, to: usize) -> Vec<El> {
     out
 }
 
+/// `els` about to be put into the text (a block, a file, a buffer): a
+/// table that is not whole in it (cut apart by the block), and every
+/// table when it goes into a cell (no table in a table), as text: cells
+/// → tabs, rows → hard returns, as `copy_range` does.
+pub fn pasted(els: &[El], into_cell: bool) -> Vec<El> {
+    if !els.iter().any(is_table_code) {
+        return els.to_vec();
+    }
+    let mut keep = vec![false; els.len()];
+    let mut i = 0;
+    while i < els.len() {
+        if !into_cell && matches!(els[i], El::Code(Code::TblDef { .. })) {
+            if let Some(j) = (i + 1..els.len()).find(|&j| matches!(els[j], El::Code(Code::TblOff | Code::TblDef { .. }))).filter(|&j| matches!(els[j], El::Code(Code::TblOff))) {
+                keep[i..=j].iter_mut().for_each(|k| *k = true);
+                i = j + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    let mut out: Vec<El> = Vec::with_capacity(els.len());
+    for (k, e) in els.iter().enumerate() {
+        if keep[k] || !is_table_code(e) {
+            out.push(e.clone());
+            continue;
+        }
+        let first = first_in_row(els, k);
+        match e {
+            El::Code(Code::Cell) if !first && !out.is_empty() => out.push(El::Code(Code::Tab)),
+            El::Code(Code::Row) if !first && !out.is_empty() => out.push(El::Code(Code::HRt)),
+            El::Code(Code::TblOff) if !out.is_empty() => out.push(El::Code(Code::HRt)),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Delete [Tbl Def]: turn the table into ordinary text (cells → tabs,
 /// rows → hard returns).
 pub fn remove_structure(e: &mut Editor, def: usize) {
@@ -671,19 +716,56 @@ pub fn remove_structure(e: &mut Editor, def: usize) {
 
 /// A new table of `cols` × `rows` cells at the cursor, as wide as the
 /// text; the cursor in its first cell.
+/// The most columns a table may have, and rows (real 5.1: "ERROR: Too
+/// many columns" for 33, "ERROR: Too many rows" for 32766, at creation and
+/// in Table Edit, Size; measured).
+pub const MAX_COLS: usize = 32;
+pub const MAX_ROWS: usize = 32765;
+
+/// A table of `cols` columns and `rows` rows may be: else 5.1's message,
+/// and false.
+pub(crate) fn size_ok(wp: &mut Wp, cols: usize, rows: usize) -> bool {
+    if cols > MAX_COLS {
+        wp.flash("ERROR: Too many columns");
+        false
+    } else if rows > MAX_ROWS {
+        wp.flash("ERROR: Too many rows");
+        false
+    } else {
+        true
+    }
+}
+
 pub(crate) fn create_table(wp: &mut Wp, cols: usize, rows: usize) {
+    if !size_ok(wp, cols, rows) {
+        return;
+    }
+    // (a table cannot stand inside a table: nothing is changed)
+    if table_at(&wp.ed_ref().doc.els, wp.ed_ref().cursor).is_some() {
+        wp.flash("ERROR: A table cannot be created inside a table");
+        return;
+    }
     let e = wp.ed();
     let f = e.format_state_at(e.cursor);
     let width = e.doc.init.page_width - f.left - f.right;
     let els = new_table(cols, rows, width);
-    // a table starts on its own line
-    if e.cursor > 0 && !matches!(e.doc.els.get(e.cursor - 1), Some(El::Code(Code::HRt))) {
+    // a table starts on its own line (behind attribute codes only, which
+    // go when the table comes, it starts where they stand)
+    if e.cursor > 0 && !matches!(e.doc.els.get(e.cursor - 1), Some(El::Code(Code::HRt))) && !e.doc.els[..e.cursor.min(e.doc.els.len())].iter().rev().take_while(|x| !matches!(x, El::Code(Code::HRt))).all(|x| matches!(x, El::Code(Code::AttrOn(_) | Code::AttrOff(_)))) {
         e.insert_code(Code::HRt);
     }
-    let at = e.cursor;
     e.insert_els(&els);
     e.relayout();
-    if let Some(t) = parse(&e.doc.els, at) {
+    // (where the table went: `insert_els` takes the cursor to its place
+    // first and may drop empty attribute pairs, so not the cursor of
+    // before; that index could be past the end, and parse panicked)
+    let at = e.cursor.saturating_sub(els.len());
+    let at = if matches!(e.doc.els.get(at), Some(El::Code(Code::TblDef { .. }))) {
+        Some(at)
+    } else {
+        (0..e.doc.els.len()).filter(|&k| matches!(e.doc.els[k], El::Code(Code::TblDef { .. }))).min_by_key(|&k| k.abs_diff(at))
+    };
+    if let Some(t) = at.and_then(|at| parse(&e.doc.els, at)) {
         goto_cell(e, &t, 0, 0);
     }
     wp.after_edit();
@@ -763,10 +845,17 @@ pub fn columns_tables_menu(wp: &mut Wp) {
             if crate::dlg::on() {
                 return Some(tblbox::create_box());
             }
-            Some(Prompt::new("Number of Columns:", "3", |_wp, s| {
-                let cols: usize = s?.trim().parse().ok().filter(|c| (1..=32).contains(c))?;
+            Some(Prompt::new("Number of Columns:", "3", |wp, s| {
+                let cols: usize = s?.trim().parse().ok().filter(|c| *c >= 1)?;
+                // (5.1 says so and makes no table)
+                if !size_ok(wp, cols, 1) {
+                    return None;
+                }
                 Some(Prompt::new("Number of Rows:", "1", move |wp, s| {
-                    let rows: usize = s?.trim().parse().ok().filter(|r| (1..=32765).contains(r))?;
+                    let rows: usize = s?.trim().parse().ok().filter(|r| *r >= 1)?;
+                    if !size_ok(wp, cols, rows) {
+                        return None;
+                    }
                     create_table(wp, cols, rows);
                     Some(Box::new(TableEdit::default()) as Box<dyn Screen>)
                 }) as Box<dyn Screen>)
@@ -1517,6 +1606,10 @@ fn insert_rows(wp: &mut Wp, n: usize) {
 /// fill, attributes, justification…), not their text, as in 5.1 and 6.2;
 /// the cursor goes to its column in the first new row.
 pub(crate) fn insert_rows_at(wp: &mut Wp, n: usize, after: bool) {
+    let rows = TableEdit::with_table(wp, |_, t, _, _| t.rows.len()).unwrap_or(0);
+    if !size_ok(wp, 0, rows.saturating_add(n)) {
+        return;
+    }
     TableEdit::with_table(wp, |e, t, r, c| {
         e.snapshot();
         let at = if after { t.row_codes.get(r + 1).copied().unwrap_or(t.off) } else { t.row_codes[r] };
@@ -1542,6 +1635,10 @@ fn insert_cols(wp: &mut Wp, n: usize) {
 /// box of 6.x).  Every new cell takes the settings of the cell of the
 /// cursor's column in its row, the new columns those of that column.
 pub(crate) fn insert_cols_at(wp: &mut Wp, n: usize, after: bool) {
+    let cols = TableEdit::with_table(wp, |_, t, _, _| t.cols.len()).unwrap_or(0);
+    if !size_ok(wp, cols.saturating_add(n), 0) {
+        return;
+    }
     TableEdit::with_table(wp, |e, t, r, old| {
         e.snapshot();
         let mut cols = t.cols.clone();
@@ -1762,6 +1859,12 @@ pub(crate) fn delete_cols(wp: &mut Wp, n: usize) {
 /// are added or removed at its end.
 fn resize(wp: &mut Wp, k: usize, n: usize) -> Option<()> {
     let (rows, cols) = TableEdit::with_table(wp, |_, t, _, _| (t.rows.len(), t.cols.len()))?;
+    // (5.1 says so and the table stays as it is; one read from a file
+    // with more may get fewer)
+    let grows = if k == 1 { n > cols } else { n > rows };
+    if grows && !size_ok(wp, if k == 1 { n } else { 0 }, if k == 0 { n } else { 0 }) {
+        return None;
+    }
     if k == 0 {
         TableEdit::with_table(wp, |e, t, _, _| goto_cell(e, &t, t.rows.len() - 1, 0));
         if n > rows {

@@ -449,6 +449,26 @@ pub fn remove_redline(els: &[El]) -> Vec<El> {
     out
 }
 
+/// A subdocument's text back from the master document (Condense with
+/// Save) into its document `d`: its line styles are the subdocument's
+/// own again (by name and look: `carry::adopt_into`; one the text now
+/// uses and `d` lacks is added), and the Initial Codes that Expand put
+/// in front of it are left out again.
+pub fn sub_back(master: &Document, d: &mut Document, mut sub: Vec<El>) {
+    crate::carry::adopt_into(d, &master.line_defs, &master.deco_defs, &mut sub);
+    let ic = d.initial_codes.len();
+    d.els = if ic > 0 && sub.len() >= ic && sub[..ic] == d.initial_codes[..] { sub[ic..].to_vec() } else { sub };
+}
+
+/// A subdocument about to be expanded into the master document in front:
+/// the line and border styles its codes use come with them
+/// (`carry::adopt`).
+pub fn adopt_sub(wp: &mut Wp, d: &mut Document) {
+    let (lines, decos) = (d.line_defs.clone(), d.deco_defs.clone());
+    crate::carry::adopt(wp, &lines, &decos, &mut d.initial_codes);
+    crate::carry::adopt(wp, &lines, &decos, &mut d.els);
+}
+
 /// Generate → 3: replace each `[Subdoc:FILE]` by the file's text between
 /// `[Subdoc Start]` / `[Subdoc End]`.  Returns (expanded, errors).
 pub fn expand_master(els: &[El], load: &dyn Fn(&str) -> Option<Document>) -> (Vec<El>, usize, Vec<String>) {
@@ -1303,7 +1323,10 @@ fn run_expand(wp: &mut Wp) {
             _ => None,
         })
         .collect();
-    let loaded: HashMap<String, Document> = names.iter().filter_map(|n| load_sub(wp, n).map(|d| (n.clone(), d))).collect();
+    let mut loaded: HashMap<String, Document> = names.iter().filter_map(|n| load_sub(wp, n).map(|d| (n.clone(), d))).collect();
+    for d in loaded.values_mut() {
+        adopt_sub(wp, d);
+    }
     let (out, n, errs) = expand_master(&els, &|f| loaded.get(f).cloned());
     let e = wp.ed();
     e.doc.els = out;
@@ -1331,9 +1354,8 @@ fn run_condense(wp: &mut Wp, save: bool) {
                 d.init = wp.ed_ref().doc.init.clone();
                 d
             });
-            let ic = d.initial_codes.len();
-            let body = if ic > 0 && sub.len() >= ic && sub[..ic] == d.initial_codes[..] { sub[ic..].to_vec() } else { sub };
-            d.els = body;
+            let master = wp.ed_ref().doc.clone();
+            sub_back(&master, &mut d, sub);
             if let Err(e) = crate::fileio::save(&p, &d) {
                 errs.push(format!("{f}: {e}"));
             }
@@ -1432,7 +1454,9 @@ mod tests {
         let before = d.els.clone();
         regen(&mut d);
         assert_eq!(d.els, before);
-        // the leader dots appear on screen
+        // the leader dots appear on screen (5.1: a dot and a blank, the dots
+        // on odd columns, the last right before the number, as real 5.1)
+        crate::dlg::set(false);
         let l = layout(&d, &MonoMetrics);
         let line = &l.lines[0];
         let s: String = line.cells.iter().map(|c| c.ch).collect();
@@ -1440,7 +1464,8 @@ mod tests {
         let dots: Vec<i32> = line.cells.iter().filter(|c| c.ch == '.').map(|c| c.col).collect();
         let g_col = line.cells[9].col;
         assert_eq!(dots[0], g_col + 2, "one blank before the leader");
-        assert_eq!(*dots.last().unwrap(), line.cells.last().unwrap().col - 2, "one blank after the leader");
+        assert_eq!(*dots.last().unwrap(), line.cells.last().unwrap().col - 1, "the last dot right before the number");
+        assert!(dots.windows(2).all(|w| w[1] - w[0] == 2 && w[0] % 2 == 1), "{dots:?}");
         let last = line.cells.last().unwrap();
         assert_eq!(last.col, (d.init.page_width - d.init.right) / crate::layout::COL_WPU - 1);
     }

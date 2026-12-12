@@ -125,12 +125,16 @@ pub struct Settings {
     pub ribbon: bool,
     /// View, Outline Bar (6.x): a row of buttons for outline editing.
     pub outline_bar: bool,
-    /// The return address last used for an envelope (lines joined by `|`).
+    /// The return address last used for an envelope (lines joined by `|`;
+    /// a text with a `|` or `\` of its own marked: `pack_lines`).
     pub envelope_return: String,
     /// Envelope sizes of one's own: `name;width;height` (1/1200"), joined by `|`.
     pub envelope_sizes: String,
     /// The POSTNET bar code of an envelope: 0 made from the address, 1 typed, 2 none.
     pub envelope_bar: u8,
+    /// Envelope Setup, Bar Code Position: below the mailing address (6.2;
+    /// else above it).
+    pub envelope_bar_below: bool,
     /// Personal Information for the shipped templates (`persinfo::FIELDS`, joined by `|`).
     pub personal: String,
     /// Save Setup (6.2): Fast Save.  Remembered only: every save writes the formatted document.
@@ -230,6 +234,7 @@ impl Default for Settings {
             envelope_return: String::new(),
             envelope_sizes: String::new(),
             envelope_bar: 1,
+            envelope_bar_below: false,
             personal: String::new(),
             fast_save: false,
             menu_bar_separator: false,
@@ -256,6 +261,11 @@ pub fn config_dir() -> PathBuf {
     if let Some(p) = CONFIG_OVERRIDE.get() {
         return p.clone();
     }
+    // (a test never reaches the real settings folder, even one that forgot to set its own)
+    #[cfg(test)]
+    return std::env::temp_dir().join("bsw51_test_config");
+    #[cfg(not(test))]
+    {
     #[cfg(windows)]
     {
         if let Some(a) = std::env::var_os("APPDATA") {
@@ -279,10 +289,60 @@ pub fn config_dir() -> PathBuf {
         }
     }
     PathBuf::from(".")
+    }
 }
 
 /// The largest window margin (pixels at letters 18 pixels high).
 pub const MAX_MARGIN: u32 = 40;
+
+/// The mark in front of a value of `pack_lines` whose `|` and `\` are
+/// written `\|` and `\\` (versions before 2.0.10 joined the lines by `|`
+/// and wrote nothing else).  A control character no field of the
+/// program takes, so no value of an earlier version can begin with it:
+/// one that begins with `\#` reads as those versions read it.
+const PACKED: &str = "\u{1f}";
+
+/// Lines of text as one value of the settings file: joined by `|`.  A
+/// text with a `|` or `\` of its own is kept behind the mark (`PACKED`),
+/// with them as `\|` and `\\` (in the file under a key of its own beside
+/// the old one: `return_keys`); any other is written as versions before
+/// 2.0.10 wrote it (and read it the same).
+pub fn pack_lines(text: &str) -> String {
+    if !text.contains(['|', '\\']) {
+        return text.replace('\n', "|");
+    }
+    format!("{PACKED}{}", text.replace('\\', "\\\\").replace('|', "\\|").replace('\n', "|"))
+}
+
+/// The lines of a value written by `pack_lines`, joined by `\n`.  A
+/// value without the mark reads exactly as versions before 2.0.10 read
+/// it: every `|` ends a line.
+pub fn unpack_lines(v: &str) -> String {
+    let Some(v) = v.strip_prefix(PACKED) else { return v.replace('|', "\n") };
+    let mut out = String::new();
+    let mut it = v.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\\' if matches!(it.peek(), Some('|' | '\\')) => out.push(it.next().unwrap()),
+            '|' => out.push('\n'),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The return address (as `pack_lines` keeps it) as the settings file
+/// holds it: `envelope_return=` in the form every version reads (its
+/// lines joined by `|`; a `|` of its own is a line break there, the only
+/// thing that form cannot say), and, for a value with `|` or `\\` of its
+/// own, `envelope_return2=` with the mark and the escapes.
+fn return_keys(v: &str) -> (String, Option<String>) {
+    if v.starts_with(PACKED) {
+        (unpack_lines(v).replace('\n', "|"), Some(v.to_string()))
+    } else {
+        (v.to_string(), None)
+    }
+}
 
 fn yes(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
@@ -304,8 +364,11 @@ impl Settings {
     pub fn parse(text: &str) -> Settings {
         let mut s = Settings::default();
         s.macro_dirs.clear();
+        let mut ret2: Option<String> = None;
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
+            // (the return address keeps blanks at its start)
+            let raw = v.trim_end();
             let v = v.trim();
             let p = || if v.is_empty() { None } else { Some(PathBuf::from(v)) };
             match k.trim() {
@@ -370,9 +433,11 @@ impl Settings {
                 "button_bar" => s.button_bar = v == "yes",
                 "ribbon" => s.ribbon = v == "yes",
                 "outline_bar" => s.outline_bar = v == "yes",
-                "envelope_return" => s.envelope_return = v.to_string(),
+                "envelope_return" => s.envelope_return = raw.to_string(),
+                "envelope_return2" => ret2 = Some(raw.to_string()),
                 "envelope_sizes" => s.envelope_sizes = v.to_string(),
                 "envelope_bar" => s.envelope_bar = v.parse().unwrap_or(1).min(2),
+                "envelope_bar_below" => s.envelope_bar_below = v == "1",
                 "personal" => s.personal = v.to_string(),
                 "fast_save" => s.fast_save = v == "yes",
                 "menu_bar_separator" => s.menu_bar_separator = v == "yes",
@@ -388,6 +453,14 @@ impl Settings {
                         s.ext.load_kv(k, v);
                     }
                 }
+            }
+        }
+        // the return address with `|` or `\\` of its own: the new key,
+        // while the old one still says the same (2.0.9 and older write
+        // only the old key, and drop the new one when they save)
+        if let Some(v2) = ret2.filter(|v2| v2.starts_with(PACKED)) {
+            if return_keys(&v2).0.trim() == s.envelope_return.trim() {
+                s.envelope_return = v2;
             }
         }
         crate::schemes::load_active(&mut s);
@@ -478,9 +551,14 @@ impl Settings {
         t.push_str(&format!("button_bar={}\n", yes(self.button_bar)));
         t.push_str(&format!("ribbon={}\n", yes(self.ribbon)));
         t.push_str(&format!("outline_bar={}\n", yes(self.outline_bar)));
-        t.push_str(&format!("envelope_return={}\n", self.envelope_return));
+        let (old, new) = return_keys(&self.envelope_return);
+        t.push_str(&format!("envelope_return={old}\n"));
+        if let Some(new) = new {
+            t.push_str(&format!("envelope_return2={new}\n"));
+        }
         t.push_str(&format!("envelope_sizes={}\n", self.envelope_sizes));
         t.push_str(&format!("envelope_bar={}\n", self.envelope_bar));
+        t.push_str(&format!("envelope_bar_below={}\n", u8::from(self.envelope_bar_below)));
         t.push_str(&format!("personal={}\n", self.personal));
         t.push_str(&format!("fast_save={}\n", yes(self.fast_save)));
         t.push_str(&format!("menu_bar_separator={}\n", yes(self.menu_bar_separator)));
@@ -506,7 +584,7 @@ impl Settings {
             return vec![];
         }
         let text = format!("#WPSTREAM 1\n{}", self.initial_codes.replace("\\n", "\n"));
-        crate::stream::read(&text).map(|d| d.els).unwrap_or_default()
+        crate::stream::read_raw(&text).map(|d| d.0.els).unwrap_or_default()
     }
 
     pub fn set_initial_code_els(&mut self, els: &[crate::doc::El]) {
@@ -521,6 +599,8 @@ impl Settings {
     pub fn apply(&self, wp: &mut Wp) {
         crate::fileio::set_default_ext(&self.default_format);
         crate::layout::GERMAN_DATES.store(self.german_dates, std::sync::atomic::Ordering::Relaxed);
+        // (dot leaders stand on other columns of the screen in 6.2: laid out again)
+        let switched = crate::dlg::on() != (self.interface == "62");
         crate::dlg::set(self.interface == "62");
         crate::formula::set_normal_order(self.formula_order == "62");
         crate::dlg::set_extras(self.show_extras);
@@ -528,7 +608,7 @@ impl Settings {
         crate::filelist::apply_saved(&self.file_manager);
         crate::compat::load(self);
         crate::envx::apply(&self.env);
-        if crate::fontsetup::apply(&self.font) {
+        if crate::fontsetup::apply(&self.font) | switched {
             for e in wp.docs.iter_mut() {
                 e.relayout();
             }

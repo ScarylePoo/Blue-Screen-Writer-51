@@ -667,7 +667,7 @@ fn is_break(e: &El) -> bool {
 fn text_char(e: &El) -> Option<char> {
     match e {
         El::Ch(c) => Some(*c),
-        El::Code(Code::Tab | Code::Indent | Code::DblIndent | Code::MarRel | Code::Center | Code::FlushRight) => Some('\t'),
+        El::Code(Code::Tab | Code::Indent | Code::DblIndent | Code::MarRel | Code::Center | Code::CenterDot | Code::FlushRight) => Some('\t'),
         El::Code(Code::HardSpace) => Some('\u{a0}'),
         El::Code(Code::HardHyphen) => Some('-'),
         _ => None,

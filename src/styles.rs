@@ -636,25 +636,76 @@ pub fn family_range(doc: &Document, idx: usize) -> Option<(usize, usize)> {
 
 /// Read a style library: a WP 5.x `.STY` file or one we saved.
 pub fn load_library(p: &std::path::Path) -> Result<Vec<StyleDef>, String> {
+    Ok(load_library_with(p)?.styles)
+}
+
+/// A style library: its styles, and the line styles and border styles
+/// their codes use (a line style number means one of `lines`).
+#[derive(Default)]
+pub struct Library {
+    pub styles: Vec<StyleDef>,
+    pub lines: Vec<crate::linefill::LineDef>,
+    pub decos: Vec<(String, crate::linefill::Deco)>,
+}
+
+/// The styles of a library file with their line and border styles.
+pub fn load_library_with(p: &std::path::Path) -> Result<Library, String> {
     let b = std::fs::read(p).map_err(|e| e.to_string())?;
     if b.starts_with(b"\xFFWPC") {
-        return crate::wp5::read_styles(&b);
+        return Ok(Library { styles: crate::wp5::read_styles(&b)?, ..Default::default() });
     }
     let s = String::from_utf8_lossy(&b);
     if let Some(rest) = s.strip_prefix("#WPSTYLES 1") {
-        return Ok(rest.lines().filter_map(|l| l.strip_prefix("#style|")).filter_map(crate::stream::str_to_style).collect());
+        let mut l = Library::default();
+        for line in rest.lines() {
+            if let Some(x) = line.strip_prefix("#style|") {
+                l.styles.extend(crate::stream::str_to_style(x));
+            } else if let Some(x) = line.strip_prefix("#ldef|") {
+                l.lines.extend(crate::linefill::linedef_from_str(x));
+            } else if let Some((n, v)) = line.strip_prefix("#bdef|").and_then(|x| x.split_once('|')) {
+                l.decos.extend(crate::linefill::deco_from_str(v).map(|d| (crate::stream::unesc(n), d.look())));
+            }
+        }
+        return Ok(l);
     }
     // any document we can open: take its style list
     let d = crate::fileio::load(p).map_err(|e| e.to_string())?;
-    Ok(d.styles)
+    Ok(Library { styles: d.styles, lines: d.line_defs, decos: d.deco_defs })
 }
 
 pub fn save_library(p: &std::path::Path, styles: &[StyleDef]) -> std::io::Result<()> {
+    save_library_with(p, styles, &crate::doc::Document::default())
+}
+
+/// A style library with the line styles and border styles of `doc` (the
+/// ones its styles' codes may use: earlier versions read only the
+/// `#style` lines).
+pub fn save_library_with(p: &std::path::Path, styles: &[StyleDef], doc: &crate::doc::Document) -> std::io::Result<()> {
     let mut t = String::from("#WPSTYLES 1\n");
     for s in styles {
         t.push_str(&format!("#style|{}\n", crate::stream::style_to_str(s)));
     }
+    for l in &doc.line_defs {
+        t.push_str(&format!("#ldef|{}\n", crate::linefill::linedef_to_str(l)));
+    }
+    for (n, d) in &doc.deco_defs {
+        t.push_str(&format!("#bdef|{}|{}\n", crate::stream::esc(n), crate::linefill::deco_to_str(&crate::linefill::Deco { style: Some(crate::linefill::style_ref(n)), ..*d })));
+    }
     std::fs::write(p, t)
+}
+
+/// Styles of a library (`lib`) into the document in front: the line and
+/// border styles their codes use come with them (`carry::adopt`), for
+/// the styles that go in.  Returns how many went in.
+pub fn merge_library(wp: &mut crate::ui::Wp, mut lib: Library, replace: bool) -> usize {
+    for s in lib.styles.iter_mut() {
+        let goes = replace || !wp.ed_ref().doc.styles.iter().any(|x| x.name == s.name);
+        if goes {
+            crate::carry::adopt(wp, &lib.lines, &lib.decos, &mut s.on);
+            crate::carry::adopt(wp, &lib.lines, &lib.decos, &mut s.off);
+        }
+    }
+    merge_styles(&mut wp.ed().doc, lib.styles, replace)
 }
 
 /// Merge library styles into the document's list.  Returns the names that

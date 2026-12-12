@@ -335,7 +335,9 @@ impl Screen for SetupBox {
             }
             Input::Char(c) => {
                 let lc = c.to_ascii_lowercase();
-                if let Some(k) = self.rows.iter().position(|r| r.key.to_ascii_lowercase() == lc) {
+                // (its number or letter, else the letter marked in its label)
+                let k = self.rows.iter().position(|r| r.key.to_ascii_lowercase() == lc).or_else(|| if lc.is_ascii_digit() { None } else { self.rows.iter().position(|r| !r.off() && dlg::mnemonic(r.label) == Some(lc)) });
+                if let Some(k) = k {
                     return self.act(wp, k);
                 }
             }
@@ -369,6 +371,8 @@ impl Screen for SetupBox {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        #[cfg(test)]
+        dlg::note_answers(self.title, self.rows.iter().map(|r| if r.off() { dlg::answer(r.key, &r.label.replace('~', "")) } else { dlg::answer(r.key, r.label) }).collect(), self.rows.iter().filter(|r| matches!(r.kind, Kind::Sub(_))).map(|r| r.key).collect());
         let (x, y, w, h, r0, by) = self.geometry(g);
         dlg::frame(g, x, y, w, h, self.title);
         let (at, _, _) = self.lay(g.rows.saturating_sub(1));

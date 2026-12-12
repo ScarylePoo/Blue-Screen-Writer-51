@@ -2092,3 +2092,165 @@ fn a_macro_without_specific_string_end_leaves_its_document() {
         assert_eq!((last_error(&w), text(&w)), (None, "ab!c".to_string()), "{src}");
     }
 }
+
+/// Issue 26: a daily reminder drawn with the SHOW commands, as the real
+/// 6.2 draws it (measured): a negative place counts from the bottom or the
+/// right (SHOWPOSITION(0;-1) is the status line), a text goes on at the
+/// start of the next line, a place below the screen is its last line,
+/// INDIRECT(9) is VAR9, a hard return inside a text is dropped, and
+/// SHOWATTRON(ReverseOff!) is SHOWATTRON(Bold!) (the same number).  The
+/// document and the menu bar stay; the key ends it and the screen is back.
+#[test]
+fn a_reminder_drawn_with_show_commands() {
+    let mut w = wp();
+    crate::dlg::set(true);
+    w.settings.interface = "62".into();
+    keys(&mut w, "document");
+    start(
+        &mut w,
+        "SAVESTATE PERSISTALL AutoCodePlacement(Off!) WP51CursorMovement(On!) VARERRCHK(Off!)\n\
+         ASSIGN(VAR9; \"Feed the cat.\") ASSIGN(VAR10; \"Water the\n plants.\")\n\
+         FORNEXT(X; 9; 10; 1)\n SHOWPOSITION(0; -1) SHOWCODE(ClrLine!) SHOWATTRON(ReverseOff!) SHOWPOSITION(19; X) SHOWTEXT(INDIRECT(X))\nENDFOR\n\
+         SHOWCODE(AttrNormal!) SHOWPOSITION(30; 7) SHOWTEXT(\"To\ndo\") SHOWPOSITION(-1; 3) SHOWTEXT(\"BB\")\n\
+         SHOWPOSITION(5; -2) SHOWTEXT(\"AA\") SHOWPOSITION(3; 30) SHOWTEXT(\"DD\")\n\
+         CHAR(VAR1) ASSIGN(VAR1; NTOC(VAR1)) DisplayRewrite",
+    );
+    assert!(is_running(&w) && last_error(&w).is_none(), "{:?}", last_error(&w));
+    let (g, t) = shown(&w);
+    assert!(t[0].contains("File  Edit") && t[1].contains("document"), "{t:#?}");
+    assert_eq!(t[9], format!("{}Feed the cat.", " ".repeat(19)), "{t:#?}");
+    assert_eq!(t[10], format!("{}Water the plants.", " ".repeat(19)), "{t:#?}");
+    assert_eq!(t[7].trim(), "Todo", "{t:#?}");
+    assert!(t[3].ends_with('B') && t[3].chars().count() == 80 && t[4] == "B", "{t:#?}");
+    assert_eq!((t[23].as_str(), t[24].as_str()), ("     AA", "   DD"), "{t:#?}");
+    let mut a = crate::doc::AttrSet::default();
+    a.set(crate::doc::Attr::Bold, true);
+    let (bold, normal) = (w.theme.for_attrs(a), w.theme.normal);
+    assert_eq!((g.get(19, 9).unwrap().fg, g.get(30, 7).unwrap().fg), (bold.fg, normal.fg));
+    keys(&mut w, "z");
+    let (_, t) = shown(&w);
+    assert!(!is_running(&w) && text(&w) == "document" && t[9].is_empty() && t[24].contains("Doc 1"), "{t:#?}");
+}
+
+#[test]
+fn indirect_of_a_number_names_a_var_variable() {
+    assert_eq!(run("ASSIGN(VAR9;\"n\") ASSIGN(VAR20;\"t\") X:=9 Type(INDIRECT(X)+INDIRECT(20)+INDIRECT(\"VAR9\"))"), "ntn");
+    // system variables as the real 6.2 gave them (no network, no merge, Shell 4.0)
+    assert_eq!(run("Type(\"\"+?NetworkType+\"|\"+?ShellVersionMajor+\".\"+?ShellVersionMinor+\"|\"+?MergeActive)"), "0|4.0|0");
+}
+
+/// A hard return inside a text of a macro document is not part of the
+/// text (6.2 types "ab" for `Type("a[HRt]b")`; issue 26 had one inside
+/// "Daily Re[HRt]minder"); outside texts and after a comment it ends the line.
+#[test]
+fn a_hard_return_inside_a_text_of_a_macro_document_is_dropped() {
+    let mut d = vec![0xFF, b'W', b'P', b'C', 16, 0, 0, 0, 1, 0x0A, 2, 0, 0, 0, 0, 0];
+    let parts: [&[u8]; 6] = [b"Type(\"a", b"b\") // say \"x", b"Type(\"\"\"c", b"d\")", b"X:=0.5\" Type(\"e", b"f\")"];
+    for part in parts {
+        d.extend_from_slice(part);
+        d.push(0xCC);
+    }
+    let crate::mac6::Kind::Wp6(src) = crate::mac6::kind_of(&d) else { panic!() };
+    // (the inch mark after a number opens no text)
+    assert_eq!(src, "Type(\"a\u{1F}b\") // say \"x\nType(\"\"\"c\u{1F}d\")\nX:=0.5\" Type(\"e\u{1F}f\")\n");
+    // (straight quotation marks whatever language another test has set)
+    let mut w = wp();
+    w.settings.ext.smart_quotes = false;
+    start(&mut w, &src);
+    assert!(!is_running(&w) && last_error(&w).is_none(), "{:?}", last_error(&w));
+    assert_eq!(text(&w), "ab\"cdef");
+    // the lines are still counted: an error names the line it is on
+    let errs = crate::mac6::compile(&format!("{src}ENDWHILE\n"), &|_: &str| None).err().unwrap();
+    assert_eq!(errs[0].line, 7, "{errs:?}");
+}
+
+/// The SHOW commands on very small screens and with places far outside:
+/// no panic, the text stops at the end of the screen.
+#[test]
+fn show_places_outside_the_screen_are_safe() {
+    for (c, r) in [(80, 25), (20, 6), (1, 1)] {
+        let mut w = wp();
+        w.resize(c, r);
+        start(&mut w, "SHOWPOSITION(-99999; -99999) SHOWTEXT(\"x\") SHOWPOSITION(99999; 99999) SHOWTEXT(\"0123456789012345678901234567890\") SHOWCODE(PosRight!) SHOWCODE(ClrLine!) SHOWPOSITION(-1;-1) SHOWTEXT(\"yy\")");
+        assert!(!is_running(&w));
+    }
+}
+
+/// SHOWCODE's relative moves at the edges of the screen, as measured in the
+/// real 6.2 on 80x25: Left at the start of a line goes to the end of the
+/// line above (and stays at the top left corner), Right at the end of a
+/// line to the start of the next, Up from the top line to the start of the
+/// bottom line; Down, Right and NextLine below the bottom line move the
+/// screen up one line (what was painted moves with it).
+#[test]
+fn show_moves_at_the_edges_as_in_6_2() {
+    let painted = |src: &str| {
+        let mut w = wp();
+        start(&mut w, &format!("SHOWCODE(ClrScreen!) SHOWPOSITION(50;10) SHOWTEXT(\"Z\") {src} PAUSE"));
+        assert!(is_running(&w) && last_error(&w).is_none(), "{src}: {:?}", last_error(&w));
+        let (_, t) = shown(&w);
+        let at: Vec<(usize, usize, char)> = t.iter().enumerate().flat_map(|(r, l)| l.chars().enumerate().filter(|(_, c)| *c != ' ').map(move |(c, ch)| (c, r, ch))).collect();
+        keys(&mut w, "\n");
+        at
+    };
+    assert_eq!(painted("SHOWPOSITION(9;24) SHOWCODE(PosDown!) SHOWTEXT(\"D\")"), vec![(50, 9, 'Z'), (9, 24, 'D')]);
+    assert_eq!(painted("SHOWPOSITION(7;0) SHOWCODE(PosUp!) SHOWTEXT(\"B\")"), vec![(50, 10, 'Z'), (0, 24, 'B')]);
+    assert_eq!(painted("SHOWPOSITION(60;3) SHOWCODE(PosUp!) SHOWCODE(PosUp!) SHOWCODE(PosUp!) SHOWCODE(PosUp!) SHOWTEXT(\"G\")"), vec![(50, 10, 'Z'), (0, 24, 'G')]);
+    assert_eq!(
+        painted("SHOWPOSITION(0;0) SHOWCODE(PosLeft!) SHOWTEXT(\"K\") SHOWPOSITION(0;5) SHOWCODE(PosLeft!) SHOWTEXT(\"A\") SHOWPOSITION(79;7) SHOWCODE(PosRight!) SHOWTEXT(\"C\")"),
+        vec![(0, 0, 'K'), (79, 4, 'A'), (0, 8, 'C'), (50, 10, 'Z')]
+    );
+    assert_eq!(painted("SHOWPOSITION(79;24) SHOWCODE(PosRight!) SHOWTEXT(\"L\")"), vec![(50, 9, 'Z'), (0, 24, 'L')]);
+    assert_eq!(painted("SHOWPOSITION(12;24) SHOWCODE(PosNextLine!) SHOWTEXT(\"N\")"), vec![(50, 9, 'Z'), (0, 24, 'N')]);
+    // two moves past the edge: twice the move (the review's case: Left twice from column 1)
+    assert_eq!(painted("SHOWPOSITION(1;10) SHOWCODE(PosLeft!) SHOWCODE(PosLeft!) SHOWTEXT(\"E\")"), vec![(79, 9, 'E'), (50, 10, 'Z')]);
+    // without ClrScreen the editing screen moves up with it
+    let mut w = wp();
+    keys(&mut w, "\n\ndocument");
+    let (_, before) = shown(&w);
+    let row = before.iter().position(|l| l.contains("document")).unwrap();
+    start(&mut w, "SHOWPOSITION(9;24) SHOWCODE(PosDown!) SHOWTEXT(\"D\") PAUSE");
+    let (_, t) = shown(&w);
+    assert!(t[row - 1].contains("document") && t[24].starts_with("         D"), "{t:#?}");
+    keys(&mut w, "\n");
+    assert!(!is_running(&w));
+}
+
+/// INDIRECT as measured in 6.2: a name that starts with a digit is one of
+/// VAR (also from a text), a whole negative number counts back from 65536,
+/// the text "-1" names -1, and a fraction names VAR2.5, which cannot be
+/// assigned to.
+#[test]
+fn indirect_names_as_in_6_2() {
+    assert_eq!(run("VAR1:=\"one\" Type(INDIRECT(\"1\")+INDIRECT(1)+INDIRECT(\"VAR1\")+INDIRECT(1.0))"), "oneoneoneone");
+    assert_eq!(run("ASSIGN(INDIRECT(\"3\");\"three\") Type(VAR3+\"/\"+INDIRECT(3))"), "three/three");
+    assert_eq!(run("ASSIGN(INDIRECT(-1);\"neg\") Type(INDIRECT(-1)+INDIRECT(0-1)+VAR65535)"), "negnegneg");
+    let error = |src: &str| {
+        let mut w = wp();
+        start(&mut w, src);
+        assert!(!is_running(&w));
+        last_error(&w).unwrap_or_default()
+    };
+    assert_eq!(error("ASSIGN(INDIRECT(-1);\"neg\") Type(INDIRECT(\"-1\"))"), "Variable not assigned a value: -1");
+    assert_eq!(error("Type(INDIRECT(-2))"), "Variable not assigned a value: VAR65534");
+    assert_eq!(error("VAR1:=\"one\" Type(INDIRECT(\"01\"))"), "Variable not assigned a value: VAR01");
+    assert_eq!(error("Type(INDIRECT(\"2.5\"))"), "Variable not assigned a value: VAR2.5");
+    assert_eq!(error("Type(INDIRECT(\"10\"))"), "Variable not assigned a value: VAR10");
+    assert_eq!(error("ASSIGN(INDIRECT(2.5);\"frac\")"), "Variable name expected");
+}
+
+/// A runtime error quotes the line it is on, also below a hard return
+/// inside a text of a macro document (and never shows the mark of it).
+#[test]
+fn a_runtime_error_quotes_its_own_line_after_a_return_inside_a_text() {
+    let mut w = wp();
+    start(&mut w, "Type(\"a\u{1F}b\")\nX:=1\nType(Y)\nType(\"zzz\")\n");
+    let m = w.message.clone().unwrap_or_default();
+    assert!(m.contains("line 4") && m.ends_with("-- Type(Y)"), "{m}");
+    let mut w = wp();
+    start(&mut w, "X:=1\nType(\"a\u{1F}b\"+Y)\n");
+    let m = w.message.clone().unwrap_or_default();
+    let lines = ["X:=1", "Type(\"a", "b\"+Y)"];
+    let n: usize = m.split("line ").nth(1).and_then(|r| r.split(':').next()).and_then(|n| n.parse().ok()).unwrap_or(0);
+    assert!((2..=3).contains(&n) && m.ends_with(&format!("-- {}", lines[n - 1])) && !m.contains('\u{1F}'), "{m}");
+}

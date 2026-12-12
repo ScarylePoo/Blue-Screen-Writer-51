@@ -330,13 +330,22 @@ pub struct GLine {
     /// Line style and colour (linefill.rs); `width` is the whole of the
     /// line across.
     pub pen: crate::linefill::Pen,
-    /// Room kept free on both sides of the line (6.x: Spacing).
+    /// Room kept free on both sides of the line (6.x: Spacing); of a
+    /// horizontal line with `space2`, above it.
     pub space: i32,
+    /// 6.x Spacing as two values: of a horizontal line the room below it
+    /// (`None`: as above it); of a vertical line at the left or right
+    /// margin, its distance from the margin (`None`: 0.083").
+    pub space2: Option<i32>,
+    /// A vertical line halfway between the margins (`halign` 2) that is
+    /// 6.x's Centered rather than 5.1's Between Columns: drawn alike, it
+    /// is written back to a 6.x file as Centered.
+    pub centered: bool,
 }
 
 impl GLine {
     pub fn new(vertical: bool, length: i32) -> GLine {
-        GLine { vertical, halign: if vertical { 0 } else { 3 }, x: 0, valign: 0, y: 0, length, width: 16, gray: 100, pen: crate::linefill::Pen::of(crate::linefill::SINGLE), space: 0 }
+        GLine { vertical, halign: if vertical { 0 } else { 3 }, x: 0, valign: 0, y: 0, length, width: 16, gray: 100, pen: crate::linefill::Pen::of(crate::linefill::SINGLE), space: 0, space2: None, centered: false }
     }
     /// Line style, colour and spacing as Reveal Codes adds them (nothing
     /// for a plain single line).
@@ -345,16 +354,31 @@ impl GLine {
         if self.pen != crate::linefill::Pen::default() {
             s.push_str(&format!(",{}", crate::linefill::pen_name_in(defs, self.pen)));
         }
-        if self.space > 0 {
-            s.push_str(&format!(",Spacing {}", fmt_inches(self.space)));
+        match (self.vertical, self.space2) {
+            // (to the thousandth, as the box of 6.2 shows it: 0.125")
+            (true, Some(g)) => s.push_str(&format!(",Spacing {}", fmt_fine(g))),
+            (false, Some(b)) if b != self.space => s.push_str(&format!(",Spacing {},{}", fmt_fine(self.space), fmt_fine(b))),
+            _ if self.space > 0 => s.push_str(&format!(",Spacing {}", fmt_fine(self.space))),
+            _ => {}
         }
         s
+    }
+    /// The room below a horizontal line.
+    pub fn below(&self) -> i32 {
+        self.space2.unwrap_or(self.space).max(0)
+    }
+    /// How far a vertical line at a margin stands from it.
+    pub fn margin_gap(&self) -> i32 {
+        self.space2.unwrap_or(100).max(0)
     }
     pub fn halign_name(&self) -> String {
         if self.vertical {
             match self.halign {
                 0 => "Left Margin".into(),
                 1 => "Right Margin".into(),
+                // (drawn halfway between the margins: in the 6.2 interface
+                // the Centered of its box; 5.1 calls it Between Columns)
+                2 if crate::dlg::on() => "Centered".into(),
                 2 => "Between Columns".into(),
                 _ => fmt_inches(self.x),
             }
@@ -631,7 +655,19 @@ pub fn to_stream(c: &Code) -> Option<String> {
         Code::BoxNum => "BoxNum".into(),
         Code::GLine(l) => {
             // (line style and spacing only when they are not the plain ones)
-            let more = if l.pen != crate::linefill::Pen::default() || l.space != 0 { format!("|{}|{}", crate::linefill::pen_to_str(l.pen), l.space) } else { String::new() };
+            let more = if l.pen != crate::linefill::Pen::default() || l.space != 0 || l.space2.is_some() { format!("|{}|{}", crate::linefill::pen_to_str(l.pen), l.space) } else { String::new() };
+            // (the second spacing of 6.x only when there is one)
+            let more = match l.space2 {
+                Some(b) => format!("{more}|{b}"),
+                None => more,
+            };
+            // (Centered of 6.x: a twelfth part, `C`, the ones before it
+            // written; versions before 2.0.10 read eleven)
+            let more = if l.centered && l.vertical && l.halign == 2 {
+                format!("|{}|{}|{}|C", crate::linefill::pen_to_str(l.pen), l.space, l.space2.map_or(String::new(), |b| b.to_string()))
+            } else {
+                more
+            };
             format!("GLine|{}|{}|{}|{}|{}|{}|{}|{}{more}", l.vertical as u8, l.halign, l.x, l.valign, l.y, l.length, l.width, l.gray)
         }
         _ => return None,
@@ -706,6 +742,8 @@ pub fn from_stream(p: &[&str]) -> Option<Code> {
             gray: n(8).clamp(0, 100) as u8,
             pen: crate::linefill::pen_from_str(g(9)).unwrap_or_default(),
             space: n(10).max(0),
+            space2: g(11).parse::<i32>().ok().map(|v| v.clamp(0, 6000)),
+            centered: g(12) == "C",
         }),
         _ => return None,
     })
@@ -895,6 +933,7 @@ fn leading_code(c: &Code) -> bool {
             | Code::DblIndent
             | Code::MarRel
             | Code::Center
+            | Code::CenterDot
             | Code::FlushRight
             | Code::HardSpace
             | Code::HardHyphen
@@ -1350,8 +1389,8 @@ pub fn draw(doc: &Document, layout: &Layout, pages: &mut Vec<Page>, m: &dyn Metr
             let body = ph - t - b;
             let len = if gl.valign == 0 || gl.length <= 0 { body } else { gl.length };
             let x = match gl.halign {
-                0 => l - 100 - gl.width,
-                1 => pw - r + 100,
+                0 => l - gl.margin_gap() - gl.width,
+                1 => pw - r + gl.margin_gap(),
                 2 => l + avail / 2 - gl.width / 2,
                 _ => gl.x,
             };
@@ -1370,7 +1409,8 @@ pub fn draw(doc: &Document, layout: &Layout, pages: &mut Vec<Page>, m: &dyn Metr
                 2 => l + (avail - len) / 2,
                 _ => gl.x,
             };
-            let y = if gl.valign == 0 { line.y + line.height * 4 / 5 - gl.width } else { gl.y };
+            // (more room below than above: the line stands higher in its line)
+            let y = if gl.valign == 0 { line.y + line.height * 4 / 5 - gl.width - (gl.below() - gl.space.max(0)) / 2 } else { gl.y };
             gline(p, doc, gl, x, y, len);
         }
     }

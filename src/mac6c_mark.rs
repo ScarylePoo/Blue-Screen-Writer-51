@@ -409,7 +409,19 @@ fn same_file(a: &str, b: &str) -> bool {
 fn master_expand(wp: &mut Wp, only: Option<String>) -> R {
     let els = wp.ed_ref().doc.els.clone();
     let wanted = |f: &str| only.as_ref().is_none_or(|o| same_file(o, f));
-    let (out, n, errs) = crate::marktext::expand_master(&els, &|f| if wanted(f) { crate::fileio::load(&crate::marktext::path_for(wp, f)).ok() } else { None });
+    // (loaded first: the line and border styles of each come with it)
+    let mut loaded: Vec<(String, Document)> = vec![];
+    for e in &els {
+        if let El::Code(Code::Mark(crate::doc::Mark::Subdoc(f))) = e {
+            if wanted(f) && !loaded.iter().any(|x| x.0 == *f) {
+                if let Ok(mut d) = crate::fileio::load(&crate::marktext::path_for(wp, f)) {
+                    crate::marktext::adopt_sub(wp, &mut d);
+                    loaded.push((f.clone(), d));
+                }
+            }
+        }
+    }
+    let (out, n, errs) = crate::marktext::expand_master(&els, &|f| loaded.iter().find(|x| x.0 == f).map(|x| x.1.clone()));
     let errs: Vec<String> = errs.into_iter().filter(|f| wanted(f)).collect();
     if n == 0 && errs.is_empty() && only.is_some() {
         return Err(Stop::NotFound);
@@ -458,8 +470,8 @@ fn master_condense(wp: &mut Wp, only: Option<String>, save: bool) -> R {
             d.init = wp.ed_ref().doc.init.clone();
             d
         });
-        let ic = d.initial_codes.len();
-        d.els = if ic > 0 && sub.len() >= ic && sub[..ic] == d.initial_codes[..] { sub[ic..].to_vec() } else { sub };
+        let master = wp.ed_ref().doc.clone();
+        crate::marktext::sub_back(&master, &mut d, sub);
         if let Err(e) = crate::fileio::save(&p, &d) {
             errs.push(format!("{f}: {e}"));
         }
@@ -726,9 +738,9 @@ fn style_on(wp: &mut Wp, a: &Args) -> R {
     let name = a.s(0).trim().to_string();
     if !wp.ed_ref().doc.styles.iter().any(|s| s.name.eq_ignore_ascii_case(&name)) {
         // as the Styles screen does: the styles of the library are there too
-        let lib = crate::styles_ui::default_library(wp).and_then(|p| crate::styles::load_library(&p).ok()).unwrap_or_default();
-        let Some(st) = lib.into_iter().find(|s| s.name.eq_ignore_ascii_case(&name)) else { return err("Style not found") };
-        crate::styles::merge_styles(&mut wp.ed().doc, vec![st], false);
+        let lib = crate::styles_ui::default_library(wp).and_then(|p| crate::styles::load_library_with(&p).ok()).unwrap_or_default();
+        let Some(st) = lib.styles.iter().find(|s| s.name.eq_ignore_ascii_case(&name)).cloned() else { return err("Style not found") };
+        crate::styles::merge_library(wp, crate::styles::Library { styles: vec![st], ..lib }, false);
     }
     let name = wp.ed_ref().doc.styles.iter().find(|s| s.name.eq_ignore_ascii_case(&name)).map(|s| s.name.clone()).unwrap_or(name);
     crate::styles_ui::style_on(wp, &name);
@@ -857,7 +869,7 @@ fn envelope_begin(wp: &mut Wp, merge: bool) -> R {
         }
     };
     wp.ed().block_anchor = None;
-    let ret = wp.settings.envelope_return.replace('|', "\n");
+    let ret = crate::settings::unpack_lines(&wp.settings.envelope_return);
     ENV.with(|e| *e.borrow_mut() = Env { on: true, ret, mail: crate::comments::text_to_els(&mail), ..Default::default() });
     wp.after_edit();
     ok()
@@ -923,7 +935,7 @@ fn envelope_end(wp: &mut Wp, how: i64) -> R {
     e.insert_els(&page);
     wp.after_edit();
     if env.save_return {
-        let keep = env.ret.replace('\n', "|");
+        let keep = crate::settings::pack_lines(&env.ret);
         return setting(wp, move |s| s.envelope_return = keep);
     }
     ok()
@@ -1862,9 +1874,9 @@ pub const CMDS: &[(&str, H)] = &[
     // the styles of a file come into the document (those of the same name are replaced)
     ("StyleRetrieve", |wp, a| {
         let p = crate::mac6c::file_path(wp, &a.s(0))?;
-        match crate::styles::load_library(&p) {
+        match crate::styles::load_library_with(&p) {
             Ok(lib) => {
-                crate::styles::merge_styles(&mut wp.ed().doc, lib, true);
+                crate::styles::merge_library(wp, lib, true);
                 modified(wp)
             }
             Err(e) => err(&format!("File not found — {} ({e})", a.s(0))),
@@ -1876,7 +1888,7 @@ pub const CMDS: &[(&str, H)] = &[
             return err(INVALID);
         }
         let p = crate::mac6c::file_path(wp, &name)?;
-        match crate::styles::save_library(&p, &wp.ed_ref().doc.styles) {
+        match crate::styles::save_library_with(&p, &wp.ed_ref().doc.styles, &wp.ed_ref().doc) {
             Ok(()) => ok(),
             Err(e) => err(&e.to_string()),
         }
@@ -2157,7 +2169,7 @@ pub const CMDS: &[(&str, H)] = &[
         ok()
     }),
     ("MergeEnvelope", |wp, a| {
-        let ret = wp.settings.envelope_return.replace('|', "\n");
+        let ret = crate::settings::unpack_lines(&wp.settings.envelope_return);
         crate::merge::merge62::set_opts(|o| {
             if !a.on(0, true) {
                 o.envelope = None;

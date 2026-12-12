@@ -101,10 +101,18 @@ fn dot_leader_character_and_spaces() {
     let leader = |f: Option<Fmt>| {
         let d = doc([f.map(c).into_iter().collect(), text("aa"), vec![El::Code(Code::FlushRightDot)], text("b")].concat());
         let l = layout(&d, &MonoMetrics);
-        (l.lines[0].cells.iter().map(|x| x.ch).collect::<String>(), crate::page::build_pages(&d, &l, &MonoMetrics))
+        // (the line as the screen shows it, blank columns too)
+        let mut row = vec![' '; 90];
+        for x in &l.lines[0].cells {
+            row[x.col as usize] = x.ch;
+        }
+        (row.iter().collect::<String>().trim().to_string(), crate::page::build_pages(&d, &l, &MonoMetrics))
     };
+    // (5.1 interface: the dots on the columns real 5.1 uses)
+    crate::dlg::set(false);
+    // without the code: a dot and a blank, as real 5.1 and 6.2 (round 2.0.10)
     let (plain, _) = leader(None);
-    assert!(plain.contains("....") && !plain.contains(". ."), "{plain}");
+    assert!(plain.contains(". . . .") && !plain.contains(".."), "{plain}");
     let (dash, pages) = leader(Some(Fmt::DotLeader { ch: '-', spaces: 1 }));
     assert!(dash.contains("- - - -") && !dash.contains('.') && !dash.contains("--"), "{dash}");
     // the dash before the text that is flush right stands a column before it
@@ -114,7 +122,7 @@ fn dot_leader_character_and_spaces() {
     assert!(run.text.len() > 10 && run.text.iter().all(|x| *x == '-'));
     assert!(run.adv.iter().all(|w| *w == 240));
     let (wide, _) = leader(Some(Fmt::DotLeader { ch: '*', spaces: 2 }));
-    assert!(wide.contains("*  *  *") && wide.ends_with("*b"), "{wide}");
+    assert!(wide.contains("*  *  *") && wide.ends_with("*  b"), "{wide}");
 }
 
 #[test]

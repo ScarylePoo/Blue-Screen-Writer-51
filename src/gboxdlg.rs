@@ -42,7 +42,7 @@ pub fn boxes_menu() -> Box<dyn Screen> {
         // (the box Counters with the counters of the five kinds of box)
         2 => Some(crate::counters::screen_at(wp, "Figure Box", 1)),
         3 => Some(crate::gfxui::box_styles(wp)),
-        _ => Some(MenuLine::new(&KINDS62, |wp, k| Some(crate::gfxui::options_screen(wp, BoxKind::from_idx(k)))).title62("Box Options") as Box<dyn Screen>),
+        _ => Some(MenuLine::new(&KINDS62, |wp, k| Some(crate::boxopt62::options_box(wp, BoxKind::from_idx(k)))).title62("Box Options") as Box<dyn Screen>),
     })
     .title62("Graphics Boxes")
 }

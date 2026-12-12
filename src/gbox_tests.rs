@@ -883,10 +883,9 @@ fn gbox_wp6_write_and_read_back() {
     d.els.push(El::Code(Code::GBox(Box::new(GBox { contents: Contents::Empty, ..new_from_style(&d, WATERMARK).unwrap() }))));
     let (bytes, lost) = crate::fmt_wp6w::report(&d);
     assert!(lost.is_empty(), "{lost:?}");
-    // (for opening it in the real 6.2)
-    if std::path::Path::new("test-out/g3/box").is_dir() {
-        let _ = std::fs::write("test-out/g3/box/G3BW.WPD", &bytes);
-    }
+    // (for opening it in the real 6.2: in the temp folder, never in the
+    // project, where another test compares the files)
+    let _ = std::fs::write(std::env::temp_dir().join("bsw51_G3BW.WPD"), &bytes);
     let want = gb(&d);
     let got = gb(&crate::fmt_wp6::read(&bytes).unwrap());
     assert_eq!(got.len(), want.len());

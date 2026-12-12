@@ -161,6 +161,7 @@ Each group gives the keys of both interfaces in its heading line.
 | [Center] | Centred line | **Shift-F6** |
 | [Flsh Rgt] | Flush right | **Alt-F6** |
 | [Dot Flsh Rgt] | Flush right with dot leader | **Alt-F6** twice |
+| [Dot Center] | Centred with dot leader (5.1 shows it as [Center]) | **Shift-F6** twice |
 | [Block] | Where the Block starts, while Block is on. It is not a code in the document. | **Alt-F4** or **F12** |
 
 ### Attributes and fonts
@@ -182,10 +183,10 @@ Each group gives the keys of both interfaces in its heading line.
 | [SUBSCPT] [subscpt] | Subscript |
 | [FINE] [fine], [SMALL] [small] | Fine, small print |
 | [LARGE] [large], [VRY LARGE] [vry large], [EXT LARGE] [ext large] | Large, very large, extra large print |
-| [HIDDEN] [hidden] | Hidden Text *(6)* (5.1: **Ctrl-F8**, **6**, **1**; 6.2: **Ctrl-F8**, **6**) |
+| [HIDDEN] [hidden] | Hidden Text *(6)* (5.1: **Ctrl-F8**, **6**, **1**; 6.2: **Font**, **Hidden Text** on the menu bar) |
 | [Font:Times New Roman 12pt] | Base font change (5.1: **Ctrl-F8**, **4**; 6.2: **Ctrl-F8**, **1**) |
-| [Color:Red] | Print Color for the text that follows (5.1: **Ctrl-F8**, **5**; 6.2: **Ctrl-F8**, **8**) |
-| [Drop Cap:3] [Drop Cap:3,Margin] | Drop Cap *(6)*: the first letter of the paragraph is 3 lines high, in the text or in the margin (5.1: **Ctrl-F8**, **6**, **3**; 6.2: **Ctrl-F8**, **7**) |
+| [Color:Red] | Print Color for the text that follows (5.1: **Ctrl-F8**, **5**; 6.2: **Ctrl-F8**, **C** Color..., or **Font**, **Print Color** on the menu bar) |
+| [Drop Cap:3] [Drop Cap:3,Margin] | Drop Cap *(6)*: the first letter of the paragraph is 3 lines high, in the text or in the margin (5.1: **Ctrl-F8**, **6**, **3**; 6.2: **Shift-F8**, **6**, **8** Drop Cap, or **Font**, **Drop Cap** on the menu bar) |
 | [Drop Cap Def:BOLD] [Drop Cap Def:2 Chars;Arial;BOLD;50% in Margin;No Wrap] | Drop Cap options *(6)*: what differs from a plain drop cap (characters or First Word, font, attributes, percent in the margin, no wrap). `Default` when nothing differs. (5.1: **Ctrl-F8**, **6**, **3**, **5**) |
 
 ### Line format

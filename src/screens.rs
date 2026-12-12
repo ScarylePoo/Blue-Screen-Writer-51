@@ -547,7 +547,7 @@ impl MenuLine {
                         let w = |e: &[crate::dlg::Entry]| e.iter().map(|e| dlg::width(e.1)).max().unwrap_or(0);
                         (s.max(subs.len() - s), w(&subs[..s]) + 5 + w(&subs[s..]))
                     }
-                    None => (subs.len(), subs.iter().map(|s| dlg::width(s.1)).max().unwrap_or(0)),
+                    None => (subs.len(), subs.iter().map(|s| dlg::width(s.1)).max().unwrap_or(0).max(width62(title, c))),
                 }),
                 _ => (0, 0),
             }
@@ -674,7 +674,7 @@ impl MenuLine {
         }
         // (6.2's Graphics box: Retrieve Image, Shift-F10, at the left)
         if title == "Graphics" {
-            crate::dlg::key_button(wp, g, bx + 1, by, "Retrieve ~Image...", "Shft+F10", false, Some(crate::ui::HitAction::Input(Input::Func(Func::Retrieve))));
+            crate::dlg::key_button(wp, g, bx + 2, by, "Retrieve ~Image...", "Shft+F10", false, Some(crate::ui::HitAction::Input(Input::Func(Func::Retrieve))));
         }
         g.cursor = focus_at.or(Some(at));
         true
@@ -803,6 +803,16 @@ const ITEM_HIT: usize = 1 << 22;
 /// title, group key, the first entry of the second column): Mark, 1 Mark
 /// Text (Index, ToA | Cross-Reference).
 const SPLIT62: [(&str, char, usize); 1] = [("Mark", '1', 3)];
+
+/// The groups of a 6.2 box that 6.2 sets wider than their entries (box
+/// title, group key, width of the entries' column), as measured on the
+/// real 6.2: Graphics, 55 columns wide, its line between the columns
+/// where 6.2 has it.
+const WIDTH62: [(&str, char, usize); 3] = [("Graphics", '1', 17), ("Graphics", '2', 17), ("Graphics", '3', 19)];
+
+fn width62(title: &str, c: char) -> usize {
+    WIDTH62.iter().find(|w| w.0 == title && w.1 == c).map_or(0, |w| w.2)
+}
 
 fn split62(title: &str, c: char) -> Option<usize> {
     SPLIT62.iter().find(|s| s.0 == title && s.1 == c).map(|s| s.2)
@@ -960,6 +970,11 @@ impl Screen for MenuLine {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        #[cfg(test)]
+        if crate::dlg::on() {
+            let title = if self.title62.is_empty() { self.prefix.trim().trim_end_matches(':') } else { self.title62.as_str() };
+            crate::dlg::note_answers(title, (0..self.items.len()).map(|k| crate::dlg::answer(self.key_of(k), &self.items[k])).collect(), (0..self.items.len()).map(|k| self.key_of(k)).collect());
+        }
         if crate::dlg::on() && self.draw_bands(wp, g) {
             return;
         }
@@ -1092,6 +1107,13 @@ impl Screen for ExitAll {
     }
     fn real_colors(&self) -> bool {
         self.0.real_colors()
+    }
+    // (View Document under Print zooms with Ctrl-+ and the wheel: issue 23)
+    fn zoom(&mut self, wp: &mut Wp, delta: i32) -> bool {
+        self.0.zoom(wp, delta)
+    }
+    fn wheel(&mut self, wp: &mut Wp, n: i32) -> bool {
+        self.0.wheel(wp, n)
     }
 }
 

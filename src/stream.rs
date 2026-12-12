@@ -111,6 +111,8 @@ pub fn code_to_str(c: &Code) -> String {
         Code::DblIndent => "DInd".into(),
         Code::MarRel => "MRel".into(),
         Code::Center => "Ctr".into(),
+        // (an earlier version reads it as [Center])
+        Code::CenterDot => "Ctr|D".into(),
         Code::FlushRight => "FlR".into(),
         Code::HardSpace => "HSp".into(),
         Code::HardHyphen => "HHy".into(),
@@ -259,6 +261,7 @@ pub fn str_to_code(s: &str) -> Option<Code> {
         "Ind" => Code::Indent,
         "DInd" => Code::DblIndent,
         "MRel" => Code::MarRel,
+        "Ctr" if p(1) == "D" => Code::CenterDot,
         "Ctr" => Code::Center,
         "FlR" => Code::FlushRight,
         "HSp" => Code::HardSpace,
@@ -488,9 +491,11 @@ pub(crate) fn els_to_string(els: &[El]) -> String {
     s.lines().filter(|l| !l.starts_with('#')).collect::<Vec<_>>().join("\n")
 }
 
+/// (a text inside a code: read as it is; the document it belongs to is
+/// made to fit its styles once, as a whole, `read`)
 pub(crate) fn string_to_els(s: &str) -> Vec<El> {
     let full = format!("#WPSTREAM 1\n{s}");
-    read(&full).map(|d| d.els).unwrap_or_default()
+    read_raw(&full).map(|d| d.0.els).unwrap_or_default()
 }
 
 /// Serialise: one record per line. `t<text>` for runs of characters,
@@ -534,8 +539,10 @@ pub fn write(doc: &Document) -> String {
     for b in &doc.box_styles {
         out.push_str(&format!("#bstyle|{}\n", crate::gbox::style_to_str(b)));
     }
+    // (each with its own name behind it: the mark of a file whose borders
+    // name the style they use, `Deco::style`)
     for (n, d) in &doc.deco_defs {
-        out.push_str(&format!("#bdef|{}|{}\n", esc(n), crate::linefill::deco_to_str(d)));
+        out.push_str(&format!("#bdef|{}|{}\n", esc(n), crate::linefill::deco_to_str(&crate::linefill::Deco { style: Some(crate::linefill::style_ref(n)), ..*d })));
     }
     for (n, f) in &doc.fill_defs {
         out.push_str(&format!("#fdef|{}|{}\n", esc(n), crate::linefill::fill_to_str(*f)));
@@ -725,12 +732,25 @@ fn has_fixed_height(els: &[El]) -> bool {
     els.iter().any(|e| matches!(e, El::Code(Code::TblX(crate::tables::tblx::TblX::Row(x))) if x.height.is_some()))
 }
 
+/// A document of this program's own format, read: made to fit its own
+/// styles once, as a whole (`linefill::after_load`).
 pub fn read(s: &str) -> Option<Document> {
+    let (mut d, named) = read_raw(s)?;
+    crate::linefill::after_load(&mut d, !named);
+    Some(d)
+}
+
+/// The same read exactly as written (recovery copies, history, texts
+/// inside codes); with it, whether the file's border styles name
+/// themselves (written by 2.0.10 or later).
+pub fn read_raw(s: &str) -> Option<(Document, bool)> {
     let mut lines = s.lines();
     if lines.next()? != "#WPSTREAM 1" {
         return None;
     }
     let mut d = Document::new();
+    // (the border styles name themselves: written by 2.0.10 or later)
+    let mut named = false;
     for line in lines {
         if let Some(rest) = line.strip_prefix("#init|") {
             let p: Vec<&str> = rest.split('|').collect();
@@ -755,7 +775,10 @@ pub fn read(s: &str) -> Option<Document> {
             }
         } else if let Some(rest) = line.strip_prefix("#bdef|") {
             if let Some((n, v)) = rest.split_once('|') {
-                d.deco_defs.extend(crate::linefill::deco_from_str(v).map(|x| (unesc(n), x)));
+                if let Some(x) = crate::linefill::deco_from_str(v) {
+                    named |= x.style.is_some();
+                    d.deco_defs.push((unesc(n), x.look()));
+                }
             }
         } else if let Some(rest) = line.strip_prefix("#fdef|") {
             if let Some((n, v)) = rest.split_once('|') {
@@ -792,7 +815,7 @@ pub fn read(s: &str) -> Option<Document> {
     if has_fixed_height(&d.els) {
         fixed_heights(&mut d.els, false);
     }
-    Some(d)
+    Some((d, named))
 }
 
 #[cfg(test)]

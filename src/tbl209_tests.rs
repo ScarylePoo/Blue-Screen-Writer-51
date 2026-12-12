@@ -356,15 +356,16 @@ fn color_selection_as_6_2_with_shade() {
         assert!(s.contains(w), "no {w} in\n{s}");
     }
     assert!(focused(&wp, "Black"), "{s}");
-    // Down to Red; Tab into Shade, 50, Enter, Close
+    // Down to Red; 2 Shade, 50, Enter: the focus back on the list (as
+    // measured on 6.2), where Enter (or 1) selects
     f(&mut wp, F::Down, 1);
-    assert!(screen(&wp).contains("Red      255"), "{}", screen(&wp));
-    f(&mut wp, F::Tab, 1);
-    keys(&mut wp, "50");
+    assert!(screen(&wp).contains("Red        255"), "{}", screen(&wp));
+    keys(&mut wp, "250");
     f(&mut wp, F::Enter, 1);
     let s = screen(&wp);
-    assert!(s.contains("Shade (% of Color):  50") && s.contains("Green    128"), "{s}");
-    assert!(focused(&wp, "Close     Cancel"), "{s}");
+    assert!(s.contains("Shade (% of Color):  50") && s.contains("Green      128"), "{s}");
+    assert!(focused(&wp, "│Red  ") || focused_at(&wp, "│Red  ", 1), "{s}");
+    assert!(s.contains("1.→Select"), "{s}");
     f(&mut wp, F::Enter, 1);
     assert!(screen(&wp).contains("2. Foreground Color...     Red 50%"), "{}", screen(&wp));
     assert_eq!(cell_fill(&wp).and_then(|f| f.fg), Some((255, 128, 128)));
@@ -393,6 +394,32 @@ fn color_selection_as_6_2_with_shade() {
     keys(&mut wp, "c");
     let s = screen(&wp);
     assert!(dlg::parens() && s.contains("( Close )") && s.contains("(Cancel)") && !s.contains("(Graphics Mode)"), "{s}");
+    dlg::set(false);
+}
+
+/// Review 2B 9, measured on 6.2: `1` on a button of Color Selection puts
+/// the focus on the list (it does not select); after Shade, Enter puts it
+/// back on the list, so that the habit 2, 50, Enter, 1 selects the shade.
+#[test]
+fn color_selection_one_after_shade_selects() {
+    let mut wp = edit(3, 2);
+    keys(&mut wp, "6f1");
+    f(&mut wp, F::Down, 2);
+    f(&mut wp, F::Enter, 1);
+    keys(&mut wp, "c");
+    f(&mut wp, F::Down, 2);
+    keys(&mut wp, "250");
+    f(&mut wp, F::Enter, 1);
+    keys(&mut wp, "1");
+    assert!(!screen(&wp).contains("═ Color Selection ═"), "{}", screen(&wp));
+    assert_eq!(cell_fill(&wp).and_then(|f| f.fg), Some((128, 255, 128)));
+    // on a button: 1 goes to the list, the box stays
+    keys(&mut wp, "c");
+    f(&mut wp, F::Tab, 1);
+    assert!(focused(&wp, "Close     Cancel"), "{}", screen(&wp));
+    keys(&mut wp, "1");
+    assert!(screen(&wp).contains("═ Color Selection ═") && screen(&wp).contains("1.→Select"), "{}", screen(&wp));
+    f(&mut wp, F::Esc, 1);
     dlg::set(false);
 }
 

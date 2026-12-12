@@ -35,6 +35,14 @@ struct Start {
     doc: usize,
     subs: usize,
     settings: Option<crate::settings::Settings>,
+    /// the document's own line and border styles: a change of them inside
+    /// the box stays when it is cancelled (as in 6.2), and the text that
+    /// comes back is made to fit them (`back`)
+    defs: (Vec<crate::linefill::LineDef>, Vec<(String, crate::linefill::Deco)>),
+    /// where the changes of those styles stood (`linefill::events_mark`),
+    /// and how often Undo had been dropped for them (`border62::CLEARS`)
+    mark: usize,
+    clears: usize,
 }
 
 /// The settings of a document outside its text that a Format box changes.
@@ -74,7 +82,16 @@ impl Start {
             doc: wp.cur,
             subs: sub_editors(wp),
             settings: settings.then(|| wp.settings.clone()),
+            defs: (e.doc.line_defs.clone(), e.doc.deco_defs.clone()),
+            mark: crate::linefill::events_mark(),
+            clears: crate::border62::CLEARS.with(|c| c.get()),
         }
+    }
+
+    /// Were the document's own styles changed in the box?
+    fn defs_changed(&self, wp: &Wp) -> bool {
+        let d = &wp.ed_ref().doc;
+        d.line_defs != self.defs.0 || d.deco_defs != self.defs.1
     }
 
     /// Still the document the box started on (no sub-editor opened or
@@ -86,13 +103,29 @@ impl Start {
     /// The text, the cursor, Undo and Redo and the mark of a changed
     /// document back to where the box started.
     fn back(&self, wp: &mut Wp) {
+        let defs = self.defs_changed(wp);
+        let evs = crate::linefill::events_since(self.mark);
+        let cleared = crate::border62::CLEARS.with(|c| c.get()) != self.clears;
         let e = wp.ed();
         e.undo_restore(self.log.clone());
         if e.doc.els != self.els {
             e.doc.els = self.els.clone();
         }
+        // (styles changed in the box stay: the text back has the changes
+        // they made to the codes, made again by what the styles are; Undo
+        // keeps no step from before them only if a change dropped them or
+        // the text back changed: a style made or changed that no code
+        // uses keeps them)
+        let mut drop = cleared;
+        if defs || !evs.is_empty() {
+            crate::linefill::replay_text(&mut e.doc, &evs);
+            drop |= e.doc.els != self.els;
+        }
+        if drop {
+            e.undo_restore(Default::default());
+        }
         e.cursor = self.cursor.min(e.doc.els.len());
-        e.modified = self.modified;
+        e.modified = self.modified || defs;
         e.relayout();
     }
 
@@ -116,7 +149,8 @@ impl Start {
             wp.after_edit();
         }
         // (after_edit may mark the document changed: it is as it was)
-        wp.ed().modified = self.modified || codes;
+        let defs = self.defs_changed(wp);
+        wp.ed().modified = self.modified || codes || defs;
     }
 
     /// OK: what changed in the text is one step for Undo; the document
@@ -127,7 +161,7 @@ impl Start {
         }
         let e = wp.ed_ref();
         let (now, cur) = (e.doc.els.clone(), e.cursor);
-        let other = Meta::of(&e.doc) != self.meta || e.doc.initial_codes != self.initial_codes;
+        let other = Meta::of(&e.doc) != self.meta || e.doc.initial_codes != self.initial_codes || self.defs_changed(wp);
         self.back(wp);
         if now == self.els {
             let e = wp.ed();
@@ -902,20 +936,15 @@ fn tables62() -> Box<dyn Screen> {
 
 // =============================================================== Graphics
 
-/// Alt-F9, 2 Graphics Lines in the 6.2 interface: Create and Edit as
-/// before, and Styles (the document's own line styles).
+/// Alt-F9, 2 Graphics Lines in the 6.2 interface: Create (the box Create
+/// Graphics Line, either direction), Edit (Select Graphics Line To Edit),
+/// Styles (the document's own line styles), as 6.2 has them (gline62.rs).
 pub fn lines62() -> Box<dyn Screen> {
     use crate::screens::MenuLine;
-    MenuLine::new(&["Create ~Horizontal...", "Create ~Vertical...", "Edit H~orizontal...", "Edit V~ertical...", "St~yles..."], |wp, k| {
-        if k == 4 {
-            return Some(crate::linefill_ui::line_styles_screen(wp));
-        }
-        // (the line screen of Create Line, chosen there)
-        let mut s = crate::gfxui::line_menu();
-        match s.input(wp, &Input::Char(char::from(b'1' + k as u8))) {
-            Outcome::Replace(n) | Outcome::Push(n) => Some(n),
-            _ => None,
-        }
+    MenuLine::new(&["~Create...", "~Edit...", "St~yles..."], |wp, k| match k {
+        0 => Some(crate::gline62::line_box(wp, None)),
+        1 => Some(crate::gline62::select_box(wp)),
+        _ => Some(crate::linefill_ui::line_styles_screen(wp)),
     })
     .title62("Graphics Lines")
 }
@@ -924,15 +953,14 @@ pub fn lines62() -> Box<dyn Screen> {
 /// Styles (a border made and saved under a name of the document's own).
 pub fn borders62() -> Box<dyn Screen> {
     use crate::screens::MenuLine;
+    // (the boxes of 6.2: Create Paragraph Border..., Border Styles; border62.rs)
     MenuLine::new(&["~Paragraph...", "P~age...", "~Column...", "~Styles..."], |wp, k| {
-        if k == 3 {
-            return Some(crate::linefill_ui::deco_screen(wp, "Border Styles", Default::default(), Rc::new(|_, _| {})));
-        }
-        let mut s = crate::borders::menu();
-        match s.input(wp, &Input::Char(char::from(b'1' + k as u8))) {
-            Outcome::Replace(n) | Outcome::Push(n) => Some(n),
-            _ => None,
-        }
+        Some(match k {
+            0 => crate::border62::para_box(wp),
+            1 => crate::border62::page_box(wp),
+            2 => crate::border62::col_box(wp),
+            _ => crate::border62::styles_box(wp),
+        })
     })
     .title62("Borders")
 }

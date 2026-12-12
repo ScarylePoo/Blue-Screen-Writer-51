@@ -138,8 +138,8 @@ fn line_obj(e: &Editor, idx: usize, gl: &GLine) -> Option<Obj> {
         let body = ph - t - b;
         let len = if gl.valign == 0 || gl.length <= 0 { body } else { gl.length };
         let x = match gl.halign {
-            0 => l - 100 - gl.width,
-            1 => pw - r + 100,
+            0 => l - gl.margin_gap() - gl.width,
+            1 => pw - r + gl.margin_gap(),
             2 => l + avail / 2 - gl.width / 2,
             _ => gl.x,
         };

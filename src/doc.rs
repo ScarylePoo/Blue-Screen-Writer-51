@@ -629,6 +629,9 @@ pub enum Code {
     /// Flush right with dot leader (`[Dot Flsh Rgt]`), used by generated
     /// tables of contents/lists/indexes.
     FlushRightDot,
+    /// Centre with dot leader (`[Dot Center]`: Shift-F6 twice, as in 5.1
+    /// and 6.2): the dots from the margin up to the centred text.
+    CenterDot,
 }
 
 /// Mark Text codes (WP 5.1 Alt-F5; WP 5.x group 0xD7 / 0x9B).
@@ -921,6 +924,10 @@ pub struct Document {
     /// On the editing screen of a note: its number as the `[Note Num]`
     /// code in it shows it.  Never written into a file.
     pub note_label: String,
+    /// Which document this is while the program runs (what was copied
+    /// or cut knows where it came from: carry.rs); a note's text has the
+    /// key of its document.  Never written into a file.
+    pub key: crate::carry::DocKey,
 }
 
 /// A new random-enough 128-bit id as 32 hex digits.

@@ -190,6 +190,7 @@ pub fn takes_room(e: &El) -> bool {
                 | Code::HardHyphen
                 | Code::SoftHyphen
                 | Code::Center
+                | Code::CenterDot
                 | Code::FlushRight
                 | Code::FlushRightDot
                 | Code::Merge(_)

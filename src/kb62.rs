@@ -494,7 +494,9 @@ mod tests {
     fn boxed(map: bool) -> (Wp, PathBuf) {
         let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
         crate::dlg::set(true);
-        let p = std::env::temp_dir().join(format!("bsw51-kb62-{}-{map}", std::process::id())).join("X.WPK");
+        // (a folder of its own for every test: the tests run side by side, each on its thread, and each removes its folder)
+        let t: String = format!("{:?}", std::thread::current().id()).chars().filter(|c| c.is_ascii_digit()).collect();
+        let p = std::env::temp_dir().join(format!("bsw51-kb62-{}-{map}-{t}", std::process::id())).join("X.WPK");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         let mut wp = Wp::new(80, 25);
         wp.push(if map { KbMap::open(&p, defs()) } else { KbEdit::open(&p, defs()) });

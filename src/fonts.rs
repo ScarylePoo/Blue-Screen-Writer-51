@@ -430,7 +430,17 @@ impl FontList {
     pub fn new(current: FontSpec) -> FontList {
         let names = crate::fontsetup::visible(families(), &current.name);
         let sel = names.iter().position(|n| n.eq_ignore_ascii_case(&current.name)).unwrap_or(0);
-        FontList { names, sel, top: sel.saturating_sub(5), current, search: None, set_initial: false, all_new: false }
+        FontList { names, sel, top: usize::MAX, current, search: None, set_initial: false, all_new: false }
+    }
+
+    /// The first name shown (`usize::MAX` in `top`: not yet placed).  5.1
+    /// opens with the current font on the last row of the list.
+    fn top_for(&self, vis: usize) -> usize {
+        match self.top {
+            usize::MAX if crate::dlg::on() => self.sel.saturating_sub(5),
+            usize::MAX => (self.sel + 1).saturating_sub(vis.max(1)),
+            t => t,
+        }
     }
 
     fn choose(&self, wp: &mut Wp) -> Outcome {
@@ -438,9 +448,15 @@ impl FontList {
         let cur = self.current.size_cpt as f64 / 100.0;
         let initial = self.set_initial;
         let all_new = self.all_new;
-        Outcome::Replace(Prompt::new("Point size:", &format!("{cur}"), move |wp, s| {
+        // 5.1 asks for the size under the list, which stays on the screen
+        // until a size is given; Cancel goes back to the list (6.2: the
+        // box of the size alone)
+        let stay = !crate::dlg::on();
+        let base = wp.screens.len();
+        let mut prompt = Prompt::new("Point size:", &format!("{cur}"), move |wp, s| {
             let s = s?;
             let pts: f64 = s.trim().trim_end_matches("pt").replace(',', ".").parse().ok()?;
+            // (real 5.1 wraps a size above 1310 pt around; here such a size is refused)
             if !(1.0..=999.0).contains(&pts) {
                 return None;
             }
@@ -455,10 +471,43 @@ impl FontList {
             } else {
                 wp.ed().insert_format(crate::doc::Code::Font(f));
             }
+            // (the list under the prompt goes with it)
+            if stay && wp.screens.len() == base + 1 {
+                wp.screens.remove(base);
+            }
             wp.after_edit();
             None
-        }))
+        });
+        if stay {
+            // (5.1: the cursor on the first digit; F7 takes the size as Enter does)
+            prompt.pos = 0;
+            Outcome::Push(Box::new(SizePrompt(prompt)))
+        } else {
+            Outcome::Replace(prompt)
+        }
         .into_with(wp)
+    }
+}
+
+/// 5.1's "Point size:" under the font list: F7 answers it as Enter does.
+struct SizePrompt(Box<Prompt>);
+
+impl Screen for SizePrompt {
+    fn kind(&self) -> crate::ui::ScreenKind {
+        self.0.kind()
+    }
+    fn take_text(&mut self, s: &str) -> bool {
+        self.0.take_text(s)
+    }
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        // (as in real 5.1: the first character typed replaces the size;
+        // after Backspace, Del or an arrow it is put in at the cursor:
+        // Backspace then 4 makes 412 of 12)
+        let i = if *i == Input::Func(Func::Exit) { Input::Func(Func::Enter) } else { i.clone() };
+        self.0.input(wp, &i)
+    }
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        self.0.draw(wp, g)
     }
 }
 
@@ -476,12 +525,17 @@ impl Screen for FontList {
         true
     }
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        // (the list stays where it is under the mouse: placed before the
+        // first click moves the bar, so that a double click takes the name
+        // clicked)
+        self.top = self.top_for(wp.rows.saturating_sub(4));
         self.sel = n.min(self.names.len().saturating_sub(1));
         if double { self.choose(wp) } else { Outcome::Keep }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let n = self.names.len().max(1);
         let vis = wp.rows.saturating_sub(4);
+        self.top = self.top_for(vis);
         if let Some(s) = &mut self.search {
             match i {
                 Input::Char(c) => {
@@ -494,6 +548,8 @@ impl Screen for FontList {
                 Input::Func(Func::Backspace) => {
                     s.pop();
                 }
+                // (5.1: Enter only ends the search; 1 Select then takes the font)
+                Input::Func(Func::Enter) if !crate::dlg::on() => self.search = None,
                 Input::Func(Func::Enter) => {
                     self.search = None;
                     return self.choose(wp);
@@ -508,8 +564,11 @@ impl Screen for FontList {
                 Input::Func(Func::PgUp) | Input::Func(Func::ScreenUp) => self.sel = self.sel.saturating_sub(vis),
                 Input::Char('1') | Input::Func(Func::Enter) => return self.choose(wp),
                 Input::Func(Func::SearchFwd) => self.search = Some(String::new()),
+                // (5.1: N Name search, then the name; no other letter does
+                // anything there, as in real 5.1)
+                Input::Char('n' | 'N') if !crate::dlg::on() => self.search = Some(String::new()),
                 Input::Func(Func::Exit) | Input::Func(Func::Cancel) | Input::Char('0') => return Outcome::Close,
-                Input::Char(c) if !c.is_ascii_digit() => {
+                Input::Char(c) if !c.is_ascii_digit() && crate::dlg::on() => {
                     // typing a name searches incrementally (Name Search)
                     let s = c.to_string();
                     let p = s.to_lowercase();
@@ -531,13 +590,28 @@ impl Screen for FontList {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let st = wp.theme.normal;
         g.clear(st);
-        g.text(0, 0, if self.all_new { "Initial Font (all new documents)" } else if self.set_initial { "Document Initial Font" } else { "Base Font" }, st);
+        // (5.1 as real 5.1 shows it: "Document: Initial Font"; the names at
+        // column 2 behind a `*` at column 0 for the current font, a bar of
+        // 62 columns on the chosen one, and the cursor at its start)
+        let five = !crate::dlg::on();
+        g.text(0, 0, if self.all_new { "Initial Font (all new documents)" } else if self.set_initial { if five { "Document: Initial Font" } else { "Document Initial Font" } } else { "Base Font" }, st);
         let vis = g.rows.saturating_sub(4);
-        for (r, name) in self.names.iter().enumerate().skip(self.top).take(vis) {
-            let y = 2 + r - self.top;
+        let top = self.top_for(vis);
+        let mut on_sel = None;
+        for (r, name) in self.names.iter().enumerate().skip(top).take(vis) {
+            let y = 2 + r - top;
             let mark = if name.eq_ignore_ascii_case(&self.current.name) { '*' } else { ' ' };
             let s = format!("{mark} {name}");
-            g.text(1, y, &s, if r == self.sel { wp.theme.block } else { st });
+            let look = if r == self.sel { wp.theme.block } else { st };
+            if five {
+                if r == self.sel {
+                    g.fill_row(y, 0, 62.min(g.cols), ' ', look);
+                    on_sel = Some(y);
+                }
+                g.text(0, y, &s, look);
+            } else {
+                g.text(1, y, &s, look);
+            }
             wp.hit(y, 0, g.cols, crate::ui::HitAction::Select(r));
         }
         if self.names.is_empty() {
@@ -545,11 +619,20 @@ impl Screen for FontList {
         }
         let fr = g.rows - 1;
         if let Some(s) = &self.search {
-            g.text(0, fr, &format!("(Name Search; Enter or arrows to Exit) {s}"), st);
+            if five {
+                // (what is typed at the left, the hint from column 38)
+                let c = g.text(0, fr, s, st);
+                g.text(38.max(c + 1), fr, "(Name Search; Enter or arrows to Exit)", st);
+            } else {
+                g.text(0, fr, &format!("(Name Search; Enter or arrows to Exit) {s}"), st);
+            }
         } else {
             let c = g.text_mn(0, fr, "1 ~Select; ~N Name search: ", st, wp.theme.bold);
             g.text(c, fr, "1", st);
             g.cursor = Some((c, fr));
+        }
+        if let Some(y) = on_sel {
+            g.cursor = Some((0, y));
         }
     }
 }
@@ -631,6 +714,221 @@ mod tests {
                 // the same letter plus a mark above or below it
                 assert!(a.width.abs_diff(b.width) <= 20 && a.height > b.height + 10, "{family} {accented}: {a:?} {b:?}");
             }
+        }
+    }
+
+    fn shown(wp: &Wp) -> String {
+        let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+        wp.draw(&mut g);
+        g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()).collect::<Vec<_>>().join("\n")
+    }
+
+    fn font_codes(wp: &Wp) -> Vec<FontSpec> {
+        wp.ed_ref().doc.els.iter().filter_map(|e| if let crate::doc::El::Code(crate::doc::Code::Font(f)) = e { Some(f.clone()) } else { None }).collect()
+    }
+
+    /// The 5.1 Base Font list as real 5.1 shows it (round 2.0.10): names at
+    /// column 2, `*` at column 0, the current font on the last row when the
+    /// list opens, the cursor at the start of the chosen row; Name Search
+    /// with what is typed at the left and the hint at column 38, Enter only
+    /// ends it; "Point size:" with the cursor on the first digit, and F7
+    /// takes the size as Enter does.
+    #[test]
+    fn base_font_list_as_in_51() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        crate::dlg::set(false);
+        let mut wp = Wp::new(80, 25);
+        let names: Vec<String> = (0..40).map(|k| format!("Font {k:02}")).collect();
+        let mut l = FontList::new(FontSpec { name: "Font 30".into(), size_cpt: 1200 });
+        l.names = names.clone();
+        l.sel = 30;
+        wp.push(Box::new(l));
+        let grid = |wp: &Wp| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            g
+        };
+        let s = shown(&wp);
+        let rows: Vec<&str> = s.lines().collect();
+        assert_eq!(rows[0], "Base Font");
+        assert_eq!(rows[2], "  Font 10");
+        assert_eq!(rows[22], "* Font 30", "{s}");
+        assert_eq!(rows[24], "1 Select; N Name search: 1");
+        let g = grid(&wp);
+        assert_eq!(g.cursor, Some((0, 22)));
+        assert!((0..62).all(|c| g.get(c, 22).unwrap().bg == wp.theme.block.bg) && g.get(62, 22).unwrap().bg != wp.theme.block.bg);
+        // Name Search: what is typed, the hint at column 38; Enter ends it only
+        wp.input(Input::Char('N'));
+        for c in "Font 0".chars() {
+            wp.input(Input::Char(c));
+        }
+        let s = shown(&wp);
+        assert_eq!(s.lines().nth(24).unwrap(), format!("Font 0{}(Name Search; Enter or arrows to Exit)", " ".repeat(32)));
+        assert_eq!(grid(&wp).cursor.map(|c| c.0), Some(0));
+        wp.input(Input::Func(Func::Enter));
+        assert_eq!(wp.screens.len(), 1);
+        assert_eq!(shown(&wp).lines().nth(24).unwrap(), "1 Select; N Name search: 1");
+        // 1 Select: the size asked with the cursor on its first digit; F7 takes it
+        wp.input(Input::Char('1'));
+        let g = grid(&wp);
+        assert!(shown(&wp).lines().nth(24).unwrap().starts_with("Point size: 12"));
+        assert_eq!(g.cursor, Some((12, 24)));
+        for c in "14".chars() {
+            wp.input(Input::Char(c));
+        }
+        wp.input(Input::Func(Func::Exit));
+        assert!(!wp.has_screens(), "{}", shown(&wp));
+        assert_eq!(font_codes(&wp), [FontSpec { name: "Font 00".into(), size_cpt: 1400 }]);
+    }
+
+    /// Issue 27: in 5.1 the font list stays on the screen while "Point
+    /// size:" is asked at its bottom; the size given, the screen it came
+    /// from is back; Cancel goes back to the list with nothing changed.
+    #[test]
+    fn point_size_is_asked_over_the_font_list() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        crate::dlg::set(false);
+        let mut wp = Wp::new(80, 25);
+        let list = |wp: &Wp, initial: bool| {
+            let mut l = FontList::new(wp.ed_ref().doc.init.font.clone());
+            l.names = vec!["Alpha Sans".into(), "Beta Serif".into()];
+            l.sel = 1;
+            l.top = 0;
+            l.set_initial = initial;
+            Box::new(l)
+        };
+        // Ctrl-F8 4 from the document
+        wp.push(list(&wp, false));
+        wp.input(Input::Func(Func::Enter));
+        let s = shown(&wp);
+        assert!(s.starts_with("Base Font") && s.contains("Beta Serif") && s.lines().last().unwrap().starts_with("Point size:"), "{s}");
+        // Cancel: the list again, nothing inserted
+        wp.input(Input::Func(Func::Cancel));
+        assert_eq!(wp.screens.len(), 1);
+        let s = shown(&wp);
+        assert!(s.starts_with("Base Font") && s.lines().last().unwrap().starts_with("1 Select"), "{s}");
+        assert!(font_codes(&wp).is_empty());
+        // a size not possible: the list again
+        wp.input(Input::Func(Func::Enter));
+        for c in "abc".chars() {
+            wp.input(Input::Char(c));
+        }
+        wp.input(Input::Func(Func::Enter));
+        assert_eq!(wp.screens.len(), 1);
+        assert!(font_codes(&wp).is_empty());
+        // 14: the font code, back in the document
+        wp.input(Input::Func(Func::Enter));
+        for c in "14".chars() {
+            wp.input(Input::Char(c));
+        }
+        wp.input(Input::Func(Func::Enter));
+        assert!(!wp.has_screens(), "{}", shown(&wp));
+        assert_eq!(font_codes(&wp), [FontSpec { name: "Beta Serif".into(), size_cpt: 1400 }]);
+        // from Format: Document (Initial Base Font): back there
+        wp.input(Input::Func(Func::Format));
+        wp.input(Input::Char('3'));
+        let under = shown(&wp);
+        assert!(under.contains("Format: Document"), "{under}");
+        wp.push(list(&wp, true));
+        wp.input(Input::Func(Func::Enter));
+        assert!(shown(&wp).starts_with("Document: Initial Font"), "{}", shown(&wp));
+        for c in "9".chars() {
+            wp.input(Input::Char(c));
+        }
+        wp.input(Input::Func(Func::Enter));
+        assert!(shown(&wp).contains("Format: Document"), "{}", shown(&wp));
+        assert_eq!(wp.ed_ref().doc.init.font, FontSpec { name: "Beta Serif".into(), size_cpt: 900 });
+        wp.close_menus();
+        // the 6.2 interface: the size box over the document, as before
+        crate::dlg::set(true);
+        wp.push(list(&wp, false));
+        wp.input(Input::Func(Func::Enter));
+        assert_eq!(wp.screens.len(), 1);
+        crate::dlg::set(false);
+    }
+
+    /// A 5.1 Base Font list of 40 names, the current font the 31st.
+    fn list51() -> (Wp, Vec<String>) {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        crate::dlg::set(false);
+        let mut wp = Wp::new(80, 25);
+        let mut names: Vec<String> = (0..38).map(|k| format!("Font {k:02}")).collect();
+        names.insert(20, "Noto Sans".into());
+        names.insert(30, "Times New Roman".into());
+        let mut l = FontList::new(FontSpec { name: "Times New Roman".into(), size_cpt: 1200 });
+        l.names = names.clone();
+        l.sel = 30;
+        wp.push(Box::new(l));
+        (wp, names)
+    }
+
+    fn keys(wp: &mut Wp, s: &str) {
+        for c in s.chars() {
+            wp.input(match c {
+                '\n' => Input::Func(Func::Enter),
+                '\u{8}' => Input::Func(Func::Backspace),
+                '\u{7f}' => Input::Func(Func::Del),
+                c => Input::Char(c),
+            });
+        }
+    }
+
+    /// Second review of 2.0.10, findings 4 and 5, measured on real 5.1
+    /// (Ctrl-F8 4, the font list with Times New Roman current at 12pt):
+    /// a letter other than N does nothing; N, the name, Enter ends Name
+    /// Search, then "14" is 1 Select and 4 for the size: 4pt; at "Point
+    /// size: 12" the first character typed replaces the size ("14": 14pt),
+    /// Backspace then 4 puts the 4 in front (412pt), Del takes the 1 (2pt),
+    /// "abc" and a size above 999 go back to the list with nothing done.
+    #[test]
+    fn base_font_keys_as_real_51() {
+        let size = |seq: &str| -> (Vec<FontSpec>, bool) {
+            let (mut wp, _) = list51();
+            keys(&mut wp, seq);
+            (font_codes(&wp), wp.has_screens())
+        };
+        let times = |cpt| FontSpec { name: "Times New Roman".into(), size_cpt: cpt };
+        // letters do nothing; Enter selects the font of the bar
+        assert_eq!(size("times\n14\n"), (vec![times(1400)], false));
+        assert_eq!(size("xyz\n\n"), (vec![times(1200)], false));
+        // N, the name, Enter, then 14 Enter
+        assert_eq!(size("ntimes\n14\n"), (vec![times(400)], false));
+        assert_eq!(size("nnoto\n\n\n"), (vec![FontSpec { name: "Noto Sans".into(), size_cpt: 1200 }], false));
+        assert_eq!(size("1\u{8}4\n"), (vec![times(41200)], false));
+        assert_eq!(size("1\u{7f}\n"), (vec![times(200)], false));
+        assert_eq!(size("1abc\n"), (vec![], true));
+        assert_eq!(size("15000\n"), (vec![], true));
+        // the letter left the list where it was, the bar on the font
+        let (mut wp, _) = list51();
+        keys(&mut wp, "t");
+        let s = shown(&wp);
+        assert_eq!(s.lines().nth(24).unwrap(), "1 Select; N Name search: 1", "{s}");
+        assert_eq!(s.lines().nth(22).unwrap(), "* Times New Roman", "{s}");
+    }
+
+    /// Finding 3: the first click in the list does not make it jump, so
+    /// that a double click takes the name clicked (5.1 and 6.2).
+    #[test]
+    fn a_click_in_the_font_list_keeps_it_still() {
+        for on62 in [false, true] {
+            let (mut wp, names) = list51();
+            crate::dlg::set(on62);
+            let rows = |wp: &Wp| shown(wp).lines().map(str::to_string).collect::<Vec<_>>();
+            let before = rows(&wp);
+            let y = 5;
+            let name = before[y].trim_start_matches(['*', ' ']).to_string();
+            assert!(names.contains(&name), "{on62}: {}", before.join("\n"));
+            let col = if on62 { 4 } else { 3 };
+            wp.mouse(crate::ui::MouseKind::Down, col, y);
+            assert_eq!(rows(&wp)[2..20], before[2..20], "{on62}: the list moved");
+            wp.mouse(crate::ui::MouseKind::Double, col, y);
+            if !on62 {
+                keys(&mut wp, "\n");
+            } else {
+                wp.input(Input::Func(Func::Enter));
+            }
+            assert_eq!(font_codes(&wp).first().map(|f| f.name.clone()), Some(name), "{on62}: {}", shown(&wp));
+            crate::dlg::set(false);
         }
     }
 }

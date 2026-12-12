@@ -191,7 +191,16 @@ pub fn load(p: &Path) -> std::io::Result<Document> {
 /// the readable text found in them).
 pub fn load_bytes(p: &Path, bytes: &[u8], depth: u32) -> std::io::Result<Document> {
     match load_known(p, bytes, depth) {
-        Ok(d) => Ok(d),
+        Ok(mut d) => {
+            // (text among the codes that start a table: before the table)
+            if let Some(l) = crate::editor::lift_table_strays_doc(&d) {
+                d = l;
+            }
+            // (whatever the format: no line style number without its line
+            // style, no border naming a style it does not look like)
+            crate::linefill::settle_doc(&mut d);
+            Ok(d)
+        }
         Err(_) if depth == 0 => Ok(rescue_text(bytes)),
         Err(e) => Err(e),
     }
@@ -375,6 +384,10 @@ pub fn save(p: &Path, doc: &Document) -> std::io::Result<()> {
     // character it makes, any other overstrike as its last character)
     let flat = matches!(ext.as_str(), "txt" | "asc" | "rtf" | "odt" | "ott" | "fodt" | "htm" | "html" | "md" | "markdown").then(|| crate::ovrstk::flat_doc(doc)).flatten();
     let doc = flat.as_ref().unwrap_or(doc);
+    // (text among the codes that start a table, where some formats have no
+    // place for it: every format gets it before the table)
+    let lifted = crate::editor::lift_table_strays_doc(doc);
+    let doc = lifted.as_ref().unwrap_or(doc);
     match ext.as_str() {
         "txt" | "asc" => {
             let s = doc.plain_text(0, doc.len()).replace('\n', "\r\n");
@@ -406,10 +419,14 @@ pub fn save_text(p: &Path, doc: &Document, enc: crate::export::TextEnc) -> std::
     Ok(lost)
 }
 
-/// Block → Append to a file (adds to the end of a document).
-pub fn append(p: &Path, els: &[El]) -> std::io::Result<()> {
+/// Block → Append to a file (adds to the end of a document).  `from`:
+/// the document the text comes from: the line and border styles its codes
+/// use go into the file's (`carry::adopt_into`).
+pub fn append(p: &Path, els: &[El], from: &Document) -> std::io::Result<()> {
     let mut d = if p.exists() { load(p)? } else { Document::new() };
-    d.els.extend_from_slice(els);
+    let mut els = els.to_vec();
+    crate::carry::adopt_into(&mut d, &from.line_defs, &from.deco_defs, &mut els);
+    d.els.extend(els);
     save(p, &d)
 }
 

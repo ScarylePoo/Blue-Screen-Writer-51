@@ -5,6 +5,7 @@
 [→Indent←]
 [←Mar Rel]
 [Center]
+[Dot Center]
 [Flsh Rgt]
 [Dot Flsh Rgt]
 [ ]

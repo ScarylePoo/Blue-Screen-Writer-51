@@ -212,7 +212,7 @@ fn menu_boxes_have_the_numbers_of_6_2() {
     shows(F::ColumnsTable, "", &["Columns/Tables", "1. Columns...", "2. Tables", "3. Math", "4. Floating Cell", "5. Spreadsheet"]);
     shows(F::ColumnsTable, "1", &["Text Columns", "1. Column Type", "(■) Newspaper", "2. Number of Columns:", "3. Distance Between Columns:", "4. Line Spacing Between Rows:", "5. Column Borders...", " Off ", " Custom Widths... "]);
     shows(F::ColumnsTable, "11", &["1. (■) Newspaper", "2. ( ) Balanced Newspaper", "3. ( ) Parallel", "4. ( ) Parallel with Block Protect"]);
-    shows(F::ColumnsTable, "15", &["Column Border", "1. Border Style", "4. Lines"]);
+    shows(F::ColumnsTable, "15", &["Column Border", "1. Border Style", "3. Customize"]);
     // OK defines the columns and turns them on; Off ends them
     let mut wp = open(true, F::ColumnsTable, "11223");
     wp.input(Input::Func(F::Enter));
@@ -222,9 +222,14 @@ fn menu_boxes_have_the_numbers_of_6_2() {
     keys(&mut wp, "1f");
     assert!(has(&wp, |c| *c == Code::ColOff) && !wp.has_screens(), "{}", codes(&wp));
     // the border of the columns: a code in front of them
-    let mut wp = open(true, F::ColumnsTable, "1543");
-    wp.input(Input::Func(F::Exit));
-    wp.input(Input::Func(F::Exit));
+    // (Column Border, Customize, Lines, Select All: the second line style
+    // of the list, Single; then Close, OK of the border, OK of the columns)
+    let mut wp = open(true, F::ColumnsTable, "15321");
+    wp.input(Input::Func(F::Down));
+    wp.input(Input::Func(F::Enter));
+    for _ in 0..4 {
+        wp.input(Input::Func(F::Exit));
+    }
     assert!(codes(&wp).contains("[Col Border:All;Single][Col Def:Newspaper;2;"), "{}", codes(&wp));
     // Cancel leaves the text alone
     let mut wp = open(true, F::ColumnsTable, "1");
@@ -235,11 +240,15 @@ fn menu_boxes_have_the_numbers_of_6_2() {
     shows(F::ColumnsTable, "41", &["Floating cell formula"]);
     shows(F::ColumnsTable, "5", &["Spreadsheet", "1. Import"]);
     shows(F::Graphics, "", &["Graphics", "1. Graphics Boxes", "2. Graphics Lines", "3. Borders"]);
-    // (Graphics Boxes as 6.2 has it: Create, Edit, Numbering, Styles; the box options after them)
-    shows(F::Graphics, "1", &["Graphics Boxes", "1. Create", "2. Edit", "3. Numbering", "4. Styles", "5. Options"]);
-    shows(F::Graphics, "15", &["Box Options", "1. Figure Box", "5. Equation Box"]);
+    // (Graphics Boxes as 6.2 has it: Create, Edit, Numbering, Styles; the
+    // box options in the box Graphics Boxes, B again)
+    shows(F::Graphics, "1", &["Graphics Boxes", "1. Create", "2. Edit", "3. Numbering", "4. Styles"]);
+    shows(F::Graphics, "1b", &["Graphics Boxes", "5. Options"]);
+    shows(F::Graphics, "1b5", &["Box Options", "1. Figure Box", "5. Equation Box"]);
     shows(F::Graphics, "11", &["Create Graphics Box", "1. Filename...", "2. Contents", "Y. Box Style...", "Figure Box"]);
-    shows(F::Graphics, "2", &["Graphics Lines", "1. Create Horizontal...", "4. Edit Vertical..."]);
+    shows(F::Graphics, "2", &["Graphics Lines", "1. Create...", "2. Edit...", "3. Styles..."]);
+    shows(F::Graphics, "2l", &["Graphics Lines", "1. Create...", "3. Styles..."]);
+    shows(F::Graphics, "21", &["Create Graphics Line", "1. Line Orientation", "8. Spacing..."]);
     shows(F::Graphics, "3", &["Borders", "1. Paragraph", "2. Page", "3. Column"]);
     shows(F::MarkText, "", &["Mark", "1. Mark Text", "2. Define", "3. Master Document", "4. Generate...", "5. Bookmark...", "6. Hypertext...", "7. Hidden Text...", "8. Add Markings...", "9. Remove Markings...", "C. Track Changes..."]);
     shows(F::MarkText, "1", &["Mark Text", "1. Index...", "2. ToA Short Form...", "4. Cross-Reference..."]);
@@ -637,7 +646,8 @@ fn small_labels_and_messages() {
     // Mark, Table of Authorities: Mark Short works without a Block, as Alt-F5, 4 does
     let mut wp = open(false, F::MenuBar, "ma");
     let s = screen(&wp);
-    assert!(s.contains(" Mark Short") && !s.contains("[Mark Short]") && s.contains("[Mark Full]"), "{s}");
+    // (as 5.1 draws it: "[" before the item, "]" at the right side of the menu)
+    assert!(s.contains(" Mark Short") && !s.contains("[Mark Short") && s.contains("[Mark Full "), "{s}");
     keys(&mut wp, "s");
     assert!(screen(&wp).contains("Short Form:"), "{}", screen(&wp));
     // Help in the 6.2 menus: the key that opens it on this keyboard
@@ -869,7 +879,7 @@ fn boxes_have_their_6_2_titles() {
     // Other Format covers the Format box: no piece of its frame beside it
     let wp = shows(F::Format, "7", &["═ Other Format ═"]);
     assert!(!screen(&wp).lines().any(|l| l.contains("║ ║") || l.contains("╔═║") || l.contains("║║")), "{}", screen(&wp));
-    let wp = shows(F::Format, "7b", &["═ Border Options ═"]);
+    let wp = shows(F::Format, "7o", &["═ Border Options ═"]);
     assert!(!screen(&wp).contains("Format:"), "{}", screen(&wp));
     let mut wp = open(true, F::Block, "");
     wp.input(Input::Func(F::Left));
@@ -914,7 +924,7 @@ fn boxes_are_spaced_as_in_6_2() {
     assert!(inside(&l, top + 1), "{}", l.join("\n"));
     assert_eq!(row_of(&l, "2. Display..."), r1 + 2, "{}", l.join("\n"));
     assert_eq!(row_of(&l, "3. Environment..."), r1 + 4, "{}", l.join("\n"));
-    let last = row_of(&l, "L. Work Like");
+    let last = row_of(&l, "O. Work Like");
     assert!(inside(&l, last + 1) && l[last + 2].contains("Close"), "{}", l.join("\n"));
     // the item column of 6.2: one blank after the frame
     assert!(l[r1].contains("║ 1. Mouse..."), "{}", l.join("\n"));

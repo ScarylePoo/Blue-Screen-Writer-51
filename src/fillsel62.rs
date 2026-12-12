@@ -27,7 +27,7 @@ const VALUE: Style = dlg::MN;
 
 /// A list with a scroll bar as 6.2 draws it: the frame at (x, y), `w`
 /// wide inside, `rows` entries high; `top` the first entry shown of `n`.
-fn list_frame(g: &mut Grid, x: usize, y: usize, w: usize, rows: usize, top: usize, n: usize, title: &str) {
+pub(crate) fn list_frame(g: &mut Grid, x: usize, y: usize, w: usize, rows: usize, top: usize, n: usize, title: &str) {
     let right = x + w + 1;
     g.put(x, y, '┌', dlg::BOX);
     g.fill_row(y, x + 1, right, '─', dlg::BOX);
@@ -63,7 +63,7 @@ fn list_frame(g: &mut Grid, x: usize, y: usize, w: usize, rows: usize, top: usiz
 }
 
 /// The first entry shown so that `cur` can be seen.
-fn top_for(cur: usize, rows: usize, n: usize) -> usize {
+pub(crate) fn top_for(cur: usize, rows: usize, n: usize) -> usize {
     let rows = rows.max(1);
     cur.saturating_sub(rows - 1).min(n.saturating_sub(rows))
 }
@@ -399,6 +399,9 @@ pub(crate) fn color_label(c: Option<Rgb3>, dflt: &str) -> String {
 
 /// The box Color Selection.
 pub(crate) struct ColorSel {
+    /// the palette: name, red, green, blue (6.2's for the tables, the
+    /// Color Printing Palette in use for the Font box)
+    pal: Vec<(String, Rgb3)>,
     cur: usize,
     pct: u8,
     /// a colour of no palette entry, as it came (until another is chosen)
@@ -416,22 +419,55 @@ pub(crate) struct ColorSel {
 }
 
 const CS_CLOSE: usize = 3;
+/// What a click on the arrows of the shade, Close and Cancel give
+/// `mouse_select` (above any entry of a palette).
+const CS_UP: usize = usize::MAX - 3;
+const CS_DOWN: usize = usize::MAX - 2;
+const CS_SELECT: usize = usize::MAX - 1;
+const CS_CANCEL: usize = usize::MAX;
+
+/// The palette entry and shade a colour is, in palette `pal`: the same
+/// colour, or one off by no more than the rounding of a colour kept in
+/// percent (`[Color:84%,50%,50%]`, Red of the palette at 50%); the nearest
+/// wins, the first of equals.
+fn pal_of(pal: &[(String, Rgb3)], c: Rgb3) -> Option<(usize, u8)> {
+    let off = |a: Rgb3| a.0.abs_diff(c.0).max(a.1.abs_diff(c.1)).max(a.2.abs_diff(c.2));
+    let mut best: Option<(u8, usize, u8)> = None;
+    for (k, e) in pal.iter().enumerate() {
+        for p in (1..=100u8).rev() {
+            let d = off(shade(e.1, p));
+            if d <= 2 && best.is_none_or(|b| d < b.0) {
+                best = Some((d, k, p));
+            }
+        }
+    }
+    best.map(|b| (b.1, b.2))
+}
 
 /// Color Selection for colour `cur` (`None`: `dflt`, black for a line or
 /// the foreground, white for a background); `done` gets the colour
 /// chosen (`None` when it is `dflt`).
 pub(crate) fn color_box(title: &str, cur: Option<Rgb3>, dflt: Rgb3, done: Done<Option<Rgb3>>) -> Box<dyn Screen> {
+    color_box_from(title, PALETTE.iter().map(|(n, c)| (n.to_string(), *c)).collect(), cur, dflt, done)
+}
+
+/// Color Selection with a palette of its own (`pal`: name and red, green,
+/// blue; never empty: black alone if it is).
+pub(crate) fn color_box_from(title: &str, mut pal: Vec<(String, Rgb3)>, cur: Option<Rgb3>, dflt: Rgb3, done: Done<Option<Rgb3>>) -> Box<dyn Screen> {
+    if pal.is_empty() {
+        pal.push(("Black".into(), (0, 0, 0)));
+    }
     let c = cur.unwrap_or(dflt);
-    let (k, pct, custom) = match palette_of(c) {
+    let (k, pct, custom) = match pal_of(&pal, c) {
         Some((k, p)) => (k, p, None),
         None => (0, 100, Some(c)),
     };
-    Box::new(ColorSel { cur: k, pct, custom, dflt, done, field: None, focus: dlg::Focus::new(0), search: None, title: title.to_string() })
+    Box::new(ColorSel { pal, cur: k, pct, custom, dflt, done, field: None, focus: dlg::Focus::new(0), search: None, title: title.to_string() })
 }
 
 impl ColorSel {
     fn color(&self) -> Rgb3 {
-        self.custom.unwrap_or_else(|| shade(PALETTE[self.cur.min(PALETTE.len() - 1)].1, self.pct))
+        self.custom.unwrap_or_else(|| shade(self.pal[self.cur.min(self.pal.len() - 1)].1, self.pct))
     }
     fn stop(&mut self) {
         if let Some((t, false)) = self.field.take() {
@@ -491,7 +527,7 @@ impl Screen for ColorSel {
                 }
             }
             let t = s.to_lowercase();
-            if let Some(k) = PALETTE.iter().position(|p| p.0.to_lowercase().starts_with(&t)) {
+            if let Some(k) = self.pal.iter().position(|p| p.0.to_lowercase().starts_with(&t)) {
                 (self.cur, self.custom) = (k, None);
             }
             return Outcome::Keep;
@@ -523,9 +559,11 @@ impl Screen for ColorSel {
                     t.pop();
                     return Outcome::Keep;
                 }
+                // (measured on 6.2: the focus back on the list, whose
+                // 1 or Enter then selects)
                 Input::Func(Func::Enter) => {
                     self.stop();
-                    self.focus.at = CS_CLOSE;
+                    self.focus.at = 0;
                     return Outcome::Keep;
                 }
                 Input::Func(Func::Up | Func::Down) => {
@@ -538,14 +576,15 @@ impl Screen for ColorSel {
             }
         }
         let list_key = self.focus.is(0) && matches!(i, Input::Func(Func::Up | Func::Down | Func::Left | Func::Right | Func::Home | Func::End | Func::PgUp | Func::PgDn));
-        // (Graphics Mode is not in this program: Tab passes over it)
-        if !list_key && self.focus.key_skip(i, 5, |k| k == 2) {
+        // (Tab goes as in 6.2 from the list to the buttons, past Shade,
+        // which 2 reaches; Graphics Mode is not in this program: passed over)
+        if !list_key && self.focus.key_skip(i, 5, |k| k == 1 || k == 2) {
             if self.focus.is(1) && dlg::is_tab(i) {
                 self.field = Some((self.pct.to_string(), true));
             }
             return Outcome::Keep;
         }
-        let n = PALETTE.len();
+        let n = self.pal.len();
         match i {
             Input::Func(Func::Up) => (self.cur, self.custom) = (self.cur.saturating_sub(1), None),
             Input::Func(Func::Down) => (self.cur, self.custom) = ((self.cur + 1).min(n - 1), None),
@@ -558,6 +597,8 @@ impl Screen for ColorSel {
                     _ => self.select(wp),
                 };
             }
+            // (on a button 6.2 shows the 1 at the list, not at Select)
+            Input::Char('1') if !self.focus.is(0) => self.focus.at = 0,
             Input::Char(c) => {
                 let lc = c.to_ascii_lowercase();
                 if let Some(k) = COLOR_CHOICES.iter().position(|(key, l)| key.to_ascii_lowercase() == lc || dlg::mnemonic(l) == Some(lc)) {
@@ -571,15 +612,15 @@ impl Screen for ColorSel {
 
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
         match n {
-            0..=7 => {
+            CS_UP | CS_DOWN => self.spin(n == CS_UP),
+            CS_SELECT => return self.select(wp),
+            CS_CANCEL => return Outcome::Close,
+            _ if n < self.pal.len() => {
                 (self.cur, self.custom, self.focus.at) = (n, None, 0);
                 if double {
                     return self.select(wp);
                 }
             }
-            100 | 101 => self.spin(n == 100),
-            102 => return self.select(wp),
-            103 => return Outcome::Close,
             _ => {}
         }
         Outcome::Keep
@@ -588,20 +629,27 @@ impl Screen for ColorSel {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let (w, h) = (64.min(g.cols.saturating_sub(2)).max(20), 18.min(g.rows));
         let (x, y) = dlg::place(g, w, h);
+        // (measured on 6.2: one column left of the middle, columns 7 to 70)
+        let x = x.saturating_sub(1);
         dlg::frame(g, x, y, w, h, "Color Selection");
-        let nums = self.field.is_none() && self.search.is_none();
+        // (6.2: the numbers of the choices while the list has the focus;
+        // on a button the 1 stands at the list instead)
+        let nums = self.field.is_none() && self.search.is_none() && self.focus.is(0);
         let rows = h.saturating_sub(7).clamp(1, 11);
-        let top = top_for(self.cur, rows, PALETTE.len());
-        list_frame(g, x + 2, y + 2, 22, rows, top, PALETTE.len(), "");
+        let top = top_for(self.cur, rows, self.pal.len());
+        list_frame(g, x + 2, y + 2, 22, rows, top, self.pal.len(), "");
+        if self.focus.at >= 2 && self.search.is_none() {
+            g.text(x + 4, y + 2, "1. ", dlg::MN);
+        }
         g.text_mn(x + 7, y + 2, "~Palette Colors", dlg::BOX, dlg::MN);
         let mut cur = None;
         for r in 0..rows {
-            let Some(p) = PALETTE.get(top + r) else { break };
+            let Some(p) = self.pal.get(top + r) else { break };
             let row = y + 3 + r;
             let on = top + r == self.cur && self.custom.is_none();
             let st = if on && self.focus.is(0) { dlg::SEL } else { dlg::BOX };
             g.fill_row(row, x + 3, x + 25, ' ', st);
-            g.text(x + 3, row, p.0, st);
+            g.text(x + 3, row, &p.0.chars().take(22).collect::<String>(), st);
             wp.hit(row, x + 3, x + 25, HitAction::Select(top + r));
             if on && self.focus.is(0) {
                 cur = Some((x + 3, row));
@@ -620,7 +668,7 @@ impl Screen for ColorSel {
                 dlg::label(g, cx + 3, row, label, true);
                 cur = Some((cx + 3, row));
             } else {
-                choice(wp, g, cx, row, *key, label, k == 0, false, nums);
+                choice(wp, g, cx, row, *key, label, k == 0 && nums, false, nums);
             }
         }
         // the shade, its arrows
@@ -637,8 +685,8 @@ impl Screen for ColorSel {
             }
         }
         g.text(vx + 5, y + 4, "▲▼", VALUE);
-        wp.hit(y + 4, vx + 5, vx + 6, HitAction::Select(100));
-        wp.hit(y + 4, vx + 6, vx + 7, HitAction::Select(101));
+        wp.hit(y + 4, vx + 5, vx + 6, HitAction::Select(CS_UP));
+        wp.hit(y + 4, vx + 6, vx + 7, HitAction::Select(CS_DOWN));
         // red, green and blue of the colour
         let c = self.color();
         for (k, (name, v)) in [("Red", c.0), ("Green", c.1), ("Blue", c.2)].into_iter().enumerate() {
@@ -647,7 +695,8 @@ impl Screen for ColorSel {
                 break;
             }
             g.text(cx + 2, row, name, dlg::BOX);
-            g.text(cx + 11, row, &format!("{v:>3}"), VALUE);
+            // (6.2: the number from the 14th column on, not right-aligned)
+            g.text(cx + 13, row, &v.to_string(), VALUE);
         }
         if let Some(s) = &self.search {
             let e = g.text(cx, y + 8, "Name Search: ", dlg::BOX);
@@ -657,8 +706,8 @@ impl Screen for ColorSel {
         let by = y + h - 2;
         // (Graphics Mode shows the colours as a picture: not in this program)
         dlg::button_hit(wp, g, x + 3, by, "~Graphics Mode", false, None);
-        dlg::button_hit(wp, g, x + w - 21, by, "Close", self.focus.is(CS_CLOSE), Some(HitAction::Select(102)));
-        dlg::button_hit(wp, g, x + w - 11, by, "Cancel", self.focus.is(4), Some(HitAction::Select(103)));
+        dlg::button_hit(wp, g, x + w - 21, by, "Close", self.focus.is(CS_CLOSE), Some(HitAction::Select(CS_SELECT)));
+        dlg::button_hit(wp, g, x + w - 11, by, "Cancel", self.focus.is(4), Some(HitAction::Select(CS_CANCEL)));
         if cur.is_none() {
             cur = Some(match self.focus.at {
                 4 => (x + w - 10, by),

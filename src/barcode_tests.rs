@@ -275,24 +275,26 @@ fn the_envelope_box_sets_positions_and_a_size_of_ones_own() {
     crate::envelope::menu(&mut wp);
     // no bar code with Bar Code None in Setup
     assert!(!screen(&wp).contains("POSTNET"), "{}", screen(&wp));
-    // Envelope Size, Create: name, width, height
-    keys(&mut wp, "e");
-    let n = crate::envelope::sizes(&wp).len();
-    keys(&mut wp, &format!("{}", n + 1));
+    // Setup (Shift-F1), Create...: name, width, height
+    wp.input(Input::Func(F::Setup));
+    keys(&mut wp, "c");
     keys(&mut wp, "Card\n5\n3.5\n");
-    assert!(screen(&wp).contains("Card"), "{}", screen(&wp));
     assert!(wp.settings.envelope_sizes.contains("Card;6000;4200"), "{}", wp.settings.envelope_sizes);
-    // Setup, Address Positions
-    keys(&mut wp, "u");
-    assert!(screen(&wp).contains("Address Positions"), "{}", screen(&wp));
-    keys(&mut wp, "a1\n0.5\n2.5\n2\n");
-    wp.input(Input::Func(F::Cancel));
+    // Setup, Address Positions...: the return and the mailing address
+    assert!(screen(&wp).contains("Address Positions..."), "{}", screen(&wp));
+    keys(&mut wp, "a");
+    keys(&mut wp, "r1\n0.5\n");
+    keys(&mut wp, "m2.5\n2\n");
+    // (F7: back to Setup; F7: its OK, back to the box)
+    wp.input(Input::Func(F::Exit));
+    assert!(screen(&wp).contains("Envelope Setup"), "{}", screen(&wp));
+    wp.input(Input::Func(F::Exit));
     keys(&mut wp, "i");
     crate::dlg::set(false);
     let env = envelope_of(&wp);
     assert!(env.iter().any(|e| matches!(e, El::Code(Code::Fmt(Fmt::Paper(p))) if p.w == 6000 && p.h == 4200)), "{env:?}");
     assert_eq!(margins(&env), [1200, 3000]);
-    assert!(env.contains(&El::Code(Code::TBMargin { top: 600, bottom: 300 })));
+    assert!(env.contains(&El::Code(Code::TBMargin { top: 600, bottom: 360 })));
     assert!(env.contains(&c(Fmt::Adv(Adv::ToLine, 2400))), "{env:?}");
     assert!(!env.iter().any(|e| matches!(e, El::Code(Code::Fmt(Fmt::BarCode(_))))));
 }

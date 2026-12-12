@@ -341,7 +341,7 @@ impl Look {
                 let els = crate::doc::Document::from_text(&text).els;
                 if k == 0 {
                     crate::clipboard::export_block(wp, &els);
-                    wp.block_buffer = Some(els);
+                    crate::carry::keep_block(wp, els);
                     wp.flash("Saved to the clipboard");
                 } else {
                     crate::blockextra::append_clip(wp, &els);

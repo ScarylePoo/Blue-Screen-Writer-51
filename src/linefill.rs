@@ -103,12 +103,22 @@ pub struct Deco {
     pub outside: [i32; 4],
     pub radius: i32,
     pub shadow: Shadow,
+    /// The border style of the document's own (`Document::deco_defs`, by
+    /// name) a border of a paragraph, page or columns uses: editing that
+    /// style changes this border, never a border that only looks the
+    /// same.  `None`: a border of its own (or a style built in).  The
+    /// styles themselves keep `None`.
+    pub style: Option<&'static str>,
 }
 
 impl Deco {
     /// One line style on all four sides and a grey fill.
     pub const fn plain(style: u8, gray: u8) -> Deco {
-        Deco { sides: [Pen::of(style); 4], fill: Fill::gray(gray), inside: [0; 4], outside: [0; 4], radius: 0, shadow: Shadow { dir: 0, width: 0, color: None } }
+        Deco { sides: [Pen::of(style); 4], fill: Fill::gray(gray), inside: [0; 4], outside: [0; 4], radius: 0, shadow: Shadow { dir: 0, width: 0, color: None }, style: None }
+    }
+    /// The look alone (without the border style it uses).
+    pub fn look(&self) -> Deco {
+        Deco { style: None, ..*self }
     }
     /// The same pen on all four sides?
     pub fn uniform(&self) -> Option<Pen> {
@@ -203,12 +213,31 @@ pub fn color_name(c: Option<Rgb3>) -> String {
     }
 }
 
-/// The name of a line style: built in, or one of `defs`.
+/// The name of a line style: built in, or one of `defs` (none given:
+/// those of `with_line_names`, as Reveal Codes shows a document's codes).
 pub fn style_name(defs: &[LineDef], style: u8) -> String {
     match PEN_NAMES.get(style as usize) {
         Some(n) => n.to_string(),
-        None => defs.get((style.max(USER) - USER) as usize).map_or_else(|| format!("Line Style {}", style.max(USER) - USER + 1), |d| d.name.clone()),
+        None => {
+            let k = (style.max(USER) - USER) as usize;
+            let own = if defs.is_empty() { NAMES.with(|n| n.borrow().get(k).map(|d| d.name.clone())) } else { defs.get(k).map(|d| d.name.clone()) };
+            own.unwrap_or_else(|| format!("Line Style {}", k + 1))
+        }
     }
+}
+
+thread_local! {
+    /// The line styles of the document whose codes are being named.
+    static NAMES: std::cell::RefCell<Vec<LineDef>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `f` with the line styles `defs` to name line style numbers by (the
+/// names of codes in Reveal Codes: `reveal::doc_code_text`).
+pub fn with_line_names<T>(defs: &[LineDef], f: impl FnOnce() -> T) -> T {
+    let old = NAMES.with(|n| std::mem::replace(&mut *n.borrow_mut(), defs.to_vec()));
+    let r = f();
+    NAMES.with(|n| *n.borrow_mut() = old);
+    r
 }
 
 /// `Dashed`, `Single,Red`, the name of a line style of the document.
@@ -311,8 +340,8 @@ pub fn deco_presets() -> Vec<(&'static str, Deco)> {
 
 /// The name of the preset a border is, if it is one.
 pub fn preset_name(d: &Deco) -> Option<&'static str> {
-    let bare = Deco { fill: Fill::default(), inside: [0; 4], outside: [0; 4], ..*d };
-    deco_presets().into_iter().find(|(n, p)| *p == bare || (*n == "Button" && *p == Deco { inside: [0; 4], outside: [0; 4], ..*d })).map(|x| x.0)
+    let bare = Deco { fill: Fill::default(), inside: [0; 4], outside: [0; 4], style: None, ..*d };
+    deco_presets().into_iter().find(|(n, p)| *p == bare || (*n == "Button" && *p == Deco { inside: [0; 4], outside: [0; 4], style: None, ..*d })).map(|x| x.0)
 }
 
 // ============================================================ geometry
@@ -815,31 +844,213 @@ pub fn gline_parts(out: &mut Drawn, defs: &[LineDef], pen: Pen, gray: u8, vertic
     }
 }
 
-/// Every pen of the document's codes (graphics lines, the borders of
-/// paragraphs, pages and columns), to change them all (a line style of
-/// the document was deleted).
-pub fn each_pen(doc: &mut Document, f: &mut dyn FnMut(&mut Pen)) {
+// ============================================ the whole document's codes
+
+/// Every code of `els` and of the texts its codes hold (notes, headers,
+/// footers, watermarks, the text and caption of a box, delayed codes),
+/// however deep.
+pub fn each_code_in(els: &mut [crate::doc::El], f: &mut dyn FnMut(&mut crate::doc::Code)) {
     use crate::doc::{Code, El};
-    use crate::fmt::{Border, Fmt};
-    let border = |b: &mut Option<Border>, f: &mut dyn FnMut(&mut Pen)| {
-        if let Some(x) = b.filter(|x| x.deco.is_some()) {
-            let mut d = x.deco();
-            d.sides.iter_mut().for_each(&mut *f);
-            *b = Some(Border::from_deco(d));
-        }
-    };
-    for e in doc.initial_codes.iter_mut().chain(doc.els.iter_mut()) {
-        match e {
-            El::Code(Code::GLine(l)) => f(&mut l.pen),
-            El::Code(Code::Fmt(Fmt::ParaBorder(b) | Fmt::PageBorder(b))) => border(b, f),
-            El::Code(Code::Fmt(Fmt::ColBorder(Some(c)))) => {
-                let mut b = Some(c.b);
-                border(&mut b, f);
-                c.b = b.unwrap_or(c.b);
+    use crate::fmt::Fmt;
+    for e in els.iter_mut() {
+        if let El::Code(c) = e {
+            f(c);
+            match c {
+                Code::Note { els, .. } | Code::HeadFoot { els, .. } | Code::Fmt(Fmt::Delay(_, els)) => each_code_in(els, f),
+                Code::GBox(b) => {
+                    each_code_in(&mut b.text, f);
+                    each_code_in(&mut b.caption, f);
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
+}
+
+/// Is `f` true of a code of `els` or of a text its codes hold?
+pub fn any_code_in(els: &[crate::doc::El], f: &dyn Fn(&crate::doc::Code) -> bool) -> bool {
+    use crate::doc::{Code, El};
+    use crate::fmt::Fmt;
+    els.iter().any(|e| match e {
+        El::Code(c) => {
+            f(c) || match c {
+                Code::Note { els, .. } | Code::HeadFoot { els, .. } | Code::Fmt(Fmt::Delay(_, els)) => any_code_in(els, f),
+                Code::GBox(b) => any_code_in(&b.text, f) || any_code_in(&b.caption, f),
+                _ => false,
+            }
+        }
+        _ => false,
+    })
+}
+
+/// Every code of the document: its Document Initial Codes, its text and
+/// the codes of its styles, with all they hold.
+pub fn each_code(doc: &mut Document, f: &mut dyn FnMut(&mut crate::doc::Code)) {
+    each_code_in(&mut doc.initial_codes, f);
+    each_code_in(&mut doc.els, f);
+    for s in doc.styles.iter_mut() {
+        each_code_in(&mut s.on, f);
+        each_code_in(&mut s.off, f);
+    }
+}
+
+/// Is `f` true of a code of the document (as `each_code` finds them)?
+pub fn any_code(doc: &Document, f: &dyn Fn(&crate::doc::Code) -> bool) -> bool {
+    any_code_in(&doc.initial_codes, f) || any_code_in(&doc.els, f) || doc.styles.iter().any(|s| any_code_in(&s.on, f) || any_code_in(&s.off, f))
+}
+
+/// The pens of one code: a graphics line, the border of a paragraph, a
+/// page or columns, the lines of a table (`[Cell Look]`, the whole
+/// table's), the border of a graphics box.
+fn code_pens(c: &mut crate::doc::Code, f: &mut dyn FnMut(&mut Pen)) {
+    use crate::doc::Code;
+    use crate::fmt::{Border, Fmt};
+    use crate::tables::tblx::TblX;
+    let border = |b: &mut Border, f: &mut dyn FnMut(&mut Pen)| {
+        if b.deco.is_some() {
+            let mut d = b.deco();
+            let was = d;
+            d.sides.iter_mut().for_each(&mut *f);
+            if d != was {
+                *b = Border::from_deco(d);
+            }
+        }
+    };
+    match c {
+        Code::GLine(l) => f(&mut l.pen),
+        Code::Fmt(Fmt::ParaBorder(Some(b)) | Fmt::PageBorder(Some(b))) => border(b, f),
+        Code::Fmt(Fmt::ColBorder(Some(c))) => border(&mut c.b, f),
+        Code::TblX(TblX::Look(l)) => l.pens.iter_mut().flatten().for_each(f),
+        Code::TblX(TblX::Table(t)) => {
+            if let Some(p) = t.line.as_mut() {
+                f(p);
+            }
+            if let Some(d) = t.border {
+                let mut d = *d;
+                let was = d;
+                d.sides.iter_mut().for_each(&mut *f);
+                if d != was {
+                    t.border = Some(intern(d));
+                }
+            }
+        }
+        Code::GBox(b) => {
+            if let Some(d) = b.x.deco.as_mut() {
+                d.sides.iter_mut().for_each(f);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every pen of the codes of `els` and of the texts they hold
+/// (`each_code_in`).
+pub fn each_pen_in(els: &mut [crate::doc::El], f: &mut dyn FnMut(&mut Pen)) {
+    each_code_in(els, &mut |c| code_pens(c, f));
+}
+
+/// Every border of the codes of `els` and of the texts they hold.
+pub fn each_deco_in(els: &mut [crate::doc::El], f: &mut dyn FnMut(&mut Deco)) {
+    each_code_in(els, &mut |c| code_decos(c, f));
+}
+
+/// The pens of one code, to look at.
+fn pens_of(c: &crate::doc::Code) -> Vec<Pen> {
+    let mut c = c.clone();
+    let mut out = vec![];
+    code_pens(&mut c, &mut |p| out.push(*p));
+    out
+}
+
+/// Does a code hold pens at all (only those are copied to be looked at)?
+fn has_pens(c: &crate::doc::Code) -> bool {
+    use crate::doc::Code;
+    use crate::fmt::Fmt;
+    matches!(c, Code::GLine(_) | Code::Fmt(Fmt::ParaBorder(Some(_)) | Fmt::PageBorder(Some(_)) | Fmt::ColBorder(Some(_))) | Code::TblX(_) | Code::GBox(_))
+}
+
+/// Every pen of the document's codes (graphics lines, the borders of
+/// paragraphs, pages, columns and boxes, the lines of tables), wherever
+/// they are: the text, the Document Initial Codes, the styles' codes,
+/// the notes, headers, boxes and the like.  Not the pens of the
+/// document's border and box styles (`each_def_pen`).
+pub fn each_pen(doc: &mut Document, f: &mut dyn FnMut(&mut Pen)) {
+    each_code(doc, &mut |c| code_pens(c, f));
+}
+
+/// The pens of the document's own border styles and box styles.
+pub fn each_def_pen(doc: &mut Document, f: &mut dyn FnMut(&mut Pen)) {
+    for d in doc.deco_defs.iter_mut() {
+        d.1.sides.iter_mut().for_each(&mut *f);
+    }
+    for s in doc.box_styles.iter_mut() {
+        s.deco.sides.iter_mut().for_each(&mut *f);
+    }
+}
+
+/// Is line style `style` (one of the document's own) used anywhere in
+/// the document: by a code (as `each_pen` finds them) or by a border or
+/// box style of the document?
+pub fn line_def_used(doc: &Document, style: u8) -> bool {
+    doc.deco_defs.iter().any(|d| d.1.sides.iter().any(|p| p.style == style))
+        || doc.box_styles.iter().any(|s| s.deco.sides.iter().any(|p| p.style == style))
+        || any_code(doc, &|c| has_pens(c) && pens_of(c).iter().any(|p| p.style == style))
+}
+
+/// A line style number the document has no line style for (`lines` of
+/// its own) reads as a single line (the look it has on the screen).
+fn fit_pen(lines: usize, p: &mut Pen) {
+    if p.style >= USER && (p.style - USER) as usize >= lines {
+        p.style = SINGLE;
+    }
+}
+
+/// A border that names a border style `defs` do not have, or have with
+/// another look, is a border of its own: the look in the code is what
+/// the border is, the name only a link to the style.
+fn fit_deco(defs: &[(String, Deco)], d: &mut Deco) {
+    if let Some(n) = d.style {
+        d.style = defs.iter().find(|x| x.0.eq_ignore_ascii_case(n)).filter(|x| x.1.look() == d.look()).map(|x| style_ref(&x.0));
+    }
+}
+
+/// Elements that come into a document whose line styles are `lines` many
+/// and whose border styles are `defs` (Undo, Redo, Undelete, the
+/// clipboard, a block, a file retrieved): line style numbers it has no
+/// line style for read as single lines, and a border that names a style
+/// it does not have, or has with another look, keeps its look as a
+/// border of its own.
+pub fn fit_els(lines: usize, defs: &[(String, Deco)], els: &mut [crate::doc::El]) {
+    each_code_in(els, &mut |c| {
+        code_pens(c, &mut |p| fit_pen(lines, p));
+        code_decos(c, &mut |d| fit_deco(defs, d));
+    });
+}
+
+/// `fit_els` for elements coming into `doc`.
+pub fn fit_in(doc: &Document, els: &mut [crate::doc::El]) {
+    fit_els(doc.line_defs.len(), &doc.deco_defs, els);
+}
+
+/// `fit_els` for the text of `doc` (after Undo and Redo).
+pub fn fit_text(doc: &mut Document) {
+    let defs = std::mem::take(&mut doc.deco_defs);
+    fit_els(doc.line_defs.len(), &defs, &mut doc.els);
+    doc.deco_defs = defs;
+}
+
+/// The whole document made to fit its own styles: no line style number
+/// without a line style (it reads as single: in the codes, the border
+/// styles and the box styles), no border that names a style it does not
+/// look like.  Never changes how anything looks.
+pub fn settle_doc(doc: &mut Document) {
+    let n = doc.line_defs.len();
+    each_def_pen(doc, &mut |p| fit_pen(n, p));
+    let defs = doc.deco_defs.clone();
+    each_code(doc, &mut |c| {
+        code_pens(c, &mut |p| fit_pen(n, p));
+        code_decos(c, &mut |d| fit_deco(&defs, d));
+    });
 }
 
 // ======================================= border and fill styles (own)
@@ -850,34 +1061,67 @@ pub fn border_styles(doc: &Document) -> Vec<(String, Deco)> {
     deco_presets().into_iter().map(|(n, d)| (n.to_string(), d)).chain(doc.deco_defs.iter().cloned()).collect()
 }
 
-/// The name of the border style a border is: one of the document's own
-/// (the whole border is the same), else one built in (lines, corners
-/// and shadow are the same).
+/// The name of the border style a border is: the style of the document's
+/// own it uses (`Deco::style`), else one built in (lines, corners and
+/// shadow are the same).  A border that only looks like a style of the
+/// document is not that style.
 pub fn border_style_name(doc: &Document, d: &Deco) -> Option<String> {
-    doc.deco_defs.iter().find(|x| x.1 == *d).map(|x| x.0.clone()).or_else(|| preset_name(d).map(|n| n.to_string()))
+    deco_def_of(doc, d).map(|k| doc.deco_defs[k].0.clone()).or_else(|| preset_name(d).map(|n| n.to_string()))
+}
+
+/// The border style of the document's own a border uses (its place in
+/// `deco_defs`).
+pub fn deco_def_of(doc: &Document, d: &Deco) -> Option<usize> {
+    let n = d.style?;
+    doc.deco_defs.iter().position(|x| x.0.eq_ignore_ascii_case(n))
+}
+
+/// A name kept for as long as the program runs (the border style a
+/// border uses: `Deco::style`); the same name is kept once.
+pub fn style_ref(name: &str) -> &'static str {
+    static KEPT: std::sync::Mutex<Option<std::collections::HashSet<&'static str>>> = std::sync::Mutex::new(None);
+    let mut g = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let set = g.get_or_insert_with(Default::default);
+    match set.get(name) {
+        Some(x) => x,
+        None => {
+            let x: &'static str = Box::leak(name.to_string().into_boxed_str());
+            set.insert(x);
+            x
+        }
+    }
+}
+
+/// Border style `k` of the document as a border that uses it.
+pub fn styled(doc: &Document, k: usize) -> Option<Deco> {
+    doc.deco_defs.get(k).map(|x| Deco { style: Some(style_ref(&x.0)), ..x.1.look() })
+}
+
+/// A border as it goes into a code: one that names a style of the
+/// document but no longer looks like it (changed after the style was
+/// chosen) is a border of its own.
+pub fn settled(doc: &Document, d: Deco) -> Deco {
+    match deco_def_of(doc, &d) {
+        Some(k) if doc.deco_defs[k].1.look() == d.look() => Deco { style: Some(style_ref(&doc.deco_defs[k].0)), ..d },
+        _ => d.look(),
+    }
 }
 
 /// A border after border style `k` of `border_styles` was chosen: a
 /// style built in sets lines, corners and shadow (fill and spacing
 /// stay, unless it brings a fill); one of the document's own is taken
-/// whole.
+/// whole, and the border then uses it.
 pub fn with_border_style(doc: &Document, old: Deco, k: usize) -> Deco {
     let presets = deco_presets();
     match presets.get(k) {
         Some((_, p)) => Deco { fill: if p.fill.is_none() { old.fill } else { p.fill }, inside: old.inside, outside: old.outside, ..*p },
-        None => doc.deco_defs.get(k - presets.len()).map_or(old, |x| x.1),
+        None => styled(doc, k - presets.len()).unwrap_or(old),
     }
 }
 
-/// The name of the fill style of the document a fill is.
-pub fn fill_style_name(doc: &Document, f: &Fill) -> Option<String> {
-    doc.fill_defs.iter().find(|x| x.1 == *f).map(|x| x.0.clone())
-}
-
-/// Every border of the document's codes (paragraphs, pages, columns),
-/// to change them.
-pub fn each_deco(doc: &mut Document, f: &mut dyn FnMut(&mut Deco)) {
-    use crate::doc::{Code, El};
+/// The border of one code (a paragraph's, a page's, columns').
+fn code_decos(c: &mut crate::doc::Code, f: &mut dyn FnMut(&mut Deco)) {
+    use crate::doc::Code;
     use crate::fmt::{Border, Fmt};
     let one = |b: &mut Border, f: &mut dyn FnMut(&mut Deco)| {
         let mut d = b.deco();
@@ -887,31 +1131,272 @@ pub fn each_deco(doc: &mut Document, f: &mut dyn FnMut(&mut Deco)) {
             *b = Border::from_deco(d);
         }
     };
+    match c {
+        Code::Fmt(Fmt::ParaBorder(Some(b)) | Fmt::PageBorder(Some(b))) => one(b, f),
+        Code::Fmt(Fmt::ColBorder(Some(c))) => one(&mut c.b, f),
+        _ => {}
+    }
+}
+
+/// The border style a border code uses.
+fn code_style(c: &crate::doc::Code) -> Option<&'static str> {
+    use crate::doc::Code;
+    use crate::fmt::Fmt;
+    match c {
+        Code::Fmt(Fmt::ParaBorder(Some(b)) | Fmt::PageBorder(Some(b))) => b.deco.and_then(|d| d.style),
+        Code::Fmt(Fmt::ColBorder(Some(c))) => c.b.deco.and_then(|d| d.style),
+        _ => None,
+    }
+}
+
+/// Is border style `name` of the document used by a border, anywhere in
+/// the document (as `each_code` finds them)?
+pub fn deco_def_used(doc: &Document, name: &str) -> bool {
+    any_code(doc, &|c| code_style(c).is_some_and(|n| n.eq_ignore_ascii_case(name)))
+}
+
+/// Every border of the document's codes (paragraphs, pages, columns),
+/// wherever they are (as `each_code` finds them), to change them.
+pub fn each_deco(doc: &mut Document, f: &mut dyn FnMut(&mut Deco)) {
+    each_code(doc, &mut |c| code_decos(c, f));
+}
+
+/// A document written before borders named their style (2.0.9 and
+/// older; `#bdef` without the name behind it): a border that looks like
+/// exactly one style of the document's own is taken to use it, as those
+/// versions treated it (editing the style changed it), also when that
+/// look is a plain border or one built in.  Only where those versions
+/// reached when a style was edited: the text and the Document Initial
+/// Codes (not the borders in notes, headers or styles).  Two styles that
+/// look alike: neither.  Never changes a look.
+pub fn infer_styles(doc: &mut Document) {
+    use crate::doc::El;
+    let defs = doc.deco_defs.clone();
+    let mut one = |x: &mut Deco| {
+        if x.style.is_some() {
+            return;
+        }
+        let same: Vec<&(String, Deco)> = defs.iter().filter(|d| d.1.look() == x.look()).collect();
+        if let [d] = same[..] {
+            x.style = Some(style_ref(&d.0));
+        }
+    };
     for e in doc.initial_codes.iter_mut().chain(doc.els.iter_mut()) {
-        match e {
-            El::Code(Code::Fmt(Fmt::ParaBorder(Some(b)) | Fmt::PageBorder(Some(b)))) => one(b, f),
-            El::Code(Code::Fmt(Fmt::ColBorder(Some(c)))) => one(&mut c.b, f),
-            _ => {}
+        if let El::Code(c) = e {
+            code_decos(c, &mut one);
         }
     }
 }
 
-/// Put a border style into the document's list under `name`.  A style
-/// of that name is replaced, and the borders of paragraphs, pages and
-/// columns that were that style become the new one.
-pub fn set_deco_def(doc: &mut Document, name: &str, d: Deco) {
-    match doc.deco_defs.iter().position(|x| x.0.eq_ignore_ascii_case(name)) {
-        Some(k) => {
-            let old = doc.deco_defs[k].1;
-            doc.deco_defs[k] = (name.to_string(), d);
+thread_local! {
+    /// (tests) `after_load` switched off: the corpus test reads every
+    /// file with and without it to compare.
+    static NO_REPAIR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// (tests) Read documents without `after_load`.
+#[cfg(test)]
+pub fn without_repair<T>(f: impl FnOnce() -> T) -> T {
+    NO_REPAIR.with(|c| c.set(true));
+    let r = f();
+    NO_REPAIR.with(|c| c.set(false));
+    r
+}
+
+/// A document just read (this program's own file, once for the whole
+/// document with its own styles): a line style number with no line style
+/// of the document behind it reads as a single line (the look it had),
+/// wherever it is; with `old` (a file of a version whose borders did not
+/// name their style) the borders that are a style of the document are
+/// found by their look (`infer_styles`); a border that names a style it
+/// does not look like keeps its look as a border of its own.  The look
+/// stored in a code is never changed.
+pub fn after_load(doc: &mut Document, old: bool) {
+    if NO_REPAIR.with(|c| c.get()) {
+        return;
+    }
+    let n = doc.line_defs.len();
+    each_def_pen(doc, &mut |p| fit_pen(n, p));
+    each_pen(doc, &mut |p| fit_pen(n, p));
+    if old && !doc.deco_defs.is_empty() {
+        infer_styles(doc);
+    }
+    settle_doc(doc);
+}
+
+// ------------------------------------------------ changes of the styles
+
+/// A change of the document's own styles that changes codes: what it did
+/// is done again to a text that comes back from before it (Cancel of a
+/// Format box: `replay`), by what the styles are, not by their places.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DefEvent {
+    /// Line style `k` (its place in `line_defs`) deleted: its lines are
+    /// single lines, the numbers of the ones behind it one less.
+    LineDeleted(usize),
+    /// Border style `name` is now `new`; the borders that used it and
+    /// had its look `old` have the new look.
+    DecoSet { name: String, old: Deco, new: Deco },
+    DecoRenamed { old: String, new: String },
+    /// Its borders keep their look as borders of their own.
+    DecoDeleted(String),
+}
+
+thread_local! {
+    static EVENTS: std::cell::RefCell<Vec<DefEvent>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Where the list of changes stands now.
+pub fn events_mark() -> usize {
+    EVENTS.with(|e| e.borrow().len())
+}
+
+/// The changes made since `mark`.
+pub fn events_since(mark: usize) -> Vec<DefEvent> {
+    EVENTS.with(|e| e.borrow().get(mark..).map(|s| s.to_vec()).unwrap_or_default())
+}
+
+/// Note a change (once, however many texts of the document it is made in).
+pub fn log_event(ev: DefEvent) {
+    EVENTS.with(|e| e.borrow_mut().push(ev));
+}
+
+/// Do a change of the styles to `doc`: to its styles (unless
+/// `codes_only`: they are changed already) and to its codes.
+pub fn apply_event(doc: &mut Document, ev: &DefEvent, codes_only: bool) {
+    match ev {
+        DefEvent::LineDeleted(k) => {
+            if !codes_only {
+                if *k >= doc.line_defs.len() {
+                    return;
+                }
+                doc.line_defs.remove(*k);
+            }
+            let mut renumber = |p: &mut Pen| renumber_pen(*k, p);
+            each_pen(doc, &mut renumber);
+            if !codes_only {
+                each_def_pen(doc, &mut renumber);
+            }
+        }
+        DefEvent::DecoSet { name, old, new } => {
+            let new = new.look();
+            if !codes_only {
+                match doc.deco_defs.iter().position(|x| x.0.eq_ignore_ascii_case(name)) {
+                    Some(k) => doc.deco_defs[k] = (name.clone(), new),
+                    None => doc.deco_defs.push((name.clone(), new)),
+                }
+            }
+            let n = style_ref(name);
+            let old = old.look();
             each_deco(doc, &mut |x| {
-                if *x == old {
-                    *x = d;
+                if x.style.is_some_and(|s| s.eq_ignore_ascii_case(name)) {
+                    *x = if x.look() == old { Deco { style: Some(n), ..new } } else { x.look() };
                 }
             });
         }
-        None => doc.deco_defs.push((name.to_string(), d)),
+        DefEvent::DecoRenamed { old, new } => {
+            if !codes_only {
+                match doc.deco_defs.iter().position(|x| x.0.eq_ignore_ascii_case(old)) {
+                    Some(k) => doc.deco_defs[k].0 = new.clone(),
+                    None => return,
+                }
+            }
+            let n = style_ref(new);
+            each_deco(doc, &mut |x| {
+                if x.style.is_some_and(|s| s.eq_ignore_ascii_case(old)) {
+                    x.style = Some(n);
+                }
+            });
+        }
+        DefEvent::DecoDeleted(name) => {
+            if !codes_only {
+                doc.deco_defs.retain(|x| !x.0.eq_ignore_ascii_case(name));
+            }
+            each_deco(doc, &mut |x| {
+                if x.style.is_some_and(|s| s.eq_ignore_ascii_case(name)) {
+                    *x = x.look();
+                }
+            });
+        }
     }
+    settle_doc(doc);
+}
+
+/// A pen after line style `k` was deleted: its own lines are single
+/// lines, the numbers of the styles behind it one less.
+fn renumber_pen(k: usize, p: &mut Pen) {
+    let gone = USER as usize + k;
+    if p.style as usize == gone {
+        p.style = SINGLE;
+    } else if p.style as usize > gone {
+        p.style -= 1;
+    }
+}
+
+/// Elements kept aside from a document (a block moved or copied, the
+/// clipboard) made to read as before after its line style `k` was
+/// deleted.
+pub fn renumber_els(els: &mut [crate::doc::El], k: usize) {
+    each_code_in(els, &mut |c| code_pens(c, &mut |p| renumber_pen(k, p)));
+}
+
+/// The text of a document came back (Cancel of a box) from before the
+/// changes `evs` of its styles: they are done to its codes too (by what
+/// the styles are: one renamed keeps its borders, one deleted leaves
+/// single lines and borders of their own, never the style that took its
+/// place), and the whole is made to fit the styles as they are now.
+pub fn replay(doc: &mut Document, evs: &[DefEvent]) {
+    for ev in evs {
+        apply_event(doc, ev, true);
+    }
+    settle_doc(doc);
+}
+
+/// `replay` for the text of `doc` alone (its Initial Codes and styles
+/// had the changes made to them already).
+pub fn replay_text(doc: &mut Document, evs: &[DefEvent]) {
+    let mut t = Document { els: std::mem::take(&mut doc.els), line_defs: doc.line_defs.clone(), deco_defs: doc.deco_defs.clone(), ..Default::default() };
+    replay(&mut t, evs);
+    doc.els = t.els;
+}
+
+/// Rename border style `k` of the document; the borders that use it
+/// follow.  False: another style has that name already.
+pub fn rename_deco_def(doc: &mut Document, k: usize, name: &str) -> bool {
+    if k >= doc.deco_defs.len() || doc.deco_defs.iter().enumerate().any(|(j, x)| j != k && x.0.eq_ignore_ascii_case(name)) {
+        return false;
+    }
+    let old = doc.deco_defs[k].0.clone();
+    apply_event(doc, &DefEvent::DecoRenamed { old, new: name.to_string() }, false);
+    true
+}
+
+/// Take border style `k` out of the document's list; a border that still
+/// names it keeps its look as a border of its own.
+pub fn delete_deco_def(doc: &mut Document, k: usize) {
+    if let Some(name) = doc.deco_defs.get(k).map(|x| x.0.clone()) {
+        apply_event(doc, &DefEvent::DecoDeleted(name), false);
+    }
+}
+
+/// The name of the fill style of the document a fill is.
+pub fn fill_style_name(doc: &Document, f: &Fill) -> Option<String> {
+    doc.fill_defs.iter().find(|x| x.1 == *f).map(|x| x.0.clone())
+}
+
+/// The change `set_deco_def` makes.
+pub fn deco_set_event(doc: &Document, name: &str, d: Deco) -> DefEvent {
+    let old = doc.deco_defs.iter().find(|x| x.0.eq_ignore_ascii_case(name)).map_or(d.look(), |x| x.1.look());
+    DefEvent::DecoSet { name: name.to_string(), old, new: d.look() }
+}
+
+/// Put a border style into the document's list under `name`.  A style
+/// of that name is replaced, and the borders of paragraphs, pages and
+/// columns that use that style (`Deco::style`; not those that only look
+/// the same) and had its look become the new one, wherever they are.
+pub fn set_deco_def(doc: &mut Document, name: &str, d: Deco) {
+    let ev = deco_set_event(doc, name, d);
+    apply_event(doc, &ev, false);
 }
 
 /// The same for a fill style: the borders with that fill get the new one.

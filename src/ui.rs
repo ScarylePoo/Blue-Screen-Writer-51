@@ -389,6 +389,15 @@ pub struct Wp {
     /// Default directory (F5, "=").
     pub cwd: PathBuf,
     pub(crate) home_count: u8,
+    /// 5.1 stands in front of the `[Center]` or `[Flsh Rgt]` the line
+    /// starts with (ours behind it, here): reached with Home Left, Home Home
+    /// Up, Up or Down, or Left from behind the code.  Center or Flush Right
+    /// there changes nothing; Right goes behind the code.
+    line_home_at: Option<usize>,
+    /// 5.1 stands behind that code at this place after Right from in front
+    /// of it, while our cursor (which moves as in 2.0.9) is one further:
+    /// Left there puts 5.1 in front of the code again.
+    line_lag_at: Option<usize>,
     /// Keys handled by the edit screen so far (`edit_input`): a key taken
     /// by a screen without reaching it ends a Home pressed before.
     edit_keys: u32,
@@ -451,7 +460,7 @@ fn markdown_loses(doc: &Document) -> bool {
     doc.els.iter().chain(doc.initial_codes.iter()).any(|e| match e {
         El::Code(Code::Font(f)) => !typewriter(f),
         El::Code(
-            Code::LRMargin { .. } | Code::LineSpacing(_) | Code::TabSet(_) | Code::Center | Code::FlushRight | Code::ColDef { .. } | Code::HeadFoot { .. } | Code::GBox(_) | Code::Join { .. } | Code::TblOpt(_) | Code::CellFmt(_),
+            Code::LRMargin { .. } | Code::LineSpacing(_) | Code::TabSet(_) | Code::Center | Code::CenterDot | Code::FlushRight | Code::ColDef { .. } | Code::HeadFoot { .. } | Code::GBox(_) | Code::Join { .. } | Code::TblOpt(_) | Code::CellFmt(_),
         ) => true,
         _ => false,
     })
@@ -661,6 +670,8 @@ impl Wp {
             theme: Theme::wp_blue(),
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             home_count: 0,
+            line_home_at: None,
+            line_lag_at: None,
             edit_keys: 0,
             repeat_value: 8,
             pending_repeat: None,
@@ -813,6 +824,8 @@ impl Wp {
         self.cur = slot;
         self.apply_doc_theme();
         crate::history::record(&self.docs[slot].doc, path.as_deref(), "recovered");
+        // (the start macro is not given a recovered document)
+        crate::note_recovered();
     }
 
     /// `--recover <file>`: this window was opened for one recovery copy.
@@ -1211,6 +1224,54 @@ impl Wp {
         }
     }
 
+    /// Center or Flush Right pressed right behind its own code (`plain`, or
+    /// `dotted`): the code it becomes.  Not where 5.1 stands in front of
+    /// the code (`line_home`).
+    fn dot_toggle(&self, line_home: Option<usize>, plain: Code, dotted: Code) -> Option<Code> {
+        let e = self.ed_ref();
+        let prev = e.cursor.checked_sub(1).and_then(|k| e.doc.els.get(k))?;
+        if line_home == Some(e.cursor) {
+            return None;
+        }
+        match prev {
+            El::Code(c) if *c == plain => Some(dotted),
+            El::Code(c) if *c == dotted => Some(plain),
+            _ => None,
+        }
+    }
+
+    /// The cursor stands right behind the `[Center]` or `[Flsh Rgt]` (dotted
+    /// or not) its line starts with: 5.1 has a place in front of it, too.
+    fn behind_line_start_code(&mut self) -> bool {
+        let e = self.ed();
+        if e.reveal || e.cursor == 0 || !matches!(e.doc.els.get(e.cursor - 1), Some(El::Code(Code::Center | Code::CenterDot | Code::FlushRight | Code::FlushRightDot))) {
+            return false;
+        }
+        let li = e.cur_line();
+        let start = e.layout.lines[li].start.min(e.cursor - 1);
+        e.doc.els[start..e.cursor - 1].iter().all(crate::editor::is_invisible)
+    }
+
+    /// Where 5.1 stands in front of a code `plain` or `dotted` the line
+    /// starts with (`line_home`, or Reveal Codes on: really in front of
+    /// it): the cursor goes behind it, and true.
+    fn at_own_code(&mut self, line_home: Option<usize>, plain: Code, dotted: Code) -> bool {
+        let is = |e: Option<&El>| matches!(e, Some(El::Code(c)) if *c == plain || *c == dotted);
+        let e = self.ed();
+        if line_home == Some(e.cursor) && e.cursor > 0 && is(e.doc.els.get(e.cursor - 1)) {
+            return true;
+        }
+        if e.reveal && is(e.doc.els.get(e.cursor)) {
+            let li = e.cur_line();
+            let start = e.layout.lines[li].start.min(e.cursor);
+            if e.doc.els[start..e.cursor].iter().all(crate::editor::is_invisible) {
+                e.cursor += 1;
+                return true;
+            }
+        }
+        false
+    }
+
     pub(crate) fn edit_input(&mut self, i: Input) {
         self.edit_keys = self.edit_keys.wrapping_add(1);
         let Some(i) = crate::aids::before_input(self, i) else {
@@ -1218,6 +1279,10 @@ impl Wp {
             return;
         };
         let home = std::mem::replace(&mut self.home_count, 0);
+        if !matches!(i, Input::Func(_)) {
+            self.line_home_at = None;
+            self.line_lag_at = None;
+        }
         // the two Block options of 6.2 (Setup, Environment; both off as in 5.1)
         if self.ed_ref().block_anchor.is_some() {
             let kept = std::mem::take(&mut self.ed().block_kept);
@@ -1288,6 +1353,8 @@ impl Wp {
         let rows = self.doc_rows();
         let cols = self.doc_cols() as i32;
         let e = self.ed();
+        // (nothing stays among the codes that start a table)
+        e.settle_table_starts();
         e.ensure_layout();
         scroll_into_view(e, rows, cols);
         // (Table Edit of 6.2 keeps its own view of the table, also after
@@ -1723,6 +1790,8 @@ impl Wp {
 
     pub(crate) fn edit_func(&mut self, f: Func, home: u8) {
         use Func::*;
+        let line_home = self.line_home_at.take();
+        let line_lag = self.line_lag_at.take();
         // Home,Tab / Home,Enter …: hard tabs and [ISRt]
         if home > 0 && self.ed_ref().block_anchor.is_none() {
             if let Some(c) = crate::fmtmenu::home_code(f) {
@@ -1736,6 +1805,12 @@ impl Wp {
                 return;
             }
             Left => {
+                // (the cursor moves as in 2.0.9; where 5.1 would stand in
+                // front of the [Center] the line starts with — Home Left,
+                // Left pressed behind it, Left after Right from in front of
+                // it — only what Center does there follows that)
+                let before = self.ed_ref().cursor;
+                let pressed_behind = home == 0 && line_home != Some(before) && self.behind_line_start_code();
                 let e = self.ed();
                 match home {
                     0 => e.left(),
@@ -1746,10 +1821,17 @@ impl Wp {
                     2 => e.line_start(),
                     _ => e.line_start_before_codes(),
                 }
+                let now = self.ed_ref().cursor;
+                if (home > 0 || pressed_behind && now == before || home == 0 && line_lag == Some(now)) && self.behind_line_start_code() {
+                    self.line_home_at = Some(now);
+                }
             }
             Right => {
                 let e = self.ed();
                 if home > 0 { e.line_end() } else { e.right() }
+                if home == 0 && line_home.is_some_and(|p| p + 1 == self.ed_ref().cursor) {
+                    self.line_lag_at = line_home;
+                }
             }
             Up => {
                 let rows = self.doc_rows();
@@ -1773,6 +1855,9 @@ impl Wp {
                     2 => e.doc_start(),
                     _ => e.doc_start_before_codes(),
                 }
+                if self.behind_line_start_code() {
+                    self.line_home_at = Some(self.ed_ref().cursor);
+                }
             }
             Down => {
                 let rows = self.doc_rows();
@@ -1793,6 +1878,9 @@ impl Wp {
                         }
                     }
                     _ => e.doc_end(),
+                }
+                if self.behind_line_start_code() {
+                    self.line_home_at = Some(self.ed_ref().cursor);
                 }
             }
             ScreenUp => {
@@ -1853,6 +1941,19 @@ impl Wp {
                         }
                         None
                     }));
+                } else if let Some(c) = self.dot_toggle(line_home, Code::Center, Code::CenterDot) {
+                    // Shift-F6 right behind [Center]: centred with a dot
+                    // leader; once more: plain again (5.1 and 6.2)
+                    let e = self.ed();
+                    e.snapshot();
+                    let k = e.cursor - 1;
+                    e.doc.els[k] = El::Code(c);
+                    e.dirty();
+                } else if self.at_own_code(line_home, Code::Center, Code::CenterDot) {
+                    // (in front of the code the line starts with, as 5.1
+                    // stands there after Home Left, Right Left, Up or Down,
+                    // Reveal Codes on or off: 5.1 changes nothing and the
+                    // cursor is behind it, measured)
                 } else {
                     self.ed().insert_code(Code::Center);
                 }
@@ -1873,13 +1974,16 @@ impl Wp {
                         }
                         None
                     }));
-                } else if self.ed_ref().cursor > 0 && self.ed_ref().doc.els.get(self.ed_ref().cursor - 1) == Some(&El::Code(Code::FlushRight)) {
-                    // Alt-F6 twice: flush right with dot leader
+                } else if let Some(c) = self.dot_toggle(line_home, Code::FlushRight, Code::FlushRightDot) {
+                    // Alt-F6 right behind [Flsh Rgt]: with a dot leader;
+                    // once more: plain again
                     let e = self.ed();
+                    e.snapshot();
                     let k = e.cursor - 1;
-                    e.doc.els[k] = El::Code(Code::FlushRightDot);
-                    e.modified = true;
-                    e.relayout();
+                    e.doc.els[k] = El::Code(c);
+                    e.dirty();
+                } else if self.at_own_code(line_home, Code::FlushRight, Code::FlushRightDot) {
+                    // (as Center: nothing changes)
                 } else {
                     self.ed().insert_code(Code::FlushRight);
                 }
@@ -2206,14 +2310,14 @@ impl Wp {
                         0 => {
                             wp.ed().delete_block();
                             crate::clipboard::export_block(wp, &els);
-                            wp.block_buffer = Some(els);
+                            crate::carry::keep_block(wp, els);
                             crate::movepend::start(wp, crate::movepend::What::Block);
                             None
                         }
                         1 => {
                             wp.ed().block_anchor = None;
                             crate::clipboard::export_block(wp, &els);
-                            wp.block_buffer = Some(els);
+                            crate::carry::keep_block(wp, els);
                             crate::movepend::start(wp, crate::movepend::What::Block);
                             None
                         }
@@ -2240,7 +2344,7 @@ impl Wp {
                     return Some(MenuLine::new(&["~Block", "~Tabular Column", "~Rectangle"], |wp, k| {
                         match k {
                             0 => {
-                                if let Some(c) = wp.block_buffer.clone() {
+                                if let Some(c) = crate::carry::block_for(wp) {
                                     wp.ed().insert_els(&c);
                                 }
                             }
@@ -2270,7 +2374,7 @@ impl Wp {
                                 wp.ed().block_anchor = None;
                             }
                             crate::clipboard::export_block(wp, &els);
-                            wp.block_buffer = Some(els);
+                            crate::carry::keep_block(wp, els);
                             crate::movepend::start(wp, crate::movepend::What::Block);
                             None
                         }
@@ -2319,8 +2423,7 @@ impl Wp {
             self.push(Prompt::new("Block name:", "", move |wp, s| {
                 if let Some(s) = s.filter(|s| !s.trim().is_empty()) {
                     let p = wp.resolve_path(&s);
-                    let mut d = Document::new();
-                    d.els = els;
+                    let d = crate::carry::doc_of(&wp.ed_ref().doc, els);
                     if let Err(e) = fileio::save(&p, &d) {
                         wp.flash(&format!("ERROR: {e}"));
                     }
@@ -2432,6 +2535,11 @@ impl Wp {
                 let is_md = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("md") || x.eq_ignore_ascii_case("markdown"));
                 if is_md && markdown_loses(&self.docs[cur].doc) {
                     self.flash("Note: Markdown keeps text, headings, lists, links, tables; no other formatting");
+                }
+                // (RTF and OpenDocument have no Delay Codes)
+                let lost = crate::borders::format_losses(p, &self.docs[cur].doc);
+                if !lost.is_empty() {
+                    self.flash(&format!("Saved — not kept: {}", lost.join(", ")));
                 }
                 // a WordPerfect file cannot hold everything either: say which
                 // format was written (it follows the file that was there) and what was left out
@@ -2562,7 +2670,10 @@ impl Wp {
                 // (into a footnote, header …: its text at the cursor; the
                 // sub-editor stays what it is, without the file's name)
                 if self.in_sub_editor() && self.ed_ref().is_empty() {
-                    self.ed().insert_els(&doc.els);
+                    // (its line and border styles come with its codes)
+                    let mut els = doc.els.clone();
+                    crate::carry::adopt_from(self, &doc, &mut els);
+                    self.ed().insert_els(&els);
                 } else if self.ed_ref().is_empty() && self.ed_ref().path.is_none() && !self.in_sub_editor() {
                     let twice = (0..self.docs.len()).find(|&k| k != self.cur && self.docs[k].path.as_deref().is_some_and(|o| crate::history::same_path(o, p)));
                     if crate::history::open_elsewhere(p) {
@@ -2580,7 +2691,10 @@ impl Wp {
                     let p2 = p.to_path_buf();
                     self.push(YesNo::new("Retrieve into current document?", false, move |wp, yes| {
                         if yes {
-                            wp.ed().insert_els(&doc.els);
+                            // (its line and border styles come with its codes)
+                            let mut els = doc.els.clone();
+                            crate::carry::adopt_from(wp, &doc, &mut els);
+                            wp.ed().insert_els(&els);
                         }
                         let _ = p2;
                         None
@@ -2673,6 +2787,7 @@ pub fn prompt_to_els(s: &str) -> Vec<El> {
                     "HPg" => Some(Code::HPg),
                     "Tab" => Some(Code::Tab),
                     "Center" => Some(Code::Center),
+                    "Dot Center" => Some(Code::CenterDot),
                     "Flsh Rgt" => Some(Code::FlushRight),
                     " " => Some(Code::HardSpace),
                     "-" => Some(Code::HardHyphen),
@@ -3060,6 +3175,12 @@ impl Wp {
 
     /// Handle a mouse event at text cell (col, row).
     pub fn mouse(&mut self, kind: MouseKind, col: usize, row: usize) {
+        // (a click puts the cursor somewhere else: 5.1's place in front of
+        // a centre code is forgotten, as by typing)
+        if !matches!(kind, MouseKind::Wheel(_)) {
+            self.line_home_at = None;
+            self.line_lag_at = None;
+        }
         self.mouse_inner(kind, col, row);
         // (Table Edit of 6.2 keeps its own view of the table)
         crate::tables::table62::hold_view(self);
@@ -3764,6 +3885,10 @@ impl Wp {
         } else if self.settings.status_font && crate::dlg::on() {
             // (6.2, Screen Setup, Status Line: Font)
             crate::setup::status_font_name(e)
+        } else if self.settings.filename_on_status && crate::dlg::on() && e.path.is_none() {
+            // (6.2, Status Line: Filename, a document without a name: the
+            // font, as measured on the real 6.2)
+            crate::setup::status_font_name(e)
         } else if self.settings.filename_on_status {
             self.doc_label()
         } else {
@@ -3796,7 +3921,12 @@ impl Wp {
         let pos_word = if caps { "POS" } else { "Pos" };
         let col = crate::tables::status_cell(e).unwrap_or_default() + &crate::columns::status_col(e).map(|c| format!("Col {c} ")).unwrap_or_default();
         // (the page as the document numbers it: a New Page Number counts, as in 5.1 and 6.2)
-        let s1 = format!("{col}Doc {} Pg {} Ln {} {} ", self.cur + 1, crate::fmt::page_num_at(&e.doc, &e.layout, e.cursor), ln, pos_word);
+        // (5.1 Initial Codes: no document and page, only Ln and Pos, as measured)
+        let s1 = if !crate::dlg::on() && crate::subedit::current(self).is_some_and(|s| s.sub_kind() == crate::subedit::SubKind::Initial) {
+            format!("{col}Ln {ln} {pos_word} ")
+        } else {
+            format!("{col}Doc {} Pg {} Ln {} {} ", self.cur + 1, crate::fmt::page_num_at(&e.doc, &e.layout, e.cursor), ln, pos_word)
+        };
         let total = s1.chars().count() + ps.chars().count();
         let start = g.cols.saturating_sub(total + 1);
         let c = g.text(start, row, &s1, th.normal);

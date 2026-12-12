@@ -51,7 +51,7 @@ A command of WordPerfect 6.2 for which this program has no function stops the ma
 
 ## Recording
 
-Which kind **Ctrl-F10** records is the Work Like row **M** *Macros Recorded as*: **Shift-F1**, **L**, **M**, then **1** `5.1 keystrokes` or **2** `6.2 commands` (in both interfaces; see [Setup](Setup#l-work-like)). The preset **2** Everything like WordPerfect 6.2 chooses commands. The setting line is `like_macros=62`.
+Which kind **Ctrl-F10** records is the Work Like row **M** *Macros Recorded as*: **Shift-F1**, **L**, **M** (6.2 interface: **Shift-F1**, **O**, **M**), then **1** `5.1 keystrokes` or **2** `6.2 commands` (the setting is the same in both interfaces; see [Setup](Setup#l-work-like)). The preset **2** Everything like WordPerfect 6.2 chooses commands. The setting line is `like_macros=62`.
 
 With *6.2 commands*:
 
@@ -173,7 +173,7 @@ Numbers show with up to eight decimals (`1/3` is `0.33333333`), measurements in 
 
 **System variables** begin with a question mark and tell about the program and the document: `?Page`, `?Line`, `?Name`, `?Path`, `?BlockActive`, `?BlockedText`, `?LeftChar`, `?RightChar`, `?MarginLeft`… They can only be read.
 
-**Functions for text and numbers:** `STRLEN(text)`, `SUBSTR(text;start;count)` (a negative start counts from the end; a count of -1 means the rest), `STRPOS(text;part)`, `TOUPPER`, `TOLOWER`, `NUMSTR(number;decimals)`, `STRNUM(text)`, `STRUNIT(text)`, `UNITSTR(measurement;unit)`, `INTEGER`, `FRACTION`, `CTON(character)`, `NTOC(number)`, `INDIRECT("name")` (the variable whose name is put together from text).
+**Functions for text and numbers:** `STRLEN(text)`, `SUBSTR(text;start;count)` (a negative start counts from the end; a count of -1 means the rest), `STRPOS(text;part)`, `TOUPPER`, `TOLOWER`, `NUMSTR(number;decimals)`, `STRNUM(text)`, `STRUNIT(text)`, `UNITSTR(measurement;unit)`, `INTEGER`, `FRACTION`, `CTON(character)`, `NTOC(number)`, `INDIRECT("name")` (the variable whose name is put together from text). As measured in 6.2, a name that starts with a digit is one of the `VAR` variables: `INDIRECT(9)` and `INDIRECT("9")` are both `VAR9`, `INDIRECT("01")` is `VAR01`; a whole negative number counts back from 65536 (`INDIRECT(-2)` is `VAR65534`), while the text `"-1"` names a variable `-1`; a fraction gives a name such as `VAR2.5`, which can be read (and is then not assigned) but not assigned to (`Variable name expected`).
 
 ### Conditions and loops
 
@@ -256,8 +256,8 @@ ONNOTFOUND(Label)   NOTFOUND(Off!)
 | `CHAR(Var;"text")` | Waits for one key; its number goes to the variable (`NTOC` gives the character) |
 | `LOOK(Var)` | Takes a key if one was pressed meanwhile, else 0; does not wait |
 | `SHOWTEXT("text")` | Writes text on the screen at the place set before; without a place, on the bottom line. `SHOWTEXT("-";40)` writes it 40 times |
-| `SHOWPOSITION(column;row;"text")` | Sets the place for the next text (0;0 is the top left corner) and writes the text if one is given |
-| `SHOWCODE(ClrScreen!)` | Clears the screen. Other codes: `ClrLine!`, `PosHome!`, `PosNextLine!`, `PosBegLine!`, `PosLeft!`, `PosRight!`, `PosUp!`, `PosDown!`, `AttrNormal!`, `AttrMnemonic!`, `ReverseOn!`, `ReverseOff!`, `SaveScreen!`, `RestoreScreen!` |
+| `SHOWPOSITION(column;row;"text")` | Sets the place for the next text (0;0 is the top left corner of the window, menu bar included) and writes the text if one is given. A negative number counts from the right or the bottom: `SHOWPOSITION(0;-1)` is the bottom (status) line, as in 6.2; a place beyond the screen is its last column or line. A text that reaches the right edge goes on at the start of the next line |
+| `SHOWCODE(ClrScreen!)` | Clears the screen. Other codes: `ClrLine!`, `PosHome!`, `PosNextLine!`, `PosBegLine!`, `PosLeft!`, `PosRight!`, `PosUp!`, `PosDown!`, `AttrNormal!`, `AttrMnemonic!`, `ReverseOn!`, `ReverseOff!`, `SaveScreen!`, `RestoreScreen!`. At the edges the moves do what 6.2 does: `PosLeft!` at the start of a line goes to the end of the line above (at the top left corner it stays), `PosRight!` at the end of a line to the start of the next, `PosUp!` on the top line to the start of the bottom line, and `PosDown!`, `PosRight!` or `PosNextLine!` beyond the bottom line move the whole screen up one line. |
 | `SHOWATTRON(Bold!)`, `SHOWATTROFF(Bold!)` | The next texts are bold (or `Underline!`, `Italics!` and the other attributes) |
 | `GETSTRING(Var;"prompt";"title";length)` | A box that asks for text |
 | `GETNUMBER(Var;"prompt";"title")` | … for a whole number |
@@ -266,7 +266,9 @@ ONNOTFOUND(Label)   NOTFOUND(Off!)
 | `WAIT(tenths)` | Waits; `SPEED(hundredths)` slows every command down |
 | `BEEP` | Accepted; makes no sound here |
 
-With the SHOW commands a macro paints a screen of its own, for example a menu: `SHOWCODE(ClrScreen!)` hides the document, `SHOWPOSITION` and `SHOWTEXT` write the lines, `CHAR` waits for the key. What was painted disappears when the macro ends, at `SHOWCODE(RestoreScreen!)` and at `DisplayRewrite`. Menus and boxes of the program appear above it.
+With the SHOW commands a macro paints a screen of its own, for example a menu: `SHOWCODE(ClrScreen!)` hides the document, `SHOWPOSITION` and `SHOWTEXT` write the lines, `CHAR` waits for the key. What was painted disappears when the macro ends, at `SHOWCODE(RestoreScreen!)` and at `DisplayRewrite`. Menus and boxes of the program appear above it. Without `ClrScreen!` the document and the menu bar stay visible around what is painted, as in 6.2. (Note: `SHOWATTRON(ReverseOff!)` is the same as `SHOWATTRON(Bold!)` in 6.2, because the two names have the same number; this program does the same.)
+
+A hard return inside a text in quotation marks is not part of the text, as in 6.2: when a long `SHOWTEXT("…")` or `Type("…")` wraps onto the next line of the macro document and has a hard return there, the text is still one piece. (In a macro kept as a plain text file a line break inside quotation marks stays in the text.)
 
 `NTOC` makes a character of every key number, also of keys that are not characters (Enter is -8182), so that `NTOC(key)=NTOC(-8182)` can be asked. A text may stand between typographic quotation marks (`“text”`) as well as between straight ones. A macro that `NEST` cannot find ends the macro with an error; `ONERROR` does not take it.
 
@@ -301,7 +303,7 @@ IF(Result = -1) QUIT ENDIF
 
 The parameters of DLGCONTROL are: kind; variable; title; style; column; row; width; height. Without column and row the controls stand below each other. Styles are added up: `StyNoNumber!+StyInitial!`. In the box, a control is chosen by its number or its marked letter; **Tab** and the arrow keys move; **F7** or **Enter** is OK, **Esc** is Cancel. A box made with `DlgInactive!` is not shown as a box: its text appears on the status line while the macro goes on.
 
-**The program's own menus.** Every command whose name ends in `Dlg` (`FontDlg`, `PrintDlg`, `FormatDlg`…) opens the menu of this program for that function and waits until you have left it. After `DLGINPUT(On!)` the macro does not wait and can answer the menu itself with `Type`, `HardReturn` and key commands; such a macro depends on the menus again, like a keystroke macro.
+**The program's own menus.** Every command whose name ends in `Dlg` (`FontDlg`, `PrintDlg`, `FormatDlg`…) opens the menu of this program for that function and waits until you have left it. After `DLGINPUT(On!)` the macro does not wait and can answer the menu itself with `Type`, `HardReturn` and key commands; such a macro depends on the menus again, like a keystroke macro. In the 6.2 interface the commands open the boxes of 6.2 as the menus do: `SpecialCodesDlg` the Special Codes box of Character Format, `EnvelopeDlg` the Envelope box, `BoxCreateDlg` and `BoxEditDlg` the box editor and the box to find a box of Graphics Boxes, `LineCreateDlg` the Create Graphics Line box and `LineEditDlg` the line nearest the cursor (with no line the macro ends with the error *Graphics line not found*).
 
 ## Commands for the program's functions
 
@@ -313,7 +315,7 @@ The language of WordPerfect 6.2 knows 1,489 commands. 1,392 of them are product 
 | Accepted, change nothing (see below) | 114 |
 | Stop the macro with `Macro command … is not available` | 127 |
 | **All product commands of 6.2** | **1392** |
-| System variables available | 220 of 380 |
+| System variables available | 224 of 380 |
 
 **Accepted and change nothing.** A command is accepted without doing anything only when the rest of the macro works the same without it. These are: the sound card and the playing of sound clips (`SoundClipPlay`, `SoundSetMasterVolume`, `SoundStopPlay`…); DOS printer drivers, ports, cartridges, the print queue and colour printing of the driver (`PrinterAdd`, `PrinterSelectPrs`, `PrinterPause`, `PrintInkColor`…); the mouse driver, the text and graphics screen drivers and their colours, the ruler, the button bar style, Quick Table Lines, Reveal Codes details, Print Preview's own display (`GraphicsScreenSelect`, `DisplayGraphics`, `PrintPreviewInvert`…); font matching and graphics fonts; defaults of Setup this program keeps in the document only (`RedlineMethodSetup`, `BaselinePlacementSetup`, `ToAUnderlining`…); locations of files it does not keep apart (`LocationOfGraphicsFiles`, `LocationOfWritingTools`, the shared paths…); and ways of working this program has in one way only (`FastSave`, `FormatForDefaultPrinter`…). `PersonalInfoSelect` is accepted because the program keeps one set of personal information; `MergeDataFile` (the data file whose field names 6.2 offers while you type a form) because this program offers no such list and a merge names its data file itself.
 
@@ -332,7 +334,7 @@ The language of WordPerfect 6.2 knows 1,489 commands. 1,392 of them are product 
 - **Tables:** per-column cell margins, hard row and column breaks, `TableUndelete`; the number formats of floating cells; renaming a counter level.
 - **Lists, Table of Authorities, outlines, notes:** the box type, style and page format of a list definition, combining and retrieving Table of Authorities sections, outline styles saved, retrieved, by level or numbers only, `OutlineRight`, `OutlineHideShowingBodyText`, the numbering method of line numbers.
 - **Files:** label files made or described, templates made or described, a set of personal information deleted, printing the data file of a merge (`MergePrintText`), `SaveTempDoc`.
-- **Menus of functions that are not here:** `SpecialCodesDlg`, `PrintSetupDlg`, `DocSummarySelectDlg`.
+- **Menus of functions that are not here:** `PrintSetupDlg`, `DocSummarySelectDlg`.
 - **Others:** `GoToMail`, `GetProfileData`, `CtrlNumPlus`.
 - **System variables:** those about the mouse, printing, the shell and network, most fields of the document summary, and the settings named above. `?KeyAlt`, `?KeyCtrl` and `?KeyLeftShift` say which of these keys was held with the key pressed last (`?KeyRightShift` and the lock keys are 0). `?KeyPressed` is the number of the key pressed last as the keyboard in use has it (for a key the keyboard gives a macro, the number of that entry, which `PRESSKEY` plays), `?OriginalKey` its number without the keyboard.
 

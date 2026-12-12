@@ -115,7 +115,7 @@ What to do:
 - **Or use the letters.** A choice can also be made with its highlighted letter, as in WordPerfect 5.1 (**P** for Page, **C** for Center Page). These letters are the same in both interfaces: **Shift-F8**, **P**, **C**, **Y** centres the page in both. A macro recorded with letters plays in both interfaces.
 - Some choices are *listed* under a letter instead of a number: the extras from WordPerfect 6 and the program's own additions (for example **T** Typing Aids in Setup, Environment). A few of these have another letter in the 6.2 interface (Typing Aids is **Q** there). Look them up in [The 6.2 Interface](The-6.2-Interface).
 - Function keys (**F6** Bold, **Alt-F4** Block, **Shift-F7** Print and so on) and typed text are the same in both interfaces.
-- **Ctrl-letter keys** do not depend on the interface but on the Work Like row **C** Ctrl-Letter Keys (**Shift-F1**, **L**, **C**; see [Setup](Setup#l-work-like)). A macro that presses, say, **Ctrl-B** does what that key does under the current setting.
+- **Ctrl-letter keys** do not depend on the interface but on the Work Like row **C** Ctrl-Letter Keys (**Shift-F1**, **L**, **C**; 6.2 interface: **Shift-F1**, **O**, **C**; see [Setup](Setup#l-work-like)). A macro that presses, say, **Ctrl-B** does what that key does under the current setting.
 - **Or convert it.** A keystroke macro can be turned into a command macro, which does the same in both interfaces: **Ctrl-F10**, the name, **4** Convert to commands (see [WordPerfect 6 Macros](WordPerfect-6-Macros#converting-a-keystroke-macro)). There is no need to convert a macro you play only in the 5.1 interface.
 
 ## Keyboard layouts (Shift-F1, 5)
@@ -163,7 +163,7 @@ Shows a list of the keys this keyboard changes, with **Key**, **Action** and **D
 | **1 Action** (or Enter) | **2** or **E** Edit (or Enter) | Edits what the highlighted key does, in the macro editor. A key can do anything a macro can. |
 | **2 Dscrptn** | **P** Description | Changes the description. |
 | **3 Original** | **3** or **D** Delete Mapping | Returns the highlighted key to its normal function. |
-| **4 Create** | **1** or **C** Create | Press the key you want to change, then define its action. |
+| **4 Create** | **1** or **C** Create | Press the key you want to change, then define its action. A key the keyboard file has no place for (Shift with an arrow key, Home, End, PgUp or PgDn: the PC gives it the code of the key alone) is refused with a message. Shift with these keys selects text with every keyboard (Windows-style), so you do not need to define it. |
 | **5 Move** | **M** Move | Moves the highlighted definition to another key (press the new key). |
 | **6 Save** | **S** Save as Macro | Saves the highlighted key's action as a macro file. |
 | **7 Retrieve** | **R** Retrieve Macro | Press a key, then type a macro name: the macro becomes that key's action. |
@@ -191,6 +191,14 @@ Shows the whole keyboard as a map: rows of keys (Alt with a key, Ctrl with a key
 | — | **N** Key Name Search | Press a key: the cursor goes to it. |
 
 **F7** saves the keyboard.
+
+### Selecting text with a key macro
+
+Shift with the arrow keys already selects (Windows-style) with any keyboard. If you want a key of its own for it in a keyboard of 5.1 (say Alt-Right), give it a macro that turns Block on only when it is off, then moves: `{IF}{STATE}&128~{ELSE}{Block}{END IF}{Right}` (128 in `{STATE}` means Block is on). A macro of only `{Block}{Right}` turns Block off again at its second press, as in 5.1.
+
+### Damaged keyboard files and key macros that do not end
+
+A keyboard file that is empty, cut short or no keyboard at all (a macro, a document) is not selected: the message line names the file and the reason, and the keyboard in use stays. A keyboard of 5.1 holds at most 255 keys with a macro of more than one key; with more, saving says so and writes nothing. A key macro that calls itself, or two that call each other, stop after 64 levels with `ERROR: Macros nested too deeply`; a macro that chains to itself runs until you press Cancel, as in 5.1.
 
 ### The {Keyboard} key
 

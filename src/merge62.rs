@@ -921,11 +921,11 @@ fn envelope_setup(wp: &mut Wp) {
             set_opts(|o| o.envelope = None);
             return Some(run_box(wp));
         }
-        let ret = wp.settings.envelope_return.replace('|', "\n");
+        let ret = crate::settings::unpack_lines(&wp.settings.envelope_return);
         let mail = opts().envelope.map(|e| e.mail).unwrap_or_default();
         crate::subedit::open(wp, "Envelope: Return Address (may be empty)", crate::comments::text_to_els(&ret), false, move |wp, els| {
             let ret = crate::comments::els_to_text(&els).trim_end().to_string();
-            let keep = ret.replace('\n', "|");
+            let keep = crate::settings::pack_lines(&ret);
             crate::setup::change(wp, move |s| s.envelope_return = keep);
             crate::subedit::open(wp, "Envelope: Mailing Address (fields: Shift-F9)", mail, false, move |wp, els| {
                 let empty = els.iter().all(|e| matches!(e, El::Ch(' ') | El::Code(Code::HRt)));
@@ -1156,12 +1156,15 @@ fn finish(wp: &mut Wp, mut job: Job) {
     let said = |what: &str| if n > 0 { format!("{n} record(s) merged {what}") } else { format!("Merged {what}") };
     match job.out {
         0 => {
+            // (the line and border styles of the form come with its codes)
+            let mut els = d.els.clone();
+            crate::carry::adopt_from(wp, &d, &mut els);
             if job.on_screen {
                 let e = wp.ed();
-                e.set_els(d.els);
+                e.set_els(els);
                 e.cursor = 0;
             } else {
-                wp.ed().insert_els(&d.els);
+                wp.ed().insert_els(&els);
             }
             wp.message = None;
         }
@@ -1172,9 +1175,11 @@ fn finish(wp: &mut Wp, mut job: Job) {
                 Some(_) if wp.refuse_in_sub_editor() => {}
                 Some(k) if !wp.switch_to(k) => {}
                 Some(_) => {
+                    let mut els = d.els.clone();
+                    crate::carry::adopt_from(wp, &d, &mut els);
                     let e = wp.ed();
                     e.doc.init = d.init.clone();
-                    e.set_els(d.els);
+                    e.set_els(els);
                     e.cursor = 0;
                     wp.message = None;
                 }

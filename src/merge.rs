@@ -1748,6 +1748,9 @@ pub struct Engine {
     pub stopped: bool,
     /// PRINT was met: how many times (the merged text so far went to the printer)
     pub prints: Vec<Vec<El>>,
+    /// The line and border styles of a form from a file (the merged
+    /// text brings them into the document: `carry::adopt`).
+    pub defs: Option<(Vec<crate::linefill::LineDef>, Vec<(String, crate::linefill::Deco)>)>,
 }
 
 impl Engine {
@@ -1773,6 +1776,7 @@ impl Engine {
             opts: Opts::default(),
             stopped: false,
             prints: vec![],
+            defs: None,
         }
     }
 
@@ -2358,11 +2362,11 @@ pub fn merge_all(primary: &[El], data: Option<Data>) -> Vec<El> {
 
 /// Ctrl-F9, 1 Merge: primary (empty = this document) + secondary (may be empty).
 pub(crate) fn start_merge(wp: &mut Wp, prim: &str, sec: &str) -> Next {
-    let (els, replace) = if prim.is_empty() {
-        (wp.ed_ref().doc.els.clone(), true)
+    let (els, replace, defs) = if prim.is_empty() {
+        (wp.ed_ref().doc.els.clone(), true, None)
     } else {
         match crate::fileio::load(&wp.resolve_path(prim)) {
-            Ok(d) => (d.els, false),
+            Ok(d) => (d.els, false, Some((d.line_defs, d.deco_defs))),
             Err(e) => {
                 wp.flash(&format!("ERROR: File not found — {prim} ({e})"));
                 return None;
@@ -2382,7 +2386,8 @@ pub(crate) fn start_merge(wp: &mut Wp, prim: &str, sec: &str) -> Next {
     };
     let date = crate::menus::format_date(&wp.date_format(), wp.german_dates());
     let base = wp.cwd.clone();
-    let eng = Engine::new(prep(&els), data, &date, &base);
+    let mut eng = Engine::new(prep(&els), data, &date, &base);
+    eng.defs = defs;
     wp.flash("* Merging *");
     continue_merge(wp, eng, replace)
 }
@@ -2394,6 +2399,9 @@ fn continue_merge(wp: &mut Wp, mut eng: Engine, replace: bool) -> Next {
             let mut d = Document::new();
             d.els = std::mem::take(&mut out);
             d.normalize_attrs();
+            if let Some((l, b)) = eng.defs.take() {
+                crate::carry::adopt(wp, &l, &b, &mut d.els);
+            }
             if replace {
                 let e = wp.ed();
                 e.set_els(d.els);

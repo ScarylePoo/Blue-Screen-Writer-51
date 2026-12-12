@@ -209,7 +209,18 @@ pub fn expand(doc: &Document, m: &dyn Metrics) -> Option<(Expanded, Layout)> {
     while !pending.is_empty() {
         let target = |p: &(Option<usize>, u32, Vec<El>)| p.0.map_or(1, |k| l.lines[l.line_of(k)].page) + p.1;
         let t = pending.iter().map(target).min().unwrap_or(u32::MAX);
-        let Some(at) = l.lines.iter().find(|x| x.page == t).map(|x| x.start) else { break };
+        let Some(mut at) = l.lines.iter().find(|x| x.page == t).map(|x| x.start) else { break };
+        // (a page that begins with a row of a table: in its first cell, as
+        // 6.2 has them come into force there; in front of the `[Row]` they
+        // would be in the row before, on the page before)
+        if matches!(d.els.get(at), Some(El::Code(Code::Row))) {
+            if let Some(c) = d.els[at..].iter().position(|e| matches!(e, El::Code(Code::Cell))) {
+                at += c + 1;
+                while matches!(d.els.get(at), Some(El::Code(Code::Join { .. } | Code::CellFmt(_) | Code::NumType { .. } | Code::CellOpt(_) | Code::TblX(_) | Code::NumVal { .. }))) {
+                    at += 1;
+                }
+            }
+        }
         let mut ins: Vec<El> = vec![];
         let mut rest = vec![];
         for p in std::mem::take(&mut pending) {

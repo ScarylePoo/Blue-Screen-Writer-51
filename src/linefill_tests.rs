@@ -32,6 +32,7 @@ fn fancy() -> Deco {
         outside: [0, 0, 30, 0],
         radius: 200,
         shadow: Shadow { dir: 1, width: 100, color: Some((128, 128, 128)) },
+        style: None,
     }
 }
 
@@ -52,7 +53,7 @@ fn linefill_graphics_lines_show_their_style_and_colour() {
     assert_eq!(crate::reveal::code_text(line(Pen::default(), 16).code().unwrap()), "[HLine:Full,Baseline,Auto,0.013\",100%]");
     assert_eq!(crate::reveal::code_text(line(Pen::rgb(DASHED, 171, 0, 0), 16).code().unwrap()), "[HLine:Full,Baseline,Auto,0.013\",100%,Dashed,Red]");
     let spaced = El::Code(Code::GLine(GLine { space: 150, ..GLine::new(true, 0) }));
-    assert!(crate::reveal::code_text(spaced.code().unwrap()).ends_with(",Spacing 0.13\"]"), "{}", crate::reveal::code_text(spaced.code().unwrap()));
+    assert!(crate::reveal::code_text(spaced.code().unwrap()).ends_with(",Spacing 0.125\"]"), "{}", crate::reveal::code_text(spaced.code().unwrap()));
     // on the page: a double line in red is two red bars; a plain line stays one rule
     let mut d = doc("one\ntwo");
     d.els.insert(0, line(Pen::rgb(DOUBLE, 255, 0, 0), 48));
@@ -338,7 +339,8 @@ fn linefill_named_border_and_fill_styles_of_the_document() {
     assert!(!wp.has_screens());
     let notice = Deco { radius: 120, shadow: Shadow { dir: 1, width: 100, color: None }, ..Deco::plain(SINGLE, 0) };
     assert_eq!(wp.ed_ref().doc.deco_defs, [("Notice".to_string(), notice)]);
-    assert_eq!(borders_of(&wp.ed_ref().doc), [Some(notice)]);
+    // (the border uses the style: review 3B, 1)
+    assert_eq!(borders_of(&wp.ed_ref().doc), [Some(Deco { style: Some(style_ref("Notice")), ..notice })]);
     // a fill style: L Fill Style, 2 percent 30, N: 1 save as "Soft"
     wp.input(Input::Func(Func::Graphics));
     keys(&mut wp, "71l230");
@@ -363,16 +365,20 @@ fn linefill_named_border_and_fill_styles_of_the_document() {
     keys(&mut wp, "l1c");
     enter(&mut wp);
     wp.input(Input::Func(Func::Exit));
+    // (a fill of its own: no longer the style, a border of its own)
     let b = borders_of(&wp.ed_ref().doc);
     assert_eq!(b.last().unwrap().unwrap(), Deco { fill: Fill::gray(30), ..notice });
-    // saving under the same name again changes the style and the borders that are it
+    // saving under the same name again changes the style and the borders that use it
     let d = &mut wp.ed().doc;
     set_deco_def(d, "notice", Deco { radius: 0, ..notice });
     assert_eq!(d.deco_defs.len(), 1);
-    assert_eq!(borders_of(d)[0], Some(Deco { radius: 0, ..notice }));
+    assert_eq!(borders_of(d)[0], Some(Deco { radius: 0, style: Some(style_ref("notice")), ..notice }));
+    assert_eq!(borders_of(d).last().unwrap().unwrap(), Deco { fill: Fill::gray(30), ..notice });
     set_fill_def(d, "Soft", Fill::gray(40));
     assert_eq!(borders_of(d).last().unwrap().unwrap().fill, Fill::gray(40));
-    assert_eq!(border_style_name(d, &Deco { radius: 0, ..notice }).as_deref(), Some("notice"));
+    assert_eq!(border_style_name(d, &Deco { radius: 0, style: Some(style_ref("notice")), ..notice }).as_deref(), Some("notice"));
+    // (a border that only looks like it is not it)
+    assert_ne!(border_style_name(d, &Deco { radius: 0, ..notice }).as_deref(), Some("notice"));
     assert_eq!(border_style_name(d, &Deco::plain(DOUBLE, 10)).as_deref(), Some("Double"));
     assert_eq!(fill_style_name(d, &Fill::gray(40)).as_deref(), Some("Soft"));
 }
@@ -385,15 +391,21 @@ fn linefill_named_styles_in_our_files_and_6x_files() {
     d.deco_defs.push(("Round".into(), fancy()));
     d.fill_defs.push(("Mist".into(), Fill::gray(15)));
     d.fill_defs.push(("Sky".into(), Fill { kind: FillKind::Linear, pct: 100, fg: Some((0, 0, 255)), bg: None, angle: 90 }));
-    d.els.insert(0, para(frame));
+    // (the border uses the style Frame|1)
+    let used = Deco { style: Some(style_ref("Frame|1")), ..frame };
+    d.els.insert(0, para(used));
     let r = crate::stream::read(&crate::stream::write(&d)).unwrap();
     assert_eq!((&r.deco_defs, &r.fill_defs, &r.els), (&d.deco_defs, &d.fill_defs, &d.els));
     let r = crate::docx::read_docx(&crate::docx::write_docx(&d).unwrap()).unwrap();
     assert_eq!((&r.deco_defs, &r.fill_defs), (&d.deco_defs, &d.fill_defs));
-    // a 6.x file: the styles in use keep their names
-    let r = crate::fmt_wp6::read(&crate::fmt_wp6w::write(&d)).unwrap();
-    assert_eq!(borders_of(&r)[0], Some(frame));
-    assert_eq!(r.deco_defs, [("Frame|1".to_string(), frame)]);
+    // a 6.x file: the styles keep their names; the one no border uses
+    // (Round) its lines and shadow, as 6.2 keeps a style (review 3B, 8)
+    let (bytes, lost) = crate::fmt_wp6w::report(&d);
+    assert!(lost.iter().any(|l| l.starts_with("fills, round corners and spacing of border styles")), "{lost:?}");
+    let r = crate::fmt_wp6::read(&bytes).unwrap();
+    assert_eq!(borders_of(&r)[0], Some(used));
+    let round = Deco { fill: Fill::default(), radius: 0, inside: [0; 4], outside: [0; 4], ..fancy() };
+    assert_eq!(r.deco_defs, [("Frame|1".to_string(), frame), ("Round".to_string(), round)]);
     assert_eq!(r.fill_defs, [("Mist".to_string(), Fill::gray(15))]);
     // a border without a name gets none on the way
     let mut d = doc("one");

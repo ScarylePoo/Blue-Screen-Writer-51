@@ -229,8 +229,8 @@ pub fn save_to(wp: &mut Wp, p: &Path, append: bool) {
     let d = document(wp);
     let r = if append {
         let mut els = vec![crate::doc::El::Code(crate::doc::Code::HRt)];
-        els.extend(d.els);
-        crate::fileio::append(p, &els)
+        els.extend(d.els.iter().cloned());
+        crate::fileio::append(p, &els, &d)
     } else {
         crate::fileio::save(p, &d)
     };

@@ -58,10 +58,8 @@ pub fn append_clip(wp: &mut Wp, els: &[El]) {
     if els.is_empty() {
         return;
     }
-    let mut own = wp.block_buffer.take().unwrap_or_default();
-    own.extend_from_slice(els);
-    wp.block_buffer = Some(own);
-    let mut all = match crate::clipboard::get_els() {
+    crate::carry::append_block(wp, els);
+    let mut all = match crate::clipboard::get_els_here(wp) {
         Ok(Some(old)) => old,
         _ => Vec::new(),
     };

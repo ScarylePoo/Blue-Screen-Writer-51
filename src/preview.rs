@@ -193,20 +193,55 @@ impl ViewDoc {
         self.nums.get(k).copied().or_else(|| self.pages.get(k).map(|p| p.number)).unwrap_or(1)
     }
 
-    /// Leaving: on another page than the one shown first, the cursor goes
-    /// to the top of the page shown (as 5.1).
+    /// Leaving, as 5.1 does (measured): on another page than the one shown
+    /// first the cursor goes to the first line of the page shown; scrolled
+    /// down from the top of a zoomed page, to the first line at or below
+    /// the top of the part in view (whether its bottom was seen or not).
+    /// The editing screen then shows the cursor's line on its third row,
+    /// as 5.1 redraws it; on the page shown first, not scrolled, the cursor
+    /// stays where it was (5.1 puts its line on the third row as well; the
+    /// 6.2 interface leaves the screen as it was).  In a footnote, header
+    /// or other sub-editor nothing moves: the pages are those of the
+    /// document, the cursor is in the note's text.
     fn leave(&self, wp: &mut Wp) {
-        if self.page == self.start || self.booklet {
+        if self.booklet || wp.in_sub_editor() {
+            return;
+        }
+        let (from, top_seen, _) = self.part_seen(wp);
+        let rows = wp.doc_rows().max(1);
+        let same = self.page == self.start && top_seen;
+        if same && crate::dlg::on() {
             return;
         }
         let Some(n) = self.pages.get(self.page).map(|p| p.number) else { return };
         let e = wp.ed();
         e.ensure_layout();
         // (sheets of labels hold several pages: no page of the text to go to)
-        if self.pages.len() < e.layout.pages as usize {
+        if !same && self.pages.len() < e.layout.pages as usize {
             return;
         }
-        e.goto_page(n);
+        if !same {
+            e.goto_page(n);
+            let lines: Vec<usize> = (0..e.layout.lines.len()).filter(|&li| e.layout.lines[li].page == n).collect();
+            let (Some(&first), Some(&last)) = (lines.first(), lines.last()) else { return };
+            let li = if top_seen { first } else { lines.iter().copied().find(|&li| e.layout.lines[li].y >= from).unwrap_or(last) };
+            e.cursor = e.line_home(li);
+            e.settle();
+        }
+        let li = e.cur_line();
+        e.top_row = e.layout.drow_of_line(li).saturating_sub(2.min(rows - 1));
+    }
+
+    /// The part of the page in view: where it starts (WPU from the top of
+    /// the page), and whether the top and the bottom of the page are seen.
+    fn part_seen(&self, wp: &Wp) -> (i32, bool, bool) {
+        if !matches!(self.mode, Mode::Zoom(_)) {
+            return (0, true, true);
+        }
+        let l = self.lay(self.geom.get(), self.top_rows(wp));
+        let Some(&(_, _, y, _, ph)) = l.pages.first() else { return (0, true, true) };
+        let a = (-y).max(0);
+        ((a as f64 / l.scale.max(1e-9)) as i32, a == 0, l.ah - y >= ph)
     }
 
     fn of(pages: Vec<Page>, page: usize, booklet: bool, cols: usize, rows: usize) -> ViewDoc {
@@ -1286,6 +1321,98 @@ mod tests {
         let v = ViewDoc::new(&mut wp, 3);
         assert!(bottom(&v, &wp).ends_with("Doc 1 Pg 3"), "{}", bottom(&v, &wp));
         crate::dlg::set_extras(true);
+    }
+
+    /// Issue 23 (last comment), as measured on 5.1: leaving the preview
+    /// on another page, the cursor is on the first line of that page;
+    /// scrolled down a zoomed page (to its middle or to its bottom), on
+    /// the first line at or below the top of the part in view; the line of
+    /// the cursor on the third row of the editing screen.  On the page
+    /// shown first, not scrolled, the cursor stays (its line on the third
+    /// row too in 5.1; nothing moves in the 6.2 interface).
+    #[test]
+    fn leaving_shows_the_part_of_the_page_in_view() {
+        use crate::doc::{Code, El};
+        crate::dlg::set(false);
+        let mut wp = Wp::new(80, 25);
+        let mut els = vec![];
+        for k in 1..=150 {
+            els.extend(format!("L{k:03}").chars().map(El::Ch));
+            els.push(El::Code(Code::HRt));
+        }
+        let e = wp.ed();
+        e.doc.els = els;
+        e.cursor = 0;
+        e.relayout();
+        assert!(e.layout.pages >= 3);
+        // the text of a row of the editing window
+        let row = |wp: &Wp, r: usize| {
+            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            (0..g.cols).map(|c| g.get(c, wp.doc_top() + r).unwrap().ch).collect::<String>().trim().to_string()
+        };
+        let line_text = |wp: &Wp, li: usize| {
+            let e = wp.ed_ref();
+            let l = &e.layout.lines[li];
+            e.doc.els[l.start..l.end].iter().filter_map(|x| if let El::Ch(c) = x { Some(*c) } else { None }).collect::<String>()
+        };
+        let cur_li = |wp: &Wp| wp.ed_ref().layout.line_of(wp.ed_ref().cursor);
+        let page_lines = |wp: &Wp, p: u32| (0..wp.ed_ref().layout.lines.len()).filter(|&li| wp.ed_ref().layout.lines[li].page == p).collect::<Vec<_>>();
+        row(&wp, 0);
+        // Full Page, page 2: the cursor on its first line, on the third row
+        let mut v = ViewDoc::new(&mut wp, 1);
+        v.input(&mut wp, &Input::Func(Func::PgDn));
+        v.input(&mut wp, &Input::Func(Func::Exit));
+        let p2 = page_lines(&wp, 2);
+        assert_eq!(wp.ed_ref().cursor, wp.ed_ref().layout.lines[p2[0]].start);
+        assert_eq!(row(&wp, 2), line_text(&wp, p2[0]));
+        // page 3 at 100%, scrolled to its bottom: the cursor on the first line in view
+        let mut v = ViewDoc::new(&mut wp, 2);
+        keys(&mut v, &mut wp, "1");
+        v.input(&mut wp, &Input::Func(Func::PgDn));
+        v.input(&mut wp, &Input::Func(Func::Home));
+        v.input(&mut wp, &Input::Func(Func::Down));
+        assert!(v.page == 2 && v.scroll_y > 0);
+        let (from, _, bottom) = v.part_seen(&wp);
+        assert!(bottom);
+        v.input(&mut wp, &Input::Func(Func::Exit));
+        let p3 = page_lines(&wp, 3);
+        let li = cur_li(&wp);
+        let k = p3.iter().position(|&l| l == li).unwrap();
+        assert!(k > 5 && wp.ed_ref().layout.lines[li].y >= from && wp.ed_ref().layout.lines[p3[k - 1]].y < from, "{k}");
+        assert_eq!(wp.ed_ref().cursor, wp.ed_ref().layout.lines[li].start);
+        assert_eq!(row(&wp, 2), line_text(&wp, li));
+        // page 2 at 100%, scrolled to the middle: the first line in view
+        let mut v = ViewDoc::new(&mut wp, 3);
+        keys(&mut v, &mut wp, "1");
+        v.input(&mut wp, &Input::Func(Func::PgUp));
+        v.scroll_y = v.max_scroll_y(&wp) / 2;
+        let (from, top, bottom) = v.part_seen(&wp);
+        assert!(from > 0 && !top && !bottom);
+        v.input(&mut wp, &Input::Func(Func::Exit));
+        let li = cur_li(&wp);
+        let k = p2.iter().position(|&l| l == li).unwrap();
+        assert!(k > 5 && k + 5 < p2.len(), "{k} of {}", p2.len());
+        assert!(wp.ed_ref().layout.lines[li].y >= from && wp.ed_ref().layout.lines[p2[k - 1]].y < from);
+        assert_eq!(row(&wp, 2), line_text(&wp, li));
+        // the same page, not scrolled: the cursor stays, its line on the third row
+        wp.ed().cursor = wp.ed_ref().layout.lines[p2[10]].start + 2;
+        wp.ed().top_row = 0;
+        let before = wp.ed_ref().cursor;
+        let pg = crate::print::current_page(&mut wp);
+        let mut v = ViewDoc::new(&mut wp, pg);
+        keys(&mut v, &mut wp, "1");
+        v.input(&mut wp, &Input::Func(Func::Exit));
+        assert_eq!(wp.ed_ref().cursor, before);
+        assert_eq!(row(&wp, 2), line_text(&wp, p2[10]));
+        // (in the 6.2 interface nothing moves)
+        crate::dlg::set(true);
+        wp.ed().top_row = 5;
+        let mut v = ViewDoc::new(&mut wp, pg);
+        keys(&mut v, &mut wp, "1");
+        v.input(&mut wp, &Input::Func(Func::Exit));
+        assert_eq!((wp.ed_ref().cursor, wp.ed_ref().top_row), (before, 5));
+        crate::dlg::set(false);
     }
 
     /// Issue 23: Ctrl-+ / Ctrl-minus zoom the pages step by step (not the

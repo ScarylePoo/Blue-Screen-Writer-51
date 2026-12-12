@@ -765,8 +765,9 @@ pub const CMDS: &[(&str, H)] = &[
         with_line(|l| {
             if l.vertical != vertical {
                 // the other kind of line starts with its own places and length
+                // (`space2` means another thing in the other kind)
                 let new = GLine::new(vertical, 0);
-                (l.vertical, l.halign, l.valign, l.x, l.y, l.length) = (vertical, new.halign, new.valign, 0, 0, 0);
+                (l.vertical, l.halign, l.valign, l.x, l.y, l.length, l.space2) = (vertical, new.halign, new.valign, 0, 0, 0, None);
             }
             ok()
         })
@@ -859,11 +860,19 @@ pub const CMDS: &[(&str, H)] = &[
             ok()
         })
     }),
-    // (one room on both sides of the line here: the larger of the two)
+    // (a horizontal line: the room above it and below it, `space2`, the
+    // second as the first when it is not given; a vertical line has one
+    // room for both sides here: the larger of the two)
     ("GraphicsLineSpacing", |_, a| {
-        let sp = a.wpu(0).max(a.wpu_or(1, 0)).clamp(0, 6000);
+        let above = a.wpu(0).clamp(0, 6000);
+        let below = a.wpu_or(1, above).clamp(0, 6000);
         with_line(|l| {
-            l.space = sp;
+            if l.vertical {
+                l.space = above.max(below);
+            } else {
+                l.space = above;
+                l.space2 = (below != above).then_some(below);
+            }
             ok()
         })
     }),
@@ -1671,7 +1680,7 @@ pub const VARS: &[(&str, SV)] = &[
     ("GraphicsLineColorShading", |_| ln(|l| num(l.gray))),
     ("GraphicsLineUseColor", |_| ln(|l| num(l.pen.color.is_some() as u8))),
     ("GraphicsLineTopSpacing", |_| ln(|l| unit(l.space))),
-    ("GraphicsLineBottomSpacing", |_| ln(|l| unit(l.space))),
+    ("GraphicsLineBottomSpacing", |_| ln(|l| unit(if l.vertical { l.space } else { l.below() }))),
     ("GraphicsLineStyle", |_| ln(|l| num(match l.pen.style {
         crate::linefill::THICK_THIN => 6.0,
         crate::linefill::THIN_THICK => 7.0,
@@ -1769,6 +1778,9 @@ mod tests {
             run("GraphicsLineCreate GraphicsLineStyle(DoubleLine!) GraphicsLineColor(\"\";255;0;0;50) GraphicsLineSpacing(0.1\") GraphicsLineEnd(Save!)"),
             "[HLine:Full,Baseline,Auto,0.04\",50%,Double,100%,0%,0%,Spacing 0.1\"]"
         );
+        // spacing above and below a horizontal line (V2, round 2.0.10)
+        assert_eq!(run("GraphicsLineCreate GraphicsLineSpacing(0.1\";0.2\") GraphicsLineEnd(Save!)"), "[HLine:Full,Baseline,Auto,0.013\",100%,Spacing 0.1\",0.2\"]");
+        assert_eq!(run("GraphicsLineCreate GraphicsLineSpacing(0.1\") GraphicsLineEnd(Save!)"), "[HLine:Full,Baseline,Auto,0.013\",100%,Spacing 0.1\"]");
         // edit, delete
         let t = run("GraphicsLineCreate GraphicsLineEnd(Save!) Type(\"a\") GraphicsLineCreate GraphicsLineEnd(Save!) GraphicsLineEdit(1) GraphicsLineHorizontalPosition(Right!) GraphicsLineLength(2\") GraphicsLineEnd(Save!) GraphicsLineDelete(2) Type(\"b\")");
         assert_eq!(t, "[HLine:Right,Baseline,2\",0.013\",100%]ba");

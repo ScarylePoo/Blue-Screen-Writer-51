@@ -4,7 +4,7 @@
 
 The keys on this page are those of the 5.1 interface. Where the 6.2 interface differs, its keys are given as *6.2 interface: …*; the complete list is in [The 6.2 Interface](The-6.2-Interface).
 
-This page shows the Setup menus of the 5.1 interface. The choices marked *From WordPerfect 6* are the extras: they have letters, not numbers, and item **X** of Display hides them. In the 6.2 interface Setup is a box with other numbers: **1** Mouse, **2** Display, **3** Environment, **4** Keyboard Layout, **5** Location of Files, **6** Color Printing Palette, **I** Initial Settings, **W** Windows: open .docx/.wpd… files, **L** Work Like. Every setting on this page is there too; each section below gives its 6.2 keys. The two settings that decide how the program presents itself, **I** Interface and **X** Extras, are explained in [Two Interfaces, One Program](Two-Interfaces-One-Program).
+This page shows the Setup menus of the 5.1 interface. The choices marked *From WordPerfect 6* are the extras: they have letters, not numbers, and item **X** of Display hides them. In the 6.2 interface Setup is a box with other numbers: **1** Mouse, **2** Display, **3** Environment, **4** Keyboard Layout, **5** Location of Files, **6** Color Printing Palette, **I** Initial Settings, **W** Windows: open .docx/.wpd… files, **O** Work Like (**L** is Location of Files there, as in 6.2). Every setting on this page is there too; each section below gives its 6.2 keys. The two settings that decide how the program presents itself, **I** Interface and **X** Extras, are explained in [Two Interfaces, One Program](Two-Interfaces-One-Program).
 
 How the Setup screens work: press the number (or highlighted letter) of an item. For choices press the number shown at the bottom; for values type the value and press **Enter**. **Esc**, **Enter** or **0** go back one screen; **F7** returns to the document.
 
@@ -68,7 +68,7 @@ The items stand in this order on the screen. Kept in `settings.txt`: `ruler`, `b
 | **2** Text Mode Screen Type/Colors | **1** Screen Type, **2** Color Schemes, **F** Screen Font Attributes, **B** Bold on Screen |
 | **3** Screen Setup, **1** Screen Options | **1** Pull-Down Menus, **2** Alt Key Activates Menus, **4** Ribbon, **5** Outline Bar, **7** Button Bar, **8** Select Button Bar, **9** Button Bar Options |
 | **3**, **2** Display Characters | **H** Hard Return Character, **S** Space Character |
-| **3**, **4** Window Options | **1** Framed Window, **3** Hor. Scroll Bar, **5** Vert. Scroll Bar, **6** Ruler, **7** Display Comments, **8** Status Line: Filename, Font or Nothing, as in 6.2 (Font shows the font in force at the cursor, for example `Courier New 12pt`; kept as `status_font`. The 5.1 interface keeps its own Filename on the Status Line.) |
+| **3**, **4** Window Options | **1** Framed Window, **3** Hor. Scroll Bar, **5** Vert. Scroll Bar, **6** Ruler, **7** Display Comments, **8** Status Line: Filename, Font or Nothing, as in 6.2 (Font shows the font in force at the cursor, for example `Courier New 12pt`; kept as `status_font`. Filename, the default, shows the font too as long as the document has no name, as 6.2 does. The 5.1 interface keeps its own Filename on the Status Line.) |
 | **3**, **5** and **3**, **6** | Reveal Codes: **2** Window Percentage, the part of the screen the Reveal Codes window takes, as 6.2 gives it (`40` = the 10 lines of 5.1 on a screen of 25; typed in place, Up and Down change it by one; as in 6.2 from 5 to 95, less is taken as 5 and more as 95; kept as typed (`reveal_pct`) and in lines of a 25-line screen for 5.1's setting (`reveal_rows`), which, set in the 5.1 interface, takes over again); Zoom (the Screen Size of 5.1, also **4** in Display) |
 | **3**, **7** | Window Margin (not in 6.2) |
 | **6** | Window at Start (not in 6.2) |
@@ -273,7 +273,7 @@ Opens the list of `.WPK` keyboard files: select, create, edit or map keyboards, 
 
 ## 6 Location of Files
 
-*6.2 interface: **Shift-F1**, **5** Location of Files, with the numbers of 6.2: **1** Backup Files, **2** Macros/Keyboards/Button Bar... (a box with the Personal and the Shared Path), **3** Writing Tools... (the Grammar Checker), **4** Printer Files (dim), **5** Style Files... (the Directory and the Library Filenames), **6** Graphics Files (dim), **7** Documents, **8** Spreadsheet Files (dim), **9** QuickFinder Files... (the Personal and the Shared path of the QuickFinder indexes, see [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates)), **T** Template Files, **R** WP.DRS File and *.WFW Files (dim), **F** Graphics Fonts Data Files (dim), and **E** Settings Folder (opens it). **OK** keeps what you changed, **Cancel** puts it back.*
+*6.2 interface: **Shift-F1**, **5** Location of Files, with the numbers of 6.2: **1** Backup Files, **2** Macros/Keyboards/Button Bar... (a box with the Personal and the Shared Path), **3** Writing Tools... (the Grammar Checker), **4** Printer Files (dim), **5** Style Files... (the Directory and the Library Filenames), **6** Graphics Files (dim), **7** Documents, **8** Spreadsheet Files (dim), **9** QuickFinder Files... (the Personal and the Shared path of the QuickFinder indexes, see [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates)), **T** Template Files, **R** WP.DRS File and *.WFW Files (dim), **F** Graphics Fonts Data Files (dim), and **S** Settings Folder (opens it). **OK** keeps what you changed, **Cancel** puts it back.*
 
 A path too long for the screen loses its middle, for example `C:\…\Letters\Outgoing`. Its end, the folder or file name, stays visible.
 
@@ -309,9 +309,9 @@ To start the program like 5.1 or like 6.2 for one session, without changing thes
 | Interface | Keys |
 |---|---|
 | 5.1 | **Shift-F1**, **L** Work Like |
-| 6.2 | **Shift-F1**, **L** Work Like |
+| 6.2 | **Shift-F1**, **O** Work Like |
 
-Work Like has the same key in both interfaces, so that you always find your way back. In the 6.2 interface it is also on the menu bar: **File**, **Setup**, **Work Like**.
+In the 6.2 interface **L** opens Location of Files, as in 6.2, so Work Like is **O** there (the letter marked in its name). It is also on the menu bar: **File**, **Setup**, **Work Like**.
 
 WordPerfect 5.1 and WordPerfect 6.2 do a few things in two different ways: the same key means two things, or the same work gives two results. The program can do both. Work Like is the one screen where you choose. It has one row for each such difference, and two presets that set all rows at once.
 
@@ -344,7 +344,7 @@ Setup: Work Like
 
 A preset shows *(as now)* while every row agrees with it. In the Setup menu the value beside *Work Like* reads **WordPerfect 5.1**, **WordPerfect 6.2** or, when the rows are mixed, **Custom**.
 
-To come back from the 6.2 preset, the keys are the same: **Shift-F1**, **L**, **1**, **Y**.
+To come back from the 6.2 preset (which also switches to the 6.2 interface): **Shift-F1**, **O**, **1**, **Y**.
 
 ### Changing one row
 

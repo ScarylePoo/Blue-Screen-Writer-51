@@ -431,16 +431,15 @@ mod tests {
         crate::dlg::set(true);
         typed(&mut wp, "plain ");
         wp.input(Input::Func(Func::Font));
-        typed(&mut wp, "bi");
-        wp.input(Input::Func(Func::Tab));
-        typed(&mut wp, "l");
+        // (6.2: the number of a group, then the letter of its item)
+        typed(&mut wp, "3b3i4l");
         wp.input(Input::Func(Func::Enter));
         typed(&mut wp, "fancy");
         let c = codes(&wp);
         assert!(c.contains("[BOLD]") && c.contains("[ITALC]") && c.contains("[LARGE]fancy"), "{c}");
         // inside the bold text the box shows Bold marked; unmarking it and OK ends bold
         wp.input(Input::Func(Func::Font));
-        typed(&mut wp, "b");
+        typed(&mut wp, "3b");
         wp.input(Input::Func(Func::Enter));
         typed(&mut wp, "x");
         let c = codes(&wp);
@@ -448,7 +447,7 @@ mod tests {
         // Cancel changes nothing
         let before = codes(&wp);
         wp.input(Input::Func(Func::Font));
-        typed(&mut wp, "u");
+        typed(&mut wp, "3u");
         wp.input(Input::Func(Func::Cancel));
         assert_eq!(codes(&wp), before);
         // with Block on, every marked attribute goes around the block
@@ -457,7 +456,7 @@ mod tests {
         typed(&mut wp, "hello world");
         wp.ed().block_anchor = Some(0);
         wp.input(Input::Func(Func::Font));
-        typed(&mut wp, "us");
+        typed(&mut wp, "3u3s");
         wp.input(Input::Func(Func::Enter));
         let c = codes(&wp);
         assert!(c.contains("[UND]") && c.contains("[STKOUT]") && c.contains("hello world[") && wp.ed_ref().block_anchor.is_none(), "{c}");

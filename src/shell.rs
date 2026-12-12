@@ -50,7 +50,7 @@ fn clipboard(wp: &mut Wp, what: usize) {
         crate::blockextra::append_clip(wp, &els);
     } else {
         crate::clipboard::export_block(wp, &els);
-        wp.block_buffer = Some(els);
+        crate::carry::keep_block(wp, els);
         wp.flash("Saved to the clipboard");
     }
 }

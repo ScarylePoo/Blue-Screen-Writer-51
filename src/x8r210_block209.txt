@@ -1,0 +1,144 @@
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-z}{F6}	PANIC	
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-z}{Del}"y"	cursor col 13 row 1	abc def ghi[HRt]second
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-z}{Ctrl-y}{F6}	cursor col 21 row 1	abc def ghi[HRt]second[BOLD] linexyz[bold]
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 13 row 1	abc def ghi[HRt]second
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Left}{Ctrl-z}{Ctrl-y}{F6}	cursor col 21 row 1	abc def ghi[HRt]second[BOLD] linexyz[bold]
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 13 row 1	abc def ghi[HRt]second
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-Bksp}{F6}	PANIC	
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-Bksp}{Del}"y"	cursor col 14 row 1	abc def ghi[HRt]second 
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-Bksp}{F1}"1"{F6}	cursor col 11 row 24	abc def ghi[HRt]second 
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-Bksp}{F1}"1"{Del}"y"	cursor col 11 row 24	abc def ghi[HRt]second 
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-Bksp}{Esc}"1"{F6}	cursor col 15 row 1	abc def ghi[HRt]second 1[BOLD][bold]
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-Bksp}{Esc}"1"{Del}"y"	cursor col 16 row 1	abc def ghi[HRt]second 1y
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Left}{Left}{Backspace}{F6}	cursor col 18 row 1	abc def ghi[HRt]second linexyz
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Left}{Left}{Backspace}{Del}"y"	cursor col 20 row 1	abc def ghi[HRt]second linexyz
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Left}{Del}{F6}	cursor col 19 row 1	abc def ghi[HRt]second linexyz
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Left}{Del}{Del}"y"	cursor col 20 row 1	abc def ghi[HRt]second linexyz
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Home}{Home}{Left}{Ctrl-z}{Ctrl-y}{F6}	cursor col 21 row 1	abc def ghi[HRt]second[BOLD] linexyz[bold]
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Home}{Home}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 13 row 1	abc def ghi[HRt]second
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-z}{Ctrl-y}{Ctrl-z}{F6}	PANIC	
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-z}{Ctrl-y}{Ctrl-z}{Del}"y"	cursor col 13 row 1	abc def ghi[HRt]second
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Ctrl-End}{Ctrl-z}{F6}	cursor col 21 row 1	abc def ghi[HRt]second linexy[BOLD]z[bold]
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Ctrl-End}{Ctrl-z}{Del}"y"	cursor col 20 row 1	abc def ghi[HRt]second linexy
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Up}{Ctrl-Bksp}{F1}"1"{F6}	cursor col 11 row 24	abc def [HRt]second linexyz
+51	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Up}{Ctrl-Bksp}{F1}"1"{Del}"y"	cursor col 11 row 24	abc def [HRt]second linexyz
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-z}{F6}	PANIC	
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-z}{Del}"y"	cursor col 14 row 0	one two
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-z}{Ctrl-y}{F6}	cursor col 20 row 0	one two[BOLD] three[bold]
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 14 row 0	one two
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Left}{Ctrl-z}{Ctrl-y}{F6}	cursor col 20 row 0	one two[BOLD] three[bold]
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 14 row 0	one two
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-Bksp}{F6}	PANIC	
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-Bksp}{Del}"y"	cursor col 15 row 0	one two 
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-Bksp}{F1}"1"{F6}	cursor col 11 row 24	one two 
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-Bksp}{F1}"1"{Del}"y"	cursor col 11 row 24	one two 
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-Bksp}{Esc}"1"{F6}	cursor col 16 row 0	one two 1[BOLD][bold]
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-Bksp}{Esc}"1"{Del}"y"	cursor col 17 row 0	one two 1y
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Left}{Left}{Backspace}{F6}	cursor col 13 row 0	one two three
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Left}{Left}{Backspace}{Del}"y"	cursor col 13 row 0	one two three
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Left}{Del}{F6}	cursor col 14 row 0	one two three
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Left}{Del}{Del}"y"	cursor col 14 row 0	one two three
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Home}{Home}{Left}{Ctrl-z}{Ctrl-y}{F6}	cursor col 20 row 0	one two[BOLD] three[bold]
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Home}{Home}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 14 row 0	one two
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-z}{Ctrl-y}{Ctrl-z}{F6}	PANIC	
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-z}{Ctrl-y}{Ctrl-z}{Del}"y"	cursor col 14 row 0	one two
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Ctrl-End}{Ctrl-z}{F6}	cursor col 20 row 0	one two [BOLD]three[bold]
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Ctrl-End}{Ctrl-z}{Del}"y"	cursor col 15 row 0	one two 
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Up}{Ctrl-Bksp}{F1}"1"{F6}	cursor col 11 row 24	one two 
+51	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Up}{Ctrl-Bksp}{F1}"1"{Del}"y"	cursor col 11 row 24	one two 
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-z}{F6}	cursor col 7 row 1	[BOLD]first[HRt][bold]
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-z}{Del}"y"	cursor col 7 row 0	
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-z}{Ctrl-y}{F6}	cursor col 7 row 1	[BOLD]first[HRt][bold]second
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 7 row 0	second
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Left}{Ctrl-z}{Ctrl-y}{F6}	cursor col 7 row 1	[BOLD]first[HRt][bold]second
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 7 row 0	second
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-Bksp}{F6}	cursor col 7 row 1	[BOLD]first[HRt][bold]
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-Bksp}{Del}"y"	cursor col 7 row 0	
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-Bksp}{F1}"1"{F6}	cursor col 11 row 24	first[HRt]
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-Bksp}{F1}"1"{Del}"y"	cursor col 11 row 24	first[HRt]
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-Bksp}{Esc}"1"{F6}	cursor col 8 row 1	first[HRt]1[BOLD][bold]
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-Bksp}{Esc}"1"{Del}"y"	cursor col 9 row 1	first[HRt]1y
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Left}{Left}{Backspace}{F6}	cursor col 10 row 1	first[HRt]second
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Left}{Left}{Backspace}{Del}"y"	cursor col 10 row 1	first[HRt]second
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Left}{Del}{F6}	cursor col 11 row 1	first[HRt]second
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Left}{Del}{Del}"y"	cursor col 11 row 1	first[HRt]second
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Home}{Home}{Left}{Ctrl-z}{Ctrl-y}{F6}	cursor col 7 row 1	[BOLD]first[HRt][bold]second
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Home}{Home}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 7 row 0	second
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-z}{Ctrl-y}{Ctrl-z}{F6}	cursor col 7 row 1	[BOLD]first[HRt][bold]
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-z}{Ctrl-y}{Ctrl-z}{Del}"y"	cursor col 7 row 0	
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Ctrl-End}{Ctrl-z}{F6}	cursor col 12 row 1	[BOLD]first[HRt]secon[bold]d
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Ctrl-End}{Ctrl-z}{Del}"y"	cursor col 7 row 0	d
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Up}{Ctrl-Bksp}{F1}"1"{F6}	cursor col 11 row 24	[HRt]second
+51	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Up}{Ctrl-Bksp}{F1}"1"{Del}"y"	cursor col 11 row 24	[HRt]second
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-z}{F6}	PANIC	
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-z}{Del}"y"	cursor col 13 row 2	abc def ghi[HRt]second
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-z}{Ctrl-y}{F6}	PANIC	
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 13 row 2	abc def ghi[HRt]second
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Left}{Ctrl-z}{Ctrl-y}{F6}	PANIC	
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 13 row 2	abc def ghi[HRt]second
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-Bksp}{F6}	PANIC	
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-Bksp}{Del}"y"	cursor col 14 row 2	abc def ghi[HRt]second 
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-Bksp}{F1}"1"{F6}	cursor col 3 row 5	abc def ghi[HRt]second 
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-Bksp}{F1}"1"{Del}"y"	cursor col 3 row 5	abc def ghi[HRt]second 
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-Bksp}{Esc}"1"{F6}	cursor col 15 row 2	abc def ghi[HRt]second 1[BOLD][bold]
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-Bksp}{Esc}"1"{Del}"y"	cursor col 16 row 2	abc def ghi[HRt]second 1y
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Left}{Left}{Backspace}{F6}	cursor col 42 row 13	abc def ghi[HRt]second linexyz
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Left}{Left}{Backspace}{Del}"y"	cursor col 18 row 2	abc def ghi[HRt]second line
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Left}{Del}{F6}	cursor col 42 row 13	abc def ghi[HRt]second linexyz
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Left}{Del}{Del}"y"	cursor col 19 row 2	abc def ghi[HRt]second linex
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Home}{Home}{Left}{Ctrl-z}{Ctrl-y}{F6}	PANIC	
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Home}{Home}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 13 row 2	abc def ghi[HRt]second
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-z}{Ctrl-y}{Ctrl-z}{F6}	PANIC	
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Ctrl-z}{Ctrl-y}{Ctrl-z}{Del}"y"	cursor col 7 row 2	abc def ghi[HRt]
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Ctrl-End}{Ctrl-z}{F6}	cursor col 21 row 2	abc def ghi[HRt]second linexy[BOLD]z[bold]
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Left}{Ctrl-End}{Ctrl-z}{Del}"y"	cursor col 20 row 2	abc def ghi[HRt]second linexy
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Up}{Ctrl-Bksp}{F1}"1"{F6}	cursor col 3 row 5	abc def [HRt]second linexyz
+62	"abc def ghi"{Enter}"second line"{Home}{Home}{Down}"xyz"{Alt-F4}{Up}{Ctrl-Bksp}{F1}"1"{Del}"y"	cursor col 3 row 5	abc def [HRt]second linexyz
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-z}{F6}	PANIC	
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-z}{Del}"y"	cursor col 14 row 1	one two
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-z}{Ctrl-y}{F6}	PANIC	
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 14 row 1	one two
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Left}{Ctrl-z}{Ctrl-y}{F6}	PANIC	
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 14 row 1	one two
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-Bksp}{F6}	PANIC	
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-Bksp}{Del}"y"	cursor col 15 row 1	one two 
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-Bksp}{F1}"1"{F6}	cursor col 3 row 5	one two 
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-Bksp}{F1}"1"{Del}"y"	cursor col 3 row 5	one two 
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-Bksp}{Esc}"1"{F6}	cursor col 16 row 1	one two 1[BOLD][bold]
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-Bksp}{Esc}"1"{Del}"y"	cursor col 17 row 1	one two 1y
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Left}{Left}{Backspace}{F6}	cursor col 42 row 13	one two three
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Left}{Left}{Backspace}{Del}"y"	cursor col 13 row 1	one tw
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Left}{Del}{F6}	cursor col 42 row 13	one two three
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Left}{Del}{Del}"y"	cursor col 14 row 1	one two
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Home}{Home}{Left}{Ctrl-z}{Ctrl-y}{F6}	PANIC	
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Home}{Home}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 14 row 1	one two
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-z}{Ctrl-y}{Ctrl-z}{F6}	PANIC	
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Ctrl-z}{Ctrl-y}{Ctrl-z}{Del}"y"	cursor col 10 row 1	one
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Ctrl-End}{Ctrl-z}{F6}	cursor col 20 row 1	one two [BOLD]three[bold]
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Left}{Ctrl-End}{Ctrl-z}{Del}"y"	cursor col 15 row 1	one two 
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Up}{Ctrl-Bksp}{F1}"1"{F6}	cursor col 3 row 5	one two 
+62	"one two three"{Alt-F4}{Left}{Left}{Left}{Left}{Up}{Ctrl-Bksp}{F1}"1"{Del}"y"	cursor col 3 row 5	one two 
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-z}{F6}	cursor col 7 row 2	[BOLD]first[HRt][bold]
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-z}{Del}"y"	cursor col 7 row 1	
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-z}{Ctrl-y}{F6}	cursor col 7 row 2	[BOLD]first[HRt][bold]
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 7 row 1	
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Left}{Ctrl-z}{Ctrl-y}{F6}	cursor col 7 row 2	[BOLD]first[HRt][bold]
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 7 row 1	
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-Bksp}{F6}	cursor col 7 row 2	[BOLD]first[HRt][bold]
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-Bksp}{Del}"y"	cursor col 7 row 1	
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-Bksp}{F1}"1"{F6}	cursor col 3 row 5	first[HRt]
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-Bksp}{F1}"1"{Del}"y"	cursor col 3 row 5	first[HRt]
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-Bksp}{Esc}"1"{F6}	cursor col 8 row 2	first[HRt]1[BOLD][bold]
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-Bksp}{Esc}"1"{Del}"y"	cursor col 9 row 2	first[HRt]1y
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Left}{Left}{Backspace}{F6}	cursor col 42 row 13	first[HRt]second
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Left}{Left}{Backspace}{Del}"y"	cursor col 7 row 1	ond
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Left}{Del}{F6}	cursor col 42 row 13	first[HRt]second
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Left}{Del}{Del}"y"	cursor col 7 row 1	nd
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Home}{Home}{Left}{Ctrl-z}{Ctrl-y}{F6}	cursor col 7 row 2	[BOLD]first[HRt][bold]
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Home}{Home}{Left}{Ctrl-z}{Ctrl-y}{Del}"y"	cursor col 7 row 1	
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-z}{Ctrl-y}{Ctrl-z}{F6}	cursor col 12 row 1	[BOLD]first[bold]
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Ctrl-z}{Ctrl-y}{Ctrl-z}{Del}"y"	cursor col 7 row 1	
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Ctrl-End}{Ctrl-z}{F6}	cursor col 12 row 2	[BOLD]first[HRt]secon[bold]d
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Left}{Ctrl-End}{Ctrl-z}{Del}"y"	cursor col 7 row 1	d
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Up}{Ctrl-Bksp}{F1}"1"{F6}	cursor col 3 row 5	[HRt]second
+62	"first"{Enter}"second"{Home}{Home}{Up}{Alt-F4}{Down}{End}{Up}{Ctrl-Bksp}{F1}"1"{Del}"y"	cursor col 3 row 5	[HRt]second

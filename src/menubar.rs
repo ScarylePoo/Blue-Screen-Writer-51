@@ -105,7 +105,7 @@ const PASSWORD: &[Mi] = &[
 const BBAR51: &[Mi] = &[
     call("~Show/Hide", "", toggle_button_bar),
     call("~Edit", "", crate::bbar::edit_in_use),
-    call("S~elect", "", crate::bbar::open_select),
+    call("Se~lect", "", crate::bbar::open_select),
     call("~Options", "", crate::bbar::open_options),
 ];
 const SETUP: &[Mi] = &[
@@ -123,23 +123,31 @@ const FILE: &[Mi] = &[
     it("~Retrieve", "Shft-F10", &[f(F::Retrieve)]),
     call("Open as Cop~y", "", open_as_copy),
     it("~Save", "F10", &[f(F::Save)]),
-    SEP,
+    // (the groups of 5.1)
     sub("Text ~In", "Ctrl-F5", TEXT_IN),
     sub("Text ~Out", "Ctrl-F5", TEXT_OUT),
-    SEP,
     sub("Pass~word", "Ctrl-F5", PASSWORD),
     it("Re~visions", "Ctrl-F5", &[f(F::TextInOut), c('6')]),
+    SEP,
     it("List ~Files", "F5", &[f(F::List)]),
     call("Temp~late", "", crate::templates::menu),
     it("Su~mmary", "", &[f(F::Format), c('3'), c('5')]),
     SEP,
     it("~Print", "Shft-F7", &[f(F::Print)]),
+    SEP,
     sub("Se~tup", "Shft-F1", SETUP),
     SEP,
     it("~Go to Shell", "Ctrl-F1", &[f(F::Shell)]),
     it("E~xit", "F7", &[f(F::Exit)]),
     call("Exit ~All Docs", "", exit_all),
 ];
+
+/// 6.2, Font, Print Color: the box Color Selection, as Ctrl-F8, C opens
+/// it from the Font box.
+fn print_color62(wp: &mut Wp) {
+    let s = crate::dlg_font::color_selection(wp, None);
+    wp.push(s);
+}
 
 // ------------------------------------------------------------------ Edit
 
@@ -169,24 +177,30 @@ const EDIT: &[Mi] = &[
     blk("~Move (Cut)", "^Ctrl-X", &[f(F::Move), c('1'), c('1')]),
     blk("~Copy", "^Ctrl-C", &[f(F::Move), c('1'), c('2')]),
     nob("~Paste", "^Ctrl-V", &[f(F::Move), c('4'), c('1')]),
-    sub("~Append", "", APPEND),
-    blk("~Delete", "Del", &[f(F::Del)]),
+    // (5.1 brackets Append and Convert Case without a Block, Switch
+    // Document and Window with one; Delete is Del either way)
+    Mi { label: "~Append", key: "", act: Act::Sub(APPEND), when: When::Block },
+    // (the groups of 5.1)
+    SEP,
+    it("~Delete", "Del", &[f(F::Del)]),
     Mi { label: "~Undelete", key: "F1", act: Act::Keys(&[f(F::Cancel)]), when: When::NoBlock },
     it("U~ndo", "Ctrl-Z", &[f(F::CtrlLetter('Z'))]),
-    call("Redo", "!Ctrl-Y", redo),
+    // (our own: a letter of its own, R E D O are taken by items of 5.1;
+    // the path "Edit > Redo" of a Button Bar still finds the Redo of 6.2)
+    call("Redo ~Last Undo", "!Ctrl-Y", redo),
     SEP,
     it("~Block", "Alt-F4", &[f(F::Block)]),
     sub("S~elect", "", SELECT),
-    SEP,
     sub("C~omment", "Ctrl-F5", COMMENT),
-    sub("Con~vert Case", "Shft-F3", CASE),
+    Mi { label: "Con~vert Case", key: "Shft-F3", act: Act::Sub(CASE), when: When::Block },
     SEP,
-    it("~Switch Document", "Shft-F3", &[f(F::Switch)]),
-    it("~Window", "Ctrl-F3", &[f(F::Screen), c('1')]),
+    nob("~Switch Document", "Shft-F3", &[f(F::Switch)]),
+    nob("~Window", "Ctrl-F3", &[f(F::Screen), c('1')]),
     // (from 6.x: all documents on the screen at once)
     call("~Tile Windows", "", window_tile),
     call("Cascade W~indows", "", window_cascade),
-    sub("Window Fra~me", "", FRAME51),
+    sub("Window ~Frame", "", FRAME51),
+    SEP,
     it("~Reveal Codes", "Alt-F3", &[f(F::RevealCodes)]),
 ];
 
@@ -204,7 +218,10 @@ const SEARCH: &[Mi] = &[
     it("~Backward", "Shft-F2", &[f(F::SearchBack)]),
     call("~Next", "", |wp| search_again(wp, true)),
     call("~Previous", "", |wp| search_again(wp, false)),
+    // (the groups of 5.1)
+    SEP,
     it("~Replace", "Alt-F2", &[f(F::Replace)]),
+    SEP,
     sub("~Extended", "", EXTENDED),
     SEP,
     it("~Go to", "Ctrl-Home", &[f(F::GoTo)]),
@@ -319,6 +336,8 @@ const MARK: &[Mi] = &[
     sub("Table of ~Authorities", "", TOA),
     SEP,
     it("~Define", "Alt-F5", &[f(F::MarkText), c('5')]),
+    // (the groups of 5.1)
+    SEP,
     it("~Generate", "", &[f(F::MarkText), c('6')]),
     SEP,
     sub("~Master Documents", "", MASTER),
@@ -370,6 +389,8 @@ const TOOLS: &[Mi] = &[
     SEP,
     sub("Me~rge Codes", "Shft-F9", MERGE_CODES),
     it("~Merge", "Ctrl-F9", &[f(F::MergeSort), c('1')]),
+    // (the groups of 5.1)
+    SEP,
     it("~Sort", "Ctrl-F9", &[f(F::MergeSort), c('2')]),
     SEP,
     it("~Line Draw", "Ctrl-F3", &[f(F::Screen), c('2')]),
@@ -393,10 +414,9 @@ const FONT: &[Mi] = &[
     SEP,
     nob("~Normal", "Ctrl-F8", &[f(F::Font), c('3')]),
     sub("~Appearance", "Ctrl-F8", APPEARANCE),
-    SEP,
+    // (the groups of 5.1)
     it("Su~perscript", "", &[f(F::Font), c('1'), c('1')]),
     it("Su~bscript", "", &[f(F::Font), c('1'), c('2')]),
-    SEP,
     it("~Fine", "", &[f(F::Font), c('1'), c('3')]),
     it("~Small", "", &[f(F::Font), c('1'), c('4')]),
     it("~Large", "", &[f(F::Font), c('1'), c('5')]),
@@ -404,6 +424,7 @@ const FONT: &[Mi] = &[
     it("~Extra Large", "", &[f(F::Font), c('1'), c('7')]),
     SEP,
     nob("Print ~Color", "Ctrl-F8", &[f(F::Font), c('5')]),
+    SEP,
     it("C~haracters", "Ctrl-V", &[f(F::Compose)]),
     call("Hidden ~Text...", "", crate::extras::hidden_text),
     Mi { label: "~Drop Cap...", key: "", act: Act::Call(crate::extras::drop_cap), when: When::NoBlock },
@@ -444,6 +465,8 @@ const GRAPHICS: &[Mi] = &[
     sub("Text ~Box", "Alt-F9", TEXT_BOX),
     sub("~User Box", "Alt-F9", USER_BOX),
     sub("~Equation", "Alt-F9", EQUATION),
+    // (the groups of 5.1)
+    SEP,
     sub("~Line", "Alt-F9", GLINE),
     sub("B~orders", "Alt-F9", BORDERS),
 ];
@@ -471,12 +494,11 @@ const SETUP62: &[Mi] = &[
     it("~Display...", "", &[f(F::Setup), c('d')]),
     it("~Environment...", "", &[f(F::Setup), c('e')]),
     it("~Keyboard Layout...", "", &[f(F::Setup), c('k')]),
-    // (its number: L is Work Like in the Setup box)
     it("~Location of Files...", "", &[f(F::Setup), c('5')]),
     // (6.2: Color Palette; here as the Setup box names it)
     it("~Color Printing Palette...", "", &[f(F::Setup), c('6')]),
     it("~Initial Settings...", "", &[f(F::Setup), c('i')]),
-    it("~Work Like...", "", &[f(F::Setup), c('l')]),
+    it("~Work Like...", "", &[f(F::Setup), c('o')]),
 ];
 /// File, New: the first document that is not in use.
 fn file_new(wp: &mut Wp) {
@@ -901,7 +923,9 @@ const FONT62: &[Mi] = &[
     attr62!("~Redline", "", Redline),
     attr62!("~Strikeout", "", Strikeout),
     SEP,
-    Mi { label: "Print Co~lor...", key: "Ctrl+F8", act: Act::Call(crate::pcolor::open), when: When::NoBlock },
+    // (as Ctrl-F8, C: the box Color Selection, measured on the real 6.2;
+    // with Block on the colour goes around the block)
+    call("Print Co~lor...", "Ctrl+F8", print_color62),
     SEP,
     it("C~haracters...", "Ctrl+V", &[f(F::Compose)]),
     call("Hidden ~Text...", "", crate::extras::hidden_text),
@@ -910,12 +934,13 @@ const FONT62: &[Mi] = &[
 // The Graphics box of 6.x: Graphics Boxes (Create, Edit, Numbering, Styles
 // as 6.2 has them, gboxdlg.rs; the box options of each kind after them),
 // Graphics Lines, Borders.
+// (B again: the box Graphics Boxes, where Options is 5)
 const BOXOPTS62: &[Mi] = &[
-    it("~Figure Box...", "", &[f(F::Graphics), c('b'), c('5'), c('1')]),
-    it("~Table Box...", "", &[f(F::Graphics), c('b'), c('5'), c('2')]),
-    it("Te~xt Box...", "", &[f(F::Graphics), c('b'), c('5'), c('3')]),
-    it("~User Box...", "", &[f(F::Graphics), c('b'), c('5'), c('4')]),
-    it("~Equation Box...", "", &[f(F::Graphics), c('b'), c('5'), c('5')]),
+    it("~Figure Box...", "", &[f(F::Graphics), c('b'), c('b'), c('5'), c('1')]),
+    it("~Table Box...", "", &[f(F::Graphics), c('b'), c('b'), c('5'), c('2')]),
+    it("Te~xt Box...", "", &[f(F::Graphics), c('b'), c('b'), c('5'), c('3')]),
+    it("~User Box...", "", &[f(F::Graphics), c('b'), c('b'), c('5'), c('4')]),
+    it("~Equation Box...", "", &[f(F::Graphics), c('b'), c('b'), c('5'), c('5')]),
 ];
 const GBOXES62: &[Mi] = &[
     it("~Create...", "", &[f(F::Graphics), c('b'), c('1')]),
@@ -925,12 +950,18 @@ const GBOXES62: &[Mi] = &[
     sub("~Options", "", BOXOPTS62),
 ];
 const GLINE62: &[Mi] = &[
-    it("Create ~Horizontal...", "", &[f(F::Graphics), c('l'), c('1')]),
-    it("Create ~Vertical...", "", &[f(F::Graphics), c('l'), c('2')]),
-    it("Edit H~orizontal...", "", &[f(F::Graphics), c('l'), c('3')]),
-    it("Edit V~ertical...", "", &[f(F::Graphics), c('l'), c('4')]),
+    // (as the box Graphics Lines: Create Graphics Line, Select Graphics
+    // Line To Edit, the line styles; gline62.rs)
+    it("~Create...", "", &[f(F::Graphics), c('l'), c('1')]),
+    it("~Edit...", "", &[f(F::Graphics), c('l'), c('2')]),
+    it("~Styles...", "", &[f(F::Graphics), c('l'), c('3')]),
 ];
-const BORDERS62: &[Mi] = &[it("~Paragraph...", "", &[f(F::Graphics), c('o'), c('1')]), it("P~age...", "", &[f(F::Graphics), c('o'), c('2')])];
+const BORDERS62: &[Mi] = &[
+    it("~Paragraph...", "", &[f(F::Graphics), c('o'), c('1')]),
+    it("P~age...", "", &[f(F::Graphics), c('o'), c('2')]),
+    it("~Column...", "", &[f(F::Graphics), c('o'), c('3')]),
+    it("~Styles...", "", &[f(F::Graphics), c('o'), c('4')]),
+];
 const GRAPHICS62: &[Mi] = &[
     call("~Retrieve Image...", "", crate::gboxdlg::retrieve_image),
     SEP,
@@ -1000,7 +1031,7 @@ fn bar() -> &'static [(&'static str, &'static [Mi])] {
 /// and Coaches: help does no harm).
 const EXTRAS_51: [&str; 20] = [
     "~Button Bar",
-    "Window Fra~me",
+    "Window ~Frame",
     "~New",
     "Open as Cop~y",
     "Exit ~All Docs",
@@ -1059,11 +1090,12 @@ const BAR: [(&str, &[Mi]); 9] = [
 /// Screen columns of the bar entries (start, end).
 fn bar_cols() -> Vec<(usize, usize)> {
     let mut v = Vec::new();
-    let mut col = 1;
+    // (5.1: from the first column, one space apart; 6.x: two)
+    let (mut col, gap) = if crate::dlg::on() { (1, 2) } else { (0, 1) };
     for (label, _) in bar() {
         let w = width(label);
         v.push((col, col + w));
-        col += w + 2;
+        col += w + gap;
     }
     v
 }
@@ -1124,7 +1156,50 @@ fn bar_style(wp: &Wp) -> Style {
     if crate::dlg::on() {
         return crate::dlg::BOX;
     }
-    wp.theme.normal.reverse()
+    look51(wp).0
+}
+
+/// The colours of the bar and the pull-downs of 5.1: text, mnemonic
+/// letters, the chosen entry.  As 5.1 (Setup: Display, Menu Options) the
+/// text has the colour of Shadow, the letters that of Redline (with the
+/// standard colours blue on grey, red on grey), the chosen entry that of
+/// Block (grey on red) without its letter marked.  A colour set whose
+/// Shadow is the colour of the text has the text in reverse instead, and
+/// letters as Menu Letter Display says; one whose Block is on the ground
+/// of the bar has the chosen entry in the colour of the text.
+pub(crate) fn look51(wp: &Wp) -> (Style, Style, Style) {
+    // (the same in every document: her Doc 2 colours are the text's only)
+    let t = wp.theme_for(0);
+    let n = t.normal;
+    let readable = |s: Style| s.fg != s.bg;
+    let shadow = t.attr[crate::doc::Attr::Shadow as usize];
+    let bar = if shadow.bg != n.bg && readable(shadow) { shadow } else { n.reverse() };
+    let red = t.attr[crate::doc::Attr::Redline as usize];
+    let own = matches!(wp.settings.menu_letters.as_str(), "underline" | "reverse" | "none");
+    let mut letter = if !own && red.bg == bar.bg && red.fg != bar.fg { red } else { letter_style(wp, bar) };
+    let sel = if t.block.bg != bar.bg && readable(t.block) { t.block } else { n };
+    // a letter in the colours of the chosen entry (Reverse where the chosen
+    // entry is the bar reversed) would look like a chosen entry of one
+    // letter: its ground goes bright (or dark, if it is bright already),
+    // or, where that is the colour of the letter, it is underlined
+    let (rl, rs) = (crate::dlg::resolve_style(letter), crate::dlg::resolve_style(sel));
+    if (rl.fg, rl.bg) == (rs.fg, rs.bg) {
+        letter = match pal::ALL.iter().position(|&c| c == rl.bg).map(|k| pal::ALL[k ^ 8]) {
+            Some(bg) if bg != rl.fg => Style { fg: rl.fg, bg, flags: letter.flags },
+            _ => letter.flags(F_UNDER),
+        };
+    }
+    (bar, letter, sel)
+}
+
+/// 5.1: where the shortcut keys start in a pull-down (columns from its
+/// left side: one after the longest label with a key) and its inner width
+/// (the last column holds the arrow of a submenu), as 5.1 lays them out.
+fn cols51(wp: &Wp, items: &[Mi]) -> (usize, usize) {
+    let key = |m: &Mi| if matches!(m.act, Act::Sep) { "" } else { shown_key(wp, m.key) };
+    let kc = items.iter().filter(|m| !key(m).is_empty()).map(|m| 2 + width(m.label) + 1).max().unwrap_or(0);
+    let end = items.iter().filter(|m| !matches!(m.act, Act::Sep)).map(|m| if key(m).is_empty() { 2 + width(m.label) } else { kc + width(key(m)) }).max().unwrap_or(8);
+    (kc, end.max(4))
 }
 
 /// The shortcut as it is on the active keyboard (Alternate: F1 Help,
@@ -1166,6 +1241,9 @@ pub(crate) fn shown_key(wp: &Wp, k: &'static str) -> &'static str {
 
 /// Draw the bar on the top row; `sel` = highlighted entry.
 pub fn draw_bar(wp: &Wp, g: &mut Grid, sel: Option<usize>) {
+    if !crate::dlg::on() {
+        return draw_bar51(wp, g, sel);
+    }
     let st = bar_style(wp);
     g.fill_row(0, 0, g.cols, ' ', st);
     for (k, ((label, _), (c0, c1))) in bar().iter().zip(bar_cols()).enumerate() {
@@ -1182,6 +1260,33 @@ pub fn draw_bar(wp: &Wp, g: &mut Grid, sel: Option<usize>) {
     }
 }
 
+/// The bar of 5.1: the entries one space apart from the first column, the
+/// chosen one in the colour of a chosen item, "(Press F3 for Help)" at the
+/// right (with the key that is Help on the keyboard in use).
+fn draw_bar51(wp: &Wp, g: &mut Grid, sel: Option<usize>) {
+    let (st, letter, chosen) = look51(wp);
+    g.fill_row(0, 0, g.cols, ' ', st);
+    let mut end = 0;
+    for (k, ((label, _), (c0, c1))) in bar().iter().zip(bar_cols()).enumerate() {
+        if sel == Some(k) {
+            g.text_mn(c0, 0, label, chosen, chosen);
+        } else {
+            g.text_mn(c0, 0, label, st, letter);
+        }
+        if sel.is_some() {
+            wp.hit(0, c0, c1 + 1, HitAction::Select(BAR_HIT + k));
+        }
+        end = c1;
+    }
+    let help = format!("(Press {} for Help)", shown_key(wp, "F3"));
+    if end + 2 + help.len() <= g.cols {
+        g.text(g.cols - help.len(), 0, &help, st);
+    }
+    if wp.settings.menu_bar_separator && g.rows > 1 {
+        g.fill_row(1, 0, g.cols, '─', wp.theme.normal);
+    }
+}
+
 const BAR_HIT: usize = 10_000;
 const LEVEL_HIT: usize = 1_000;
 
@@ -1190,6 +1295,7 @@ pub fn open(wp: &mut Wp, pull: Option<usize>) {
     let mut m = MenuBar { top: pull.unwrap_or(0), path: Vec::new() };
     if pull.is_some() {
         m.path.push(first_item(bar()[m.top].1));
+        m.first_on(wp);
     }
     wp.push(Box::new(m));
 }
@@ -1219,6 +1325,33 @@ pub fn item_paths() -> Vec<String> {
     out
 }
 
+/// The items of a Button Bar made by an earlier version whose menu item
+/// has been renamed since: 2.0.9's Graphics Lines menu of the 6.2 bar
+/// (Create Horizontal / Create Vertical / Edit Horizontal / Edit Vertical,
+/// round 2.0.10: Create / Edit / Styles as in 6.2).  In the 5.1 interface
+/// their keys are 5.1's own Graphics, Line items, as they were.
+fn old_path(wp: &mut Wp, path: &str) -> bool {
+    const KEYS: [(&str, [Input; 3]); 4] = [
+        ("Graphics > Graphics Lines > Create Horizontal", [f(F::Graphics), c('l'), c('1')]),
+        ("Graphics > Graphics Lines > Create Vertical", [f(F::Graphics), c('l'), c('2')]),
+        ("Graphics > Graphics Lines > Edit Horizontal", [f(F::Graphics), c('l'), c('3')]),
+        ("Graphics > Graphics Lines > Edit Vertical", [f(F::Graphics), c('l'), c('4')]),
+    ];
+    let Some(k) = KEYS.iter().position(|(p, _)| *p == path) else { return false };
+    if !crate::dlg::on() {
+        feed(wp, &KEYS[k].1);
+        return true;
+    }
+    match k {
+        // (6.2: the box Create Graphics Line, its Line Orientation set)
+        0 => feed(wp, &[f(F::Graphics), c('l'), c('1')]),
+        1 => feed(wp, &[f(F::Graphics), c('l'), c('1'), c('1'), c('v'), f(F::Enter)]),
+        // (the box Select Graphics Line To Edit)
+        _ => feed(wp, &[f(F::Graphics), c('l'), c('2')]),
+    }
+    true
+}
+
 /// Do the menu item `path` (of the bar in use, else of the other one);
 /// false if there is none or it cannot be chosen now.
 pub fn run_path(wp: &mut Wp, path: &str) -> bool {
@@ -1234,7 +1367,7 @@ pub fn run_path(wp: &mut Wp, path: &str) -> bool {
     let parts: Vec<&str> = path.split(" > ").map(str::trim).collect();
     let bars: [&[(&str, &[Mi])]; 3] = [bar(), &BAR62, &BAR];
     let Some(m) = bars.iter().find_map(|b| b.iter().find(|(l, _)| clean(l) == parts[0]).and_then(|(_, items)| find(items, parts.get(1..).unwrap_or(&[])))) else {
-        return false;
+        return old_path(wp, path);
     };
     if !MenuBar::enabled(wp, m) {
         return false;
@@ -1301,18 +1434,110 @@ impl MenuBar {
         }
     }
 
-    fn step(&mut self, delta: isize) {
+    fn step(&mut self, wp: &Wp, delta: isize) {
         let Some(lvl) = self.path.len().checked_sub(1) else { return };
         let items = self.items(lvl);
         let n = items.len() as isize;
         let mut k = self.path[lvl] as isize;
-        for _ in 0..n {
+        // (5.1 passes over the items that cannot be chosen now)
+        let skip = |m: &Mi| matches!(m.act, Act::Sep) || (!crate::dlg::on() && !Self::enabled(wp, m));
+        let mut seen = 0;
+        loop {
             k = (k + delta).rem_euclid(n);
-            if !matches!(items[k as usize].act, Act::Sep) {
+            seen += 1;
+            if !skip(&items[k as usize]) {
+                break;
+            }
+            if seen >= n {
+                // (none can be chosen: as before, the next that is not a line)
+                k = self.path[lvl] as isize;
+                for _ in 0..n {
+                    k = (k + delta).rem_euclid(n);
+                    if !matches!(items[k as usize].act, Act::Sep) {
+                        break;
+                    }
+                }
                 break;
             }
         }
         self.path[lvl] = k as usize;
+    }
+
+    /// A key on the bar or in a menu.
+    fn keys(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        match i {
+            Input::Func(Func::MenuBar) | Input::Func(Func::Exit) => Outcome::Close,
+            Input::Func(Func::Cancel) | Input::Func(Func::Esc) => {
+                if self.path.pop().is_some() { Outcome::Keep } else { Outcome::Close }
+            }
+            Input::Func(Func::Left) => {
+                if self.path.len() > 1 {
+                    self.path.pop();
+                } else {
+                    self.switch_top(-1);
+                }
+                Outcome::Keep
+            }
+            Input::Func(Func::Right) => {
+                if let Some(lvl) = self.path.len().checked_sub(1) {
+                    if let Act::Sub(s) = self.items(lvl)[self.path[lvl]].act {
+                        self.path.push(first_item(s));
+                        return Outcome::Keep;
+                    }
+                }
+                self.switch_top(1);
+                Outcome::Keep
+            }
+            Input::Func(Func::Down) => {
+                if self.path.is_empty() {
+                    self.path.push(first_item(bar()[self.top].1));
+                    self.first_on(wp);
+                } else {
+                    self.step(wp, 1);
+                }
+                Outcome::Keep
+            }
+            Input::Func(Func::Up) => {
+                if !self.path.is_empty() {
+                    self.step(wp, -1);
+                }
+                Outcome::Keep
+            }
+            Input::Func(Func::Home) | Input::Func(Func::PgUp) => {
+                if let Some(lvl) = self.path.len().checked_sub(1) {
+                    self.path[lvl] = first_item(self.items(lvl));
+                }
+                Outcome::Keep
+            }
+            Input::Func(Func::End) | Input::Func(Func::PgDn) => {
+                if let Some(lvl) = self.path.len().checked_sub(1) {
+                    let n = self.items(lvl).len();
+                    self.path[lvl] = n - 1;
+                }
+                Outcome::Keep
+            }
+            Input::Func(Func::Enter) | Input::Char(' ') => self.choose(wp),
+            Input::Char(c) => self.letter(wp, *c),
+            Input::Func(Func::AltLetter(c)) => {
+                // Alt + letter on the bar opens that pull-down
+                self.path.clear();
+                self.letter(wp, *c)
+            }
+            _ => Outcome::Keep,
+        }
+    }
+
+    /// 5.1: a menu opens on its first item that can be chosen now.
+    fn first_on(&mut self, wp: &Wp) {
+        let Some(lvl) = self.path.len().checked_sub(1) else { return };
+        let items = self.items(lvl);
+        let k = self.path[lvl];
+        if crate::dlg::on() || Self::enabled(wp, &items[k]) {
+            return;
+        }
+        if let Some(j) = items.iter().enumerate().skip(k).find(|(_, m)| !matches!(m.act, Act::Sep) && Self::enabled(wp, m)).map(|x| x.0) {
+            self.path[lvl] = j;
+        }
     }
 
     fn switch_top(&mut self, delta: isize) {
@@ -1337,6 +1562,7 @@ impl MenuBar {
         match m.act {
             Act::Sub(s) => {
                 self.path.push(first_item(s));
+                self.first_on(wp);
                 Outcome::Keep
             }
             Act::Sep => Outcome::Keep,
@@ -1370,6 +1596,9 @@ impl MenuBar {
                     items.iter().enumerate().filter(|(_, m)| !matches!(m.act, Act::Sep)).nth(d.checked_sub(1)?).map(|x| x.0)
                 });
                 match pos {
+                    // (5.1, measured: the letter of an item that cannot be
+                    // chosen now does nothing, the highlight stays)
+                    Some(k) if !crate::dlg::on() && !Self::enabled(wp, &items[k]) => Outcome::Keep,
                     Some(k) => {
                         self.path[lvl] = k;
                         self.choose(wp)
@@ -1384,7 +1613,10 @@ impl MenuBar {
     /// `rows`.  Every box fits between the bar and the bottom line: one that
     /// would run off the screen moves up, and one with more items than rows
     /// shows the part with the chosen item.
-    fn geometry(&self, cols: usize, rows: usize) -> Vec<Geo> {
+    fn geometry(&self, wp: &Wp, cols: usize, rows: usize) -> Vec<Geo> {
+        if !crate::dlg::on() {
+            return self.geometry51(wp, cols, rows);
+        }
         let mut out = Vec::new();
         let (x0, _) = bar_cols()[self.top];
         let mut x = x0.saturating_sub(1);
@@ -1406,12 +1638,131 @@ impl MenuBar {
             }
             let sel = self.path[lvl];
             let off = if vis < items.len() { (sel + 1).saturating_sub(vis) } else { 0 };
-            out.push(Geo { x, y, w, top, off, vis });
+            out.push(Geo { x, y, w, top, off, vis, joined: false });
             // the submenu opens beside the chosen item
             y = (y + usize::from(top) + sel - off).saturating_sub(1).max(1);
             x += w + 2;
         }
         out
+    }
+
+    /// 5.1: the submenu of the chosen item, shown before it is entered
+    /// (5.1 shows it as soon as its item is chosen).
+    fn preview(&self, wp: &Wp) -> bool {
+        let Some(lvl) = self.path.len().checked_sub(1) else { return false };
+        let m = &self.items(lvl)[self.path[lvl]];
+        matches!(m.act, Act::Sub(_)) && Self::enabled(wp, m)
+    }
+
+    /// The boxes of 5.1: a pull-down hangs from its entry of the bar (its
+    /// left side under the entry's first letter, no line on top); a
+    /// submenu has its top line on the row of its item and its left side
+    /// in the column of the item's arrow.  The submenu of the chosen item
+    /// is shown too, before it is entered.
+    fn geometry51(&self, wp: &Wp, cols: usize, rows: usize) -> Vec<Geo> {
+        let mut out = Vec::new();
+        let (mut x, _) = bar_cols()[self.top];
+        let mut y = 1usize;
+        let end = rows.saturating_sub(1);
+        let levels = self.path.len() + usize::from(self.preview(wp));
+        for lvl in 0..levels {
+            let items = self.items(lvl);
+            let (_, w) = cols51(wp, items);
+            let (px, py) = (x, y);
+            if x + w + 2 > cols {
+                x = cols.saturating_sub(w + 2);
+            }
+            let top = lvl > 0;
+            let edges = 1 + usize::from(top);
+            let vis = items.len().min(end.saturating_sub(1 + edges));
+            if y + vis + edges > end {
+                y = end.saturating_sub(vis + edges).max(1);
+            }
+            let sel = self.path.get(lvl).copied().unwrap_or(0);
+            let off = if vis < items.len() { (sel + 1).saturating_sub(vis) } else { 0 };
+            out.push(Geo { x, y, w, top, off, vis, joined: top && (x, y) == (px, py) });
+            y = y + usize::from(top) + sel - off;
+            x += w;
+        }
+        out
+    }
+
+    /// The pull-downs of 5.1 (see `geometry51`): blue on grey in a line
+    /// frame, separators across, the shortcut keys in a column of their
+    /// own, the arrow of a submenu at the right, an item that cannot be
+    /// chosen now between [ ], the chosen item a bar in the colour of a
+    /// chosen entry.  The bottom line keeps the status line, and the
+    /// cursor stands on the chosen item, as in 5.1.
+    fn draw51(&self, wp: &Wp, g: &mut Grid) {
+        let (st, letter, chosen) = look51(wp);
+        let mut cursor = bar_cols().get(self.top).map(|c| (c.0, 0));
+        for (lvl, Geo { x, y, w, top, off, vis, joined }) in self.geometry(wp, g.cols, g.rows).into_iter().enumerate() {
+            let items = self.items(lvl);
+            if vis == 0 {
+                continue;
+            }
+            let (kc, _) = cols51(wp, items);
+            let r0 = y + usize::from(top);
+            let y1 = r0 + vis;
+            for yy in y..=y1 {
+                // (a joined top line keeps the arrow of its item)
+                let from = if yy == y && joined { x + 1 } else { x };
+                g.fill_row(yy, from, x + w + 2, ' ', st);
+            }
+            for yy in r0..y1 {
+                g.put(x, yy, '│', st);
+                g.put(x + w + 1, yy, '│', st);
+            }
+            if top {
+                g.fill_row(y, x + 1, x + w + 1, '─', st);
+                if !joined {
+                    g.put(x, y, '┌', st);
+                }
+                g.put(x + w + 1, y, '┐', st);
+            }
+            g.fill_row(y1, x + 1, x + w + 1, '─', st);
+            g.put(x, y1, '└', st);
+            g.put(x + w + 1, y1, '┘', st);
+            if off > 0 {
+                if top { g.put(x + w, y, '\u{25B2}', st) } else { g.put(x + w + 1, r0, '\u{25B2}', st) }
+            }
+            if off + vis < items.len() {
+                g.put(x + w, y1, '\u{25BC}', st);
+            }
+            // (the submenu shown before it is entered has no chosen item)
+            let sel = self.path.get(lvl).copied();
+            for (k, m) in items.iter().enumerate().skip(off).take(vis) {
+                let row = r0 + k - off;
+                if let Act::Sep = m.act {
+                    g.put(x, row, '├', st);
+                    g.fill_row(row, x + 1, x + w + 1, '─', st);
+                    g.put(x + w + 1, row, '┤', st);
+                    continue;
+                }
+                let (s, l) = if sel == Some(k) { (chosen, chosen) } else { (st, letter) };
+                if sel == Some(k) {
+                    cursor = Some((x + 1, row));
+                }
+                g.fill_row(row, x + 1, x + w + 1, ' ', s);
+                let on = MenuBar::enabled(wp, m);
+                if !on {
+                    g.put(x + 1, row, '[', s);
+                    g.put(x + w, row, ']', s);
+                } else if crate::pagemode::menu_mark(wp, m.label) {
+                    g.put(x + 1, row, '\u{221A}', s);
+                }
+                g.text_mn(x + 2, row, m.label, s, l);
+                let key = shown_key(wp, m.key);
+                if !key.is_empty() {
+                    g.text(x + kc, row, key, s);
+                }
+                if on && matches!(m.act, Act::Sub(_)) {
+                    g.put(x + w, row, '\u{25BA}', s);
+                }
+                wp.hit(row, x + 1, x + w + 1, HitAction::Select(lvl * LEVEL_HIT + k));
+            }
+        }
+        g.cursor = cursor;
     }
 }
 
@@ -1424,6 +1775,8 @@ struct Geo {
     top: bool,
     off: usize,
     vis: usize,
+    /// 5.1: the top line starts at the arrow of the item (which stays)
+    joined: bool,
 }
 
 impl Screen for MenuBar {
@@ -1432,65 +1785,11 @@ impl Screen for MenuBar {
     }
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        match i {
-            Input::Func(Func::MenuBar) | Input::Func(Func::Exit) => Outcome::Close,
-            Input::Func(Func::Cancel) | Input::Func(Func::Esc) => {
-                if self.path.pop().is_some() { Outcome::Keep } else { Outcome::Close }
-            }
-            Input::Func(Func::Left) => {
-                if self.path.len() > 1 {
-                    self.path.pop();
-                } else {
-                    self.switch_top(-1);
-                }
-                Outcome::Keep
-            }
-            Input::Func(Func::Right) => {
-                if let Some(lvl) = self.path.len().checked_sub(1) {
-                    if let Act::Sub(s) = self.items(lvl)[self.path[lvl]].act {
-                        self.path.push(first_item(s));
-                        return Outcome::Keep;
-                    }
-                }
-                self.switch_top(1);
-                Outcome::Keep
-            }
-            Input::Func(Func::Down) => {
-                if self.path.is_empty() {
-                    self.path.push(first_item(bar()[self.top].1));
-                } else {
-                    self.step(1);
-                }
-                Outcome::Keep
-            }
-            Input::Func(Func::Up) => {
-                if !self.path.is_empty() {
-                    self.step(-1);
-                }
-                Outcome::Keep
-            }
-            Input::Func(Func::Home) | Input::Func(Func::PgUp) => {
-                if let Some(lvl) = self.path.len().checked_sub(1) {
-                    self.path[lvl] = first_item(self.items(lvl));
-                }
-                Outcome::Keep
-            }
-            Input::Func(Func::End) | Input::Func(Func::PgDn) => {
-                if let Some(lvl) = self.path.len().checked_sub(1) {
-                    let n = self.items(lvl).len();
-                    self.path[lvl] = n - 1;
-                }
-                Outcome::Keep
-            }
-            Input::Func(Func::Enter) | Input::Char(' ') => self.choose(wp),
-            Input::Char(c) => self.letter(wp, *c),
-            Input::Func(Func::AltLetter(c)) => {
-                // Alt + letter on the bar opens that pull-down
-                self.path.clear();
-                self.letter(wp, *c)
-            }
-            _ => Outcome::Keep,
+        let out = self.keys(wp, i);
+        if matches!(out, Outcome::Keep) {
+            self.first_on(wp);
         }
+        out
     }
 
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, _double: bool) -> Outcome {
@@ -1501,10 +1800,16 @@ impl Screen for MenuBar {
             } else {
                 self.top = k;
                 self.path = vec![first_item(bar()[k].1)];
+                self.first_on(wp);
             }
             return Outcome::Keep;
         }
         let (lvl, k) = (n / LEVEL_HIT, n % LEVEL_HIT);
+        // (5.1: an item of the submenu shown before it is entered)
+        if lvl == self.path.len() && self.preview(wp) {
+            self.path.push(k);
+            return self.choose(wp);
+        }
         if lvl < self.path.len() {
             self.path.truncate(lvl + 1);
             self.path[lvl] = k;
@@ -1515,9 +1820,12 @@ impl Screen for MenuBar {
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         draw_bar(wp, g, Some(self.top));
+        if !crate::dlg::on() {
+            return self.draw51(wp, g);
+        }
         // 6.x look: gray pull-downs, the chosen item white on red
-        let (st, sel_st) = if crate::dlg::on() { (crate::dlg::BOX, crate::dlg::SEL) } else { (wp.theme.normal, bar_style(wp)) };
-        for (lvl, Geo { x, y, w, top, off, vis }) in self.geometry(g.cols, g.rows).into_iter().enumerate() {
+        let (st, sel_st) = (crate::dlg::BOX, crate::dlg::SEL);
+        for (lvl, Geo { x, y, w, top, off, vis, .. }) in self.geometry(wp, g.cols, g.rows).into_iter().enumerate() {
             let items = self.items(lvl);
             if vis == 0 {
                 continue;
@@ -1610,7 +1918,7 @@ mod tests {
         let mut wp = Wp::new(80, 25);
         wp.input(Input::Func(Func::MenuBar));
         let s = screen(&wp);
-        assert!(s.lines().next().unwrap().contains("File  Edit  Search  Layout  Mark  Tools  Font  Graphics  Help"), "{s}");
+        assert!(s.lines().next().unwrap().starts_with("File Edit Search Layout Mark Tools Font Graphics Help"), "{s}");
         wp.input(Input::Char('f'));
         let s = screen(&wp);
         assert!(s.contains("Retrieve") && s.contains("Shft-F10") && s.contains("Go to Shell"), "{s}");
@@ -1622,6 +1930,111 @@ mod tests {
         wp.input(Input::Char('c'));
         assert!(!wp.has_screens(), "menus closed");
         assert!(wp.ed_ref().doc.els.iter().any(|e| matches!(e, crate::doc::El::Code(crate::doc::Code::Just(crate::doc::Justify::Center)))));
+    }
+
+    /// Issue 29: the bar and the pull-downs of 5.1 as the real 5.1 draws
+    /// them: blue on grey, red letters, the chosen entry grey on red,
+    /// "(Press F1 for Help)" at the right, no line above a pull-down,
+    /// separators across, the keys in a column, the arrow of a submenu at
+    /// the right, its submenu shown at once with its top line on the item's
+    /// row, an item that cannot be chosen between [ ] and passed over by
+    /// the arrows, the status line kept.
+    #[test]
+    fn the_bar_of_5_1_looks_as_in_5_1() {
+        crate::dlg::set(false);
+        // (the menus of 5.1 without what comes from 6.x, as in the picture)
+        crate::dlg::set_extras(false);
+        let mut wp = Wp::new(80, 25);
+        for ch in "abc".chars() {
+            wp.input(Input::Char(ch));
+        }
+        let grid = |wp: &Wp| {
+            let mut g = Grid::new(80, 25, wp.theme.normal);
+            wp.draw(&mut g);
+            g
+        };
+        let rows = |g: &Grid| (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>()).collect::<Vec<_>>();
+        // (row and column of a text, in characters)
+        let find = |s: &[String], label: &str| {
+            let r = s.iter().position(|l| l.contains(label)).unwrap_or_else(|| panic!("{label}\n{s:#?}"));
+            (r, s[r][..s[r].find(label).unwrap()].chars().count())
+        };
+        let at = |g: &Grid, c: usize, r: usize| *g.get(c, r).unwrap();
+        let (grey, blue, red) = (pal::LGRAY, pal::BLUE, pal::RED);
+        wp.input(Input::Func(Func::MenuBar));
+        let g = grid(&wp);
+        let s = rows(&g);
+        assert!(s[0].starts_with("File Edit Search Layout Mark Tools Font Graphics Help ") && s[0].ends_with(" (Press F1 for Help)"), "{}", s[0]);
+        // File chosen: grey on red; Edit blue on grey with a red E
+        assert_eq!((at(&g, 0, 0).fg, at(&g, 0, 0).bg, at(&g, 3, 0).bg), (grey, red, red));
+        assert_eq!((at(&g, 5, 0).fg, at(&g, 5, 0).bg, at(&g, 6, 0).fg, at(&g, 6, 0).bg, at(&g, 4, 0).bg), (red, grey, blue, grey, grey));
+        assert_eq!((at(&g, 70, 0).fg, at(&g, 70, 0).bg), (blue, grey));
+        assert_eq!(g.cursor, Some((0, 0)));
+        // the File pull-down
+        wp.input(Input::Char('f'));
+        let g = grid(&wp);
+        let s = rows(&g);
+        assert!(s[1].starts_with("│ "), "{s:#?}");
+        let ((rr, k), (rs, _)) = (find(&s, "Retrieve"), find(&s, "Save "));
+        // the right side of the box
+        let w = s[rr].chars().skip(1).position(|c| c == '│').unwrap() + 1;
+        assert_eq!(find(&s, "Shft-F10").1, s[rs][..s[rs].find("F10").unwrap()].chars().count(), "{s:#?}");
+        let (ti, _) = find(&s, "Text In");
+        let line: Vec<char> = s[ti].chars().collect();
+        assert_eq!((line[w - 1], line[w]), ('\u{25BA}', '│'), "{s:#?}");
+        assert!(s.iter().any(|l| l.starts_with(&format!("├{}┤", "─".repeat(w - 1)))), "{s:#?}");
+        assert!(s.iter().any(|l| l.starts_with(&format!("└{}┘", "─".repeat(w - 1)))), "{s:#?}");
+        assert!(s[24].contains("Doc 1"), "{s:#?}");
+        // colours: frame and text blue on grey, the chosen item grey on red, letters red
+        assert_eq!((at(&g, 0, rr).fg, at(&g, 0, rr).bg), (blue, grey));
+        assert_eq!((at(&g, k, rr).fg, at(&g, k, rr).bg, at(&g, 1, rr).bg, at(&g, w - 1, rr).bg), (grey, red, red, red));
+        assert_eq!((at(&g, k, rs).fg, at(&g, k, rs).bg, at(&g, k + 1, rs).fg), (red, grey, blue));
+        assert_eq!(g.cursor, Some((1, rr)));
+        // Down to Text In (no submenu entered): its submenu is shown beside it,
+        // its top line on the item's row after the arrow
+        for _ in 0..10 {
+            if grid(&wp).cursor == Some((1, ti)) {
+                break;
+            }
+            wp.input(Input::Func(Func::Down));
+        }
+        let g = grid(&wp);
+        let s = rows(&g);
+        assert_eq!(g.cursor, Some((1, ti)), "{s:#?}");
+        let line: Vec<char> = s[ti].chars().collect();
+        assert_eq!((line[w - 1], line[w]), ('\u{25BA}', '─'), "{s:#?}");
+        let first = TEXT_IN[0].label.replace('~', "");
+        assert!(s[ti + 1].contains(&first), "{s:#?}");
+        wp.close_menus();
+        // Edit without a block: Move (Cut) and Copy between [ ]; the menu opens on Paste
+        open(&mut wp, Some(1));
+        let g = grid(&wp);
+        let s = rows(&g);
+        assert!(s[1].contains("│[Move (Cut)") && s[1].trim_end().ends_with("]│"), "{s:#?}");
+        let (paste, _) = find(&s, "Paste");
+        assert_eq!(g.cursor.map(|c| c.1), Some(paste), "{s:#?}");
+        // Up from Paste passes over Copy and Move (Cut) to the last item
+        wp.input(Input::Func(Func::Up));
+        let g = grid(&wp);
+        let cur = g.cursor.unwrap().1;
+        assert!(cur > paste && rows(&g)[cur].contains("Reveal Codes"), "{}", rows(&g)[cur]);
+        wp.close_menus();
+        // the colours of another set: the bar in reverse of its text
+        wp.settings.colors = "wp".into();
+        wp.apply_doc_theme();
+        open(&mut wp, Some(0));
+        let g = grid(&wp);
+        assert_eq!((at(&g, 70, 0).fg, at(&g, 70, 0).bg), (wp.theme.normal.bg, wp.theme.normal.fg));
+        assert_ne!(at(&g, 1, 1).bg, at(&g, 2, 2).bg);
+        wp.close_menus();
+        // the 6.2 interface keeps its bar
+        crate::dlg::set(true);
+        let mut wp = Wp::new(80, 25);
+        wp.input(Input::Func(Func::MenuBar));
+        let s = rows(&grid(&wp));
+        assert!(s[0].starts_with(" File  Edit  View"), "{}", s[0]);
+        crate::dlg::set(false);
+        crate::dlg::set_extras(true);
     }
 
     #[test]
@@ -1799,9 +2212,9 @@ mod tests {
             (true, &["Graphics", "Graphics Boxes", "Edit"], "═ Which Box to Edit ═"),
             (true, &["Graphics", "Graphics Boxes", "Numbering"], "═ Counters ═"),
             (true, &["Graphics", "Graphics Boxes", "Styles"], "═ Graphics Box Styles ═"),
-            (true, &["Graphics", "Graphics Boxes", "Options", "Figure Box"], "Options: Figure"),
-            (true, &["Graphics", "Graphics Boxes", "Options", "Equation Box"], "Options: Equation"),
-            (true, &["Graphics", "Graphics Lines", "Create Vertical"], "Vertical"),
+            (true, &["Graphics", "Graphics Boxes", "Options", "Figure Box"], "═ Figure Box Options ═"),
+            (true, &["Graphics", "Graphics Boxes", "Options", "Equation Box"], "═ Equation Box Options ═"),
+            (true, &["Graphics", "Graphics Lines", "Create"], "═ Create Graphics Line ═"),
             (true, &["Graphics", "Borders", "Paragraph"], "Paragraph Border"),
             (true, &["Graphics", "Borders", "Page"], "Page Border"),
             (true, &["Graphics", "Line Draw"], "5 Erase"),
@@ -1892,7 +2305,7 @@ mod tests {
             let mut g = Grid::new(80, 25, wp.theme.normal);
             mb.draw(wp, &mut g);
             let row = |r: usize| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>();
-            for (lvl, geo) in mb.geometry(80, 25).into_iter().enumerate() {
+            for (lvl, geo) in mb.geometry(wp, 80, 25).into_iter().enumerate() {
                 let items = mb.items(lvl);
                 let r0 = geo.y + usize::from(geo.top);
                 let name = format!("{} {:?} level {lvl}", bar()[mb.top].0, mb.path);
@@ -2069,7 +2482,7 @@ mod tests {
         (false, "Edit > Copy", "Move cursor; press Enter to retrieve."),
         (false, "Edit > Paste", ""),
         (false, "Edit > Append > To File", "Append to:"),
-        (false, "Edit > Delete", "Delete Block? No (Yes)"),
+        (false, "Edit > Delete", ""),
         (false, "Edit > Undelete", ""),
         (false, "Edit > Undo", ""),
         (false, "Edit > Block", "Block on"),
@@ -2304,7 +2717,8 @@ mod tests {
         (true, "Tools > Macro > Play", "═ Play Macro ═"),
         (true, "Tools > Macro > Record", "═ Record Macro ═"),
         (true, "Tools > Macro > Control", "Variable:"),
-        (true, "Tools > Macro > Stop", "Doc 1 Pg 1"),
+        // (the status line: the font of a document without a name, as 6.2)
+        (true, "Tools > Macro > Stop", "Courier"),
         (true, "Tools > Macro > Edit", "═ Edit Macro ═"),
         (true, "Tools > Outline > On", "[Outline On]"),
         (true, "Tools > Outline > Off", "[Outline Off]"),
@@ -2362,17 +2776,18 @@ mod tests {
         (true, "Graphics > Graphics Boxes > Edit", "═ Which Box to Edit ═"),
         (true, "Graphics > Graphics Boxes > Numbering", "═ Counters ═"),
         (true, "Graphics > Graphics Boxes > Styles", "═ Graphics Box Styles ═"),
-        (true, "Graphics > Graphics Boxes > Options > Figure Box", "Options: Figure"),
-        (true, "Graphics > Graphics Boxes > Options > Table Box", "Options: Table Box"),
-        (true, "Graphics > Graphics Boxes > Options > Text Box", "Options: Text Box"),
-        (true, "Graphics > Graphics Boxes > Options > User Box", "Options: User Box"),
-        (true, "Graphics > Graphics Boxes > Options > Equation Box", "Options: Equation"),
-        (true, "Graphics > Graphics Lines > Create Horizontal", "Graphics: Horizontal Line"),
-        (true, "Graphics > Graphics Lines > Create Vertical", "Graphics: Vertical Line"),
-        (true, "Graphics > Graphics Lines > Edit Horizontal", "ERROR: Horizontal line not found"),
-        (true, "Graphics > Graphics Lines > Edit Vertical", "ERROR: Vertical line not found"),
-        (true, "Graphics > Borders > Paragraph", "═ Paragraph Border ═"),
-        (true, "Graphics > Borders > Page", "═ Page Border ═"),
+        (true, "Graphics > Graphics Boxes > Options > Figure Box", "═ Figure Box Options ═"),
+        (true, "Graphics > Graphics Boxes > Options > Table Box", "═ Table Box Options ═"),
+        (true, "Graphics > Graphics Boxes > Options > Text Box", "═ Text Box Options ═"),
+        (true, "Graphics > Graphics Boxes > Options > User Box", "═ User Box Options ═"),
+        (true, "Graphics > Graphics Boxes > Options > Equation Box", "═ Equation Box Options ═"),
+        (true, "Graphics > Graphics Lines > Create", "═ Create Graphics Line ═"),
+        (true, "Graphics > Graphics Lines > Edit", "═ Select Graphics Line To Edit ═"),
+        (true, "Graphics > Graphics Lines > Styles", "═ Line Styles ═"),
+        (true, "Graphics > Borders > Paragraph", "═ Create Paragraph Border ═"),
+        (true, "Graphics > Borders > Page", "═ Create Page Border ═"),
+        (true, "Graphics > Borders > Column", "═ Create Column Border ═"),
+        (true, "Graphics > Borders > Styles", "═ Border Styles ═"),
         (true, "Graphics > Line Draw", "1 │; 2 ║; 3 *; 4 Change; 5 Erase; 6 Move"),
         (true, "Window > Switch", ""),
         (true, "Help > Contents", "═ Help ═"),
@@ -2576,6 +2991,231 @@ mod tests {
             assert!(MenuBar::enabled(&table, m), "{}", m.label);
         }
         crate::dlg::set(false);
+    }
+
+    /// The letters of the 5.1 bar, with the extras of 6.x on and off: in
+    /// every pull-down and submenu each item has a letter, the letter
+    /// drawn highlighted is the one that chooses the item, and no two
+    /// items of a menu share one (real 5.1 items keep theirs; the
+    /// additions have letters of their own).
+    #[test]
+    fn every_letter_of_the_5_1_bar_chooses_its_own_item() {
+        fn walk(wp: &Wp, wp2: &mut Wp, top: usize, path: Vec<usize>, bad: &mut Vec<String>) {
+            let mb = MenuBar { top, path: path.clone() };
+            let lvl = path.len() - 1;
+            let items = mb.items(lvl);
+            let name = |k: usize| format!("{} > {}", clean(bar()[top].0), clean(items[k].label));
+            let (_, letter, _) = look51(wp);
+            let letter = crate::dlg::resolve_style(letter);
+            let mut seen: Vec<(char, usize)> = Vec::new();
+            for (k, m) in items.iter().enumerate() {
+                if matches!(m.act, Act::Sep) {
+                    continue;
+                }
+                let Some(l) = mnemonic(m.label) else {
+                    bad.push(format!("{}: no letter", name(k)));
+                    continue;
+                };
+                if let Some((_, j)) = seen.iter().find(|(c, _)| *c == l) {
+                    bad.push(format!("{} and {}: both {l}", name(*j), name(k)));
+                }
+                seen.push((l, k));
+                // the letter drawn highlighted: in a pull-down with another
+                // item chosen, a submenu as it is shown before it is entered
+                let mb2 = if lvl == 0 {
+                    let other = items.iter().enumerate().position(|(j, x)| j != k && !matches!(x.act, Act::Sep)).unwrap_or(k);
+                    MenuBar { top, path: vec![other] }
+                } else {
+                    MenuBar { top, path: path[..lvl].to_vec() }
+                };
+                let mut g = Grid::new(132, 60, wp.theme.normal);
+                mb2.draw51(wp, &mut g);
+                let geo = &mb2.geometry(wp, 132, 60)[lvl];
+                let row = geo.y + usize::from(geo.top) + k - geo.off;
+                let marked: String = (geo.x + 1..geo.x + geo.w + 1)
+                    .filter_map(|c| g.get(c, row))
+                    .filter(|cell| crate::dlg::resolve_style(Style { fg: cell.fg, bg: cell.bg, flags: cell.flags }) == letter)
+                    .map(|cell| cell.ch.to_ascii_lowercase())
+                    .collect();
+                if marked != l.to_string() {
+                    bad.push(format!("{}: drawn {marked:?}, chosen by {l:?}", name(k)));
+                }
+                // the letter goes to this item (a submenu opens; an item that
+                // cannot be chosen now keeps the highlight where it was)
+                let mut mb3 = MenuBar { top, path: path.clone() };
+                if let Act::Sub(s) = m.act {
+                    // (a submenu's letter only opens it: nothing is done to the document)
+                    let _ = mb3.letter(wp2, l);
+                    if MenuBar::enabled(wp2, m) && (mb3.path.len() != path.len() + 1 || mb3.path[lvl] != k) {
+                        bad.push(format!("{}: {l} does not open it", name(k)));
+                    }
+                    // (a submenu that cannot be opened without a Block, Append
+                    // and Convert Case of 5.1, is not drawn: its letters are
+                    // in `edit_menu_of_5_1_brackets_as_5_1_does`)
+                    if MenuBar::enabled(wp, m) {
+                        let mut deeper = path.clone();
+                        deeper[lvl] = k;
+                        deeper.push(first_item(s));
+                        walk(wp, wp2, top, deeper, bad);
+                    }
+                }
+            }
+        }
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        crate::dlg::set(false);
+        for extras in [true, false] {
+            crate::dlg::set_extras(extras);
+            let mut wp = Wp::new(80, 25);
+            wp.settings.colors = "her".into();
+            wp.settings.menu_letters = "bold".into();
+            wp.apply_doc_theme();
+            let mut wp2 = Wp::new(80, 25);
+            let mut bad = Vec::new();
+            let mut tops: Vec<char> = Vec::new();
+            for (top, (label, items)) in bar().iter().enumerate() {
+                let l = mnemonic(label).unwrap();
+                assert!(!tops.contains(&l), "{label}");
+                tops.push(l);
+                walk(&wp, &mut wp2, top, vec![first_item(items)], &mut bad);
+            }
+            assert!(bad.is_empty(), "extras {extras}:\n{}", bad.join("\n"));
+        }
+        crate::dlg::set_extras(true);
+    }
+
+    /// Review of 2.0.10: the letter of an item that cannot be chosen now
+    /// leaves the highlight where it was, as the real 5.1 does (Mark: C and
+    /// L with no Block from Index and from Cross-Reference; Edit: M and C
+    /// on Paste), so that Enter does not carry out a neighbour; a click on
+    /// the bar opens the pull-down on its first item that can be chosen.
+    #[test]
+    fn letters_of_bracketed_items_and_clicks_keep_to_available_items() {
+        crate::dlg::set(false);
+        crate::dlg::set_extras(false);
+        let mut wp = Wp::new(80, 25);
+        for ch in "abc".chars() {
+            wp.input(Input::Char(ch));
+        }
+        // the chosen item: where the cursor stands, as in 5.1
+        let at = |wp: &Wp| {
+            let mut g = Grid::new(80, 25, wp.theme.normal);
+            wp.draw(&mut g);
+            let (x, y) = g.cursor.expect("a cursor on the chosen item");
+            let row: String = (x + 1..80).map(|c| g.get(c, y).unwrap().ch).collect();
+            row.trim().to_string()
+        };
+        let open = |wp: &mut Wp, letter: char| {
+            wp.input(Input::Func(Func::MenuBar));
+            wp.input(Input::Char(letter));
+        };
+        open(&mut wp, 'm');
+        assert!(at(&wp).starts_with("Index"), "{}", at(&wp));
+        for ch in ['c', 'l'] {
+            wp.input(Input::Char(ch));
+            assert!(at(&wp).starts_with("Index"), "{}", at(&wp));
+        }
+        wp.input(Input::Func(Func::Down));
+        assert!(at(&wp).starts_with("Cross-Reference"), "{}", at(&wp));
+        for ch in ['c', 'l'] {
+            wp.input(Input::Char(ch));
+            assert!(at(&wp).starts_with("Cross-Reference"), "{}", at(&wp));
+        }
+        wp.input(Input::Func(Func::Exit));
+        open(&mut wp, 'e');
+        assert!(at(&wp).starts_with("Paste"), "{}", at(&wp));
+        for ch in ['m', 'c'] {
+            wp.input(Input::Char(ch));
+            assert!(at(&wp).starts_with("Paste"), "{}", at(&wp));
+        }
+        // Enter now pastes nothing in the way of what was not chosen
+        wp.input(Input::Func(Func::Down));
+        let below = at(&wp);
+        wp.input(Input::Char('m'));
+        assert_eq!(at(&wp), below);
+        wp.input(Input::Func(Func::Exit));
+        assert!(!wp.has_screens());
+        // the mouse: a click on Edit opens it on Paste, as the keyboard does
+        wp.input(Input::Func(Func::MenuBar));
+        let mut g = Grid::new(80, 25, wp.theme.normal);
+        wp.draw(&mut g);
+        let (c0, _) = bar_cols()[1];
+        wp.mouse(crate::ui::MouseKind::Down, c0, 0);
+        assert!(at(&wp).starts_with("Paste"), "{}", at(&wp));
+        wp.input(Input::Func(Func::Exit));
+        crate::dlg::set_extras(true);
+    }
+
+    /// Review of 2.0.10: with every built-in colour set and every choice
+    /// of Menu Letter Display the letters of the 5.1 menus never look like
+    /// the chosen entry (Reverse turned them into it in four sets), and
+    /// apart from Normal they stand out from the text of the menu.
+    #[test]
+    fn menu_letters_differ_from_the_chosen_entry_in_every_colour_set() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        crate::dlg::set(false);
+        let mut wp = Wp::new(80, 25);
+        let mut bad = Vec::new();
+        let mut sets: Vec<&str> = crate::schemes::BUILTIN.iter().map(|b| b.1).collect();
+        sets.push("custom");
+        for set in sets {
+            wp.settings.colors = set.into();
+            crate::schemes::load_active(&mut wp.settings);
+            wp.apply_doc_theme();
+            for letters in ["bold", "underline", "reverse", "none"] {
+                wp.settings.menu_letters = letters.into();
+                let r = crate::dlg::resolve_style;
+                let (bar, letter, sel) = look51(&wp);
+                let (bar, letter, sel) = (r(bar), r(letter), r(sel));
+                let looks = |s: Style| (s.fg, s.bg, s.flags & (F_UNDER | F_BOLD));
+                if looks(letter) == looks(sel) || looks(bar) == looks(sel) {
+                    bad.push(format!("{set} {letters}: letter {letter:?} chosen {sel:?}"));
+                }
+                if letter.fg == letter.bg {
+                    bad.push(format!("{set} {letters}: letter unreadable {letter:?}"));
+                }
+                if letters != "none" && looks(letter) == looks(bar) {
+                    bad.push(format!("{set} {letters}: letter as the text {letter:?}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// Round 2.0.10: the Edit menu of the 5.1 bar brackets what the real
+    /// 5.1 brackets: without a Block Move, Copy, Append and Convert Case;
+    /// with one Paste, Undelete, Switch Document and Window.  Delete and
+    /// the rest can be chosen either way (Delete is Del without a Block).
+    #[test]
+    fn edit_menu_of_5_1_brackets_as_5_1_does() {
+        crate::dlg::set(false);
+        let mut wp = Wp::new(80, 25);
+        for ch in "abc".chars() {
+            wp.input(Input::Char(ch));
+        }
+        let on = |wp: &Wp| -> Vec<String> { EDIT.iter().filter(|m| !matches!(m.act, Act::Sep) && MenuBar::enabled(wp, m)).map(|m| m.label.replace('~', "")).collect() };
+        let real = ["Move (Cut)", "Copy", "Paste", "Append", "Delete", "Undelete", "Block", "Select", "Comment", "Convert Case", "Switch Document", "Window", "Reveal Codes"];
+        let off_plain = ["Move (Cut)", "Copy", "Append", "Convert Case"];
+        let off_block = ["Paste", "Undelete", "Switch Document", "Window"];
+        let plain = on(&wp);
+        for l in real {
+            assert_eq!(plain.iter().any(|x| x == l), !off_plain.contains(&l), "no block: {l}");
+        }
+        wp.input(Input::Func(Func::Left));
+        wp.input(Input::Func(Func::Block));
+        wp.input(Input::Func(Func::Left));
+        let block = on(&wp);
+        for l in real {
+            assert_eq!(block.iter().any(|x| x == l), !off_block.contains(&l), "block: {l}");
+        }
+        wp.input(Input::Func(Func::Block));
+        // Edit, Delete without a Block deletes the character at the cursor
+        wp.input(Input::Func(Func::Home));
+        wp.input(Input::Func(Func::Left));
+        wp.input(Input::Func(Func::MenuBar));
+        wp.input(Input::Char('e'));
+        wp.input(Input::Char('d'));
+        assert!(!wp.has_screens());
+        assert_eq!(crate::ui::els_to_prompt(&wp.ed_ref().doc.els), "bc");
     }
 
 }

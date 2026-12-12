@@ -7,6 +7,7 @@ mod aids;
 mod app;
 mod bidi;
 mod borders;
+mod carry;
 mod cjk;
 mod bbar;
 mod colors;
@@ -35,6 +36,15 @@ mod gboxui;
 mod gfx;
 mod gfxdocx;
 mod gfxui;
+mod ibox62;
+mod dropcap62;
+mod gline62;
+mod border62;
+mod boxopt62;
+#[cfg(test)]
+mod v1_tests;
+#[cfg(test)]
+mod u6_tests;
 mod grammar;
 mod raster;
 mod wpg;
@@ -181,6 +191,7 @@ mod docinfo;
 mod barcode;
 mod counters;
 mod envelope;
+mod envbox62;
 mod labeldefs;
 mod envx;
 mod suppdict;
@@ -214,6 +225,7 @@ mod sheetbook;
 mod sort;
 mod setup;
 mod setup62;
+mod spcodes62;
 mod spell;
 mod subedit;
 mod stream;
@@ -265,6 +277,30 @@ mod fmtbox62_tests;
 mod boxes209_tests;
 #[cfg(test)]
 mod notestate209_tests;
+#[cfg(test)]
+mod r210s1_tests;
+#[cfg(test)]
+mod r210u1_tests;
+#[cfg(test)]
+mod boxes210_tests;
+#[cfg(test)]
+mod kbd210_tests;
+#[cfg(test)]
+mod r210v2_tests;
+#[cfg(test)]
+mod w2_tests;
+#[cfg(test)]
+mod w1r210_tests;
+#[cfg(test)]
+mod x1r210_tests;
+#[cfg(test)]
+mod x3r210_tests;
+#[cfg(test)]
+mod x4r210_tests;
+#[cfg(test)]
+mod x5r210_tests;
+#[cfg(test)]
+mod x6r210_tests;
 
 use keys::{Func, Input, K, KeyIn, Mods};
 use std::path::PathBuf;
@@ -295,6 +331,25 @@ pub fn dispatch_key(wp: &mut Wp, ki: KeyIn) {
         let cancel = meaning(wp) == Some(Input::Func(Func::Cancel));
         if mac6_vm::give_char(wp, value, pressed.or(value), wpk::original_value(ki), cancel) {
             return;
+        }
+    }
+    // a key of the keyboard whose action this program does not carry out says so on the
+    // editing screen (also in a note or header) and in Help; in a box, a menu or a list,
+    // and for a macro that waits for a key (PAUSE), it keeps its usual action there
+    if let Some((note, help)) = wp.keyboard.as_ref().and_then(|kb| kb.notes.get(&ki).map(|n| (n.clone(), kb.no_action(ki)))) {
+        let top = wp.screens.last().map(|s| s.kind());
+        let macro_waits = wpm::is_running(wp) || mac6_vm::is_running(wp);
+        // (Exit, Cancel and Help never lose their action, so no one is shut
+        // in a note or a header: on the editing screen the note is shown and
+        // the key does what it usually does)
+        let usual = wp.keyboard.as_ref().and_then(|kb| kb.base(wp.alternate_keys, ki));
+        let keeps = matches!(usual, Some(Input::Func(Func::Exit | Func::Cancel | Func::Esc | Func::Help)));
+        match top {
+            _ if macro_waits => {}
+            Some(ui::ScreenKind::Help) => return wp.flash(&help.unwrap_or(note)),
+            None | Some(ui::ScreenKind::SubEdit) if keeps => wp.flash(&note),
+            None | Some(ui::ScreenKind::SubEdit) => return wp.flash(&note),
+            _ => {}
         }
     }
     let input = if let Some(kb) = &wp.keyboard {
@@ -336,9 +391,63 @@ pub fn dispatch_key(wp: &mut Wp, ki: KeyIn) {
     wp.input(input);
 }
 
+thread_local! {
+    /// The macro of `/m-NAME`, until the questions of the start (a crash
+    /// copy to recover, …) are answered: its keys must never answer them.
+    /// (With it, how many crash copies had been recovered when it was given.)
+    static START_MACRO: std::cell::RefCell<Option<(String, usize)>> = const { std::cell::RefCell::new(None) };
+    /// Crash copies recovered into a document so far (`Wp::take_recovered`).
+    static RECOVERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A crash copy was put into a document (the start macro is then not
+/// played: its keys could change or close it).
+pub fn note_recovered() {
+    RECOVERED.with(|r| r.set(r.get() + 1));
+}
+
+fn recovered() -> usize {
+    RECOVERED.with(|r| r.get())
+}
+
+/// `/m-NAME`: play this macro as soon as the editing screen is free.
+pub fn queue_start_macro(_wp: &Wp, name: Option<String>) {
+    let now = recovered();
+    START_MACRO.with(|m| *m.borrow_mut() = name.map(|n| (n, now)));
+}
+
+/// The start macro is left to the user; what the recovery said (`before`,
+/// still on the status line) stays in front of it.
+fn not_played(wp: &mut Wp, name: &str, before: Option<String>) {
+    let name = name.trim().to_uppercase();
+    match before.filter(|b| !b.is_empty()) {
+        Some(b) => wp.flash(&format!("{b}; start macro {name} not played (Alt-F10 plays it)")),
+        None => wp.flash(&format!("Start macro {name} not played: a document was recovered (Alt-F10 plays it)")),
+    }
+}
+
+/// Start the macro of `/m-NAME` once no question, menu or box is on the
+/// screen and no other macro plays.  A document recovered after a crash
+/// is not given to it (its keys could change or close it): the macro is
+/// then left for the user to play.
+fn start_macro_when_free(wp: &mut Wp) -> bool {
+    if START_MACRO.with(|m| m.borrow().is_none()) || wp.has_screens() || wpm::is_running(wp) || mac6_vm::is_running(wp) {
+        return false;
+    }
+    let Some((name, before)) = START_MACRO.with(|m| m.borrow_mut().take()) else { return false };
+    // (a crash copy recovered since, by an answer to the questions: never
+    // a document merely changed, by a key typed ahead or another macro)
+    if recovered() > before {
+        not_played(wp, &name, None);
+        return true;
+    }
+    macros::run_named(wp, &name);
+    true
+}
+
 /// Let a running macro make progress.  Returns true if anything happened.
 pub fn pump(wp: &mut Wp) -> bool {
-    let mut any = false;
+    let mut any = start_macro_when_free(wp);
     for _ in 0..20_000 {
         if !wpm::step(wp) && !mac6_vm::step(wp) {
             break;
@@ -469,6 +578,47 @@ fn parse_script(s: &str) -> Vec<Act> {
     out
 }
 
+/// `/m-NAME` (as in 5.1 and 6.2): the macro to play when the program has
+/// started.  A NAME with a folder in it is no macro name: such an
+/// argument (`/m-dir/doc.txt`) is a file to open.
+fn macro_switch(a: &str) -> Option<String> {
+    let name = a.get(..3).filter(|p| p.eq_ignore_ascii_case("/m-")).map(|_| &a[3..])?;
+    (!name.trim().is_empty() && !name.contains(['/', '\\'])).then(|| name.to_string())
+}
+
+/// The start-up switches kept in `startup.txt`: one or more per line, a
+/// line starting with `#` is a remark; a switch may be put in quotation
+/// marks, or have them around a part, for a name with spaces
+/// (`/m-"MY MACRO"` or `"/m-MY MACRO"`).  Only the switches of the screen,
+/// the interface and the start macro are taken.
+fn startup_switches(t: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in t.lines().filter(|l| !l.trim_start().starts_with('#')) {
+        let (mut cur, mut quoted, mut any) = (String::new(), false, false);
+        for c in l.chars().chain([' ']) {
+            match c {
+                '"' => (quoted, any) = (!quoted, true),
+                c if c.is_whitespace() && !quoted => {
+                    if any || !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                    any = false;
+                }
+                c => cur.push(c),
+            }
+        }
+        // (a quotation mark left open ends with the line)
+        if !cur.trim_end().is_empty() {
+            out.push(cur.trim_end().to_string());
+        }
+    }
+    out.retain(|s| {
+        let l = s.to_ascii_lowercase();
+        l.starts_with("/ss=") || s.starts_with("--ss=") || s.starts_with("--like=") || macro_switch(s).is_some()
+    });
+    out
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--register") {
@@ -514,14 +664,14 @@ fn main() {
     let mut dump: Option<PathBuf> = None;
     let mut png_out: Option<PathBuf> = None;
     let mut recover: Option<PathBuf> = None;
+    let mut start_macro: Option<String> = None;
     let mut files = Vec::new();
     // Start-up switches can also be kept in the file `startup.txt` in the
     // settings folder (one or more per line, e.g. `/ss=43,80`): useful
     // where a program can't easily be started with switches (macOS).
     let mut args = args;
     if let Ok(t) = std::fs::read_to_string(settings::config_dir().join("startup.txt")) {
-        let extra: Vec<String> = t.lines().filter(|l| !l.trim_start().starts_with('#')).flat_map(|l| l.split_whitespace()).filter(|s| s.to_ascii_lowercase().starts_with("/ss=") || s.starts_with("--ss=") || s.starts_with("--like=")).map(String::from).collect();
-        args.splice(0..0, extra);
+        args.splice(0..0, startup_switches(&t));
     }
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -555,6 +705,9 @@ fn main() {
                     wp.resize(cols, rows);
                 }
             }
+            // /m-name (as in 5.1 and 6.2): play this macro when the program has started
+            // (the last one given counts: one on the command line wins over startup.txt)
+            s if macro_switch(s).is_some() => start_macro = macro_switch(s),
             _ => files.push(a),
         }
     }
@@ -569,14 +722,28 @@ fn main() {
 
     // A window started for one recovery copy leaves the other copies to
     // the window that started it.
+    let recovered_before = recovered();
     match &recover {
         Some(f) => wp.recover_file(f),
         None => wp.offer_recoveries(),
+    }
+    // (it starts once the questions above are answered: see `pump`)
+    // (a window opened for a recovery copy gives that copy to no macro;
+    // what the recovery said stays on the status line with it)
+    match start_macro {
+        Some(m) if recovered() > recovered_before => {
+            let said = wp.message.clone();
+            not_played(&mut wp, &m, said);
+        }
+        m => queue_start_macro(&wp, m),
     }
 
     if let Some(s) = script {
         // Headless mode for automated testing.
         links::HEADLESS.store(true, std::sync::atomic::Ordering::Relaxed);
+        // the start macro first, as in the window (also with no keys at all)
+        pump(&mut wp);
+        wp.after_edit();
         for a in parse_script(&s) {
             // mouse hits need a drawn screen
             let mut g = grid::Grid::new(wp.cols, wp.rows, wp.theme.normal);

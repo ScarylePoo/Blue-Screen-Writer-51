@@ -185,13 +185,16 @@ pub struct Form {
     /// The 6.x box was left by its Cancel (the key, Enter or Space on the
     /// button, a click): the wrappers that act when it closes ask this.
     cancelled: bool,
+    /// The 6.x box: the column of the values from the left frame line, as
+    /// 6.2 has it (None: one after the longest label).
+    pub value_col62: Option<usize>,
 }
 
 impl Form {
     pub fn new(title: &str, items: Vec<Item>) -> Box<Form> {
         // Setup, Display: the 5.1 menus without the choices from 6.x
         let items: Vec<Item> = items.into_iter().filter(|it| !crate::dlg::hidden(title, it.key)).collect();
-        Box::new(Form { title: title.into(), items, editing: None, choice: None, footer: "Selection: 0".into(), value_col: 44, headings: false, focus: usize::MAX, choice_focus: 0, cancel: None, inline: Vec::new(), open: None, inline_edit: None, spin: Vec::new(), inline_typed: false, checks: Vec::new(), buttons: Vec::new(), cancelled: false })
+        Box::new(Form { title: title.into(), items, editing: None, choice: None, footer: "Selection: 0".into(), value_col: 44, headings: false, focus: usize::MAX, choice_focus: 0, cancel: None, inline: Vec::new(), open: None, inline_edit: None, spin: Vec::new(), inline_typed: false, checks: Vec::new(), buttons: Vec::new(), cancelled: false, value_col62: None })
     }
 }
 
@@ -337,6 +340,9 @@ impl Form {
         let (max_w, gap) = if tight { (g.cols, 1) } else if full == 0 { (g.cols.saturating_sub(2), 0) } else { (g.cols.saturating_sub(2), 2) };
         let vw = full.min(max_w.saturating_sub(lw + 6 + gap));
         let w = (lw + vw + 5 + gap).max(dlg::width(&self.title) + 8).max(24).min(max_w.max(24));
+        // (values where 6.2 has them: the box as wide as 6.2's)
+        let col62 = self.value_col62.filter(|&c| !tight && c + vw + 5 <= max_w);
+        let w = col62.map_or(w, |c| (c + vw + 5).max(lw + 4).max(dlg::width(&self.title) + 8).min(max_w.max(24)));
         // (6.2: a blank line above and below the items, and between them
         // when the box has room for it)
         let keys: Vec<(char, usize)> = self.items.iter().map(|it| (it.key, it.labels.len())).collect();
@@ -353,7 +359,7 @@ impl Form {
         for &(top, n, t) in &groups {
             dlg::group(g, x, y + 1 + sp.top + top, w, n, t);
         }
-        let vcol = x + 2 + lw + gap;
+        let vcol = col62.map_or(x + 2 + lw + gap, |c| x + c);
         let mut cursor = None;
         let mut focus_at = None;
         for (k, s, v) in lines.iter() {
@@ -1406,6 +1412,8 @@ impl Screen for Form {
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         if crate::dlg::on() {
+            #[cfg(test)]
+            crate::dlg::note_answers(&self.title, self.items.iter().map(|it| crate::dlg::answer(it.key, it.labels[0])).collect(), self.items.iter().filter(|it| matches!(it.edit, Edit::Sub(_))).map(|it| it.key).collect());
             self.draw_box(wp, g);
             return;
         }

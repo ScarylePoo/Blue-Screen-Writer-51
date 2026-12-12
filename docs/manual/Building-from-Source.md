@@ -86,9 +86,10 @@ Remember that the standard keyboard is the **Alternate** keyboard: in scripts, `
 | `--icon-png FILE [SIZE]` | Write the program icon as a PNG image (standard size 1024). |
 | `--like 51` or `--like 62` (also `--like=62`) | This session works like WordPerfect 5.1 or 6.2 throughout (the two presets of Work Like). Nothing of it is saved. A copy of the program named `bsw62`, or an app whose name ends in 62, starts like 6.2 without the switch. |
 | `--recover FILE` | Open one recovery copy. The program uses this itself when it opens a recovered document in a window of its own. |
+| `/m-NAME` | Plays the macro `NAME` (`NAME.WPM` in the macro folder or the current folder) when the program has started, as the `/m-` switch of WordPerfect 5.1 and 6.2: for example a daily reminder, `/m-REMINDER`. Macros of 5.1 and of 6.x both work. The macro starts once the questions of the start are answered (a copy to recover after a crash, …): its keys never answer them. If a copy was recovered after a crash, the macro is not played (the message line says so, after what the recovery said; play it with **Alt-F10**), so that it cannot change the recovered text. A key typed while the program starts, or another macro, never keeps it from playing. A `NAME` with a folder in it (`/m-dir/doc.txt`) is not a macro but a file to open. With several `/m-` the last one counts, so one on the command line wins over `startup.txt`. |
 | `/ss=ROWS,COLUMNS` (or `--ss=ROWS,COLUMNS`) | A fixed text screen of that size, as the `/ss` switch of WordPerfect 5.1, for example `/ss=43,80`. At least 25 rows and 80 columns. |
 
-`--register` and `--unregister` work on Windows only. The `/ss` switch (and `--like=62`, in that form) can also stand in a file `startup.txt` in the settings folder (useful on a Mac, where a program is not easily started with switches).
+`--register` and `--unregister` work on Windows only. The `/ss` and `/m-` switches (and `--like=62`, in that form) can also stand in a file `startup.txt` in the settings folder (useful on a Mac, where a program is not easily started with switches). A macro name with spaces goes in quotation marks there: `/m-"DAILY NOTE"`.
 
 ## Making a release
 

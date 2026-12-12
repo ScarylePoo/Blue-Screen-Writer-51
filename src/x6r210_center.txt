@@ -1,0 +1,400 @@
+{Home}{Left}{Home}{Home}{Down}{Right}{Bksp}{Up}{Left}{Home}{Home}{Up}{Enter}	[HRt]	cursor col 7 row 1
+{Home}{Right}{Del}{Left}{Enter}{End}{Del}{Right}"X"{Right}"mid"{Home}{Right}{Del}{Home}{Home}{Up}{Home}{Home}{Up}"mid""mid"{Home}{Left}{Home}{Right}{Home}{Home}{Down}{Del}{Left}{Right}{Home}{Right}"ab cd"	midmid[HRt]Xmidab cd	cursor col 16 row 1
+{Home}{Home}{Down}{Left}{Home}{Left}{Home}{Home}{Down}{Down}"X"{Home}{Home}{Down}"X"{Enter}{Bksp}{Shift-F6}{Down}{Right}"ab cd"{Alt-F6}{End}{Bksp}{Home}{Home}{Up}{Bksp}"mid""mid"	Xx[Center]ab cmidmid[Flsh Rgt]	cursor col 44 row 0
+"X"{Alt-F3}{Home}{Right}{Del}{Del}{Enter}{Alt-F3}{Enter}{Home}{Home}{Up}{Bksp}{Alt-F6}{Del}{End}{Home}{Right}{Home}{Home}{Down}	[Flsh Rgt][HRt][HRt]	cursor col 7 row 2
+"one""X"{Home}{Left}{Right}{Home}{Home}{Up}{Home}{Home}{Down}"mid"{Home}{Home}{Down}{Del}{Del}{Home}{Right}{Up}{Up}{Down}{Home}{Right}"X""ab cd"{Home}{Home}{Up}{Home}{Right}"one"{Left}	oneXmidXab cdone	cursor col 22 row 0
+{Enter}{Home}{Right}"mid"{Home}{Left}{Del}{Alt-F3}{Alt-F6}"one"{Alt-F3}"ab cd"{Home}{Left}"mid"{Shift-F6}"one"{Up}"mid"{Shift-F6}{Home}{Home}{Up}{Right}{Home}{Left}{Left}	[HRt][Flsh Rgt]mid[Center]mid[Center]oneoneab cdid	cursor col 7 row 0
+"ab cd"{Down}{Home}{Right}{Right}{Down}{Up}{Enter}"X"{Enter}"X"{Del}{Shift-F6}{End}{Left}{Home}{Home}{Down}{Down}{End}{Right}	ab cd[HRt]X[HRt]X[Center]	cursor col 39 row 2
+"ab cd"{Alt-F6}"X"{Right}{End}"mid"{Right}{Home}{Home}{Down}{Alt-F3}{Right}"X""X"	ab cd[Flsh Rgt]XmidXX	cursor col 72 row 0
+{Alt-F3}{Home}{Home}{Down}"one"{End}{Bksp}"X""X"{Bksp}{Shift-F6}{Bksp}{Home}{Home}{Up}{Enter}	[HRt]onX	cursor col 7 row 1
+{Enter}{Up}"mid"{Down}"ab cd"{Bksp}{Left}{Alt-F6}{Up}{Alt-F3}{Down}{Down}"mid"{Shift-F6}{Down}"X"{Enter}{Alt-F3}{Left}{Down}"X"{Up}{Home}{Home}{Down}	mid[HRt]ab [Flsh Rgt]mid[Center]X[HRt]cX	cursor col 9 row 4
+{Del}{Bksp}{Left}"X"{Down}{Left}"X"{Right}{Down}{Right}	XX	cursor col 9 row 0
+{Del}{Home}{Home}{Up}{Home}{Home}{Up}{Left}"X""X"{Right}{Home}{Home}{Up}"X"	XXX	cursor col 8 row 0
+{Up}"ab cd"{Left}{Del}{Right}"X"{Left}{Right}{Home}{Left}{Right}{Down}{End}{Down}"mid"{Bksp}"ab cd""X"{Bksp}{Home}{Left}{Up}{Right}{Home}{Home}{Down}{Right}{Right}	ab cXmiab cd	cursor col 19 row 0
+{Bksp}{Alt-F6}{Home}{Home}{Up}{Up}{Right}"ab cd"{Right}	[Flsh Rgt]ab cd	cursor col 72 row 0
+{Home}{Home}{Up}{Home}{Home}{Up}{Left}{Home}{Home}{Up}{Up}{End}{Right}{Enter}{Home}{Right}	[HRt]	cursor col 7 row 1
+{Up}{End}"ab cd"{Left}{Alt-F3}{Down}{Down}"mid"{Home}{Right}{Down}"X""mid"{Home}{Right}	ab cmiddXmid	cursor col 19 row 0
+{Left}"X"{Down}{Up}{Alt-F6}{Del}	X[Flsh Rgt]	cursor col 72 row 0
+{Left}{Left}"X""X"{Del}{Alt-F3}	XX	cursor col 9 row 0
+{Up}"X"{Home}{Home}{Up}{Home}{Home}{Down}{Alt-F6}{Right}{Home}{Left}{Alt-F3}"X""X"{Up}"X"{Right}{Home}{Home}{Up}{Alt-F6}"X"	[Flsh Rgt]XXXXX[Flsh Rgt]	cursor col 68 row 0
+{Up}{Alt-F3}{End}{Del}{Del}"X"{Up}	X	cursor col 8 row 0
+{Down}{Home}{Right}{Home}{Home}{Down}{Home}{Left}{Up}{Del}{Enter}{Alt-F6}"X"{Shift-F6}"X""one"{Home}{Home}{Up}{Alt-F3}{Home}{Home}{Down}{Home}{Right}{Bksp}"one"{Left}{End}"one"{Shift-F6}	[HRt][Flsh Rgt]X[Center]Xononeone[Center]	cursor col 39 row 2
+{Left}{Bksp}{Up}"one"{Right}"X"{Enter}{Home}{Left}{Alt-F6}{Right}	oneX[HRt][Flsh Rgt]	cursor col 72 row 1
+"X"{Enter}{Del}{Alt-F6}{Alt-F6}{Home}{Left}"mid""X"{Bksp}{Down}{Alt-F6}{Home}{Home}{Down}"one"{Home}{Home}{Up}	X[HRt][Dot Flsh Rgt]mid[Flsh Rgt]one	cursor col 7 row 0
+{Home}{Home}{Up}{Alt-F3}{Home}{Right}{Alt-F6}{Del}{Shift-F6}	[Flsh Rgt][Center]	cursor col 72 row 0
+{End}{Enter}{Shift-F6}{Home}{Left}{Enter}"X"{Up}{Shift-F6}"X"{Bksp}	[HRt][Center][Center][HRt]X	cursor col 39 row 1
+{Shift-F6}{Del}{Right}{Shift-F6}{Del}"one"{Alt-F3}"mid"{Alt-F6}{Alt-F6}{Enter}{Left}"X"{Enter}{Home}{Left}{Right}{Right}{Down}{Down}	[Center][Center]onemid[Dot Flsh Rgt]X[HRt][HRt]	cursor col 7 row 2
+{Left}{End}"X""one"{Alt-F3}"ab cd"{Left}{Left}{Home}{Home}{Up}{Left}{Shift-F6}{Left}{Down}{Enter}{Left}{Left}{Bksp}"X"	X[HRt][Center]Xoneab cd	cursor col 8 row 0
+{End}{Up}{Home}{Home}{Down}{Home}{Right}"X"{Home}{Left}"one"{Alt-F3}"one""X"{Del}{Alt-F3}{Home}{Right}"one"{Bksp}{Home}{Right}{Left}{Home}{Home}{Down}"one""mid"{End}{Right}	oneoneXononemid	cursor col 22 row 0
+"mid"{Right}"X""ab cd"{Alt-F3}{Bksp}{Left}{Left}{Left}"mid"{End}{Bksp}{Left}{Down}{Alt-F6}	midXamidb[Flsh Rgt] 	cursor col 71 row 0
+{Left}{Alt-F6}"one"{Alt-F6}"ab cd""X"{Home}{Left}{Enter}{Home}{Home}{Up}{Enter}{Home}{Right}	[Flsh Rgt][HRt]one[Flsh Rgt][HRt]ab cdX	cursor col 72 row 1
+"mid""one"{Home}{Left}{Up}{End}{Bksp}{Bksp}{Alt-F3}"X"	midoX	cursor col 12 row 0
+{Del}{Shift-F6}{Enter}{Home}{Right}"mid"{Alt-F3}{Right}	[Center][HRt]mid	cursor col 10 row 1
+{Down}{Right}"one"{Shift-F6}"X""mid"{Right}	one[Center]Xmid	cursor col 41 row 0
+{End}"X"{Alt-F6}{Home}{Home}{Up}{Right}{Up}{Home}{Right}{Del}{Right}"X""X"{Home}{Left}"mid"{Up}{Down}	midX[Flsh Rgt]XX	cursor col 10 row 0
+{Left}{Home}{Home}{Down}{Left}{Left}{Enter}{Right}{Left}	[HRt]	cursor col 7 row 0
+{Home}{Right}{Right}{Home}{Left}{Down}{Shift-F6}{Alt-F6}{Home}{Home}{Down}{Shift-F6}{Right}"one"	[Center][Flsh Rgt][Center]one	cursor col 9 row 1
+"X""X"{Left}{Right}{Bksp}{Shift-F6}{Up}{Enter}"one"{Alt-F3}{Right}{End}{Left}{Left}{Down}{Right}{Enter}{Home}{Home}{Up}	X[Center][HRt]on[HRt]e	cursor col 7 row 0
+{Home}{Left}{Right}"X"{Up}{Home}{Home}{Down}{Right}{Alt-F3}{Del}{Home}{Home}{Down}{Bksp}{Left}{Right}{Del}"X""X"{Shift-F6}{Shift-F6}{Shift-F6}	XX[Center][Center][Center]	cursor col 39 row 0
+{Up}{Shift-F6}{Alt-F3}{Del}{Enter}{Del}{Up}{Left}	[Center][HRt]	cursor col 7 row 0
+{Alt-F6}{Right}{Home}{Home}{Down}"X"{Bksp}{Right}{Home}{Left}{Left}{Home}{Left}{End}{Home}{Home}{Up}{Right}{Enter}"X"{Shift-F6}"X"{Del}{Home}{Right}{End}"X"{Alt-F6}	[Flsh Rgt][HRt]X[Center]XX[Flsh Rgt]	cursor col 72 row 1
+"one"{Left}{Alt-F6}{Home}{Right}{Left}{Enter}{Home}{Home}{Down}{Home}{Home}{Up}{Alt-F3}{Alt-F3}{Home}{Left}{Bksp}{Bksp}"one"	oneon[Flsh Rgt][HRt]e	cursor col 10 row 0
+"X""X"{End}"one""X"{Shift-F6}{Left}{Alt-F6}{Alt-F6}{Enter}{Left}"ab cd"{Alt-F3}{Home}{Right}{Shift-F6}	Xxone[Dot Flsh Rgt]ab cd[Center][HRt]X[Center]	cursor col 72 row 0
+{Down}"one"{End}{Enter}{Left}{Enter}"ab cd""one"{Down}{Right}{Up}{Home}{Home}{Down}{Alt-F3}{Enter}"X"{Right}{Alt-F6}{Alt-F3}"ab cd"{Home}{Left}"one"{Home}{Right}{Left}	one[HRt]ab cdone[HRt][HRt]oneX[Flsh Rgt]ab cd	cursor col 71 row 3
+{Left}{Alt-F3}{Enter}{Shift-F6}{Home}{Home}{Down}{Home}{Home}{Up}{Del}"X"{Del}{Bksp}{Down}{End}{Up}{Home}{Left}{Del}"one"	one	cursor col 10 row 0
+{Alt-F6}{Alt-F6}{Del}"one""X""mid"{Enter}{Alt-F6}{Home}{Left}"X""mid"{Right}{Right}"X""one"{Home}{Home}{Down}{Up}	[Dot Flsh Rgt]oneXmid[HRt][Flsh Rgt]XmidXone	cursor col 72 row 0
+{Home}{Left}{Alt-F3}{Bksp}{Alt-F3}{Alt-F3}{Alt-F3}"one""X"{Shift-F6}{Alt-F3}"X""X"{Right}{Home}{Left}{Shift-F6}{Home}{Right}"one"{Left}{Del}{Right}{Home}{Right}{Alt-F6}"X"{Home}{Home}{Up}	[Center]oneX[Center]XXon[Flsh Rgt]X	cursor col 7 row 0
+"ab cd""one"{Home}{Home}{Down}"X""mid"{Up}{Alt-F3}{Alt-F3}{Down}{Home}{Right}{Home}{Left}{Del}{Up}{Del}"one"	one cdoneXmid	cursor col 10 row 0
+{End}"ab cd""ab cd""one"{End}{Right}	ab cdab cdone	cursor col 20 row 0
+{Left}{Left}{Home}{Left}{Left}{Home}{Right}"X"{Right}{Home}{Home}{Up}{Bksp}{End}{Home}{Right}{Alt-F3}{Del}{End}{Right}{Left}{Right}	X	cursor col 8 row 0
+"ab cd"{End}"ab cd"{Home}{Left}{Alt-F3}{Home}{Right}{Right}{Up}{Left}{Down}{Right}{Enter}{Home}{Right}{Home}{Right}{Down}{Home}{Home}{Down}	ab cdab cd[HRt]	cursor col 7 row 1
+{Up}{Home}{Home}{Down}"X"{Up}{Left}{Right}{Right}{Alt-F3}{Home}{Left}{Down}{Left}{Up}{End}{End}	X	cursor col 8 row 0
+{Home}{Home}{Up}"mid"{Home}{Left}"ab cd"{Down}"X"{Home}{Home}{Up}{Down}"ab cd"{Up}{Shift-F6}{Home}{Left}{Bksp}{Home}{Home}{Up}{Left}{Alt-F3}	ab cd[Center]ab cdXmid	cursor col 7 row 0
+"X"{Up}{Bksp}"X"{Home}{Left}{Del}"X"{Home}{Left}{Alt-F6}{Shift-F6}{Home}{Right}"ab cd"{Home}{Right}{Alt-F3}"one"	[Flsh Rgt][Center]Xab cdone	cursor col 15 row 1
+{Left}{Right}"X"{Alt-F6}{Shift-F6}"one"{Home}{Home}{Up}"X"{Up}{Home}{Left}{Up}{Del}{Right}{Left}"one"{Alt-F3}	oneX[Flsh Rgt][Center]one	cursor col 10 row 0
+"X"{Alt-F6}"mid"{Home}{Right}"ab cd"{Down}"ab cd"{Home}{Home}{Up}{Right}"X"	X[Flsh Rgt]Xmidab cdab cd	cursor col 59 row 0
+{Bksp}"mid""mid"{Down}{Left}{Right}	midmid	cursor col 13 row 0
+{Home}{Left}{Shift-F6}{Down}"mid"{Left}{Home}{Home}{Down}{Right}"X"	[Center]midX	cursor col 41 row 0
+"X"{Home}{Home}{Down}{Right}{Alt-F3}{Alt-F3}{Home}{Right}{Alt-F3}{End}{Home}{Home}{Up}	X	cursor col 7 row 0
+"one"{Home}{Left}{Left}"mid""X""mid"{Alt-F6}	midXmid[Flsh Rgt]one	cursor col 69 row 0
+{Up}{Home}{Home}{Down}{Left}{Up}{Right}{Enter}"one"{Left}{Right}{Del}{Alt-F3}"mid"{Down}"one"{Bksp}{Right}"X""X"	[HRt]onemidonXX	cursor col 17 row 1
+{Alt-F3}"X""ab cd"{Shift-F6}"X"{Left}{Del}{Enter}{Home}{Home}{Up}{Home}{Home}{Down}{Shift-F6}{Del}{Left}{Bksp}"one"{Home}{Left}"ab cd"{Del}{Right}{Del}"ab cd"{Right}	ab cdaab cd cd[Center]one[Center]	cursor col 19 row 0
+"mid"{Right}{Right}{Bksp}{Down}{Enter}{Right}"mid""ab cd"	mi[HRt]midab cd	cursor col 15 row 1
+{Home}{Right}"ab cd"{Home}{Left}{Bksp}"ab cd"{Shift-F6}{Del}{Home}{Right}{Home}{Home}{Down}{Home}{Home}{Up}{Right}{Alt-F3}"X"{Alt-F3}{Right}"X""X"{Home}{Home}{Down}{Home}{Home}{Down}	aXbXX cd[Center]b cd	cursor col 41 row 0
+"one"{Left}{Shift-F6}{Del}{Home}{Home}{Up}{Home}{Left}{Home}{Home}{Up}{Left}	on[Center]	cursor col 7 row 0
+{Alt-F6}{Home}{Home}{Up}{End}{Down}{Home}{Left}{Alt-F6}"X"{Alt-F6}{Down}	[Dot Flsh Rgt]X[Flsh Rgt]	cursor col 72 row 0
+"ab cd"{Del}{Left}{Alt-F6}{Enter}{Alt-F6}{Home}{Home}{Up}{Alt-F6}"one"	[Flsh Rgt]oneab c[Flsh Rgt][HRt][Flsh Rgt]d	cursor col 68 row 0
+{Up}{Left}{Del}"X"{Bksp}{Alt-F6}	[Flsh Rgt]	cursor col 72 row 0
+"X"{Right}{Alt-F3}{Left}{Alt-F3}{Left}{Right}{Right}{End}"mid""X"{Home}{Right}{Enter}"X"{Bksp}"mid"{Left}"ab cd"{Left}{Up}{End}{Home}{Home}{Up}{Left}	XmidX[HRt]miab cdd	cursor col 7 row 0
+{Alt-F6}"ab cd""one"{Home}{Left}{End}"X"{Home}{Home}{Up}	[Flsh Rgt]ab cdoneX	cursor col 63 row 0
+{Enter}"ab cd"{Del}{Alt-F3}{Home}{Right}{Left}{Enter}{Alt-F3}{Up}{Right}{Right}"X""mid"{Home}{Home}{Down}{Left}{Home}{Home}{Up}	[HRt]abXmid c[HRt]d	cursor col 7 row 0
+{Home}{Home}{Down}{Right}"ab cd""ab cd"{Home}{Left}"ab cd"{Enter}{Up}{Home}{Right}	ab cd[HRt]ab cdab cd	cursor col 12 row 0
+{Left}{Alt-F6}{Right}"mid"{Alt-F3}"X"{Right}{Left}{Home}{Home}{Up}{Home}{Left}"X"{Right}{Home}{Home}{Up}{End}{Right}{Right}	X[Flsh Rgt]midX	cursor col 72 row 0
+{Left}{Home}{Right}{Home}{Home}{Down}{Enter}{Enter}"X""mid"{Up}{Home}{Left}{Left}{Enter}{Up}{Left}{Bksp}"X"	X[HRt][HRt][HRt]Xmid	cursor col 8 row 0
+{Shift-F6}{Alt-F3}{Left}{Left}{Home}{Home}{Down}{Down}{Up}{End}{Enter}{Up}{Home}{Left}{Left}	[Center][HRt]	cursor col 7 row 0
+"X"{Home}{Home}{Down}"ab cd"{Down}{Right}{Home}{Right}{Alt-F3}"X"{Enter}{Home}{Home}{Down}{Home}{Right}{Down}{Shift-F6}{Alt-F3}	Xab cdX[HRt][Center]	cursor col 39 row 1
+{Alt-F6}{Home}{Right}{Enter}{Up}{Del}{Home}{Left}"one"{Alt-F6}{Alt-F3}{Bksp}{Del}{Down}{Home}{Home}{Down}{Home}{Left}"ab cd"{Enter}{Right}{Del}{Home}{Right}	ab cd[HRt][Flsh Rgt]ne	cursor col 72 row 1
+{Alt-F3}"ab cd"{End}{Up}{End}{Left}{Shift-F6}{End}{Enter}{End}{Enter}	ab c[Center]d[HRt][HRt]	cursor col 7 row 2
+{Home}{Left}{Del}{Home}{Right}{Alt-F6}{Left}{Left}{Shift-F6}{Home}{Left}{Home}{Home}{Down}{Home}{Home}{Down}{Alt-F3}{Alt-F3}{Alt-F6}"X"{Down}{Right}{Right}{Left}	[Flsh Rgt][Center][Flsh Rgt]X	cursor col 72 row 0
+"ab cd""mid"{Home}{Left}{Shift-F6}{Del}{Up}{Right}{Right}"mid"{Right}{Left}{Home}{Home}{Down}{Home}{Right}{Home}{Home}{Up}{Del}{Del}{Alt-F6}	[Center][Flsh Rgt]midcdmid	cursor col 64 row 0
+{Home}{Home}{Down}{Alt-F6}{Del}{Home}{Home}{Up}{Right}{Bksp}{Left}{Right}{Bksp}"ab cd"{Home}{Home}{Up}{Home}{Right}	[Flsh Rgt]	cursor col 72 row 0
+"mid"{Left}{Down}{Home}{Home}{Up}{Right}{Shift-F6}{Alt-F3}"ab cd"{End}{Left}"ab cd"{Right}"one"{Right}{Home}{Left}"mid"{Right}{Alt-F6}{Alt-F6}"mid"{Left}{Home}{Home}{Down}{Left}	midm[Dot Flsh Rgt]mid[Center]ab cdiab cddone	cursor col 21 row 1
+{Del}"X""mid"{Del}{Left}{End}	Xmid	cursor col 11 row 0
+{Enter}{Shift-F6}{Down}{Enter}"one""X""X"{Up}{Home}{Home}{Down}"X"{Left}	[HRt][Center][HRt]oneXXX	cursor col 12 row 2
+{Home}{Right}{Shift-F6}{Enter}{Enter}{Del}{End}{Bksp}{Home}{Home}{Down}{Alt-F3}{Left}"mid"{Bksp}	[Center]mi[HRt]	cursor col 40 row 0
+"X"{Bksp}{Home}{Left}{Home}{Home}{Down}{Home}{Home}{Down}{Alt-F6}{Alt-F3}{Home}{Left}{Right}"one"{Down}{Home}{Right}	[Flsh Rgt]one	cursor col 72 row 0
+"ab cd"{End}{Up}{Right}{Down}{Right}{Up}{Right}{Shift-F6}{Down}"mid"{Right}{Alt-F6}{Home}{Home}{Up}{Up}"one""mid"{Down}"mid""X"{Down}{Home}{Home}{Up}{Down}{Alt-F6}	[Flsh Rgt]onemidmidXab cd[Center]mid[Flsh Rgt]	cursor col 57 row 0
+{End}{Down}{Up}"ab cd"{Right}{Home}{Home}{Up}{Left}	ab cd	cursor col 7 row 0
+"X"{Del}{Right}"ab cd""X"{Home}{Home}{Up}{Home}{Home}{Down}{Shift-F6}"X""ab cd"{Home}{Home}{Up}{Left}{Right}{Right}"one"{Home}{Home}{Down}{Shift-F6}{Up}{Left}	Xaoneb cdX[Center]Xab cd[Center]	cursor col 41 row 0
+{Alt-F6}{Left}{Bksp}"X"{Up}{Alt-F3}{Alt-F3}{Alt-F3}{Bksp}{Del}		cursor col 7 row 0
+{End}{Up}"X""mid"{Alt-F3}{Bksp}{Home}{Right}{Down}{Home}{Left}"mid"{Home}{Home}{Up}{Enter}{Alt-F6}	[HRt][Flsh Rgt]midXmi	cursor col 66 row 1
+{Down}{Left}{Left}{Bksp}{Home}{Home}{Down}{Alt-F3}{Home}{Home}{Down}"X"{Left}{Home}{Home}{Up}{End}{Alt-F3}{Del}{Right}{Enter}{Down}"mid"{Home}{Home}{Down}{Home}{Home}{Down}{Shift-F6}"mid"{End}	X[HRt]mid[Center]mid	cursor col 41 row 1
+{Del}{Home}{Home}{Up}{Right}{Left}{Enter}{Down}{Home}{Left}	[HRt]	cursor col 7 row 1
+{Home}{Left}"one"{Enter}{Right}{Alt-F3}{Home}{Home}{Up}{Left}"X"{End}{Down}{Left}"X"{Home}{Home}{Up}{Home}{Right}{Up}"X"{Left}{Enter}{Right}{Left}{Home}{Home}{Down}{End}	XoneX[HRt]X[HRt]	cursor col 7 row 2
+"one"{Home}{Left}"ab cd""one"{Up}"one""X"{Home}{Right}{Left}{Home}{Home}{Up}{Alt-F6}{Home}{Left}{Alt-F6}{Home}{Right}"ab cd"	[Dot Flsh Rgt]ab cdoneoneXoneab cd	cursor col 72 row 0
+{Home}{Right}"ab cd"{Del}"X""ab cd"{Bksp}{Home}{Home}{Up}{Bksp}	ab cdXab c	cursor col 7 row 0
+{Bksp}{Alt-F3}{Home}{Right}{Alt-F3}{Left}{Right}{Home}{Left}{Del}"mid"{Home}{Right}{Bksp}{Home}{Left}{Home}{Left}{Bksp}{Right}{Home}{Home}{Up}{Del}{Up}	i	cursor col 7 row 0
+{Left}{Del}{Left}{Left}{Shift-F6}{Left}{Home}{Home}{Up}{Left}{Left}{Shift-F6}{Home}{Home}{Up}{Home}{Right}"ab cd"{Right}{Enter}{End}	[Center][Center]ab cd[HRt]	cursor col 7 row 1
+"ab cd"{Del}{Right}{Enter}{Home}{Left}{Left}{Home}{Left}{Right}{Right}"X"{Home}{Home}{Up}{Enter}{Right}{Home}{Home}{Down}"ab cd"{Alt-F6}{Left}{Left}{Home}{Home}{Down}{Down}{Home}{Right}"X"{Alt-F3}{Home}{Home}{Up}	[HRt]abX cd[HRt]ab cd[Flsh Rgt]X	cursor col 7 row 0
+{Home}{Right}{Shift-F6}{End}{Alt-F3}"X"{Left}{Alt-F6}{Up}"X"{Del}{Down}{Home}{Home}{Up}{Alt-F3}{Home}{Right}{End}{Home}{Right}"X"{Shift-F6}{Home}{Left}{Up}{Enter}	[Center][Flsh Rgt][HRt]XX[Center]	cursor col 7 row 1
+"X""X"{Down}{Home}{Right}{Right}{Home}{Home}{Down}{Home}{Home}{Down}{Left}"X"{Alt-F3}{Home}{Right}{Alt-F3}{Left}{Home}{Right}{Home}{Right}"X"{Right}{Alt-F3}"X"{Right}{Alt-F6}"one"	XXXXX[Flsh Rgt]one	cursor col 72 row 0
+{Alt-F3}{Up}{Up}{End}{Del}{Home}{Home}{Up}{Right}{Home}{Left}{End}"one"{Alt-F6}"mid""ab cd"{Home}{Home}{Up}	one[Flsh Rgt]midab cd	cursor col 7 row 0
+{Right}{Left}{Enter}{Home}{Home}{Down}{Home}{Home}{Down}{Home}{Left}{Bksp}{Left}{Right}{Alt-F6}{Left}	[Flsh Rgt]	cursor col 72 row 0
+{Left}{Shift-F6}{Right}{Home}{Right}{Enter}"mid"{Bksp}{Right}{Right}{Alt-F6}{Up}{Down}{Left}{Left}"X"{Del}{Shift-F6}	[Center][HRt]X[Center]i[Flsh Rgt]	cursor col 39 row 1
+{Alt-F3}"X"{End}{Alt-F6}{Home}{Home}{Down}{Up}{Right}{Right}{Alt-F3}{Del}{Alt-F3}{Del}{Right}{Right}{Home}{Left}{Home}{Home}{Down}"ab cd"	X[Flsh Rgt]ab cd	cursor col 72 row 0
+"one""one"{Left}{Home}{Home}{Down}{Down}{Del}"ab cd"{Home}{Home}{Up}"X"{Left}{Home}{Home}{Up}"ab cd""ab cd"{Left}"mid"{Left}{Home}{Left}{Bksp}{Enter}{Home}{Home}{Down}	[HRt]ab cdab cmiddXoneoneab cd	cursor col 32 row 1
+{Alt-F3}{Home}{Home}{Up}{Bksp}{Left}{Home}{Left}{Alt-F3}{Home}{Right}{Home}{Right}{Alt-F6}{Up}{Up}"one""X"{Home}{Home}{Down}"one"{Home}{Right}{Left}{Left}{Up}{Alt-F3}	[Flsh Rgt]oneXone	cursor col 70 row 0
+{Enter}{End}{Left}{Bksp}{Del}{Alt-F3}"X"{Home}{Home}{Down}{Left}"one""X"{Home}{Home}{Down}{Left}{Home}{Home}{Down}"one"{Down}"X"{Home}{Home}{Down}{Left}{Home}{Left}"X"{Up}{Home}{Left}	XoneXXoneX	cursor col 7 row 0
+"X""ab cd"{Home}{Home}{Down}"X"{Home}{Home}{Down}{Alt-F6}{Left}{Left}	Xab cdX[Flsh Rgt]	cursor col 12 row 0
+{Alt-F6}{Right}"mid""X"{Up}{Shift-F6}"X"{Left}{Home}{Right}{Home}{Home}{Up}{Bksp}"one"{Up}{Down}{Right}"mid"{Bksp}{Enter}{Home}{Right}	e[Flsh Rgt]midX[Center]Xmi[HRt]	cursor col 7 row 2
+"mid"{End}"X"{Enter}{Alt-F6}{Shift-F6}"X"{Up}"X"{Alt-F6}{Enter}"X"{End}{Right}{Enter}{Home}{Home}{Down}{Home}{Left}{Right}{Right}"X""one"	midXX[Flsh Rgt][HRt]X[HRt][Flsh Rgt][Center][HRt]XXone	cursor col 12 row 3
+{Right}"mid"{Home}{Left}{Up}"ab cd"{Home}{Home}{Up}{Home}{Home}{Down}{Home}{Left}{Del}{Left}"ab cd""X"{Left}{Home}{Home}{Down}{Right}{Home}{Right}{Home}{Right}{Left}{Shift-F6}"mid"{Home}{Left}{Left}{End}{Del}	ab cdXb cdmi[Center]midd	cursor col 41 row 0
+{Left}{Alt-F3}{Enter}{Home}{Home}{Up}{Home}{Home}{Up}"X"{Enter}{End}"mid"{Alt-F3}{Del}{Home}{Home}{Up}"one"{Home}{Left}{Alt-F6}"X"	[Flsh Rgt]XoneX[HRt]mid	cursor col 68 row 0
+{Shift-F6}"mid"{End}{Home}{Right}{Home}{Home}{Down}{Enter}{Home}{Right}	[Center]mid[HRt]	cursor col 7 row 1
+"X"{Up}{Home}{Home}{Up}{End}{Alt-F3}{Home}{Right}	X	cursor col 8 row 0
+"X"{Enter}{Left}{Home}{Home}{Down}{Home}{Home}{Up}{Left}{Right}"X"{Shift-F6}{Up}{Home}{Home}{Up}"one"{End}{End}{Right}"ab cd"	oneXX[Center][HRt]ab cd	cursor col 12 row 1
+{Enter}{Alt-F3}"X"{Home}{Home}{Up}{Up}{Right}{Enter}"X"{Home}{Home}{Down}{End}{End}"ab cd"{Down}"X""one"	[HRt][HRt]Xxab cdXone	cursor col 18 row 2
+{Shift-F6}"one""X"{Shift-F6}"X"{Up}{Home}{Right}{Down}{Alt-F3}"one"{Home}{Right}{Up}{Bksp}	[Center]oneX[Center]Xon	cursor col 44 row 0
+{Del}"X"{Home}{Home}{Up}{Home}{Right}{Up}{Right}"mid"{Right}"X"	XmidX	cursor col 12 row 0
+"ab cd"{Down}{Home}{Home}{Up}{Shift-F6}{Left}{Up}{Right}{Alt-F3}"ab cd""mid"{Left}{Enter}{Left}"mid"{Alt-F6}{Home}{Right}"ab cd"{Home}{Left}{Bksp}{Bksp}{End}"ab cd""ab cd"{Right}	[Center]aab cdmimid[Flsh Rgt]ab cdab cdab cd[HRt]db cd	cursor col 7 row 1
+{Shift-F6}"ab cd""mid"{Home}{Left}{Del}{Bksp}{Shift-F6}"ab cd"{Left}{Right}{Down}"X"	ab cd[Center]Xb cdmid	cursor col 36 row 0
+{Down}{Down}{Right}{Bksp}{Bksp}{Down}"X"{Home}{Home}{Down}{Enter}"X"{Shift-F6}{Right}{Alt-F6}{Home}{Home}{Up}{Enter}"mid"{Right}{Right}{Right}{Home}{Home}{Up}{Right}	[HRt]midX[HRt]X[Center][Flsh Rgt]	cursor col 7 row 1
+{End}{Home}{Home}{Down}"X"{Up}{Right}{Alt-F6}{End}"one"{Home}{Right}{Right}{Bksp}{Left}{Alt-F3}	X[Flsh Rgt]on	cursor col 71 row 0
+{Left}{Home}{Home}{Up}{Up}"X"{Home}{Home}{Down}{Home}{Right}{Home}{Right}{End}{Down}{Home}{Right}"mid"{Bksp}"one"{Alt-F3}{Home}{Home}{Up}"mid"{Alt-F6}{Home}{Home}{Up}{Alt-F3}{Left}{Home}{Left}"mid"{Home}{Left}	midmid[Flsh Rgt]Xmione	cursor col 7 row 0
+{Right}{Alt-F3}{Right}"X""one"{Left}{Left}{Home}{Left}{Right}"X"{Home}{Right}"X"{Up}{Left}{Up}{Home}{Home}{Down}{Enter}	XXoneX[HRt]	cursor col 7 row 1
+{Home}{Left}"X"{Shift-F6}{Down}"X""mid"{Right}"X"{Down}{Shift-F6}"X"{Del}{Bksp}{Enter}{Up}{Alt-F6}{Left}	[Flsh Rgt]X[Center]XmidX[Center][HRt]	cursor col 71 row 0
+{Left}{Alt-F3}"X"{End}{Bksp}{Shift-F6}{Home}{Home}{Down}{Enter}	[Center][HRt]	cursor col 7 row 1
+"one"{Home}{Home}{Up}{Home}{Left}{Home}{Home}{Down}{Home}{Home}{Down}{Shift-F6}{Home}{Home}{Down}"X"{Left}	one[Center]X	cursor col 39 row 0
+{Alt-F6}"X"{Down}{Del}"one"{Right}{Del}{Down}"mid"	[Flsh Rgt]Xonemid	cursor col 72 row 0
+"ab cd""X"{Shift-F6}{Up}{Left}{Up}{Home}{Home}{Up}"mid"{End}{Home}{Home}{Up}"mid"{Home}{Home}{Down}{Home}{Right}"X""one"{Down}{Shift-F6}	midmidab cdX[Center]Xone[Center]	cursor col 41 row 0
+"ab cd"{Del}{Home}{Right}{Home}{Right}{Left}{Shift-F6}{End}"ab cd""X"{Home}{Left}{Left}{Home}{Left}{Left}{Right}{Down}{Shift-F6}{Alt-F6}{Alt-F6}{Bksp}"X"	a[Center][Dot Flsh Rgt]b c[Center]dab cdX	cursor col 23 row 24
+{End}{Shift-F6}"X"{Left}"X"{Home}{Right}{Left}{Home}{Right}{Enter}"X"{Up}{Shift-F6}"X"	[Center][Center]XXX[HRt]X	cursor col 40 row 0
+{Home}{Home}{Up}{Del}{Home}{Home}{Down}"one"{Shift-F6}{Home}{Left}{Right}{Alt-F3}{Alt-F6}{Home}{Home}{Down}{Right}"X"{Home}{Home}{Up}"X"{Left}	Xo[Flsh Rgt]ne[Center]X	cursor col 7 row 0
+"mid"{Home}{Right}"one"{Down}{End}{Shift-F6}{Right}{Home}{Home}{Down}{Left}{Home}{Home}{Up}{Down}{Home}{Home}{Down}"ab cd"{Del}{Left}{Left}{Shift-F6}{Home}{Home}{Down}{Alt-F3}{Home}{Home}{Up}{Home}{Left}	midone[Center]ab [Center]cd	cursor col 7 row 0
+{Home}{Right}{Bksp}{End}{Home}{Home}{Up}{Home}{Home}{Down}{Home}{Home}{Up}{Down}{Left}"X"{Shift-F6}{Home}{Left}{Alt-F3}{Home}{Home}{Down}{Home}{Home}{Up}{Up}{Home}{Right}{Left}{Alt-F6}{Shift-F6}	X[Flsh Rgt][Center][Center]	cursor col 72 row 0
+{Home}{Right}{Shift-F6}{Left}{Left}"X"{End}{Home}{Home}{Up}"mid""mid"{Left}{Home}{Home}{Down}{Del}{Left}{Right}"X"{Del}{Home}{Left}{Left}{Bksp}"ab cd"{End}{Down}	[Center]midmidXX	cursor col 7 row 0
+{Del}{Left}{Enter}{Del}"one"{Home}{Home}{Up}{Bksp}{Del}"mid"{Bksp}{Right}"ab cd"{Home}{Home}{Down}"mid""one"{Shift-F6}{Del}{Home}{Home}{Up}{Down}{Right}{End}{Right}	mioab cdnemidone[Center]	cursor col 39 row 0
+{Home}{Home}{Down}"X"{Alt-F3}{Left}{Right}{Up}{Del}{Left}"X"{Up}{End}{Up}{Home}{Home}{Down}{Home}{Right}{Left}{Home}{Home}{Down}{Alt-F3}{Home}{Home}{Down}{Bksp}	X	cursor col 8 row 0
+"X"{Shift-F6}{Enter}{Del}{End}{Bksp}{Right}{Home}{Home}{Up}{Home}{Right}{Left}{Alt-F3}{Home}{Left}"one""X"{Home}{Home}{Up}{Left}{Right}"X"{Home}{Left}	oXneXX[Center]	cursor col 7 row 0
+"ab cd"{Home}{Home}{Down}{Right}{Home}{Left}{Right}{Shift-F6}{Del}"X"	a[Center]X cd	cursor col 38 row 0
+{Up}{Up}{Alt-F6}{Left}{Up}{Left}{Alt-F6}{Del}{Right}{Alt-F3}{Enter}{Home}{Right}	[Dot Flsh Rgt][HRt]	cursor col 7 row 1
+{Home}{Right}{Del}{Left}"X"{Home}{Right}{Alt-F3}{Right}{Bksp}{Home}{Right}"mid"{Home}{Right}"one"{Right}{Left}{Del}{Home}{Right}{Down}{Alt-F3}{Left}{Shift-F6}"one"	mido[Center]onen	cursor col 40 row 0
+{Shift-F6}{Down}"X"{Bksp}{Enter}{Right}{Enter}{Right}	[Center][HRt][HRt]	cursor col 7 row 2
+{Right}{Enter}{End}{Home}{Home}{Up}{Alt-F3}{Del}{Del}{Home}{Left}"X"{Home}{Home}{Down}{Shift-F6}{Down}"one"{Del}{Right}{Home}{Home}{Up}"mid"{Left}{Bksp}"X"{Alt-F3}{Home}{Right}"one"{Home}{Home}{Up}	mXdX[Center]oneone	cursor col 7 row 0
+"X"{Home}{Home}{Up}{Right}{Alt-F6}{Home}{Home}{Up}"mid"{Left}{Del}{Down}{Up}{Left}"one"{Up}"X"	moneXiX[Flsh Rgt]	cursor col 12 row 0
+{Alt-F6}{Left}{End}{End}{Left}{Bksp}{Home}{Home}{Up}{Home}{Home}{Down}{Down}"one"{Shift-F6}{Up}{Bksp}{Bksp}{End}{Down}{Enter}{Left}{Alt-F6}"ab cd"{Shift-F6}	[Flsh Rgt]one[Center][Flsh Rgt]ab cd[Center][HRt]	cursor col 39 row 1
+{End}{End}"mid""mid"{Alt-F3}{Alt-F6}{Alt-F6}	midmid[Dot Flsh Rgt]	cursor col 72 row 0
+{Alt-F3}"ab cd"{Bksp}{Up}{Alt-F3}{Bksp}{Alt-F3}"ab cd"{Bksp}	ab ab c	cursor col 14 row 0
+"one"{Shift-F6}{Home}{Left}{Home}{Left}{Left}{Home}{Left}	one[Center]	cursor col 7 row 0
+"mid""X"{Up}{Enter}"mid"{Home}{Home}{Down}{Home}{Home}{Up}	midX[HRt]mid	cursor col 7 row 0
+{Del}{Home}{Home}{Up}{Alt-F6}{Right}"X"{Shift-F6}{End}{Alt-F3}{Home}{Right}{Bksp}{Left}{End}{End}{Alt-F3}{Alt-F6}{Home}{Home}{Up}	[Flsh Rgt]X[Flsh Rgt]	cursor col 71 row 0
+{Right}{Down}{Alt-F6}{Enter}{Del}"X""X"{Right}{Up}{Shift-F6}{Right}{Right}"X"	[Flsh Rgt][Center][HRt]XXX	cursor col 9 row 1
+{Del}{Alt-F6}"X"{End}{End}"ab cd"{Down}{Left}{Left}{Right}{Right}"X"{End}{Right}{Home}{Home}{Up}{Left}{End}	[Flsh Rgt]Xab cdX	cursor col 72 row 0
+{Right}{Right}"X""ab cd"{Bksp}{Home}{Home}{Up}{Alt-F6}{Del}{End}{End}{Home}{Right}	[Flsh Rgt]ab c	cursor col 72 row 0
+{Home}{Home}{Down}{Home}{Home}{Down}{Right}{Home}{Left}{Bksp}{Home}{Left}{Right}{End}{Home}{Home}{Down}{Home}{Home}{Down}{Home}{Left}{Down}{Left}{Home}{Home}{Down}{Left}{Del}{Home}{Left}{Home}{Home}{Down}{Del}{Left}		cursor col 7 row 0
+{Bksp}"mid"{Alt-F3}"one"{Home}{Left}{Left}{Home}{Home}{Down}"X"{Left}{Home}{Right}{Shift-F6}{Home}{Right}{Home}{Right}{Down}{Up}{Down}{Left}	midoneX[Center]	cursor col 14 row 0
+{Home}{Home}{Down}{Left}{Home}{Right}{Down}{Right}{Home}{Home}{Up}{Home}{Right}{Right}{Left}{Right}"X"{Enter}{Home}{Home}{Up}{Del}{Bksp}{Up}	[HRt]	cursor col 7 row 0
+{Alt-F3}{Left}{Left}{Home}{Left}{Home}{Home}{Up}{Down}		cursor col 7 row 0
+{Del}{Alt-F6}{Left}{Left}{Del}{Del}{Down}{Up}{Left}{Alt-F6}"mid"{Shift-F6}	[Dot Flsh Rgt]mid[Center]	cursor col 72 row 0
+{Shift-F6}{Down}{Enter}{Alt-F6}"ab cd"{Up}{Right}"one""X"{Home}{Left}{Alt-F6}{Home}{Home}{Down}	[Center][HRt][Dot Flsh Rgt]oneXab cd	cursor col 72 row 1
+{Bksp}{Home}{Home}{Up}{Right}{Home}{Home}{Down}"mid"{Alt-F3}"mid"{Home}{Home}{Down}{Down}{End}{Home}{Left}{Home}{Home}{Down}{Home}{Home}{Up}"mid"{Left}"one"{Alt-F6}{Home}{Home}{Up}	mione[Flsh Rgt]dmidmid	cursor col 7 row 0
+{Up}{Bksp}{Del}{Down}{Right}{Del}{Down}"X"{Alt-F3}{Alt-F3}"X"	XX	cursor col 9 row 0
+{Home}{Right}"one"{Home}{Right}{Home}{Home}{Down}{Right}{Del}{Up}{Home}{Right}{Home}{Home}{Down}{Down}{Down}{Bksp}"ab cd""ab cd""X"{Home}{Home}{Down}{Left}	onab cdab cdX	cursor col 19 row 0
+{Home}{Home}{Down}{Home}{Left}"X""mid"{Home}{Home}{Down}{Alt-F3}{Left}{Home}{Home}{Up}{Alt-F6}{Up}{Home}{Home}{Down}{Right}{End}{Home}{Right}{Bksp}{Right}	[Flsh Rgt]Xmi	cursor col 72 row 0
+{Alt-F6}{Enter}{Alt-F6}{Home}{Right}{Right}{Alt-F3}{Right}{Left}{Del}{Shift-F6}{Home}{Home}{Up}{Shift-F6}{Home}{Home}{Up}{Del}"X"{Home}{Home}{Down}{Left}{Shift-F6}{Shift-F6}{Alt-F3}{Home}{Right}{Home}{Right}	X[Flsh Rgt][HRt][Center][Center][Center]	cursor col 39 row 1
+{Shift-F6}{Right}"X"{Right}{Home}{Home}{Up}"one"{Enter}{Left}{Left}"mid""ab cd"{Right}{Bksp}"ab cd"{Home}{Right}{Up}	[Center]onmidab cdab cd[HRt]X	cursor col 47 row 0
+{Home}{Right}{Left}{Home}{Right}{Up}{Left}{Home}{Right}"mid"{Alt-F3}"X"{Right}"ab cd"{Home}{Right}{Right}{Alt-F6}{Right}{Left}"X"{Left}{Bksp}{End}{Right}	midXab cX[Flsh Rgt]	cursor col 72 row 0
+"one"{Home}{Home}{Down}{Del}{Del}"X"{Left}{Alt-F6}{Right}{Up}"one"{Left}"ab cd"{Home}{Home}{Down}{Left}{Home}{Left}"one"	oneone[Flsh Rgt]Xonab cde	cursor col 10 row 0
+{Enter}{Left}{Up}{Right}{End}{Bksp}{Up}{Left}{Home}{Home}{Up}"X"	X	cursor col 8 row 0
+{Home}{Home}{Up}{Home}{Home}{Down}{Home}{Home}{Down}{Shift-F6}{Home}{Right}{Down}{Home}{Left}{Right}{Right}{Right}"mid"{Home}{Home}{Down}{Bksp}{Right}{Del}	[Center]mi	cursor col 40 row 0
+{End}"ab cd"{Alt-F3}{Home}{Home}{Down}"ab cd"{Bksp}"ab cd"{Home}{Right}	ab cdab cab cd	cursor col 21 row 0
+{Alt-F6}{Left}{Home}{Right}{Alt-F3}{Home}{Home}{Down}{Enter}{Down}{Right}{Shift-F6}{Home}{Right}{Home}{Right}{Home}{Left}"one"{Enter}"one"{Alt-F3}{Shift-F6}{Bksp}{Alt-F3}{Shift-F6}{Alt-F3}	[Flsh Rgt][HRt]one[HRt]one[Center][Center][Center]	cursor col 39 row 2
+{Right}"one""X"{Alt-F3}{Home}{Home}{Down}{Home}{Home}{Down}{Home}{Right}{Home}{Home}{Up}{Shift-F6}{Del}{Up}{Right}{Up}{End}	[Center]neX	cursor col 41 row 0
+{Right}{Up}"ab cd""mid""X"{Left}"mid""one""X"{Right}{Home}{Home}{Up}{Left}"X"{Home}{Home}{Up}{Right}{Down}{Enter}{Alt-F6}"ab cd"{Alt-F6}{Bksp}{Left}	X[HRt][Flsh Rgt]ab cd[Flsh Rgt]ab cdmidmidoneXX	cursor col 9 row 2
+{Home}{Home}{Up}"X"{Shift-F6}"X"{Left}{End}"ab cd"{Bksp}{Alt-F6}{Home}{Left}{Alt-F6}{Home}{Home}{Down}"mid"{Bksp}{Alt-F3}{Right}{Left}	[Flsh Rgt]X[Center]xab c[Flsh Rgt]mi	cursor col 71 row 1
+{Del}{End}{Home}{Home}{Up}"one"{Home}{Home}{Up}{Home}{Home}{Down}"mid"{Del}{Left}{Home}{Home}{Down}{Bksp}{Down}{Alt-F6}{Alt-F3}{Right}{Down}{Shift-F6}"X"	onemi[Flsh Rgt][Center]X	cursor col 8 row 1
+{Home}{Left}{Home}{Right}{Enter}{End}{Down}{Left}{End}{Shift-F6}{Left}	[Center][HRt]	cursor col 39 row 0
+{Right}{Left}{Bksp}"X"{Home}{Right}{Right}"one"{Shift-F6}"ab cd""X"{Home}{Home}{Up}{Alt-F3}{Left}{Del}{Alt-F6}{End}"mid"	[Flsh Rgt]onemid[Center]ab cdX	cursor col 72 row 0
+"one"{Alt-F6}{Home}{Right}{Bksp}"X"{Up}{Up}{Left}{Del}{Home}{Home}{Up}"ab cd"{Enter}{Up}{Right}{Right}{Bksp}{Left}"mid"	mida cd[HRt]on[Flsh Rgt]	cursor col 10 row 0
+{Home}{Home}{Down}{Enter}"X""one"{Alt-F6}{Left}{Right}{Down}{Right}{Del}{Alt-F6}"X"{Home}{Home}{Up}"ab cd"{Home}{Home}{Down}{Home}{Home}{Up}"X"{Bksp}	ab cd[HRt]Xone[Dot Flsh Rgt]X	cursor col 7 row 0
+{Left}{Enter}{Down}{Down}{Enter}{Alt-F3}{Home}{Home}{Down}{Del}{Bksp}{Right}{Right}{Right}{Home}{Home}{Up}{Down}"one"	[HRt]one	cursor col 10 row 1
+{End}{Right}{Shift-F6}{End}"mid"{End}{Bksp}{Home}{Home}{Up}{Bksp}"X"{Del}	[Center]mi	cursor col 7 row 0
+{Del}{Down}{Del}"X"{End}{Down}{Right}{Home}{Home}{Down}{Left}{Shift-F6}	[Center]X	cursor col 39 row 0
+{End}"X"{Enter}{Right}{Home}{Home}{Up}{Up}"mid""X"{End}"one""X"{Up}{Home}{Home}{Up}"X"{Del}{Home}{Home}{Down}{Del}{Right}{Shift-F6}{Bksp}{Up}{Right}	XidXXoneX[HRt][Center]	cursor col 39 row 1
+{Left}{Home}{Right}{Alt-F6}{Left}{Home}{Home}{Down}"X"	[Flsh Rgt]X	cursor col 72 row 0
+{Left}"one"{Left}{Home}{Right}{Alt-F6}{End}"ab cd"{Left}{Left}{Right}{Up}"one""one"{Alt-F3}	one[Flsh Rgt]ab coneoned	cursor col 71 row 0
+"one"{Del}{Alt-F6}{Bksp}{Del}"ab cd"{Alt-F6}	oneab cd[Flsh Rgt][Flsh Rgt]	cursor col 72 row 0
+"one"{Alt-F3}{Alt-F6}{Right}{Home}{Home}{Up}{Left}{Down}{End}"mid"{Left}{Down}"ab cd"	one[Flsh Rgt]miab cdd	cursor col 71 row 0
+{Alt-F3}{Bksp}{Alt-F6}{Enter}{Up}{Right}"X""ab cd"{Left}{Home}{Home}{Up}"X"{Enter}	X[HRt][Flsh Rgt]Xab cd[HRt]	cursor col 7 row 1
+"X""one""X"{Del}{Home}{Home}{Up}{Home}{Left}"mid""one"{Alt-F6}{End}{Home}{Right}{Left}{Enter}{Alt-F6}{Alt-F3}{Right}{Home}{Left}{Left}"one"	midone[Flsh Rgt]Xoneone[HRt][Flsh Rgt]X	cursor col 72 row 0
+{Del}{Alt-F3}{Home}{Left}{Del}{Enter}"X"{Left}{Home}{Left}{Bksp}"X"{Home}{Home}{Up}{End}{Bksp}{Left}{Up}{Home}{Home}{Up}"ab cd"{Home}{Right}{Home}{Left}{Alt-F3}"ab cd"{Enter}{Bksp}{Home}{Home}{Down}	ab cdab cdX	cursor col 18 row 0
+{Enter}"one"{Alt-F3}{Up}"one"{Home}{Home}{Up}{Right}"mid"{Enter}"X"{Left}{Alt-F3}"X"{Bksp}{Left}"X""mid"{Right}"ab cd"{Up}{Home}{Home}{Up}	omidXmid[HRt]ab cdXne[HRt]one	cursor col 7 row 0
+{Home}{Right}"one"{Alt-F3}{Up}{Bksp}{Left}{Del}{Shift-F6}	o[Center]	cursor col 39 row 0
+{Home}{Left}{Home}{Right}"ab cd"{Down}{Right}{End}{Right}"mid"{Right}{Bksp}{Home}{Left}{Left}{Bksp}{Shift-F6}{Home}{Right}{End}{End}{Right}{Shift-F6}{Home}{Home}{Down}{Home}{Right}{Alt-F6}"mid"	[Center]ab cdmi[Center][Flsh Rgt]mid	cursor col 72 row 0
+{Down}{Home}{Left}"X"{Shift-F6}{Home}{Home}{Down}{Right}{Bksp}	X[Center]	cursor col 17 row 24
+{Up}"X""mid"{Right}{Home}{Home}{Up}{Home}{Right}{Down}{Shift-F6}"X""X"{Home}{Left}"mid""X""ab cd"{Home}{Home}{Up}	midXab cdXmid[Center]XX	cursor col 7 row 0
+"X"{Shift-F6}{End}{Del}"ab cd""one"{Home}{Home}{Down}"X"{End}{Enter}{Alt-F3}{Home}{Home}{Down}"X"{Alt-F6}{Del}"ab cd"{End}"one"{Bksp}{Down}{Right}{End}{Down}	X[Center]ab cdoneX[HRt]X[Flsh Rgt]ab cdon	cursor col 72 row 1
+{Home}{Home}{Up}"ab cd""X""X"{Home}{Home}{Down}{Down}{Bksp}{Shift-F6}	ab cdX[Center]	cursor col 39 row 0
+{Down}"one"{End}{Enter}{Shift-F6}"X""X"{Home}{Home}{Up}{Home}{Left}"mid"{Right}	midone[HRt][Center]XX	cursor col 11 row 0
+{Home}{Home}{Down}{Right}"one"{Enter}{Enter}{Left}	one[HRt][HRt]	cursor col 7 row 1
+{Del}{Right}{Enter}{Home}{Left}{Enter}{Right}{Alt-F6}{Bksp}"ab cd"{Left}	[HRt][HRt][Flsh Rgt]	cursor col 7 row 2
+{Home}{Home}{Up}{Enter}{Up}{End}{Right}{Down}{Up}"one""one""ab cd"{Home}{Left}"ab cd"{Bksp}"ab cd"{End}{End}"one"{Alt-F3}{Home}{Right}	ab cab cdoneoneab cdone[HRt]	cursor col 30 row 0
+{End}"X""X"{Home}{Left}{Right}"ab cd""ab cd"{Right}"X"{Home}{Left}{Down}{Enter}{Right}"X"{Alt-F3}{Home}{Home}{Down}{Left}"X""one""X"{Left}{Up}	[HRt]XXab cdab cdXXoneXX	cursor col 7 row 0
+{Left}{Alt-F3}"mid"{Left}{Left}{Home}{Right}{Shift-F6}{Bksp}{Left}{Left}"ab cd"{Home}{Home}{Up}{Left}{Alt-F3}{Right}{Left}{Right}	mab cdid	cursor col 8 row 0
+{Right}{Up}{Home}{Home}{Up}"ab cd"{Right}{Home}{Home}{Up}{Left}{Left}{Down}{Left}{Del}{Alt-F6}{Del}	[Flsh Rgt] cd	cursor col 69 row 0
+{Right}{Home}{Left}{Left}{Shift-F6}{Down}{Bksp}{Home}{Home}{Up}{Home}{Left}"mid"{Up}{Home}{Left}{Down}"ab cd"{Del}"one""one"{Left}{Home}{Right}{Shift-F6}{Home}{Right}{End}{Left}{End}"X"	[Center]ab cdoneoneid[Center]X	cursor col 47 row 0
+{Home}{Left}{Shift-F6}"X"{Down}"X"{Right}{Right}{Left}{End}{Home}{Home}{Up}"mid"{Home}{Home}{Up}{Up}	[Center]midXX	cursor col 37 row 0
+"mid"{Left}{Bksp}{Bksp}{Shift-F6}{Left}{Left}{Home}{Left}{Home}{Home}{Up}"ab cd"{Home}{Left}{Right}{Alt-F6}{Bksp}{Home}{Left}{Right}{Bksp}"one"	[Center]ae[Flsh Rgt]b cdd	cursor col 40 row 0
+{Up}{Home}{Home}{Up}"mid"{Down}{Home}{Left}{Right}{Alt-F3}{Home}{Home}{Down}"one""mid"{Enter}{Del}{Home}{Home}{Down}{Right}{Down}{Home}{Right}{Shift-F6}{Home}{Left}"X"{Shift-F6}{Del}	midonemid[HRt]X[Center]	cursor col 39 row 1
+{Alt-F6}{Home}{Right}{Enter}"ab cd""X"{Shift-F6}{Up}{Alt-F6}{Enter}{Left}{Left}{Enter}"one"{Bksp}{Alt-F3}{Home}{Home}{Down}"X"	[Dot Flsh Rgt][HRt]on[HRt][HRt]ab cdX[Center]X	cursor col 40 row 3
+{Home}{Right}{Left}{Left}{Home}{Home}{Up}"mid"{Left}"ab cd"{Home}{Left}{Left}{Right}{Del}{Alt-F6}	m[Flsh Rgt]ab cdd	cursor col 66 row 0
+"X""X""mid"{Shift-F6}{Alt-F3}{Left}{Down}{Down}"mid"{End}{Bksp}{Home}{Home}{Down}{Enter}{Right}"X""X"{Bksp}{Home}{Home}{Down}"ab cd"{Shift-F6}{Home}{Home}{Up}{Down}	Xxmidmid[HRt]Xab cd[Center]	cursor col 7 row 1
+{Down}"X"{Left}{Home}{Home}{Down}{Home}{Left}{Alt-F3}{Left}"X"{Home}{Right}{End}{Down}{Home}{Home}{Down}{Shift-F6}{Home}{Left}	XX[Center]	cursor col 7 row 0
+{Enter}{Home}{Home}{Down}{Up}{Down}"ab cd"{Alt-F3}{Left}	[HRt]ab cd	cursor col 11 row 1
+{Down}{Home}{Right}{Down}{Shift-F6}{Home}{Left}{Down}{Del}"mid"{Home}{Home}{Down}{Down}{Enter}{Enter}	[Center]mid[HRt][HRt]	cursor col 7 row 2
+{Del}{Up}{Home}{Home}{Up}{Home}{Right}{Right}{Down}"ab cd"{Down}{Home}{Left}	ab cd	cursor col 7 row 0
+{Home}{Right}{Left}{Enter}{Home}{Home}{Down}{Left}{Bksp}{End}{End}{Alt-F6}"mid""ab cd"	[Flsh Rgt]midab cd[HRt]	cursor col 72 row 0
+"X""ab cd""X""X"{Shift-F6}{Alt-F3}{Home}{Home}{Up}{Right}{Del}{Home}{Home}{Up}"ab cd""one"{Enter}{Left}	ab cdone[HRt]Xb cdXX[Center]	cursor col 15 row 0
+{Home}{Home}{Down}{Left}{Home}{Right}{Shift-F6}{Left}{Bksp}{Left}"mid"{Up}{Enter}"ab cd"{Left}{Up}{Bksp}{Down}{Del}{Up}{Left}{Bksp}{Alt-F6}{Alt-F6}{Up}{Right}	[Dot Flsh Rgt]i[HRt]ab c[Center]	cursor col 72 row 0
+{End}"one"{Alt-F3}{Home}{Home}{Up}{Shift-F6}{End}"ab cd"{Alt-F3}{Home}{Home}{Down}{Left}{Home}{Home}{Up}{Home}{Home}{Down}"X"{Left}"X""one"{Del}{End}{Shift-F6}{Up}{Home}{Home}{Down}{Shift-F6}	[Center]oneab cdXone[Center][Center]	cursor col 45 row 0
+{Left}{Left}{End}{Alt-F3}"X""X"{Up}{Alt-F6}{Down}	XX[Flsh Rgt]	cursor col 72 row 0
+"X"{Shift-F6}{Home}{Left}"X""one"{Bksp}{Home}{Right}{Home}{Home}{Down}"ab cd"{Shift-F6}{Down}{Home}{Home}{Up}{Enter}"X"{Enter}{Home}{Right}	[HRt]X[HRt]XonX[Center]ab cd[Center]	cursor col 42 row 2
+{Left}{Left}{Alt-F3}"mid"{Bksp}{Enter}{Right}{Left}	mi[HRt]	cursor col 9 row 0
+"mid"{Shift-F6}{Shift-F6}{Right}"one"{Left}{Bksp}{Down}{Alt-F6}{Enter}{Home}{Home}{Down}"X"{Enter}{End}"ab cd"{Bksp}"mid""X"	mid[Center][Center]o[Flsh Rgt][HRt]eX[HRt]ab cmidX	cursor col 15 row 2
+"mid"{Home}{Home}{Down}"ab cd"{Home}{Right}{Home}{Home}{Up}{Home}{Left}"one"{Right}{Home}{Left}{Left}{Home}{Left}"one"{Home}{Home}{Up}{Del}	neonemidab cd	cursor col 7 row 0
+"X"{Alt-F3}{Alt-F3}{Home}{Home}{Down}"ab cd""X"{End}{Home}{Right}"ab cd""X"{Right}{Down}{Alt-F3}{Alt-F3}{Home}{Left}{Bksp}{Home}{Home}{Up}{Up}{Right}{Del}	Xb cdXab cdX	cursor col 8 row 0
+{Del}"one""X"{Bksp}{End}{End}	one	cursor col 10 row 0
+{Right}"ab cd"{Bksp}{Right}{Alt-F3}{Up}{Right}"X"{End}{Up}	ab cX	cursor col 12 row 0
+"mid"{Alt-F6}"ab cd"{Enter}{Del}"X"{Bksp}	mid[Flsh Rgt]ab cd[HRt]	cursor col 7 row 1
+{Alt-F6}{End}"X"{End}{Enter}{Shift-F6}{Home}{Home}{Up}{Bksp}{Left}{Del}	[Flsh Rgt]X[HRt][Center]	cursor col 19 row 24
+{Up}{Del}{Home}{Left}{Bksp}{Home}{Right}{Bksp}{Home}{Left}		cursor col 7 row 0
+"X"{Enter}{End}{Bksp}"one"{Del}"X"{Right}{Right}{Down}{Bksp}{Left}"X"{Shift-F6}{Shift-F6}"X""mid""mid""X"{End}{End}	XonX[Center][Center]XmidmidXe	cursor col 48 row 0
+"ab cd"{Alt-F6}{Shift-F6}{Home}{Left}{Left}"X""X""one""X"{Down}{Alt-F6}{Up}"X"{Del}	XXoneX[Flsh Rgt]Xb cd[Flsh Rgt][Center]	cursor col 68 row 0
+"one"{Alt-F6}{Left}{Enter}{Home}{Right}{Down}{Alt-F6}{Left}{Shift-F6}"ab cd"{Left}{Enter}	on[HRt][Center]ab c[HRt]de[Dot Flsh Rgt]	cursor col 7 row 2
+{Down}{Alt-F3}{Shift-F6}{Alt-F3}"mid"{Left}{Del}"ab cd"{Right}	[Center]miab cd	cursor col 43 row 0
+{End}{End}{Shift-F6}{Bksp}{Left}{Del}"mid""ab cd""X"{Bksp}{Right}"mid""mid"{Right}{Up}{Left}"X"{Enter}{Bksp}{Right}{Home}{Home}{Down}{Left}{Home}{Home}{Up}{Right}	[Center]midmiXd	cursor col 37 row 0
+{Del}"X"{Home}{Left}"mid"{Down}{Right}"ab cd"{Home}{Home}{Down}"X"{Home}{Right}{Home}{Home}{Up}{Enter}	[HRt]midXab cdX	cursor col 7 row 1
+{Enter}{Home}{Left}{Down}{Alt-F3}"ab cd"{Home}{Left}{Home}{Home}{Up}	[HRt]ab cd	cursor col 7 row 0
+{Right}"mid"{Right}{Home}{Left}{Home}{Home}{Down}{Del}	mid	cursor col 10 row 0
+{Bksp}{Left}"ab cd"{Left}{Left}{End}"X"{Down}"X"{Enter}{Alt-F3}{Up}{Home}{Home}{Down}{Del}"mid"{Home}{Left}"X""one"	ab cdXX[HRt]Xonemid	cursor col 11 row 1
+{End}{End}{Home}{Left}{Del}{Enter}{Right}{Home}{Home}{Up}{Right}"mid"{Left}{Right}{Home}{Home}{Up}{Right}{Bksp}{Down}{Home}{Left}	mid	cursor col 7 row 0
+{Left}{Right}{Down}{Left}{Del}{Enter}{Home}{Home}{Down}"X"{Right}{Left}{Home}{Home}{Down}{Home}{Home}{Up}	[HRt]X	cursor col 7 row 0
+{End}{Down}{Alt-F6}"ab cd"{Right}{Home}{Right}{Down}{Right}{Del}{Home}{Home}{Up}{Alt-F6}{Enter}{Up}"ab cd"{Left}{Down}{Shift-F6}"X"{Left}{Right}"one"{Shift-F6}	[Dot Flsh Rgt]ab cd[HRt]ab cd[Center]Xone[Center]	cursor col 41 row 1
+{Alt-F3}"X"{Left}"X"{Up}{Alt-F6}{End}{End}{Home}{Right}{Enter}{Left}{Home}{Left}{Home}{Right}{Enter}"X"	X[Flsh Rgt]X[HRt]X[HRt]	cursor col 8 row 1
+{Up}{Home}{Home}{Up}{Shift-F6}{Enter}{Alt-F3}{Alt-F6}{Alt-F6}	[Center][HRt][Dot Flsh Rgt]	cursor col 72 row 1
+{Del}{Left}{Right}{Home}{Home}{Down}{Down}{Right}{End}{Home}{Left}{Enter}{Alt-F3}"X""ab cd"	[HRt]Xab cd	cursor col 13 row 1
+{Bksp}{Home}{Right}{Bksp}{Right}"X"{Left}{Home}{Right}{Left}{Shift-F6}	[Center]X	cursor col 39 row 0
+"X"{Shift-F6}"mid"{Right}"X"{Home}{Left}{Up}{Enter}"X"{Home}{Right}{Left}{Home}{Home}{Up}{Home}{Left}{Bksp}{Alt-F6}{Right}{Left}{Bksp}	[Flsh Rgt][HRt]XX[Center]midX	cursor col 19 row 24
+{Home}{Home}{Down}{Left}{Home}{Home}{Up}"one"{Up}"ab cd""X""X"{Shift-F6}{Home}{Home}{Up}{Home}{Right}"X"{Alt-F3}{End}{Home}{Left}{Up}{Home}{Home}{Down}"mid"{Del}	oneab cdXX[Center]Xmid	cursor col 41 row 0
+{Left}"X"{Bksp}"mid""X""mid""X"{Up}{Up}{Alt-F6}{Home}{Left}"X"{Home}{Home}{Up}{Shift-F6}{Enter}{Del}{Shift-F6}{Shift-F6}{Shift-F6}{Enter}{Shift-F6}"one"{Left}	[Center][HRt][Center][Center][Center][HRt][Center]onemidXmidX[Flsh Rgt]	cursor col 36 row 2
+"X"{Home}{Right}"one""one"{Shift-F6}{Home}{Right}	Xoneone[Center]	cursor col 39 row 0
+{Bksp}{Home}{Left}{Alt-F3}{Alt-F6}{Alt-F6}{Alt-F3}{Home}{Left}"one"{Bksp}{Up}{Shift-F6}{Up}{Bksp}{Home}{Home}{Down}{Bksp}"X"{Home}{Home}{Up}"X"{Alt-F6}	[Dot Flsh Rgt]X[Flsh Rgt]oX[Center]	cursor col 7 row 1
+{Right}"one""mid"{Left}{Down}"X"{Home}{Home}{Down}{Left}"one""ab cd"{Alt-F6}"X"{Down}{Alt-F3}{Left}{Enter}{Bksp}{Del}{Right}{Up}{End}{Left}{Home}{Left}	onemiXoneab cd[Flsh Rgt]d	cursor col 7 row 0
+{Home}{Home}{Down}{Del}{Home}{Left}"one"{Del}"X"{Home}{Right}"X"{Right}{Up}{Del}{Del}"ab cd"{Home}{Home}{Down}{Home}{Left}{Shift-F6}{Enter}{Home}{Home}{Down}	[Center][HRt]oneXXab cd	cursor col 17 row 1
+{Shift-F6}{End}{Left}{Alt-F6}{Home}{Left}{Up}"one"{Alt-F3}{Right}{Right}{Down}{Left}	[Center][Flsh Rgt]one	cursor col 71 row 0
+{Alt-F6}{Left}"one""X""ab cd"{Alt-F3}{Right}"one"{Home}{Left}{Down}{End}"mid"{Left}{Down}{Shift-F6}{Home}{Home}{Up}"one""one""one"	oneoneone[Flsh Rgt]oneXab cdonemi[Center]d	cursor col 16 row 0
+{End}{Right}{Right}"X"{Up}{Shift-F6}"X"{Down}{Bksp}{Left}{Left}"X"{Left}{Home}{Right}"one"{Left}"X"{Home}{Home}{Up}	XX[Center]onXe	cursor col 7 row 0
+{Left}{Home}{Home}{Down}{Home}{Home}{Up}{Up}"ab cd""ab cd"{Right}{Alt-F6}{Right}{Down}{Left}{Alt-F6}{Enter}	ab cdab c[Flsh Rgt][HRt]d[Flsh Rgt]	cursor col 7 row 1
+{Right}{Home}{Home}{Up}{Home}{Home}{Up}{Left}{Down}"one"{Enter}{Left}{Down}{Down}{Left}	one[HRt]	cursor col 10 row 0
+{Home}{Left}{Home}{Left}{Alt-F6}{End}{Left}{Left}{End}{Left}{Alt-F6}{Home}{Left}"mid""X"{Left}"mid""X"{Home}{Home}{Down}{Home}{Left}{Left}"one"{Home}{Left}	[Dot Flsh Rgt]onemidmidXX	cursor col 61 row 0
+"mid"{Shift-F6}{Enter}{Alt-F3}"one"{Del}{End}{Home}{Left}{Home}{Home}{Down}{Home}{Left}{Home}{Home}{Down}"ab cd"{Enter}{End}{Home}{Home}{Up}	mid[Center][HRt]oneab cd[HRt]	cursor col 7 row 0
+{Alt-F6}{Home}{Home}{Down}{Alt-F3}"X"{Down}{Enter}{Bksp}{End}{End}{Home}{Left}"X""mid""one"{Up}{Home}{Home}{Down}"one"{Home}{Home}{Down}{Home}{Left}{Up}{Bksp}"X"{Left}	XXmidone[Flsh Rgt]Xone	cursor col 7 row 0
+{Down}{Del}{Alt-F6}"X"{Enter}{Del}{Bksp}"X"{Bksp}	[Flsh Rgt]X	cursor col 72 row 0
+"X"{Home}{Home}{Down}{Alt-F3}"X"{Left}{Right}	XX	cursor col 9 row 0
+{Shift-F6}{Right}"one""X"{Home}{Left}{Left}{Alt-F6}{Home}{Right}{Right}"ab cd""X"	[Center][Flsh Rgt]oneXab cdX	cursor col 72 row 0
+{Up}{Home}{Left}"X"{Right}{Home}{Home}{Up}{Home}{Home}{Down}"X"{Left}{Alt-F6}{Right}{Home}{Home}{Up}"X"{Shift-F6}{Home}{Home}{Up}{Alt-F6}{Home}{Home}{Down}{Home}{Right}{Right}{End}{Home}{Home}{Down}"ab cd"	[Flsh Rgt]X[Center]X[Flsh Rgt]Xab cd	cursor col 72 row 1
+{Left}"ab cd"{Right}{Down}{Home}{Left}{Shift-F6}{Home}{Home}{Up}{Left}{Enter}{Home}{Home}{Up}	[Center][HRt]ab cd	cursor col 39 row 0
+{Alt-F6}{Bksp}{Home}{Left}{Bksp}{Alt-F6}{End}{Enter}{Right}"mid"{Home}{Right}"mid""mid"{Del}{Shift-F6}"one"{Alt-F6}"ab cd"{Alt-F6}"X"{Alt-F6}{Del}{Enter}	[Flsh Rgt][HRt]midmidmid[Center]one[Flsh Rgt]ab cd[Flsh Rgt]X[Flsh Rgt][HRt]	cursor col 7 row 3
+{Del}{Shift-F6}{Bksp}"mid"{Down}{Right}{Home}{Home}{Up}{Alt-F6}{Alt-F3}{Enter}{Left}{Alt-F3}{Home}{Right}{Left}"X""X""one"	[Center][Flsh Rgt]XXone[HRt]	cursor col 72 row 0
+{Del}{Shift-F6}{Up}{Bksp}"ab cd""X"{Down}"ab cd"{Shift-F6}{Del}"X""one"	ab cd[Center][Center]e	cursor col 40 row 0
+{Home}{Left}"ab cd""one"{Down}"one""ab cd"{Alt-F3}"X"	ab cdoneoneab cdX	cursor col 24 row 0
+{Up}{Enter}{End}{Alt-F3}{Home}{Home}{Up}{Shift-F6}{Home}{Home}{Up}{Home}{Left}	[Center][HRt]	cursor col 7 row 0
+{Right}{Right}{Home}{Home}{Down}{Bksp}{Home}{Right}{Alt-F6}{Left}{Down}{Home}{Home}{Down}{Home}{Left}{Down}{Shift-F6}{Home}{Home}{Up}"one"	[Flsh Rgt][Center]one	cursor col 9 row 1
+{Right}{Left}{Left}{Down}{Right}{Home}{Home}{Down}		cursor col 7 row 0
+{Home}{Home}{Up}{Bksp}"X""X""mid"{Bksp}{Enter}{Right}{Down}{Left}{Del}{Home}{Right}{Alt-F3}{Shift-F6}{Right}{End}"mid"{Left}"X"	Xxmi[Center]miXd	cursor col 40 row 0
+{Alt-F3}{Bksp}{Home}{Right}{Left}{Shift-F6}{Home}{Home}{Down}	[Center]	cursor col 39 row 0
+{Alt-F6}{Home}{Left}{Left}"X""ab cd"{Bksp}{End}{Home}{Right}{Del}"ab cd""X"{Home}{Home}{Down}{Alt-F3}{Alt-F6}{Home}{Home}{Up}"mid"{Home}{Left}{Alt-F6}{Del}{Up}{Right}{Bksp}	[Flsh Rgt]d[Flsh Rgt]Xab cab cdX[Flsh Rgt]	cursor col 71 row 0
+{Left}"one"{Shift-F6}"one"{Down}"mid"{Down}{Del}{Alt-F3}{Down}{Right}{Alt-F6}{Home}{Home}{Down}{Down}{Left}"X""X"{Shift-F6}	one[Center]onemidXX[Center][Flsh Rgt]	cursor col 43 row 0
+{Alt-F6}{Left}"X""ab cd"{Bksp}{Left}{End}{Enter}{Right}"X""mid"{Bksp}{Down}{Bksp}{Alt-F3}{Left}"X"{Home}{Home}{Up}{Enter}{Alt-F6}{Home}{Left}{Del}{Alt-F3}	[HRt][Flsh Rgt]Xab c[HRt]XXm	cursor col 67 row 1
+{Bksp}{Down}{Home}{Right}{Left}{Alt-F3}"X"{Shift-F6}"X"{Home}{Left}{Home}{Right}{Left}"X"{Bksp}{Del}{Shift-F6}{Enter}{Shift-F6}"ab cd"	X[Center][Center][HRt][Center]ab cd	cursor col 42 row 1
+{Right}{Home}{Home}{Down}"ab cd"{Home}{Home}{Down}{End}"one""ab cd""mid"{Del}{Home}{Home}{Up}"one"{Home}{Right}{Home}{Home}{Down}{Left}"X"	oneab cdoneab cdmiXd	cursor col 26 row 0
+{Alt-F6}{Up}{Up}{Left}{Home}{Left}{Right}"ab cd""X""mid"{Home}{Home}{Down}{Left}{Alt-F6}{Alt-F3}{Left}{Alt-F6}{Home}{Home}{Up}"X"{Right}{Home}{Left}	X[Flsh Rgt]ab cdXmi[Flsh Rgt][Flsh Rgt]d	cursor col 7 row 0
+{Bksp}{Home}{Left}{Home}{Home}{Up}{Shift-F6}{Home}{Left}{Enter}{Enter}{Home}{Home}{Up}{Alt-F3}{Right}"X"{Del}"one"{Del}{Enter}{Bksp}{Alt-F3}{Up}{Right}"ab cd"{Alt-F6}	[Center][HRt]ab cd[Flsh Rgt]Xone	cursor col 68 row 1
+{Right}{Bksp}{End}{Bksp}{Home}{Home}{Down}{Shift-F6}{Alt-F3}"X""one"{Left}"mid"{Bksp}	[Center]Xonmie	cursor col 41 row 0
+{Right}{Del}{Enter}{Home}{Right}"ab cd""X"{Up}{Enter}{Home}{Right}{Home}{Home}{Down}{Right}"X"{End}{Shift-F6}{Home}{Home}{Down}{Home}{Left}{Bksp}"X"{Shift-F6}"X""ab cd"{Enter}{Right}{Left}	[HRt]X[Center]xab cd[HRt]ab cdXX[Center]	cursor col 7 row 2
+{Left}{Alt-F3}{Alt-F3}{Left}"X"{Left}{Left}"mid"{Down}{Left}{Right}"X""X"{Shift-F6}{Alt-F6}{Bksp}{Shift-F6}{End}"ab cd"	midXX[Center][Flsh Rgt]Xab cd	cursor col 72 row 0
+{End}"X""mid"{Up}{Home}{Right}{Home}{Left}	Xmid	cursor col 7 row 0
+"X""X"{Home}{Home}{Up}{Alt-F3}{Bksp}{Left}"mid"{Down}{Right}{Right}{Left}{Home}{Left}{Home}{Home}{Down}{Home}{Home}{Down}"one""X"	midXXoneX	cursor col 16 row 0
+{Enter}{Shift-F6}{Right}"mid"{Home}{Home}{Down}{Home}{Right}	[HRt][Center]mid	cursor col 41 row 1
+"mid"{Del}{Left}{Del}"one""X"{Home}{Home}{Up}"one"{Del}{Up}{Alt-F6}{Alt-F3}{Del}{Right}{Enter}{Alt-F6}{Home}{Right}{Down}{Home}{Right}{Up}{Right}{Alt-F6}{Down}	one[Flsh Rgt]o[HRt][Flsh Rgt][Flsh Rgt]neX	cursor col 9 row 2
+{Up}{Enter}"one"{Up}{Down}{Home}{Home}{Up}{Left}"X"{Down}{Left}{Del}"ab cd"{Home}{Home}{Up}{Left}{Right}{Down}{Left}{Enter}{Up}{End}{Down}{Enter}{Home}{Home}{Up}"ab cd"	ab cdX[HRt][HRt][HRt]ab cdne	cursor col 12 row 0
+{Home}{Left}{Right}{Alt-F6}{Left}{Bksp}{Home}{Home}{Up}"X"{Alt-F6}{Right}{Home}{Home}{Down}"X"{Up}{Up}{Shift-F6}{Down}{End}{Home}{Home}{Down}	X[Flsh Rgt][Flsh Rgt][Center]X	cursor col 8 row 1
+"X"{Alt-F6}{Up}{Alt-F6}{Bksp}{Del}"X"{Left}{Del}{Home}{Right}{Right}{Up}{End}{Left}{Enter}"mid"{Up}{Right}"mid""one""X"{Right}{Alt-F6}	[HRt]midoneXm[Flsh Rgt]idX[Dot Flsh Rgt]	cursor col 69 row 1
+{Down}{Home}{Home}{Down}{Home}{Left}{Home}{Right}{Home}{Home}{Down}{Alt-F6}{Down}{Enter}"mid""X"{Home}{Left}{Home}{Home}{Down}"X"{Down}"X"{Alt-F6}"X"{End}"ab cd"	[Flsh Rgt][HRt]midXXX[Flsh Rgt]Xab cd	cursor col 72 row 1
+{Shift-F6}{Shift-F6}{Right}{Home}{Left}{Up}{Home}{Left}"mid"{Left}{Home}{Left}{Down}{Alt-F6}"X"{Del}{Home}{Home}{Down}{Left}{Alt-F6}	[Center][Center][Flsh Rgt]Xi[Flsh Rgt]d	cursor col 7 row 1
+{Alt-F6}{Home}{Right}"ab cd"{Left}{Right}"ab cd"{Shift-F6}{Alt-F3}{Shift-F6}{Home}{Right}{Home}{Right}{End}"mid"{Up}{Right}{Down}	[Flsh Rgt]ab cdab cd[Center][Center]mid	cursor col 42 row 1
+{Down}{Home}{Home}{Up}{Alt-F6}{Enter}"X""ab cd"{Left}{Home}{Left}{Home}{Left}	[Flsh Rgt][HRt]Xab cd	cursor col 7 row 1
+{Del}{Alt-F3}"ab cd"{Right}{Shift-F6}"mid"{Alt-F3}	ab cd[Center]mid	cursor col 41 row 0
+{Left}{Bksp}{Alt-F3}"X"{Down}{Right}{Enter}"mid"{Home}{Left}"X"{Enter}{Home}{Right}{Bksp}"ab cd"{Right}{Down}{Del}	X[HRt]X[HRt]miab cd	cursor col 14 row 2
+{Home}{Right}{Home}{Home}{Down}{Home}{Home}{Up}{Home}{Home}{Down}{Enter}{Enter}{Right}{Right}"mid"{Up}{Alt-F3}{Home}{Home}{Down}"X"{Alt-F6}{Home}{Left}{Bksp}	[HRt]midX[Flsh Rgt]	cursor col 7 row 1
+{Home}{Left}"X"{Bksp}{Left}{Right}{Home}{Right}{Left}"one"	one	cursor col 10 row 0
+{Down}{Down}{Enter}{Down}{End}{Right}{Home}{Left}{Enter}{Home}{Home}{Down}{Down}{Left}{Right}	[HRt][HRt]	cursor col 7 row 2
+{Del}"X"{Right}{Home}{Left}{Right}{Up}{Home}{Home}{Up}"mid"{Alt-F3}{Left}{End}{Left}{End}	midX	cursor col 11 row 0
+{Right}{Del}{Left}"ab cd"{Right}"X""ab cd"{Right}{Home}{Left}{Del}{Left}"mid"{Alt-F3}	midb cdXab cd	cursor col 10 row 0
+{Bksp}{Left}{Home}{Right}"mid"{Down}"X"{Left}{Enter}{Left}"one"{Enter}{Down}	midone[HRt][HRt]X	cursor col 7 row 2
+{Alt-F3}{Home}{Right}{Right}"ab cd""one"{Home}{Right}"X"{Down}	ab cdoneX	cursor col 16 row 0
+"X"{Alt-F3}{Home}{Home}{Down}"X"{Left}{Home}{Home}{Down}{Home}{Left}{Del}{Right}{Down}"X"{Enter}"X""X"{Enter}"ab cd"{Shift-F6}{Del}{Right}{Down}	XX[HRt]XX[HRt]ab cd[Center]	cursor col 39 row 2
+{Alt-F3}{Right}{Home}{Home}{Down}{Del}{Shift-F6}{Enter}{Home}{Right}{Enter}{Left}{Shift-F6}{Left}{Bksp}"ab cd"{Left}{Home}{Left}{Right}{Right}"ab cd""X"{Left}	[Center]aab cdXb cd[Center][HRt]	cursor col 40 row 0
+"X"{End}{Home}{Home}{Down}"mid"{Up}"mid"{Del}{Enter}{Home}{Home}{Down}{Down}{Right}"mid"{Shift-F6}{Right}"one"{Down}{Left}{Bksp}	Xmidmid[HRt]mid[Center]oe	cursor col 39 row 1
+{Home}{Home}{Down}{End}{End}{Home}{Home}{Down}{Left}"X"	X	cursor col 8 row 0
+{Left}{Bksp}"X"{Enter}{Alt-F6}{Up}{Left}"one"{Home}{Right}{Left}{Home}{Home}{Up}{Right}{Alt-F6}{Enter}"X""X"{Enter}{Right}{Shift-F6}{Home}{Home}{Up}	o[Flsh Rgt][HRt]XX[HRt]n[Center]eX[HRt][Flsh Rgt]	cursor col 7 row 0
+{Home}{Right}"X""one"{Bksp}{Shift-F6}{Left}{Down}{Home}{Right}"X"{Home}{Right}{Left}{Shift-F6}{Home}{Home}{Down}{Right}"X"{Down}{Up}"mid""X""mid""one""X"	Xon[Center][Center]XXmidXmidoneX	cursor col 52 row 0
+{Del}"X"{End}{Up}"ab cd"{Shift-F6}{Up}{Del}{Shift-F6}{Alt-F3}{Right}{Down}{Right}{Left}"one"{Home}{Right}{Left}{Right}{Home}{Home}{Up}{Left}{Alt-F3}{Alt-F3}	Xab cd[Center]one[Center]	cursor col 7 row 0
+"mid"{Home}{Right}{End}{Alt-F6}"mid"{Right}{Right}{Alt-F3}{Right}{Del}{Left}"mid"{End}"mid""mid"{Home}{Home}{Up}{Alt-F6}{Right}{End}{Bksp}{Left}"X"{Enter}	[Flsh Rgt]mX[HRt]i[Flsh Rgt]mimiddmidmid	cursor col 7 row 1
+"X"{Bksp}{Up}{Left}"X"{Enter}{Right}{Bksp}{Right}{Right}{Left}{Del}{Enter}{Right}"ab cd"{Bksp}{Alt-F3}"X"	[HRt]ab cX	cursor col 12 row 1
+{Del}{End}{Left}"mid"{Home}{Home}{Down}"mid"	midmid	cursor col 13 row 0
+"mid"{Enter}{Enter}{Shift-F6}{Right}{End}{Right}{Home}{Left}"X""ab cd""X"{Alt-F3}{Alt-F6}{Bksp}{Alt-F3}	mid[HRt][HRt][Center]Xab cdX	cursor col 43 row 2
+{Del}{Alt-F6}{Bksp}{Alt-F6}{Alt-F3}{Right}{Right}{Home}{Home}{Up}{Bksp}{End}{Home}{Right}"mid"{Alt-F6}{Home}{Right}	[Flsh Rgt]mid[Flsh Rgt]	cursor col 72 row 0
+{Down}{Right}{Bksp}{Left}{Alt-F3}{Home}{Left}{Bksp}{Alt-F6}{Home}{Home}{Up}"X"{Alt-F3}{Home}{Right}{End}{End}{Shift-F6}"X""one""mid"	X[Flsh Rgt][Center]Xonemid	cursor col 14 row 1
+"X"{Up}"one""X"{Shift-F6}{Enter}{Left}{Down}{Right}{Bksp}{Right}{Del}	XoneX[Center]	cursor col 39 row 0
+{Left}"mid"{Bksp}"one"{Home}{Left}"X"{Home}{Home}{Up}"mid"{Home}{Left}{Home}{Left}{Alt-F3}{Del}{Enter}{Shift-F6}{Bksp}{Up}{End}{Left}	[HRt]idXmione	cursor col 7 row 0
+{Home}{Home}{Up}"X"{Shift-F6}{Shift-F6}"one""X"{Up}"X"{Home}{Left}{Left}{Home}{Home}{Up}"X"{Home}{Left}{End}{Bksp}{Home}{Home}{Up}"mid"	midXX[Center][Center]oneX	cursor col 10 row 0
+{Down}{Alt-F6}{Right}"one""X""X"{Del}{Shift-F6}"X"	[Flsh Rgt]oneXX[Center]X	cursor col 8 row 1
+{Left}{Del}{Alt-F6}"X"{Up}{Home}{Home}{Up}{Left}{Shift-F6}{Left}{Left}{Home}{Left}{Home}{Home}{Up}	[Flsh Rgt][Center]X	cursor col 72 row 0
+{Home}{Home}{Up}{Right}{Left}{Home}{Home}{Up}{Home}{Home}{Up}{Bksp}"mid""X"{Right}{Enter}	midX[HRt]	cursor col 7 row 1
+{Left}{Home}{Home}{Up}{Down}{Bksp}{End}{Del}"mid"{Alt-F6}	mid[Flsh Rgt]	cursor col 72 row 0
+"mid""mid""ab cd""X"{Alt-F6}{Alt-F3}"X""one""one""mid"{Alt-F6}{Right}{Right}{Up}{Home}{Left}{Down}{Right}{Alt-F6}"X"{Right}{Home}{Left}	m[Flsh Rgt]Xidmidab cdX[Flsh Rgt]Xoneonemid[Flsh Rgt]	cursor col 7 row 0
+{Left}{Right}{Left}{Left}"X"{Right}"X"{Right}"X"{Home}{Right}{Right}"ab cd"{Home}{Home}{Up}{Enter}{Right}{Left}{Shift-F6}{Home}{Right}{Home}{Home}{Down}{Right}{Up}	[HRt][Center]XXXab cd	cursor col 7 row 0
+{End}{Right}"X"{Enter}{Home}{Home}{Up}{Left}{Up}{Home}{Home}{Up}{Left}{Right}{Right}{Del}{Del}{Right}"X"{Enter}{Del}"ab cd"{Left}{Home}{Right}{Left}	X[HRt]X[HRt]ab cd	cursor col 11 row 2
+"ab cd"{Alt-F6}{Enter}{Home}{Right}{Up}{Del}{Right}{Home}{Right}"one"{Home}{Home}{Down}"ab cd"{Del}"X"{Home}{Left}"one"{End}{Enter}	b cd[Flsh Rgt]one[HRt]oneab cdX[HRt]	cursor col 7 row 2
+{Alt-F6}"ab cd"{Up}{Up}"ab cd""one"{Del}{Alt-F3}{Del}{End}{Del}"mid""X"{Right}"one"{Home}{Home}{Up}{Up}{End}{Alt-F6}"ab cd"	[Flsh Rgt]ab cdab cdonemidXone[Flsh Rgt]ab cd	cursor col 72 row 1
+"ab cd""one""ab cd"{Down}{Up}{Bksp}{Left}{Home}{Home}{Up}{Home}{Home}{Down}{Enter}{Right}"one"{Left}{Right}{Left}	ab cdoneab c[HRt]one	cursor col 9 row 1
+"ab cd"{Del}{Del}{Up}{Home}{Home}{Down}{Del}{Bksp}{Alt-F3}"ab cd"{Left}"mid""X"{Home}{Home}{Down}{Home}{Left}"X""one"{Left}"X"	XonXeab cab cmidXd	cursor col 11 row 0
+{Left}"X"{Enter}"X"{End}{Home}{Left}{Enter}{End}{Home}{Home}{Up}{Down}{Alt-F6}{Alt-F3}{Enter}{Bksp}{Up}"X"{Bksp}{Right}"ab cd"{Home}{Home}{Up}{Shift-F6}{Shift-F6}{Alt-F6}	[Center][Center][Flsh Rgt]X[HRt]ab cd[Flsh Rgt][HRt]X	cursor col 71 row 0
+{Down}{Enter}{Home}{Home}{Down}"X"{Alt-F3}{Enter}{Shift-F6}{End}{Alt-F6}{Left}{Del}{Left}{Shift-F6}{Home}{Home}{Down}{Left}{End}{Right}{Right}{Right}{Enter}{Enter}	[HRt]X[HRt][Center][Center][HRt][HRt]	cursor col 7 row 4
+{Home}{Home}{Down}{Down}{Enter}{Home}{Left}{Shift-F6}{Right}{Alt-F3}{Right}{Home}{Right}{Home}{Home}{Up}{Alt-F3}	[HRt][Center]	cursor col 7 row 0
+"ab cd""X"{Shift-F6}{Del}"mid"{Down}{End}{Home}{Left}{Left}"ab cd"{Home}{Home}{Down}{Home}{Right}"X"{Enter}{Right}{Up}{Shift-F6}	[Center]ab cdab cdX[Center]midX[HRt]	cursor col 34 row 0
+{End}{Up}{Enter}{Alt-F3}{Left}{Left}{Right}"ab cd"{Right}{Home}{Right}{Enter}{Alt-F3}"X""one"	[HRt]ab cd[HRt]Xone	cursor col 11 row 2
+{Right}{Right}"X""X"{Home}{Right}"mid"{Home}{Home}{Up}"mid"{Left}{Right}{Left}{Right}"one"{Alt-F6}{Left}	midone[Flsh Rgt]XXmid	cursor col 12 row 0
+"X"{Left}{Right}{Bksp}"ab cd"{Home}{Left}{Bksp}"mid"{Right}{Left}{Enter}"one"{Enter}{Right}"ab cd"{Right}{Up}{Alt-F6}{Home}{Home}{Up}{Home}{Home}{Down}{Alt-F6}	mid[HRt]one[Flsh Rgt][HRt]aab cdb cd[Flsh Rgt]	cursor col 72 row 2
+"ab cd"{Enter}"mid"{Home}{Home}{Down}{Left}"one""mid""ab cd"{Home}{Right}"X""X"{Alt-F6}"ab cd"{Home}{Right}{Bksp}{Enter}"one"{Up}{Home}{Home}{Down}{Shift-F6}"one"{Del}{Home}{Home}{Up}{Bksp}	ab cd[HRt]mionemidab cddXX[Flsh Rgt]ab c[HRt]one[Center]one	cursor col 7 row 0
+{Home}{Left}"X"{Right}{Alt-F3}"mid"{Shift-F6}{Home}{Right}{Up}"X""one"{Left}	Xmid[Center]Xone	cursor col 40 row 0
+"one"{Right}{End}{Left}{Down}{Home}{Home}{Down}"ab cd"{Left}"one"{Home}{Left}"ab cd"{Home}{Right}{Enter}{Enter}{Alt-F6}	ab cdoneab coned[HRt][HRt][Flsh Rgt]	cursor col 72 row 2
+"one"{Home}{Right}"X"{Left}{Alt-F3}{Right}{End}{Down}{Bksp}{Del}{Del}{Right}	one	cursor col 10 row 0
+{Del}{End}{End}"X"{Alt-F6}{Home}{Left}"mid"{Home}{Right}{Bksp}"ab cd"{Left}{Home}{Left}{Down}"X""mid""X"{Home}{Home}{Up}{Home}{Home}{Down}{Home}{Home}{Up}{Down}{Left}{Right}{Home}{Home}{Down}"mid"	XmidXmidX[Flsh Rgt]mid	cursor col 72 row 0
+{Right}{Home}{Left}{Alt-F3}"ab cd""ab cd"{Bksp}{Up}	ab cdab c	cursor col 16 row 0
+{Home}{Right}{Home}{Home}{Up}{Alt-F3}{Bksp}{Home}{Left}{Alt-F3}{Home}{Home}{Down}		cursor col 7 row 0
+{Right}{Alt-F6}{Home}{Home}{Down}{Shift-F6}"ab cd"{Up}"one"{Right}{Left}	[Flsh Rgt][Center]oneab cd	cursor col 9 row 1
+{Right}"X""X"{Right}{Shift-F6}{Home}{Right}{Right}{Home}{Right}{Home}{Home}{Down}{Del}{Right}{Right}{Alt-F3}"one"{Right}{Enter}{Del}	Xx[Center]one[HRt]	cursor col 7 row 1
+{Home}{Right}{Right}{Left}{Home}{Left}{Del}{Home}{Home}{Up}{Home}{Left}{Home}{Left}{Home}{Home}{Down}{Down}"X"{Enter}{Alt-F6}{Home}{Left}{Right}"one"{Left}{End}"ab cd"{Shift-F6}{Left}{End}{Alt-F3}{Down}	X[HRt][Flsh Rgt]oneab cd[Center]	cursor col 72 row 1
+"X""X"{Shift-F6}{Home}{Right}{Home}{Home}{Up}{Home}{Home}{Down}	XX[Center]	cursor col 39 row 0
+{Home}{Home}{Up}"X"{Left}{Alt-F6}{Shift-F6}{Home}{Right}{Left}{Del}{Left}{Down}	[Flsh Rgt][Center]	cursor col 72 row 0
+{Del}"X"{Home}{Right}"X"{Right}"ab cd"{Home}{Left}{Left}{Shift-F6}{Down}{Enter}{Down}{Up}{Home}{Home}{Up}{Del}{Home}{Home}{Up}{Del}{Right}"ab cd"{Left}{Left}{Del}"mid"	[Center]xab middab cd	cursor col 40 row 0
+{Del}{Bksp}{Right}{Up}{Home}{Right}{Shift-F6}{Alt-F6}"X"{Right}{Left}{Home}{Home}{Down}{Right}{Enter}"X""X"{Home}{Home}{Up}{Shift-F6}{Shift-F6}{Home}{Left}"mid"{Alt-F3}{Enter}{Home}{Right}{End}	[Center][Flsh Rgt][Center][Center]mid[HRt]X[HRt]XX	cursor col 8 row 2
+"ab cd"{Down}{Alt-F3}"mid"{Up}{Shift-F6}{Del}{Home}{Home}{Down}"X"	ab cdmid[Center]X	cursor col 40 row 0
+{Home}{Home}{Down}"mid"{Down}{Bksp}{Home}{Home}{Up}"X"{Enter}	X[HRt]mi	cursor col 7 row 1
+"X"{Left}{Left}{Left}"X"{Right}{Home}{Home}{Up}{Shift-F6}{Alt-F6}{Home}{Home}{Down}{Home}{Home}{Down}{Right}{Alt-F6}"mid"{Home}{Right}"mid"{Down}{End}"mid"{Home}{Home}{Down}"ab cd"{Bksp}{Right}	[Center][Flsh Rgt]Xx[Flsh Rgt]midmidmidab c	cursor col 20 row 1
+{Home}{Left}{Left}{Right}{Down}{Home}{Right}{Shift-F6}"X""ab cd"{Alt-F3}{Home}{Home}{Up}	[Center]Xab cd	cursor col 7 row 0
+{Right}{Del}{Home}{Home}{Up}{Home}{Home}{Down}"mid"{Alt-F3}{End}{Shift-F6}"ab cd"	mid[Center]ab cd	cursor col 42 row 0
+{Right}{End}{End}"mid"{Home}{Right}"ab cd"{Home}{Left}"X"{Bksp}{Enter}{Home}{Right}{Del}{Alt-F3}{Left}{Up}{Shift-F6}"one"{Shift-F6}{Del}{Enter}	[Center]one[Center][HRt]midab cd	cursor col 7 row 1
+{Alt-F6}{Left}"X"{Alt-F6}{Left}"one"{Del}{End}	[Flsh Rgt]one[Flsh Rgt]	cursor col 72 row 0
+{Shift-F6}{Home}{Home}{Down}{Home}{Home}{Up}{Bksp}{Alt-F3}{Alt-F6}{Left}"X""ab cd"{Right}{Del}{Alt-F6}"mid"	[Flsh Rgt][Center]Xab cd[Flsh Rgt]mid	cursor col 72 row 1
+{Right}{Home}{Left}{Home}{Right}"mid""one""one""mid"	midoneonemid	cursor col 19 row 0
+{End}{Home}{Home}{Up}{Del}"X"{Alt-F3}{Home}{Left}{Right}{End}{Home}{Right}{Alt-F6}{Enter}{Up}{Home}{Right}{Home}{Left}{Shift-F6}{End}{Shift-F6}	[Center]X[Flsh Rgt][Center][HRt]	cursor col 72 row 0
+{Left}{Enter}{Shift-F6}{End}{Left}{End}"mid"{Home}{Right}{Right}{Left}{Home}{Home}{Up}{Alt-F3}"one"{Home}{Home}{Up}{Up}{Down}{Alt-F3}{Home}{Home}{Up}{Right}{Down}{Bksp}{Up}	onemid[HRt][Center]	cursor col 7 row 1
+{Enter}{Left}"ab cd""one""X"{Up}{Home}{Home}{Down}{Alt-F6}{End}{Del}{Enter}{Left}"X"{Up}{Enter}{Home}{Home}{Down}{Right}{Enter}	ab cdoneX[HRt][HRt][Flsh Rgt]X[HRt][HRt]	cursor col 7 row 4
+{Alt-F3}{Del}{Right}"mid"{Bksp}{Left}{Home}{Left}{Alt-F3}{Home}{Home}{Up}{Shift-F6}"X"{Left}{Home}{Left}"X""one"{Bksp}"X"{Del}{Home}{Home}{Down}	[Center]XonXmi	cursor col 42 row 0
+"X""mid"{Enter}{Home}{Right}{Alt-F3}"ab cd"{Down}{Left}{Del}"X"	Xmid[HRt]ab cX	cursor col 12 row 1
+{Home}{Right}{Home}{Left}{Down}{Bksp}{Enter}{Home}{Right}{Shift-F6}"one"{End}{Del}{Bksp}"X""X"{Down}{Shift-F6}"X"{Enter}"X""one"	[HRt][Center]onXX[Center]X[HRt]Xone	cursor col 11 row 2
+{Home}{Right}{Enter}{Shift-F6}"ab cd"{Left}{Left}{Alt-F6}"mid"{Home}{Home}{Up}{End}{Left}{End}	[HRt][Center]ab [Flsh Rgt]midcd	cursor col 7 row 0
+{Del}{End}{Shift-F6}{Left}{Down}{Up}	[Center]	cursor col 39 row 0
+{Right}{Del}{Home}{Home}{Up}{Shift-F6}{End}{Right}{Alt-F6}{Home}{Right}{Home}{Left}{Left}"ab cd"{Left}{Up}{Right}{Alt-F6}{Left}{Alt-F3}	[Center][Flsh Rgt]ab cd[Flsh Rgt]	cursor col 71 row 0
+"X"{Shift-F6}"X"{Home}{Left}{Home}{Left}{Enter}{Left}	[HRt]X[Center]X	cursor col 7 row 0
+{Up}{Down}{Bksp}{Right}"X"{Left}"mid"{Shift-F6}"mid"{Shift-F6}"X""ab cd"{Down}{Left}{Left}{Right}{Right}"ab cd"{Bksp}{Shift-F6}"X"{Bksp}	mid[Center]mid[Center]Xab cdab c[Center]X	cursor col 51 row 0
+{Right}{Home}{Home}{Up}{Left}"X"{Left}{Enter}"X"{End}{Up}"one"{Down}"mid"{Right}{Enter}	one[HRt]Xxmid[HRt]	cursor col 7 row 2
+{Home}{Right}{Down}{Home}{Home}{Down}{Home}{Home}{Down}{End}{Home}{Home}{Up}{Alt-F6}{Home}{Home}{Up}{Enter}{Down}{Bksp}{Alt-F6}{Bksp}{Home}{Right}{Home}{Home}{Up}{Up}"X"{Right}	[Dot Flsh Rgt]X	cursor col 72 row 0
+{Enter}{Alt-F3}{Home}{Left}{Enter}{Home}{Home}{Up}"X"{End}{Home}{Left}{Alt-F3}{Right}"one""one"{Right}{Right}"X""ab cd""mid"{Del}{Alt-F6}"X"	Xoneone[HRt][HRt]Xab cdmid[Flsh Rgt]X	cursor col 72 row 2
+{Enter}{Alt-F6}{Shift-F6}{Home}{Home}{Up}{Alt-F3}"X"{Left}{Home}{Home}{Down}{Home}{Home}{Down}{Up}{Left}{Alt-F6}{Enter}{Left}{Alt-F6}{Right}{Home}{Home}{Down}{Left}{Left}"ab cd"{Alt-F3}	[Dot Flsh Rgt][HRt]X[HRt]ab cd[Flsh Rgt][Center]	cursor col 72 row 2
+{Home}{Home}{Up}{Right}{Left}{Alt-F3}{Alt-F3}"X""ab cd"{End}{Up}{Left}{Left}"X"{Alt-F6}{Left}"X""ab cd"{Home}{Right}{Down}{Right}{End}{Home}{Left}{Del}"X"	Xab Xab cdX[Flsh Rgt]cd	cursor col 8 row 0
+"one""X"{Home}{Home}{Down}{Home}{Home}{Down}{Left}{Home}{Left}	oneX	cursor col 7 row 0
+{Down}{Home}{Home}{Up}{Right}{Down}{Alt-F3}{Del}{Enter}"ab cd""mid""ab cd"{Alt-F3}{Home}{Home}{Up}{Left}{Left}	[HRt]ab cdmidab cd	cursor col 7 row 0
+{Right}"X"{Alt-F6}{Enter}"ab cd"{Up}{Alt-F3}{Left}"ab cd""one"{Left}{Alt-F6}"ab cd"{Left}"X"{Right}"mid"{Up}	Xab cdon[Flsh Rgt]ab cXdmide[Flsh Rgt][HRt]ab cd	cursor col 71 row 0
+{Home}{Home}{Down}{Down}{Enter}{Right}"one"{Home}{Right}{Shift-F6}"X""ab cd"{Left}"ab cd""one"{Right}{Down}{Down}{Up}	[HRt]one[Center]Xab cab cdoned	cursor col 7 row 0
+{Right}"X"{Alt-F3}"mid"{Enter}{Left}	Xmid[HRt]	cursor col 11 row 0
+{Home}{Home}{Down}"ab cd"{Shift-F6}{Shift-F6}"X""mid"{Enter}{Right}{Up}	ab cd[Center][Center]Xmid[HRt]	cursor col 7 row 0
+"ab cd"{Left}{Shift-F6}{Alt-F3}{Home}{Left}"X"{Home}{Home}{Down}{Right}{End}	Xab c[Center]d	cursor col 40 row 0
+{Right}{Home}{Left}"X""X"{Shift-F6}"one"{Enter}{Down}	Xx[Center]one[HRt]	cursor col 7 row 1
+"X""mid"{End}"mid"{Alt-F6}"ab cd""X"{Del}{Home}{Home}{Up}{Del}{Home}{Left}{End}{Down}{Shift-F6}{Enter}	midmid[Flsh Rgt]ab cdX[Center][HRt]	cursor col 7 row 1
+{Down}{Right}{Bksp}{Left}{Home}{Home}{Up}"mid"{Right}{Left}"X"{Del}{Right}{Right}{Right}{Del}{Home}{Right}{Home}{Right}{Left}{Alt-F3}"X"	miXX	cursor col 10 row 0
+"X""ab cd""mid""ab cd"{Home}{Left}{Del}{Enter}"X""one"{Left}{Home}{Left}"ab cd""ab cd""X"	[HRt]ab cdab cdXXoneab cdmidab cd	cursor col 18 row 1
+{Down}"ab cd"{Up}{Alt-F3}"one""one"{Home}{Home}{Down}"X"{Home}{Home}{Down}"X"{Shift-F6}{Del}	ab cdoneoneXX[Center]	cursor col 39 row 0
+{Shift-F6}{Home}{Right}{Home}{Home}{Up}"ab cd""ab cd"{Alt-F3}	[Center]ab cdab cd	cursor col 44 row 0
+"mid""X"{Left}{Alt-F6}{Left}{Shift-F6}"X"{Left}{Home}{Right}{Right}{Shift-F6}	mi[Center]Xd[Flsh Rgt]X[Center]	cursor col 72 row 0
+{Right}{Del}"X""mid""mid"{Down}{Left}{Alt-F6}"mid"{Home}{Left}{Right}"ab cd"{Del}{End}{Home}{Home}{Up}"ab cd"{Left}{Shift-F6}{Home}{Home}{Up}	ab c[Center]dXab cdidmi[Flsh Rgt]midd	cursor col 7 row 0
+{Home}{Home}{Up}{Bksp}{Right}{Home}{Home}{Up}{Up}{Home}{Left}"X""X"{Up}"X"{Right}{Home}{Home}{Down}{Left}{Alt-F3}{Left}"ab cd"{Del}	Xab cdX	cursor col 13 row 0
+"X"{Home}{Home}{Down}{Right}"X"{Home}{Home}{Up}{Home}{Home}{Up}{Home}{Right}"one"{Del}{Down}"one"{Up}{Right}"mid"	XXoneonemid	cursor col 18 row 0
+"one"{Left}{Home}{Right}{Home}{Right}{Alt-F6}{Up}{Alt-F3}{Alt-F3}"mid"{Alt-F3}"one"{Up}"X""X"	one[Flsh Rgt]midoneXX	cursor col 72 row 0
+{Left}{Home}{Home}{Up}{Bksp}{Left}{Alt-F6}"one"{Home}{Home}{Up}	[Flsh Rgt]one	cursor col 69 row 0
+{Down}{Home}{Home}{Up}"X"{Right}"one"{Shift-F6}{Alt-F3}{Up}{Left}{Home}{Home}{Down}{Enter}	Xone[Center][HRt]	cursor col 7 row 1
+{Home}{Home}{Down}"X""mid"{Bksp}"one"{Right}"ab cd"{Shift-F6}{Home}{Home}{Down}{Shift-F6}{Shift-F6}{End}{Down}{Right}	Xmioneab cd[Center][Center][Center]	cursor col 39 row 0
+{Alt-F3}{Home}{Right}{Home}{Left}{Home}{Left}{Right}{Right}"X""one"{End}{Home}{Home}{Down}"X""one"{Bksp}{Right}{Alt-F3}{Up}"mid"{Home}{Left}{Right}{Down}"X"{Home}{Home}{Down}{Enter}{Alt-F3}	XXoneXonmid[HRt]	cursor col 7 row 1

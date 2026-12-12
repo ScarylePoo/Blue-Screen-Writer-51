@@ -178,8 +178,11 @@ fn drop_cap_xml(text: &str, lines: u8, margin: bool, opt: &crate::fmt::DropOpt, 
     let rpr = rpr_xml(&rp, base, false).replacen("<w:sz ", &format!("<w:position w:val=\"-{lower}\"/><w:sz "), 1);
     let line = 240 * spacing as i64 / 100 * lines as i64;
     let (kind, anchor) = if margin { ("margin", "page") } else { ("drop", "text") };
+    // (Shift Text Right: the room between the cap and the text; Word has
+    // no shift to the left)
+    let hspace = if opt.shift > 0 { format!(" w:hSpace=\"{}\"", opt.shift as i64 * 1440 / crate::doc::WPU_PER_INCH as i64) } else { String::new() };
     format!(
-        "<w:p><w:pPr><w:keepNext/><w:framePr w:dropCap=\"{kind}\" w:lines=\"{lines}\" w:wrap=\"{wrap}\" w:vAnchor=\"text\" w:hAnchor=\"{anchor}\"/><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"{line}\" w:lineRule=\"exact\"/><w:textAlignment w:val=\"baseline\"/></w:pPr><w:r>{rpr}<w:t>{}</w:t></w:r></w:p>",
+        "<w:p><w:pPr><w:keepNext/><w:framePr w:dropCap=\"{kind}\" w:lines=\"{lines}\"{hspace} w:wrap=\"{wrap}\" w:vAnchor=\"text\" w:hAnchor=\"{anchor}\"/><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"{line}\" w:lineRule=\"exact\"/><w:textAlignment w:val=\"baseline\"/></w:pPr><w:r>{rpr}<w:t>{}</w:t></w:r></w:p>",
         xml_esc(text)
     )
 }
@@ -565,7 +568,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
         {
             // Center/FlushRight at paragraph start → alignment
             let mut k = i;
-            while k < j && els[k].code().is_some() && !matches!(els[k], El::Code(Code::Center | Code::FlushRight)) {
+            while k < j && els[k].code().is_some() && !matches!(els[k], El::Code(Code::Center | Code::CenterDot | Code::FlushRight)) {
                 if let El::Code(c) = &els[k] {
                     apply_para(&mut pf, &mut st_font, c);
                     if let Some((a, on)) = c.attr() {
@@ -576,7 +579,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
             }
             if k < j {
                 match els[k] {
-                    El::Code(Code::Center) => para_just = Some(Justify::Center),
+                    El::Code(Code::Center | Code::CenterDot) => para_just = Some(Justify::Center),
                     El::Code(Code::FlushRight) => para_just = Some(Justify::Right),
                     _ => {}
                 }
@@ -853,7 +856,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                             text.push_str(&format!("<w:ptab w:relativeTo=\"margin\" w:alignment=\"right\" w:leader=\"{leader}\"/>"));
                             indent_skipping = false;
                         }
-                        Code::Center | Code::FlushRight | Code::FlushRightDot => {}
+                        Code::Center | Code::CenterDot | Code::FlushRight | Code::FlushRightDot => {}
                         Code::Comment(t) => {
                             flush(&mut body, &mut text, &cur, cur_rtl);
                             let id = parts.comments.len();
@@ -2849,6 +2852,7 @@ pub fn parse_document_xml_full(
                             attrs: AttrSet(cur_attrs.0 & !attrs0.0 & (Attr::Bold.bit() | Attr::Underline.bit() | Attr::Italic.bit() | Attr::Outline.bit() | Attr::Shadow.bit() | Attr::SmallCaps.bit())),
                             pct: 0,
                             wrap: !through,
+                            shift: 0,
                         };
                         if !opt.font.is_empty() || !opt.attrs.is_empty() {
                             // (they are in the definition, not codes of the text)

@@ -111,7 +111,7 @@ Click to put the cursor anywhere. The mouse wheel scrolls. Drag across text to m
 
 A QuickMenu is a short menu that opens where the mouse pointer is, with the things you do most often at that place. Use it if you like to work with the mouse.
 
-1. Set the right button to the QuickMenu once: **Shift-F1**, **L**, **R**, then **2** (6.2 QuickMenu). Press **F7**.
+1. Set the right button to the QuickMenu once: **Shift-F1**, **L** (6.2 interface: **O**), **R**, then **2** (6.2 QuickMenu). Press **F7**.
 2. Click with the right button on the text. A click outside a Block moves the cursor there first.
 3. Choose with a click, with the arrows and **Enter**, or with the highlighted letter. Any other key (for example **Esc**) closes the menu without doing anything.
 
@@ -347,7 +347,9 @@ A *rectangle* is a block of characters that stand below each other on the screen
 4. Choose **1 Move**, **2 Copy**, **3 Delete** or **4 Append**.
 5. For Move and Copy, put the cursor where the upper left corner should go and press **Enter**. Each line of the rectangle is put into one line of the screen at that column; a shorter line is filled with spaces first, and lines are added at the end of the document if needed.
 
-A rectangle is counted in screen columns, so it suits text in a fixed-width font (the edit screen always is one).
+A rectangle is counted in screen columns, so it suits text in a fixed-width font (the edit screen always is one). A rectangle whose lines run through a table is refused, as a tabular column is (`ERROR: A table has cells, not rectangles (Table Edit moves them)`): it would cut the codes of the table apart.
+
+A table cannot go into a table. Text put into a table cell (retrieved, pasted, moved there) brings its tables as text: cells become tabs, rows hard returns. The same happens to a part of a table that comes without the codes that begin or end it.
 
 ### Retrieving the moved text again
 
@@ -367,7 +369,7 @@ In the 6.2 interface the Move menus are boxes with the same numbers.
 
 Formatting such as bold and italics is kept when copying between Blue Screen Writer 51 documents, and as far as possible with other programs.
 
-With the Ctrl-letter keys of 6.2 switched on (**Shift-F1**, **L** Work Like, **C**), **Ctrl-X**, **Ctrl-C** and **Ctrl-V** cut, copy and paste as well; see [Setup](Setup#l-work-like). The menu bar has the same under **Edit** (Move (Cut), Copy, Paste; 6.2 interface: Cut, Copy, Paste).
+With the Ctrl-letter keys of 6.2 switched on (**Shift-F1**, **L** Work Like (6.2 interface: **O**), **C**), **Ctrl-X**, **Ctrl-C** and **Ctrl-V** cut, copy and paste as well; see [Setup](Setup#l-work-like). The menu bar has the same under **Edit** (Move (Cut), Copy, Paste; 6.2 interface: Cut, Copy, Paste).
 
 ## Changing upper and lower case
 

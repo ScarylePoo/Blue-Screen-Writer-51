@@ -23,22 +23,22 @@ The program starts with the Alternate keyboard (F1 Help, Esc Cancel, F3 Repeat).
 Select names the keyboard now in use on the message line; Setup shows it beside Keyboard Layout. If the file cannot be used, the message says why and the list stays open. Keyboard files of 5.1 and of 6.2 are both read.
 
 **Ctrl-B does not make text bold. Ctrl-C and Ctrl-V do not copy and paste.**
-Those are the Ctrl-letter keys of WordPerfect 6.2. 5.1 used some of these keys for other things (Ctrl-V is Compose), so you choose: **Shift-F1**, **L** Work Like, **C** Ctrl-Letter Keys, **2**. Without them, F6 is Bold, and Ctrl-Ins and Shift-Ins copy and paste. See [Setup](Setup#l-work-like).
+Those are the Ctrl-letter keys of WordPerfect 6.2. 5.1 used some of these keys for other things (Ctrl-V is Compose), so you choose: **Shift-F1**, **L** Work Like (6.2 interface: **O**), **C** Ctrl-Letter Keys, **2**. Without them, F6 is Bold, and Ctrl-Ins and Shift-Ins copy and paste. See [Setup](Setup#l-work-like).
 
 **Ctrl-V pastes instead of asking "Key =" (or Ctrl-Y changes the document instead of doing Redo).**
-The Ctrl-letter keys of 6.2 are on. Either use **Ctrl-2** for Compose and **Edit**, **Redo** on the menu bar, or go back to the 5.1 keys: **Shift-F1**, **L**, **C**, **1**.
+The Ctrl-letter keys of 6.2 are on. Either use **Ctrl-2** for Compose and **Edit**, **Redo** on the menu bar, or go back to the 5.1 keys: **Shift-F1**, **L** (6.2 interface: **O**), **C**, **1**.
 
 **The program suddenly behaves differently: menus are boxes, codes jump to the start of the paragraph, a new document is not justified.**
-The rows of Work Like were set to the 6.2 way. **Shift-F1**, **L**, **1**, **Y** sets everything back to the way of 5.1. The same screen shows each difference by itself. See [Two Interfaces, One Program](Two-Interfaces-One-Program).
+The rows of Work Like were set to the 6.2 way. **Shift-F1**, **L**, **1**, **Y** sets everything back to the way of 5.1 (in the 6.2 interface Work Like is **O**: **Shift-F1**, **O**, **1**, **Y**). The same screen shows each difference by itself. See [Two Interfaces, One Program](Two-Interfaces-One-Program).
 
 **My macro does something else than it used to.**
-A keystroke macro presses menu numbers. If it was recorded with the 5.1 menus and you now use the 6.2 dialog boxes (or the other way round), the numbers mean other choices. Run it in the interface it was recorded in, or record it as commands (**Shift-F1**, **L**, **M**, **2**): a command macro works the same everywhere. See [Two Interfaces, One Program](Two-Interfaces-One-Program#macros-in-the-two-interfaces).
+A keystroke macro presses menu numbers. If it was recorded with the 5.1 menus and you now use the 6.2 dialog boxes (or the other way round), the numbers mean other choices. Run it in the interface it was recorded in, or record it as commands (**Shift-F1**, **L**, **M**, **2**; 6.2 interface: **Shift-F1**, **O**, **M**, **2**): a command macro works the same everywhere. Since version 2.0.10 the letters of the 6.2 Font box (Ctrl-F8) are those of the real 6.2 (U is Underline, P Position, S the Size field …): a keystroke macro recorded in that box with an earlier version may now mark something else. The same holds for Setup (Shift-F1) in the 6.2 interface, whose letters follow 6.2 too (**O** is Work Like, **L** Location of Files). So a keystroke macro recorded in the 6.2 interface before version 2.0.10 that works the Font box or Setup by their letters must be recorded again. None of them loses text. See [Two Interfaces, One Program](Two-Interfaces-One-Program#macros-in-the-two-interfaces).
 
 **Ctrl-F10 opens a text of commands instead of recording my keys (or the other way round).**
-That is the row *Macros Recorded as* of Work Like: **Shift-F1**, **L**, **M**, **1** for keystrokes as in 5.1, **2** for commands as in 6.2.
+That is the row *Macros Recorded as* of Work Like: **Shift-F1**, **L** (6.2 interface: **O**), **M**, **1** for keystrokes as in 5.1, **2** for commands as in 6.2.
 
 **The right mouse button opens a small menu, not the menu bar (or the other way round).**
-**Shift-F1**, **L**, **R** Right Mouse Button.
+**Shift-F1**, **L** (6.2 interface: **O**), **R** Right Mouse Button.
 
 **Ctrl + minus does not make the letters smaller.**
 Ctrl + minus is the soft hyphen, as in WordPerfect 5.1. Use **Ctrl + Shift + minus** to zoom out, **Ctrl + =** to zoom in, and **Ctrl + 0** for normal.
@@ -87,13 +87,13 @@ These are the previous versions kept by *Original Document Backup*. You can dele
 ## Writing and formatting
 
 **I set a margin and the code is not where the cursor was.**
-Auto Code Placement is on: paragraph codes go to the start of the paragraph and page codes to the top of the page, as in WordPerfect 6.2. To put codes exactly at the cursor, as 5.1 does: **Shift-F1**, **L**, **A**, **1**.
+Auto Code Placement is on: paragraph codes go to the start of the paragraph and page codes to the top of the page, as in WordPerfect 6.2. To put codes exactly at the cursor, as 5.1 does: **Shift-F1**, **L** (6.2 interface: **O**), **A**, **1**.
 
 **1+2*2 in a table gives 6, not 5 (or 5, not 6).**
-5.1 calculates from left to right, 6.2 multiplies first. **Shift-F1**, **L**, **F** Formula Order chooses. Parentheses always work: `1+(2*2)`.
+5.1 calculates from left to right, 6.2 multiplies first. **Shift-F1**, **L** (6.2 interface: **O**), **F** Formula Order chooses. Parentheses always work: `1+(2*2)`.
 
 **A formula shows 5.00 and I want 5 (or the other way round).**
-**Shift-F1**, **L**, **D** Formula Results Displayed as. A number type on the cell decides for that cell.
+**Shift-F1**, **L** (6.2 interface: **O**), **D** Formula Results Displayed as. A number type on the cell decides for that cell.
 
 **I widened a table column and the column beside it got narrower.**
 That is how WordPerfect does it: the room comes from the columns to the right. To make the table itself wider, widen its last column. See [Tables, Columns and Math](Tables-Columns-and-Math#column-widths).
@@ -102,10 +102,10 @@ That is how WordPerfect does it: the room comes from the columns to the right. T
 In Tab Set a period is the dot leader, as in 5.1. Type `0.5`.
 
 **A new document is not justified at the right margin.**
-New documents start with Left justification when the row *New Documents Start with* of Work Like is set to 6.2. **Shift-F1**, **L**, **N**, **1** brings Full justification back for new documents. In a document that has text, set it with **Shift-F8**, **1**, **3** (6.2 interface: **Shift-F8**, **1**, **2**).
+New documents start with Left justification when the row *New Documents Start with* of Work Like is set to 6.2. **Shift-F1**, **L** (6.2 interface: **O**), **N**, **1** brings Full justification back for new documents. In a document that has text, set it with **Shift-F8**, **1**, **3** (6.2 interface: **Shift-F8**, **1**, **2**).
 
 **The merge codes look different: FIELD(1) instead of {FIELD}1~.**
-They are the same codes, shown the 6.2 way. **Shift-F1**, **L**, **G** chooses.
+They are the same codes, shown the 6.2 way. **Shift-F1**, **L** (6.2 interface: **O**), **G** chooses.
 
 ## Safety
 
@@ -133,7 +133,7 @@ As in 5.1, they are not shown on the text screen. Use **View Document** (Shift-F
 Page Mode or Graphics Mode is on. Press **Ctrl-F3**, **4** Text Mode (6.2 interface: Ctrl-F3, 2, or View, Text Mode).
 
 **The menus are grey boxes in the middle of the screen, with other numbers.**
-The 6.2 interface is on. To go back to the 5.1 menus press **Shift-F1**, **2**, **I**, **1**. To set everything back to the way of 5.1 at once: **Shift-F1**, **L**, **1**, **Y**. See [Two Interfaces, One Program](Two-Interfaces-One-Program).
+The 6.2 interface is on. To go back to the 5.1 menus press **Shift-F1**, **2**, **I**, **1**. To set everything back to the way of 5.1 at once: **Shift-F1**, **O** Work Like, **1**, **Y** (**O** in the 6.2 interface, where **L** is Location of Files, as in 6.2; in the 5.1 interface Work Like is **L**). See [Two Interfaces, One Program](Two-Interfaces-One-Program).
 
 **The 5.1 menus have choices on letters that WordPerfect 5.1 did not have (W Watermarks, M Make It Fit, 7 Borders…).**
 These are the features that came from WordPerfect 6. They change no 5.1 key or number. To hide them: **Shift-F1**, **2**, **X**, **2** Hidden. See [Two Interfaces, One Program](Two-Interfaces-One-Program).

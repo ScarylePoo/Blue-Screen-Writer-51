@@ -287,7 +287,7 @@ The bottom line shows:
 
 *Pg* is the page number of the document, as on the status line of 5.1: when the numbering starts at 30 (Format: Page Numbering, New Page Number), the first page shows `Pg 30`. **Ctrl-Home** (Go to page) takes these numbers too. If no page has the number typed, the program goes to that page counted from the start (for example, 2 goes to the second page).
 
-**When you leave** (**F7**, or **Esc** back to the Print screen) after going to another page, the cursor in the document is on the page you were looking at, at its top. If you never went to another page, the cursor does not move.
+**When you leave** (**F7**, or **Esc** back to the Print screen) after going to another page, the cursor in the document is on the first line of the page you were looking at. On an enlarged page that you scrolled down, the cursor is on the first line at the top of the part you were looking at (also on the page you started on). As in 5.1, the editing screen then shows the cursor's line on its third row, with the two lines before it above. If you never went to another page and did not scroll down the page, the cursor does not move; in the 5.1 interface its line is shown on the third row too, as 5.1 does. A page that begins inside a table: the cursor is in the first cell of the page's first row (Go To with a page number and PgDn do the same). Opened from a footnote, endnote, header or other text of its own, View Document leaves the cursor where it was in that text.
 
 | Key | Effect |
 |---|---|
@@ -298,7 +298,7 @@ The bottom line shows:
 | **5** | Thumbnails: many small pages at once. Then **1**, **2**, **4**, **8**, **3** (32 pages) or **O** Other (type a number up to 255). |
 | **6** | Zoom: **1** In, **2** Out, **3** Area, **4** Select Area, **5** Reset. On this line **Up** zooms in and **Down** zooms out, one step for each press, and the line stays open. The zoom in use is shown on the right. Choose another item, for example **5** Reset, or press **Esc** to finish. |
 | **+** / **-** | Zoom in / out by a quarter, from 10% to 1000% |
-| **Ctrl-+** (or **Ctrl-=**) / **Ctrl--** (or **Ctrl-Shift--**) | Zoom in / out by one step. Press as often as you like. These keys change only the pages, not the size of the letters on the text screens. **Ctrl-0** shows the full page again. |
+| **Ctrl-+** (or **Ctrl-=**, **Ctrl-Shift-=**, Ctrl with the grey **+**) / **Ctrl--** (or **Ctrl-Shift--**, Ctrl with the grey **-**) | Zoom in / out by one step. Press as often as you like. These keys change only the pages, not the size of the letters on the text screens. **Ctrl-0** shows the full page again. |
 | **Ctrl** + mouse wheel | Zoom in (wheel forward) / out (wheel back) |
 | **Page Down** / **Page Up** | Next / previous page, at its top (two at a time in Facing Pages, a whole screen of thumbnails in Thumbnails) |
 | **Ctrl-Home** | Go to a page: type its number and press **Enter** |

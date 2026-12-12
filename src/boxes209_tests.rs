@@ -129,7 +129,7 @@ fn text_columns_as_6_2() {
     assert!(codes(&wp).contains("[Col Def:Parallel;2;") && codes(&wp).contains("[Col On]"), "{}", codes(&wp));
     // Cancel: the border made in the box goes too
     let mut wp = by_path("Layout > Columns");
-    keys(&mut wp, "543");
+    keys(&mut wp, "5");
     wp.input(Input::Func(F::Exit));
     assert!(screen(&wp).contains("═ Text Columns ═"), "{}", screen(&wp));
     wp.input(Input::Func(F::Cancel));
@@ -149,7 +149,8 @@ fn document_format_as_6_2() {
     let mut wp = by_path("Layout > Document");
     let s = screen(&wp);
     has_all(&s, &["═ Document Format ═", "  1. Document Initial Codes...", "  5. Redline Method       [Printer Dependent ↕]", "  6. Redline Character:   |", "  7. Display Pitch:       0.1\"", "        (■) Automatic", "        ( ) Manual", "  8. [ ] Baseline Placement for Typesetters", "         (First Baseline at Top Margin)"]);
-    assert!(!s.contains("code(s)") && !s.contains("Courier"), "{s}");
+    // (the box, not the status line, which shows the font in 6.2)
+    assert!(!s.contains("code(s)") && !s.lines().take(24).any(|l| l.contains("Courier")), "{s}");
     keys(&mut wp, "7.2\"");
     wp.input(Input::Func(F::Enter));
     // P: the radio buttons, 2 Manual
@@ -342,8 +343,8 @@ fn dump_boxes() {
         "Graphics > Graphics Boxes > Numbering",
         "Graphics > Graphics Boxes > Styles",
         "Graphics > Graphics Boxes > Options > Figure Box",
-        "Graphics > Graphics Lines > Create Horizontal",
-        "Graphics > Graphics Lines > Create Vertical",
+        "Graphics > Graphics Lines > Create",
+        "Graphics > Graphics Lines > Edit",
         "Graphics > Borders > Paragraph",
         "Graphics > Borders > Page",
         "Graphics > Fill Styles",

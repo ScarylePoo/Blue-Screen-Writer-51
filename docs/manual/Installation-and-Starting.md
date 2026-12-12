@@ -132,12 +132,12 @@ Settings, recovery copies, revisions and your own lists are kept in this folder 
 %APPDATA%\Blue Screen Writer 51
 ```
 
-To open it, type that line into the address bar of Windows Explorer and press Enter. Or press **Shift-F1**, **6** Location of Files, **8** Settings Folder in the program (*6.2 interface: **Shift-F1**, **5**, **E***). Most of these files and folders appear only once you use the feature they belong to. Inside you can find:
+To open it, type that line into the address bar of Windows Explorer and press Enter. Or press **Shift-F1**, **6** Location of Files, **8** Settings Folder in the program (*6.2 interface: **Shift-F1**, **5**, **S***). Most of these files and folders appear only once you use the feature they belong to. Inside you can find:
 
 | File or folder | Contents |
 |---|---|
 | `settings.txt` | All Setup settings, the recent documents list, the typing aids settings, the speller setup, your personal information (for templates) and the other choices the program remembers. |
-| `startup.txt` | Start-up switches such as `/ss=43,80`, one or more per line (see [Building from Source](Building-from-Source#other-command-line-options)). You write this file yourself. |
+| `startup.txt` | Start-up switches such as `/ss=43,80` or `/m-REMINDER` (a macro played at every start), one or more per line (see [Building from Source](Building-from-Source#other-command-line-options)). You write this file yourself. |
 | `Recovery` | Crash recovery copies of unsaved work, one folder for each program window that is running (with the files `owner.lock` and `open.txt`). |
 | `History` | The revision history of your documents (one folder per document). |
 | `Backup` | Timed backup files (Setup, Backup Options), unless you chose another folder there. |

@@ -233,7 +233,7 @@ pub const CMDS: &[(&str, H)] = &[
                     }
                     Err(_) => return None,
                 };
-                if let Err(e) = crate::fileio::append(&p, &els) {
+                if let Err(e) = crate::fileio::append(&p, &els, &wp.ed_ref().doc) {
                     wp.flash(&format!("ERROR: {e}"));
                     return None;
                 }
@@ -324,6 +324,11 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     // (Subdivide Page is a line of the Page screen)
     ("SubdividePageDlg", |wp, _| show(wp, crate::fmtmenu::format_page())),
+    // (the box of Character Format, Special Codes; the 5.1 menus have none: the same box)
+    ("SpecialCodesDlg", |wp, _| {
+        let s = crate::spcodes62::open(wp);
+        show(wp, s)
+    }),
     ("DelayCodesDlg", |wp, _| {
         crate::pagex::delay_menu(wp);
         ok()
@@ -377,8 +382,12 @@ pub const CMDS: &[(&str, H)] = &[
         crate::extras::drop_cap(wp);
         ok()
     }),
-    // (one screen holds the drop cap and its definition)
+    // (one screen holds the drop cap and its definition; 6.2: the box
+    // Edit Drop Cap Definition)
     ("DropCapCustomDlg", |wp, _| {
+        if crate::dlg::on() {
+            return show(wp, crate::dropcap62::edit_box(wp));
+        }
         crate::extras::drop_cap(wp);
         ok()
     }),
@@ -443,21 +452,41 @@ pub const CMDS: &[(&str, H)] = &[
     // (the program expands every subdocument without asking which: nothing to wait for)
     ("MasterDocExpandDlg", |wp, _| generate(wp, 2)),
     // ---- graphics
+    // (6.2: the box of Graphics Boxes, Create and Edit, as the menus open them)
     ("BoxCreateDlg", |wp, _| {
         let b = crate::gfxui::new_box(wp, BoxKind::Figure);
+        if crate::dlg::on() {
+            return show(wp, crate::gboxdlg::editor(b, None));
+        }
         show(wp, Box::new(crate::gfxui::DefScreen::new(b, None)))
     }),
     // (the kind first, then Edit asks for the number)
-    ("BoxEditDlg", |wp, _| show(wp, box_kinds())),
+    ("BoxEditDlg", |wp, _| {
+        if crate::dlg::on() {
+            let s = crate::gboxdlg::select_box(wp);
+            return show(wp, s);
+        }
+        show(wp, box_kinds())
+    }),
     // (the styles of the boxes are the Options of each kind here)
     ("BoxStyleDlg", |wp, _| show(wp, box_kinds())),
     ("LineStyleDlg", |wp, _| {
         crate::linefill::open_line_styles(wp);
         ok()
     }),
-    // (Horizontal or Vertical, to create or to edit)
-    ("LineCreateDlg", |wp, _| show(wp, crate::gfxui::line_menu())),
-    ("LineEditDlg", |wp, _| show(wp, crate::gfxui::line_menu())),
+    // (Horizontal or Vertical, to create or to edit; 6.2: as Graphics Lines,
+    // Create and Edit open them, Edit the line nearest the cursor)
+    ("LineCreateDlg", |wp, _| show(wp, if crate::dlg::on() { crate::gfxui::create_line62() } else { crate::gfxui::line_menu() })),
+    ("LineEditDlg", |wp, _| {
+        if !crate::dlg::on() {
+            return show(wp, crate::gfxui::line_menu());
+        }
+        // (none: the message of the menu, an error that ends the macro)
+        match crate::gfxui::edit_nearest_line(wp) {
+            Some(s) => show(wp, s),
+            None => ok(),
+        }
+    }),
     // (Paragraph or Page, then the border)
     ("TextBorderDlg", |wp, _| show(wp, crate::borders::menu())),
     // ---- tables
@@ -602,6 +631,7 @@ mod tests {
                 "PrinterFunctionsDlg", "OverstrikeCreateDlg", "MakeItFitDlg", "QuickFormatDlg", "ColumnsDefinitionDlg", "MathDefinitionDlg", "ColorDlg",
                 "HiddenTextDlg", "DropCapDlg", "DropCapCustomDlg", "DateFormatDlg", "OutlineDlg", "OutlineStyleDlg", "DocSummaryDlg", "BookmarkDlg", "HypertextDlg",
                 "DocSummarySetupDlg", "DeleteAppendFilenameDlg", "BoxStyleDlg", "LineStyleDlg",
+                "SpecialCodesDlg",
             ] {
                 waits(&mut wp(), cmd, ui);
             }
@@ -615,12 +645,61 @@ mod tests {
                 "FootnoteEditDlg", "EndnoteEditDlg", "FootnoteSetNumberDlg", "EndnoteSetNumberDlg", "FootnoteOptionsDlg", "EndnoteOptionsDlg", "EndnotePlacementDlg",
                 "FootnoteStyleDlg", "EndnoteStyleInDocDlg", "IndexMarkDlg", "ToAMarkShortFormDlg", "CrossRefMarkReferenceDlg", "CrossRefMarkTargetDlg",
                 "CrossRefMarkBothDlg", "ToCDefinitionDlg", "ListDefinitionDlg", "IndexDefinitionDlg", "ToADefinitionDlg", "SubdocDlg", "GenerateDlg", "DocCompareDlg",
-                "DocCompareRemoveRedlineDlg", "MasterDocCondenseDlg", "BoxCreateDlg", "BoxEditDlg", "LineCreateDlg", "LineEditDlg", "TextBorderDlg",
+                "DocCompareRemoveRedlineDlg", "MasterDocCondenseDlg", "BoxCreateDlg", "BoxEditDlg", "LineCreateDlg", "TextBorderDlg",
                 "FloatingCellDlg", "FloatingCellCreateDlg", "SpreadsheetImportDlg", "SpreadsheetCreateLinkDlg", "MergeRunDlg", "MergeCodesListDlg", "SortDlg",
             ] {
                 waits(&mut wp(), cmd, ui);
             }
         });
+    }
+
+    /// The boxes rebuilt in 2.0.10 open from their commands as from the
+    /// menus: in 6.2 Special Codes, the Envelope box, the box editor of
+    /// Graphics Boxes, Create Graphics Line and the line nearest the cursor;
+    /// Edit Line with no line is an error of the macro.
+    #[test]
+    fn dialogs_of_the_boxes_rebuilt_in_2_0_10() {
+        let title = |w: &Wp| {
+            let mut g = crate::grid::Grid::new(80, 25, w.theme.normal);
+            w.draw(&mut g);
+            (0..25).map(|r| (0..80).map(|c| g.get(c, r).unwrap().ch).collect::<String>()).collect::<Vec<_>>().join("\n")
+        };
+        crate::dlg::set(true);
+        for (cmd, shows) in [("SpecialCodesDlg", "Special Codes"), ("EnvelopeDlg", "Envelope"), ("BoxCreateDlg", "Figure"), ("LineCreateDlg", "Create Graphics Line"), ("FontDlg", "Font"), ("DropCapCustomDlg", "Edit Drop Cap Definition"), ("DropCapFontDlg", "Drop Cap Font")] {
+            let mut w = wp();
+            start(&mut w, &format!("{cmd} Type(\"z\")"));
+            assert!(w.has_screens() && is_running(&w), "{cmd}: {:?}", last_error(&w));
+            assert!(title(&w).contains(shows), "{cmd}:\n{}", title(&w));
+            press(&mut w, Input::Func(Func::Cancel));
+            assert!(!w.has_screens() && !is_running(&w) && text(&w) == "z", "{cmd}: {:?}", text(&w));
+        }
+        // Special Codes: a code picked and inserted is put at the cursor
+        let mut w = wp();
+        start(&mut w, "SpecialCodesDlg Type(\"z\")");
+        keys(&mut w, "h");
+        press(&mut w, Input::Func(Func::Exit));
+        assert!(!w.has_screens() && !is_running(&w), "{:?}", text(&w));
+        assert!(matches!(w.ed_ref().doc.els.first(), Some(crate::doc::El::Code(crate::doc::Code::HardSpace))), "{:?}", w.ed_ref().doc.els);
+        // Drop Cap Font by itself: OK gives the paragraph its drop cap
+        let mut w = wp();
+        start(&mut w, "Type(\"Hello\") DropCapFontDlg Type(\"z\")");
+        press(&mut w, Input::Func(Func::Exit));
+        assert!(!w.has_screens() && !is_running(&w), "{:?}", last_error(&w));
+        assert!(w.ed_ref().doc.els.iter().any(|e| matches!(e, crate::doc::El::Code(crate::doc::Code::Fmt(crate::fmt::Fmt::DropCap { .. })))), "{:?}", w.ed_ref().doc.els);
+        // Edit Line: the line before the cursor; none: the error of the menu ends the macro
+        let mut w = wp();
+        start(&mut w, "LineEditDlg Type(\"z\")");
+        assert!(!w.has_screens() && !is_running(&w) && text(&w).is_empty(), "{:?}", w.message);
+        assert!(last_error(&w).is_some_and(|m| m.contains("Graphics line not found")), "{:?}", last_error(&w));
+        let mut w = wp();
+        start(&mut w, "GraphicsLineCreate GraphicsLineEnd(Save!) LineEditDlg Type(\"z\")");
+        assert!(w.has_screens() && is_running(&w), "{:?}", last_error(&w));
+        press(&mut w, Input::Func(Func::Cancel));
+        assert!(!w.has_screens() && !is_running(&w), "{:?}", w.message);
+        // 5.1: the line menu, as before
+        crate::dlg::set(false);
+        waits(&mut wp(), "LineEditDlg", "5.1");
+        waits(&mut wp(), "SpecialCodesDlg", "5.1");
     }
 
     #[test]

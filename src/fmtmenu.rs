@@ -682,6 +682,8 @@ pub(crate) fn set_number(which: u8) -> Box<dyn Screen> {
         item('4', "~Decrement Number", move |_| vec![yn(g4.borrow().dec)], Edit::YesNo(Rc::new(move |_, y| s4.borrow_mut().dec = y))),
         item('5', "D~isplay in Document", move |_| vec![yn(s6.borrow().disp)], Edit::YesNo(Rc::new(move |_, y| s5.borrow_mut().disp = y))),
     ];
+    // (6.2's letters: Dec~rement, ~Display)
+    let items = if crate::dlg::on() { crate::menus::relabel(items, &[('4', "Dec~rement Number"), ('5', "~Display in Document")]) } else { items };
     let title = if crate::dlg::on() { format!("Set {}", NUM_NAME[which as usize]) } else { format!("Format: {}", NUM_NAME[which as usize]) };
     FormOnClose::new(Form::new(&title, items), move |wp| {
         let s = st.borrow();
@@ -1527,7 +1529,7 @@ pub fn format_document() -> Box<dyn Screen> {
     let items = vec![
         item2(
             '1',
-            vec!["Display ~Pitch - Automatic", "                  Width"],
+            vec!["Display ~Pitch - Automatic", "                Width"],
             |wp| {
                 let o = &wp.ed_ref().doc.opts;
                 vec![yn(o.pitch_auto), fmt_inches(o.pitch)]
@@ -1654,7 +1656,10 @@ pub fn format_document() -> Box<dyn Screen> {
         ));
         return crate::fmtbox62::ok_cancel(Form::new("Document Format", items));
     }
-    Form::new("Format: Document", items)
+    // (5.1: the values at column 35, Width under Display Pitch at 25)
+    let mut f = Form::new("Format: Document", items);
+    f.value_col = 35;
+    f
 }
 
 /// The redline character typed (its first character; none: the bar).
@@ -1749,8 +1754,9 @@ pub fn format_other() -> Box<dyn Screen> {
     if crate::dlg::on() {
         let mut items: Vec<Item> = items.into_iter().filter(|it| it.key != '3' && it.key != '5' && it.key != 'T' && it.key != 'N').collect();
         items.push(widow_item('x', "~Widow/Orphan Protect"));
-        let items = crate::menus::rekey(items, &[('2', '2'), ('x', '3'), ('E', '4'), ('F', '5'), ('1', '6'), ('4', '7'), ('R', '8'), ('6', '9')]);
-        let items = crate::menus::relabel(items, &[('5', "Insert ~Filename..."), ('6', "~Advance..."), ('7', "~Language..."), ('8', "Ba~r Code..."), ('9', "~Printer Functions...")]);
+        // (Border Options, not in 6.2's box: O, as B is Block Protect)
+        let items = crate::menus::rekey(items, &[('2', '2'), ('x', '3'), ('E', '4'), ('F', '5'), ('1', '6'), ('4', '7'), ('R', '8'), ('6', '9'), ('8', 'O')]);
+        let items = crate::menus::relabel(items, &[('5', "Insert ~Filename..."), ('6', "~Advance..."), ('7', "~Language..."), ('8', "Ba~r Code..."), ('9', "~Printer Functions..."), ('O', "Border ~Options")]);
         // (6.2: 1 Block Protect, 2 and 4 check boxes, Language by its name
         // and chosen from a list)
         let mut items: Vec<Item> = items;
@@ -1940,11 +1946,11 @@ fn dot_leader_item(key: char, label: &'static str) -> Item {
         key,
         vec![label, "    Spaces Between Dots"],
         |wp| {
-            let (c, n) = fx(wp).dot_leader.unwrap_or(('.', 0));
+            let (c, n) = fx(wp).dot_leader.unwrap_or(crate::layout::DOTS);
             vec![c.to_string(), n.to_string()]
         },
         fields(|wp, v| {
-            let old = fx(wp).dot_leader.unwrap_or(('.', 0));
+            let old = fx(wp).dot_leader.unwrap_or(crate::layout::DOTS);
             let ch = v[0].trim().chars().next().unwrap_or(old.0);
             let spaces = v[1].trim().parse::<u8>().unwrap_or(old.1).min(20);
             if (ch, spaces) != old {
@@ -1979,7 +1985,8 @@ pub fn format_character() -> Box<dyn Screen> {
         item('5', "Create ~Overstrike...", |_| vec![], over(0)),
         item('6', "~Edit Overstrike...", |_| vec![], over(1)),
         item('V', "Con~vert Overstrike to a Character", |_| vec![], over(2)),
-        item('8', "Dro~p Cap...", |_| vec![], Edit::Action(Rc::new(crate::extras::drop_cap))),
+        // (a box over this one: In Text, In Margin, OK of its Edit come back here, as in 6.2)
+        item('8', "Dro~p Cap...", |_| vec![], Edit::Sub(Rc::new(|wp| crate::extras::drop_cap_screen(wp)))),
     ];
     if crate::dlg::on() {
         // (the labels of 6.2: a colon after each; 3 a heading over its two values)
@@ -1987,8 +1994,14 @@ pub fn format_character() -> Box<dyn Screen> {
         for it in items.iter_mut().filter(|it| it.key == '3') {
             headed(it, vec!["Dot ~Leader Character", "   Character:", "   Spaces Between Dots:"]);
         }
+        // (6.2: 7 Special Codes, before 8 Drop Cap; V, this program's own,
+        // stays with the overstrikes)
+        let at = items.iter().position(|it| it.key == '8').unwrap_or(items.len());
+        items.insert(at, item('7', "Spec~ial Codes...", |_| vec![], Edit::Sub(Rc::new(crate::spcodes62::open))));
         let mut form = Form::new("Character Format", items);
         form.headings = true;
+        // (the values in the column of 6.2)
+        form.value_col62 = Some(32);
         return crate::fmtbox62::ok_cancel(form);
     }
     Form::new("Character Format", items)

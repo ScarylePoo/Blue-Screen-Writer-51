@@ -29,6 +29,8 @@ struct Clip {
     /// the settings of the rows or columns themselves (`[Row Fmt]`, `[Col Fmt]`): they travel too
     rowx: Vec<tblx::RowX>,
     colx: Vec<tblx::ColX>,
+    /// the document they came from (its line styles: `carry`)
+    from: crate::carry::Origin,
 }
 
 thread_local! {
@@ -219,9 +221,10 @@ fn write(e: &mut Editor, t: &Table, mut cells: Cells, cols: Vec<i32>) {
 fn settle(e: &mut Editor, def: usize, r: usize, c: usize) {
     let Some(t) = parse(&e.doc.els, def) else { return };
     let r = r.min(t.rows.len().saturating_sub(1));
-    let c = c.min(t.rows[r].len().saturating_sub(1));
-    let (r, c) = match t.slots(&e.doc.els)[r][c] {
-        Slot::Covered { r, c } => (r, c),
+    // (a table that is not whole: a row without cells, or none)
+    let Some(c) = t.rows.get(r).filter(|row| !row.is_empty()).map(|row| c.min(row.len() - 1)) else { return };
+    let (r, c) = match t.slots(&e.doc.els).get(r).and_then(|row| row.get(c)) {
+        Some(Slot::Covered { r, c }) => (*r, *c),
         _ => (r, c),
     };
     goto_cell(e, &t, r, c);
@@ -261,7 +264,7 @@ pub(crate) fn move_copy(wp: &mut Wp, part: Part, act: usize, from: Option<(usize
         let mut cells = contents(&e.doc.els, &t);
         explicit(e, &t, &mut cells);
         let mut cols = t.cols.clone();
-        let mut clip = Clip::default();
+        let mut clip = Clip { from: crate::carry::Origin::of(&e.doc), ..Clip::default() };
         match part {
             Part::Row => clip.rowx = (r0..=r1).map(|k| info.row(k)).collect(),
             Part::Column => clip.colx = (c0..=c1).map(|k| info.col(k)).collect(),
@@ -363,14 +366,35 @@ pub(crate) fn move_copy(wp: &mut Wp, part: Part, act: usize, from: Option<(usize
     }
 }
 
+/// Line style `k` of document `key` was deleted: the rows, columns and
+/// blocks taken from it read as before (those of other documents stay).
+pub(crate) fn line_deleted(key: u64, k: usize) {
+    CLIPS.with(|c| {
+        for clip in c.borrow_mut().iter_mut().flatten() {
+            let mut all: Vec<El> = clip.cells.iter().flatten().flatten().cloned().collect();
+            if clip.from.line_deleted(key, k, &mut all) {
+                let mut it = all.into_iter();
+                for x in clip.cells.iter_mut().flatten().flatten() {
+                    *x = it.next().unwrap_or_else(|| x.clone());
+                }
+            }
+        }
+    });
+}
+
 /// Retrieve what Move or Copy took last: a block over the cells from the
 /// cursor on (to the right and down, as far as the table goes), rows
 /// above the cursor's row, columns to the left of its column.
 pub(crate) fn retrieve(wp: &mut Wp, part: Part) {
-    let Some(clip) = CLIPS.with(|c| c.borrow()[part as usize].clone()) else {
+    let Some(mut clip) = CLIPS.with(|c| c.borrow()[part as usize].clone()) else {
         wp.flash(NOTHING);
         return;
     };
+    // (its line styles as this document has them, as for any paste)
+    for cell in clip.cells.iter_mut().flatten() {
+        crate::carry::bring(&clip.from, &wp.ed_ref().doc, cell);
+        crate::linefill::fit_in(&wp.ed_ref().doc, cell);
+    }
     let err = TableEdit::with_table(wp, |e, t, r, c| -> Option<&'static str> {
         let mut cells = contents(&e.doc.els, &t);
         let (nrows, ncols) = (cells.len(), t.cols.len());
@@ -612,6 +636,53 @@ mod tests {
         let n = info(&wp);
         assert_eq!([n.col(0), n.col(1), n.col(2)], [none.1, bold, ital]);
         assert_eq!([n.row(0), n.row(1), n.row(2)], [fixed, none.0, low]);
+    }
+
+    /// Review 5B, 5: a row copied, a line style of the document deleted,
+    /// the row retrieved: its cell lines keep their line style (the clip
+    /// follows the delete as the text does); from another document they
+    /// are fitted to this one (a single line where it has no such style).
+    #[test]
+    fn retrieved_rows_keep_their_line_styles() {
+        use crate::linefill::{LineDef, Pen, SINGLE, USER};
+        let lb = |wp: &Wp| -> Vec<u8> {
+            let mut v = vec![];
+            for e in &wp.ed_ref().doc.els {
+                if let El::Code(Code::TblX(tblx::TblX::Look(l))) = e {
+                    v.extend(l.pens.iter().flatten().map(|p| p.style));
+                }
+            }
+            v
+        };
+        let mut wp = edit33(false, 0, 0);
+        {
+            let e = wp.ed();
+            e.doc.line_defs = ["LA", "LB", "LC"].iter().map(|n| LineDef { name: n.to_string(), pattern: vec![], width: 10 + n.len() as i32 }).collect();
+            let at = e.doc.els.iter().position(|x| matches!(x, El::Code(Code::Cell))).unwrap() + 1;
+            e.doc.els.insert(at, El::Code(Code::TblX(tblx::TblX::Look(tblx::LookX { pens: [Some(Pen::of(USER + 1)), None, None, None], fill: None }))));
+            e.relayout();
+        }
+        go(&mut wp, 0, 0);
+        mv(&mut wp, "22");
+        f(&mut wp, Func::Cancel);
+        crate::linefill_ui::delete_line_def(&mut wp, 0);
+        assert_eq!(lb(&wp), [USER], "the original row: LB, now the first");
+        mv(&mut wp, "42");
+        assert_eq!(lb(&wp), [USER, USER], "the retrieved row is LB too, not LC");
+        // into another document without these line styles: single
+        wp.close_menus();
+        assert!(wp.switch_to(1));
+        f(&mut wp, Func::ColumnsTable);
+        keys(&mut wp, "213");
+        f(&mut wp, Func::Enter);
+        keys(&mut wp, "3");
+        f(&mut wp, Func::Enter);
+        f(&mut wp, Func::Enter);
+        f(&mut wp, Func::Exit);
+        f(&mut wp, Func::ColumnsTable);
+        mv(&mut wp, "42");
+        assert_eq!(lb(&wp), [SINGLE]);
+        wp.close_menus();
     }
 
     #[test]

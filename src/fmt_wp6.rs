@@ -530,6 +530,18 @@ impl<'a> Ctx<'a> {
         (!name.is_empty()).then_some(name)
     }
 
+    /// A name this program made for a border it wrote (not a style of
+    /// the user's own): it ends with a blank; one of an earlier version
+    /// is the text of what the border is (cut at 40 characters), at any
+    /// length: a style named just so is taken for one this program made
+    /// (2.0.9 wrote such names for every border; the real 6.2 names its
+    /// styles otherwise, as "Thin Thick Border").
+    fn made_name(&self, pid: u16, name: &str, made: &str) -> bool {
+        let raw = self.packet(pid).and_then(|p| self.children(p).1.get(4..).and_then(|h| h.get(4..4 + *h.get(2)? as usize)).map(wp_words));
+        let (name, made) = (name.trim_end(), made.trim_end());
+        raw.is_some_and(|r| r.ends_with(' ')) || name == made || (made.starts_with(name) && made.chars().count() > 40 && name.chars().count() < made.chars().count())
+    }
+
     /// The shadow a border style packet has: the last seven bytes of
     /// its definition are the kind (0 none, then clockwise from the upper
     /// left), the width, red, green, blue and the percentage.
@@ -620,14 +632,23 @@ impl<'a> Ctx<'a> {
             Some(c) => self.packet(id(1)?).and_then(|p| self.style_def(p)).map_or(Fill::default(), |d| Fill { kind: FillKind::Shade, pct: d[4].min(100), fg: Some(c), bg: None, angle: 0 }),
             None => Fill::gray(gray),
         };
-        let d = Deco { sides, fill, shadow: id(0).map(|pid| self.border_shadow(pid)).unwrap_or_default(), ..Deco::plain(0, 0) };
+        let mut d = Deco { sides, fill, shadow: id(0).map(|pid| self.border_shadow(pid)).unwrap_or_default(), ..Deco::plain(0, 0) };
         // styles with a name of the user's own become styles of the
-        // document (not the names this program gives what it writes)
+        // document (not the names this program gives what it writes); the
+        // border uses that style
         if let Some(name) = id(0).filter(|_| pids.len() <= 2).and_then(|pid| self.own_name(pid, PT_BORDER_STYLE)) {
             let made = crate::linefill::deco_text_in(&self.line_defs.borrow(), &Deco { fill: Fill::default(), ..d });
+            let generated = self.made_name(id(0).unwrap_or(0), &name, &made);
             let mut defs = self.deco_defs.borrow_mut();
-            if !made.starts_with(&name) && !defs.iter().any(|x| x.0 == name) {
-                defs.push((name, d));
+            if !generated {
+                match defs.iter().find(|x| x.0 == name) {
+                    Some(x) if x.1 != d => {}
+                    Some(_) => d.style = Some(crate::linefill::style_ref(&name)),
+                    None => {
+                        defs.push((name.clone(), d));
+                        d.style = Some(crate::linefill::style_ref(&name));
+                    }
+                }
             }
         }
         if let Some(name) = id(1).and_then(|pid| self.own_name(pid, PT_FILL_STYLE)) {
@@ -637,6 +658,30 @@ impl<'a> Ctx<'a> {
             }
         }
         (!d.is_empty()).then(|| crate::fmt::Border::from_deco(d))
+    }
+
+    /// The border styles of the user's own that no code uses (6.2 keeps
+    /// them as packets nothing refers to): the lines of each side and the
+    /// shadow, as styles of the document.
+    fn unused_border_styles(&self) {
+        use crate::linefill::{Deco, Pen};
+        for pid in 1..=self.packets.len() as u16 {
+            let Some(p) = self.packet(pid).filter(|p| p.ptype == PT_BORDER_STYLE) else { continue };
+            let Some(name) = self.own_name(pid, PT_BORDER_STYLE) else { continue };
+            if self.deco_defs.borrow().iter().any(|x| x.0 == name) {
+                continue;
+            }
+            let ids = self.children(p).0;
+            let mut sides = [Pen::OFF; 4];
+            for (k, s) in sides.iter_mut().enumerate() {
+                *s = ids.get(k).and_then(|&i| self.line_pen(i)).unwrap_or(Pen::OFF);
+            }
+            let d = Deco { sides, shadow: self.border_shadow(pid), ..Deco::plain(0, 0) };
+            let made = crate::linefill::deco_text_in(&self.line_defs.borrow(), &d);
+            if d.sides.iter().any(|p| !p.is_none()) && !self.made_name(pid, &name, &made) {
+                self.deco_defs.borrow_mut().push((name, d));
+            }
+        }
     }
 
     /// `D2/03` a column border: the border style (pid 0) has up to five
@@ -877,12 +922,22 @@ fn number_format_words(d: &[u8]) -> String {
 /// Where the text goes on behind the group `(grp, sub)` that closes
 /// generated text, if it comes within the next codes.
 fn generated_end(d: &[u8], from: usize, (grp, sub): (u8, u8)) -> Option<usize> {
+    // (a file name with its path is longer than the other things a
+    // program shows there: as long as a path may be, characters only;
+    // cut short, its text was read as text and grew at every save)
+    let name = (grp, sub) == (0xD4, 0x2F);
+    let (most, bytes) = if name { (4096, 16384) } else { (64, 2048) };
     let mut i = from;
     let mut n = 0;
-    while i < d.len() && n < 64 && i - from < 2048 {
+    while i < d.len() && n < most && i - from < bytes {
         let len = token_len(d, i);
         if len >= 8 && d[i] == grp && d[i + 1] == sub {
             return Some(i + len);
+        }
+        // (no closing code in reach: a paragraph or page ends, another
+        // code begins; the line ends of a long name wrapped may be there)
+        if name && matches!(d[i], 0x87 | 0xB4 | 0xB7..=0xB9 | 0xC7 | 0xCA..=0xCC | 0xD1..=0xEF) {
+            return None;
         }
         i += len;
         n += 1;
@@ -912,6 +967,12 @@ fn gline(nd: &[u8]) -> Option<crate::gfx::GLine> {
             (0, _) => (3, hv),
             (2, _) => (2, 0),
             (_, 1) => (1, 0),
+            // (Centered of 6.2: halfway between the margins, as this
+            // program draws its Between Columns; written back as Centered)
+            (_, 2) => {
+                l.centered = true;
+                (2, 0)
+            }
             _ => (0, 0),
         };
         (l.valign, l.y) = match (vk & 3, va) {
@@ -923,6 +984,13 @@ fn gline(nd: &[u8]) -> Option<crate::gfx::GLine> {
         };
         if l.valign == 0 {
             l.length = 0;
+        }
+        // its distance from the margin: the real 6.2 writes 150 and 0 for a
+        // line whose spacing was never set (read as a line without one, as
+        // before), the distance twice for one whose spacing was set
+        let set = u16_at(d, 14).is_some_and(|g| g != 0);
+        if let Some(g) = u16_at(d, 12).filter(|&g| g != 150 || set) {
+            l.space2 = Some((g as i32).min(6000));
         }
     } else {
         (l.halign, l.x) = if hk & 3 == 0 { (4, hv) } else { (ha, 0) };
@@ -2803,7 +2871,9 @@ impl Parser<'_, '_> {
                     0x00 => b.code(Code::MarRel),
                     0x06 => b.code(Code::Indent),
                     0x07 => b.code(Code::DblIndent),
+                    0x08 | 0x09 if sub & 2 != 0 => b.code(Code::CenterDot),
                     0x08 | 0x09 => b.code(Code::Center),
+                    0x10 if sub & 2 != 0 => b.code(Code::FlushRightDot),
                     0x10 => b.code(Code::FlushRight),
                     0x0A => b.code_fmt(hard(TabKind::Center)),
                     0x12 => b.code_fmt(hard(TabKind::Right)),
@@ -3211,8 +3281,13 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         let description = (1..=ctx.packets.len() as u16).filter_map(|id| ctx.style_name(id)).find(|s| s.0 == name).map_or(String::new(), |s| s.1);
         d.styles.push(StyleDef { name, kind, description, ..StyleDef::default() });
     }
+    ctx.unused_border_styles();
     d.line_defs = ctx.line_defs.borrow().clone();
     d.deco_defs = ctx.deco_defs.borrow().clone();
+    // (in the order of their packets: the document's order, as this
+    // program writes them, not the order the borders use them in)
+    let place = |n: &str| (1..=ctx.packets.len() as u16).find(|&pid| ctx.own_name(pid, PT_BORDER_STYLE).as_deref() == Some(n)).unwrap_or(u16::MAX);
+    d.deco_defs.sort_by_key(|x| place(&x.0));
     d.fill_defs = ctx.fill_defs.borrow().clone();
     let f = &p.fmt;
     let ok = |v: i32| (0..12000).contains(&v);
@@ -4149,7 +4224,7 @@ pub(crate) mod tests {
         assert_eq!(
             rc(&d.els),
             "[HLine:Full,Baseline,Auto,0.013\",100%]x/[HLine:Left,Baseline,3\",0.05\",100%]x/[HLine:2\",4\",5.5\",0.013\",100%]x/[HLine:Center,Baseline,6.5\",0.013\",100%]x/[HLine:Right,Baseline,6.5\",0.013\",100%]x/\
-             [VLine:Left Margin,Full Page,Auto,0.013\",100%]x/[VLine:3\",Top,2\",0.013\",100%]x/[VLine:Right Margin,Bottom,9\",0.013\",100%]x/[VLine:Left Margin,Center,9\",0.013\",100%]x/"
+             [VLine:Left Margin,Full Page,Auto,0.013\",100%]x/[VLine:3\",Top,2\",0.013\",100%]x/[VLine:Right Margin,Bottom,9\",0.013\",100%]x/[VLine:Between Columns,Center,9\",0.013\",100%]x/"
         );
         // a line that is cut short is no line
         assert_eq!(rc(&read(&build(&[], &[vg(0xDF, 3, &[], &[0; 20]), text("x")].concat())).unwrap().els), "x");

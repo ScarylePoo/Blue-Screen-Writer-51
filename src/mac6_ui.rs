@@ -1046,7 +1046,8 @@ pub fn edit_source(wp: &mut Wp, path: std::path::PathBuf, src: &str, line: u32) 
 pub fn edit_file(wp: &mut Wp, path: std::path::PathBuf) {
     let src = match std::fs::read(&path) {
         Ok(d) => match crate::mac6::kind_of(&d) {
-            crate::mac6::Kind::Wp6(s) | crate::mac6::Kind::Text(s) => s,
+            // (a hard return inside a text is one again for editing)
+            crate::mac6::Kind::Wp6(s) | crate::mac6::Kind::Text(s) => s.replace(crate::mac6::HRT_IN_TEXT, "\n"),
             crate::mac6::Kind::Compiled => return wp.flash("ERROR: This macro is in compiled form only; it has no text to edit"),
             _ => return wp.flash("ERROR: Not a command macro"),
         },

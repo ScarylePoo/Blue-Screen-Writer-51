@@ -840,14 +840,16 @@ impl SortScreen {
     fn perform(&mut self, wp: &mut Wp) {
         self.def.select = self.sel_text.iter().collect();
         LAST.with(|l| *l.borrow_mut() = Some(self.def.clone()));
-        let (els, range) = match &self.src {
+        // (`from`: the document of the text, whose line and border
+        // styles go with it into another file or document)
+        let (els, range, from) = match &self.src {
             Src::Screen => {
                 let all = &wp.ed_ref().doc.els;
                 let (a, b) = self.range.unwrap_or((0, all.len()));
-                (all[a..b].to_vec(), Some((a, b)))
+                (all[a..b].to_vec(), Some((a, b)), None)
             }
             Src::File(p) => match crate::fileio::load(p) {
-                Ok(d) => (d.els, None),
+                Ok(mut d) => (std::mem::take(&mut d.els), None, Some(d)),
                 Err(e) => {
                     wp.flash(&format!("ERROR: {e}"));
                     return;
@@ -863,8 +865,7 @@ impl SortScreen {
         };
         match (&self.dst, range) {
             (Some(p), _) => {
-                let mut d = Document::new();
-                d.els = sorted;
+                let d = crate::carry::doc_of(from.as_ref().unwrap_or(&wp.ed_ref().doc), sorted);
                 if let Err(e) = crate::fileio::save(p, &d) {
                     wp.flash(&format!("ERROR: {e}"));
                 }
@@ -878,6 +879,10 @@ impl SortScreen {
                 e.settle();
             }
             (None, None) => {
+                let mut sorted = sorted;
+                if let Some(d) = &from {
+                    crate::carry::adopt_from(wp, d, &mut sorted);
+                }
                 wp.ed().insert_els(&sorted);
             }
         }

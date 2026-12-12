@@ -64,8 +64,12 @@ pub fn fill_from_str(s: &str) -> Option<Fill> {
 /// `l/r/t/b:fill:inside:outside:radius:dir,width,colour`.
 pub fn deco_to_str(d: &Deco) -> String {
     let four = |v: [i32; 4]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
+    // (the border style it uses: a seventh part, its name in hexadecimal
+    // UTF-8 behind `N`; versions before 2.0.10 read six parts and pass it
+    // over)
+    let style = d.style.map(|n| format!(":N{}", n.bytes().map(|b| format!("{b:02X}")).collect::<String>())).unwrap_or_default();
     format!(
-        "{}:{}:{}:{}:{}:{},{},{}",
+        "{}:{}:{}:{}:{}:{},{},{}{style}",
         d.sides.iter().map(|p| pen_to_str(*p)).collect::<Vec<_>>().join("/"),
         fill_to_str(d.fill),
         four(d.inside),
@@ -75,6 +79,14 @@ pub fn deco_to_str(d: &Deco) -> String {
         d.shadow.width,
         col_str(d.shadow.color)
     )
+}
+
+/// The name of a border style as `deco_to_str` writes it (`N` and hex).
+fn style_from(s: &str) -> Option<&'static str> {
+    let h = s.strip_prefix('N').filter(|h| h.len() % 2 == 0 && !h.is_empty())?;
+    let bytes: Option<Vec<u8>> = (0..h.len()).step_by(2).map(|i| u8::from_str_radix(h.get(i..i + 2)?, 16).ok()).collect();
+    let name = String::from_utf8(bytes?).ok().filter(|n| !n.trim().is_empty())?;
+    Some(style_ref(&name))
 }
 
 pub fn deco_from_str(s: &str) -> Option<Deco> {
@@ -93,6 +105,7 @@ pub fn deco_from_str(s: &str) -> Option<Deco> {
         outside: four(g(3)),
         radius: g(4).parse().unwrap_or(0),
         shadow: Shadow { dir: sh.first().and_then(|x| x.parse().ok()).unwrap_or(0), width: sh.get(1).and_then(|x| x.parse().ok()).unwrap_or(0), color: sh.get(2).and_then(|x| col_from(x)) },
+        style: style_from(g(6)),
     })
 }
 
@@ -683,7 +696,9 @@ mod tests {
                 outside: [1, 2, 3, 4],
                 radius: 200,
                 shadow: Shadow { dir: 2, width: 100, color: Some((128, 128, 128)) },
+                style: None,
             },
+            Deco { style: Some(style_ref("Mine: a/b,c;d|e é")), ..Deco::plain(DOUBLE, 0) },
             Deco { fill: Fill { kind: FillKind::Pattern(5), pct: 0, fg: None, bg: Some((255, 255, 0)), angle: 0 }, ..Deco::plain(NONE, 0) },
         ]
     }

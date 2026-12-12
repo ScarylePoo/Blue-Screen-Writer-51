@@ -569,6 +569,12 @@ pub const VARS: &[(&str, SV)] = &[
     ("MinorVersion", |_| n(2)),
     ("InterimRelease", |_| n(0)),
     ("Network", |_| n(0)),
+    // (measured in 6.2 without a network and without Shell: 0, and 4.0 for the
+    // version of Shell; no merge runs a macro here, so none is active while one plays)
+    ("NetworkType", |_| n(0)),
+    ("ShellVersionMajor", |_| n(4)),
+    ("ShellVersionMinor", |_| n(0)),
+    ("MergeActive", |_| n(0)),
     ("PathBackup", |wp| dir(&wp.settings.backup_dir())),
     ("PathMacroPersonal", |wp| wp.macro_dirs.first().map_or(s(""), |p| dir(p))),
     ("PathSetfile", |_| dir(&crate::settings::config_dir())),

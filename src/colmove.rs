@@ -137,6 +137,19 @@ fn has_table(els: &[El], p: &[Piece]) -> bool {
     els[f.cut.0.min(els.len())..l.cut.1.min(els.len())].iter().any(|e| matches!(e, El::Code(Code::TblDef { .. } | Code::Row | Code::Cell | Code::TblOff)))
 }
 
+/// No column or rectangle (said so): no block, or lines through a table
+/// (a rectangle would cut its codes apart: Table Edit moves cells).
+pub(crate) fn refused(wp: &mut Wp, shape: Shape, p: &[Piece]) -> bool {
+    if p.is_empty() {
+        wp.flash("ERROR: Block not on");
+    } else if has_table(&wp.ed_ref().doc.els, p) {
+        wp.flash(if shape == Shape::Column { "ERROR: A table has cells, not tabular columns (Table Edit moves them)" } else { "ERROR: A table has cells, not rectangles (Table Edit moves them)" });
+    } else {
+        return false;
+    }
+    true
+}
+
 pub(crate) fn rows_of(els: &[El], p: &[Piece]) -> Vec<Vec<El>> {
     p.iter().map(|x| els[x.a..x.b].to_vec()).collect()
 }
@@ -179,7 +192,7 @@ pub fn append_prompt_then(els: Vec<El>, done: impl FnOnce(&mut Wp) + 'static) ->
             return None;
         }
         let p = crate::fileio::with_default_ext(&wp.resolve_path(s.trim()));
-        match crate::fileio::append(&p, &els) {
+        match crate::fileio::append(&p, &els, &wp.ed_ref().doc) {
             // (say so: nothing else on the screen shows that it was done)
             Ok(()) => {
                 done(wp);
@@ -196,8 +209,7 @@ pub fn append_prompt_then(els: Vec<El>, done: impl FnOnce(&mut Wp) + 'static) ->
 /// highlighted, then 1 Move; 2 Copy; 3 Delete; 4 Append.
 pub fn menu(wp: &mut Wp, shape: Shape) -> Option<Box<dyn Screen>> {
     let p = pieces(wp.ed(), shape);
-    if p.is_empty() || (shape == Shape::Column && has_table(&wp.ed_ref().doc.els, &p)) {
-        wp.flash(if p.is_empty() { "ERROR: Block not on" } else { "ERROR: A table has cells, not tabular columns (Table Edit moves them)" });
+    if refused(wp, shape, &p) {
         return None;
     }
     set_highlight(Some(p.iter().map(|x| x.cut).collect()));
@@ -214,8 +226,7 @@ pub fn menu(wp: &mut Wp, shape: Shape) -> Option<Box<dyn Screen>> {
 /// asks what to do with it (`None` with the error shown: there is none).
 pub fn take(wp: &mut Wp, shape: Shape) -> Option<Vec<Piece>> {
     let p = pieces(wp.ed(), shape);
-    if p.is_empty() || (shape == Shape::Column && has_table(&wp.ed_ref().doc.els, &p)) {
-        wp.flash(if p.is_empty() { "ERROR: Block not on" } else { "ERROR: A table has cells, not tabular columns (Table Edit moves them)" });
+    if refused(wp, shape, &p) {
         return None;
     }
     set_highlight(Some(p.iter().map(|x| x.cut).collect()));
@@ -240,6 +251,7 @@ pub fn act(wp: &mut Wp, shape: Shape, p: &[Piece], k: usize) -> Next {
                 wp.ed().block_anchor = None;
             }
             BUFFER.with(|b| b.borrow_mut()[shape as usize] = Some(rows));
+            crate::carry::keep_shape(wp, shape as usize);
             wp.after_edit();
             crate::movepend::start(wp, crate::movepend::What::Shape(shape));
             None
@@ -266,9 +278,11 @@ pub fn act(wp: &mut Wp, shape: Shape, p: &[Piece], k: usize) -> Next {
 
 /// Ctrl-F4, 4 Retrieve, 2 Tabular Column or 3 Rectangle.
 pub fn retrieve(wp: &mut Wp, shape: Shape) {
-    let Some(rows) = BUFFER.with(|b| b.borrow()[shape as usize].clone()) else {
+    let Some(mut rows) = BUFFER.with(|b| b.borrow()[shape as usize].clone()) else {
         return;
     };
+    // (its line styles as this document has them, as for any paste)
+    crate::carry::shape_for(wp, shape as usize, &mut rows);
     match shape {
         Shape::Column => insert_column(wp.ed(), &rows),
         Shape::Rect => insert_rect(wp.ed(), &rows),

@@ -182,7 +182,9 @@ pub fn open_file(wp: &mut Wp, p: &Path, method: usize) {
             match crate::fileio::load(p) {
                 Ok(doc) => {
                     crate::recent::remember(wp, p);
-                    wp.ed().insert_els(&doc.els);
+                    let mut els = doc.els.clone();
+                    crate::carry::adopt_from(wp, &doc, &mut els);
+                    wp.ed().insert_els(&els);
                 }
                 Err(e) => wp.flash(&format!("ERROR: File not found — {} ({e})", p.display())),
             }

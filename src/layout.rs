@@ -423,6 +423,18 @@ pub struct Line {
     /// The line ends in a hyphenated word (soft hyphen or automatic
     /// hyphenation): a '-' is shown/printed at its end.
     pub hyph: bool,
+    /// The tabs and flush-right codes of the line that print a dot leader,
+    /// each with the left edge its dots are counted from (the margin, or
+    /// the left side of the table cell or column), WPU.
+    pub leaders: Vec<(usize, i32)>,
+    /// Advance codes after the start of the line's text (`adv_place`):
+    /// each with the top of the text after it, WPU from the top of the page.
+    pub adv: Vec<(usize, i32)>,
+    /// A centred or flush right text that wrapped: on paper it is placed
+    /// by its own words, without the spaces the line ends in (measured on
+    /// 5.1), on the screen and in the status line by its columns: the
+    /// elements behind the code (`.0`) print so much farther right.
+    pub seg_dx: Option<(usize, i32)>,
 }
 
 impl Line {
@@ -458,20 +470,33 @@ struct Seg {
     el: usize,
 }
 
-fn finish_seg(sg: &Seg, cells: &mut Vec<LCell>, caret: &mut [(i32, i32)], pos: &mut i32, col: &mut i32) {
-    let seg_w = *pos - sg.start_pos;
-    let seg_cols = cells.len().saturating_sub(sg.fc) as i32;
-    let (w_before, c_before) = match sg.kind {
-        SegKind::Center => (seg_w / 2, seg_cols / 2),
-        SegKind::Right => (seg_w, seg_cols),
+/// A break opportunity of the line being built: the element that starts the
+/// next line, the cells and caret places that stay, the state there.
+type Break = Option<(usize, usize, usize, State)>;
+
+/// Places the text of an aligned segment and puts its leader dots in front
+/// of it.  `brk`, the last break opportunity, keeps counting the same cells:
+/// dots go in before cells it counts when it lies behind the code (else a
+/// wrap there would cut the line's last characters off and put them on no
+/// line).
+fn finish_seg(sg: &Seg, cells: &mut Vec<LCell>, caret: &mut [(i32, i32)], pos: &mut i32, col: &mut i32, brk: &mut Break) {
+    // (a segment always starts on its own line: `seg_rolled_back` drops one
+    // whose code went to the next line; should one ever be stale all the
+    // same, its dots come out wrong, but nothing is out of range)
+    debug_assert!(sg.fc <= cells.len() && sg.fk < caret.len().max(1), "stale aligned segment");
+    let fc = sg.fc.min(cells.len());
+    let seg_cols = cells.len().saturating_sub(fc) as i32;
+    let c_before = match sg.kind {
+        SegKind::Center => seg_cols / 2,
+        SegKind::Right => seg_cols,
         SegKind::Decimal => match sg.dec {
-            Some((p, ci)) => (p - sg.start_pos, (ci - sg.fc) as i32),
-            None => (seg_w, seg_cols),
+            Some((_, ci)) => ci.saturating_sub(fc) as i32,
+            None => seg_cols,
         },
     };
-    let dpos = (sg.target - w_before - sg.start_pos).max(0);
+    let dpos = seg_dpos(sg, *pos);
     let dcol = (sg.tcol - c_before - sg.start_col).max(0);
-    for c in cells.iter_mut().skip(sg.fc) {
+    for c in cells.iter_mut().skip(fc) {
         c.col += dcol;
     }
     for k in caret.iter_mut().skip(sg.fk + 1) {
@@ -480,21 +505,103 @@ fn finish_seg(sg: &Seg, cells: &mut Vec<LCell>, caret: &mut [(i32, i32)], pos: &
     }
     *pos += dpos;
     *col += dcol;
-    if sg.leader && dcol >= 3 {
-        let (dch, gap) = sg.dots.unwrap_or(('.', 0));
-        // (counted from the right end, so that leaders line up from line to line)
-        let last = sg.start_col + dcol - 2;
-        let dots: Vec<LCell> = (sg.start_col + 1..=last)
-            .map(|c| LCell { col: c, ch: if (last - c) % (gap as i32 + 1) == 0 { dch } else { ' ' }, attrs: AttrSet::default(), el: sg.el })
-            .collect();
-        cells.splice(sg.fc..sg.fc, dots);
+    if sg.leader {
+        let dots = leader_cells(sg.start_col, sg.start_col + dcol, sg.dots.unwrap_or(DOTS), sg.el);
+        if let Some(b) = brk.as_mut().filter(|b| b.0 > sg.el && b.1 >= fc) {
+            b.1 += dots.len();
+        }
+        cells.splice(fc..fc, dots);
     }
+}
+
+/// How far the text of an aligned segment that ends at `pos` moves.
+fn seg_dpos(sg: &Seg, pos: i32) -> i32 {
+    let seg_w = pos - sg.start_pos;
+    let w_before = match sg.kind {
+        SegKind::Center => seg_w / 2,
+        SegKind::Right => seg_w,
+        SegKind::Decimal => match sg.dec {
+            Some((p, _)) => p - sg.start_pos,
+            None => seg_w,
+        },
+    };
+    (sg.target - w_before - sg.start_pos).max(0)
+}
+
+/// A wrap took the line back to element `i`, leaving `cells` cells and
+/// `caret` caret places: an aligned segment (flush right, centre, a right,
+/// centre or decimal tab, with or without a dot leader) whose code went to
+/// the next line goes with it and is laid out there afresh, together with
+/// the word before it (as 2.0.9 did); a decimal point that went is forgotten.
+fn seg_rolled_back(seg: &mut Option<Seg>, i: usize, cells: usize, caret: usize) {
+    if seg.as_ref().is_some_and(|sg| sg.el >= i || sg.fc > cells || sg.fk >= caret) {
+        *seg = None;
+    }
+    if let Some(sg) = seg.as_mut() {
+        // (behind a dot leader; without one as 2.0.9: still counted)
+        if sg.leader && sg.dec.is_some_and(|(_, ci)| ci > cells) {
+            sg.dec = None;
+        }
+    }
+}
+
+/// Dot leaders where no `[Dot Lead Char]` says otherwise: a period and one
+/// blank between two (as real 5.1 and 6.2 print and show them).
+pub const DOTS: (char, u8) = ('.', 1);
+
+/// The leader dots on the text screen between the text before (ending at
+/// column `c0`) and the text after (starting at column `c1`).  Columns are
+/// counted from the edge of the paper, a dot and its blanks taking `n + 1`
+/// of them: real 5.1 puts the blanks first and the dot last and fills up to
+/// the text after; real 6.2 puts the dot first and leaves at least one blank
+/// before the text after (with 1" margins: 5.1 dots on odd, 6.2 dots on even
+/// columns of its screen).
+fn leader_cells(c0: i32, c1: i32, (dch, n): (char, u8), el: usize) -> Vec<LCell> {
+    let unit = n as i32 + 1;
+    let (phase, first, last) = if crate::dlg::on() {
+        (0, c0, c1 - 1 - (n as i32).min(1))
+    } else if n == 0 {
+        // (5.1 knows no spaces between dots: a [Dot Lead Char] of 6.x with
+        // none keeps a blank on each side, as 2.0.9 showed it)
+        (0, c0 + 1, c1 - 2)
+    } else {
+        (n as i32, c0, c1 - 1)
+    };
+    (first.max(0)..=last).filter(|c| c.rem_euclid(unit) == phase).map(|c| LCell { col: c, ch: dch, attrs: AttrSet::default(), el }).collect()
+}
+
+/// Where the dots of a leader print: from `x0` (the end of the text before)
+/// to `x1` (the start of the text after), positions in WPU from the edge of
+/// the paper.  As real 5.1 and 6.2 print them: the dots stand on a grid that
+/// starts at the left margin (`grid`), one dot and `n` spaces apart; the
+/// first is at least a space behind the text before (unless the line holds
+/// nothing before it), and the last leaves a space before the text after
+/// (none when the dots touch, `n` = 0, in 6.2; the 5.1 interface, which
+/// has no such setting, keeps the space).  `dw`, `sw`: widths of the dot
+/// character and of a space.  The first dot's place and the number of dots.
+pub fn leader_dots(x0: i32, x1: i32, grid: i32, (dw, sw): (i32, i32), n: u8, line_start: bool) -> (i32, usize) {
+    let dw = dw.max(1);
+    let step = dw + n as i32 * sw.max(0);
+    let from = if line_start { x0 } else { x0 + sw.max(0) };
+    let to = x1 - dw - if n > 0 || !crate::dlg::on() { sw.max(0) } else { 0 };
+    let k = (from - grid).div_euclid(step) + i32::from((from - grid).rem_euclid(step) != 0);
+    let x = grid + k * step;
+    if to < x {
+        return (x, 0);
+    }
+    (x, ((to - x) / step + 1) as usize)
 }
 
 impl Line {
     pub fn caret_of(&self, idx: usize) -> (i32, i32) {
         let k = idx.saturating_sub(self.start).min(self.caret.len().saturating_sub(1));
         self.caret.get(k).copied().unwrap_or((0, 0))
+    }
+
+    /// Where the place in front of element `idx` prints, WPU from the
+    /// paper edge (`caret_of`, and `seg_dx` behind its code).
+    pub fn paper_x(&self, idx: usize) -> i32 {
+        self.caret_of(idx).1 + self.seg_dx.filter(|s| idx > s.0).map_or(0, |s| s.1)
     }
 }
 
@@ -1131,10 +1238,12 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         let mut max_sz = 0u32;
         let mut hyph_end = false;
         // last break opportunity: (element index to start next line, cells len, caret len, state snapshot)
-        let mut last_break: Option<(usize, usize, usize, State)> = None;
+        let mut last_break: Break = None;
         let mut term = LineEnd::Eof;
         // pending aligned segment (centre/right/decimal tab, [Center], [Flsh Rgt])
         let mut seg: Option<Seg> = None;
+        // the spaces a wrapped aligned segment ends in (`Line::seg_dx`)
+        let mut seg_trim = 0i32;
         // a decimal aligned cell (Cell and Column Format): its text is
         // aligned like text behind a decimal tab
         let mut cell_dec = false;
@@ -1153,6 +1262,14 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         // an [End Cntr/Align] ended one: the line is not aligned again
         let mut seg_ended = false;
         let mut tab_kinds: Vec<(usize, TabKind)> = Vec::new();
+        // dot leaders, and the edge their dots are counted from (the margin,
+        // not an indent: as real 5.1 prints them)
+        let mut leaders: Vec<(usize, i32)> = Vec::new();
+        let lead_grid = match (in_cell, in_col) {
+            (Some((a, _)), _) => a + cell_pad[0],
+            (None, Some((a, _))) => a,
+            (None, None) => st.left,
+        };
         // justification in effect at the first character of the line (a [Just]
         // code later on the line applies from the next line)
         let mut first_just: Option<Justify> = None;
@@ -1227,6 +1344,11 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                     if let Some((dl, room, left, font)) = drop_run.take() {
                         let gap = if left <= 1 { drop_cap_gap(sz) } else { 0 };
                         w = (m.width(&font, drop_cap_size(sz, dl, st_line_height(&st, sz)), ch) + gap) * room / 100;
+                        // ([Drop Cap Def] Shift Text Left/Right: the text
+                        // beside the cap moved, behind its last character)
+                        if left <= 1 {
+                            w = (w + st.fx.drop_opt.as_ref().map_or(0, |o| o.shift)).max(0);
+                        }
                         drop_rows.1 += w;
                         if left > 1 {
                             drop_run = Some((dl, room, left - 1, font));
@@ -1257,6 +1379,9 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                                 crate::hyph::Decision::Break(e) => {
                                     let hcol = if e < i { caret[e - line_start].0 } else { col };
                                     let cut = cells.iter().position(|c| c.el >= e).unwrap_or(cells.len());
+                                    // (the line's end as 2.0.9 had it, in
+                                    // front of the word's last letter: print
+                                    // measures the hyphen behind that letter)
                                     cells.truncate(cut);
                                     caret.truncate(e - line_start);
                                     cells.push(LCell { col: hcol, ch: '-', attrs: shown_attrs(&st), el: e.saturating_sub(1) });
@@ -1292,10 +1417,42 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                                 break;
                             }
                             // wrap at last opportunity
+                            let back = caret.get(kl).copied();
                             cells.truncate(cl);
                             caret.truncate(kl);
                             st = snap;
                             i = bi;
+                            // (text behind a flush right or a tab that stays
+                            // on the line: its width ends at the break; a
+                            // tab's without a leader, or a centre or flush
+                            // right code that went on itself, still keeps
+                            // the line from being centred or set flush right,
+                            // as in 2.0.9)
+                            let tab = seg.as_ref().is_some_and(|sg| !sg.leader && (sg.el >= i || !matches!(els.get(sg.el), Some(El::Code(Code::Center | Code::CenterDot | Code::FlushRight | Code::FlushRightDot)))));
+                            seg_rolled_back(&mut seg, i, cells.len(), caret.len());
+                            seg_ended |= tab && seg.is_none();
+                            // (only for centred and flush right text and dot
+                            // leaders: text behind a right, centre or decimal
+                            // tab is placed as 2.0.9 placed it, measured
+                            // with the end of the word that went on)
+                            let own = seg.as_ref().is_some_and(|sg| sg.leader || matches!(els.get(sg.el), Some(El::Code(Code::Center | Code::CenterDot | Code::FlushRight | Code::FlushRightDot))));
+                            if let (Some(sg), Some((c, p)), true) = (&seg, back, own) {
+                                col = c;
+                                pos = p;
+                                // (the spaces the line ends in do not count:
+                                // 5.1 centres "… for one" of a heading that
+                                // wraps after it, measured)
+                                let mut kb = kl;
+                                while kb > sg.fk + 1 && matches!(els.get(line_start + kb - 1), Some(El::Ch(' '))) {
+                                    kb -= 1;
+                                }
+                                // (on paper only: the screen and the
+                                // status line keep the columns, as 5.1's
+                                // screen does, `Line::seg_dx`)
+                                if let Some(&(_, p)) = caret.get(kb).filter(|_| kb < kl) {
+                                    seg_trim = pos - p;
+                                }
+                            }
                             term = LineEnd::Soft;
                             break;
                         } else {
@@ -1381,6 +1538,8 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                         }
                         Code::SoftHyphen | Code::Fmt(crate::fmt::Fmt::ISRt) => {
                             // break opportunity, invisible unless at line end
+                            // (as 2.0.9: also where the hyphen stands a little
+                            // past the right edge; print shrinks the spaces)
                             last_break = Some((i + 1, cells.len(), caret.len(), st.clone()));
                         }
                         Code::Fmt(crate::fmt::Fmt::Adv(a, v)) if matches!(a, crate::fmt::Adv::Left | crate::fmt::Adv::Right | crate::fmt::Adv::ToPos) => {
@@ -1496,7 +1655,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                         }
                         Code::Tab | Code::Indent | Code::DblIndent | Code::Fmt(crate::fmt::Fmt::HardTab(_) | crate::fmt::Fmt::DecTab) => {
                             if let Some(sg) = seg.take() {
-                                finish_seg(&sg, &mut cells, &mut caret, &mut pos, &mut col);
+                                finish_seg(&sg, &mut cells, &mut caret, &mut pos, &mut col, &mut last_break);
                             }
                             let base = if st.tabs.relative { st.left } else { 0 };
                             let stop = st.tabs.stops.iter().map(|t| (t.pos + base, t.kind, t.dot_leader)).find(|&(p, _, _)| p > pos);
@@ -1511,7 +1670,15 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                             // Math On: tab stops align numbers on the decimal point
                             let kind = if math_on && matches!(c, Code::Tab) { TabKind::Decimal } else { kind };
                             tab_kinds.push((i, kind));
+                            let leader = leader && matches!(c, Code::Tab);
+                            if leader {
+                                leaders.push((i, lead_grid));
+                            }
                             if kind == TabKind::Left {
+                                if leader {
+                                    // (a left tab with a dot leader: the dots up to the tab stop)
+                                    cells.extend(leader_cells(col, col.max(tcol), st.fx.dot_leader.unwrap_or(DOTS), i));
+                                }
                                 pos = next;
                                 col = col.max(tcol);
                             } else {
@@ -1529,7 +1696,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                                     target: next,
                                     tcol,
                                     dec: None,
-                                    leader: leader && matches!(c, Code::Tab),
+                                    leader,
                                     dots: st.fx.dot_leader,
                                     el: i,
                                 });
@@ -1580,21 +1747,24 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                             max_h = max_h.max(h + desc);
                         }
                         Code::GBox(_) | Code::BoxOpt(_) | Code::BoxNewNum(..) | Code::Fmt(crate::fmt::Fmt::Counter { .. }) => gx.visit(i, c),
-                        Code::Center | Code::FlushRight | Code::FlushRightDot => {
+                        Code::Center | Code::CenterDot | Code::FlushRight | Code::FlushRightDot => {
                             if let Some(sg) = seg.take() {
-                                finish_seg(&sg, &mut cells, &mut caret, &mut pos, &mut col);
+                                finish_seg(&sg, &mut cells, &mut caret, &mut pos, &mut col, &mut last_break);
                             }
-                            let (k, target, tcol) = if matches!(c, Code::Center) {
+                            let (k, target, tcol) = if matches!(c, Code::Center | Code::CenterDot) {
                                 (SegKind::Center, (lm + rm_limit) / 2, (lm_col + rm_col) / 2)
                             } else {
                                 (SegKind::Right, rm_limit, rm_col)
                             };
-                            let leader = matches!(c, Code::FlushRightDot);
+                            let leader = matches!(c, Code::FlushRightDot | Code::CenterDot);
+                            if leader {
+                                leaders.push((i, lead_grid));
+                            }
                             seg = Some(Seg { fc: cells.len(), fk: caret.len() - 1, start_pos: pos, start_col: col, kind: k, target, tcol, dec: None, leader, dots: st.fx.dot_leader, el: i });
                         }
                         Code::Fmt(crate::fmt::Fmt::EndCenter) => {
                             if let Some(sg) = seg.take() {
-                                finish_seg(&sg, &mut cells, &mut caret, &mut pos, &mut col);
+                                finish_seg(&sg, &mut cells, &mut caret, &mut pos, &mut col, &mut last_break);
                                 seg_ended = true;
                             }
                         }
@@ -1663,15 +1833,29 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         if i >= n && term == LineEnd::Eof {
             // cursor can sit at the very end
         }
+        // (a wrap may have sent the code of an aligned segment, tabs and
+        // leaders to the next line; a tab's without a leader, or a centre
+        // or flush right code that went on itself, still keeps the line
+        // from being centred or set flush right, as in 2.0.9)
+        let stale_tab = seg.as_ref().is_some_and(|sg| !sg.leader && (sg.el >= i || !matches!(els.get(sg.el), Some(El::Code(Code::Center | Code::CenterDot | Code::FlushRight | Code::FlushRightDot)))));
+        seg_rolled_back(&mut seg, i, cells.len(), caret.len());
+        let stale_tab = stale_tab && seg.is_none();
+        leaders.retain(|l| l.0 < i);
+        tab_kinds.retain(|t| t.0 < i);
         // caret entry for the end position
         caret.push((col, pos));
-        let had_seg = seg.is_some() || seg_ended;
+        let had_seg = seg.is_some() || seg_ended || stale_tab;
         let line_just = first_just.unwrap_or(st.just);
+        let mut seg_dx = None;
         if let Some(sg) = seg.take() {
             // the end caret belongs to the segment too
             let before = (col, pos);
             let whole = cell_dec && sg.fc == 0 && sg.fk == 0;
-            finish_seg(&sg, &mut cells, &mut caret, &mut pos, &mut col);
+            if seg_trim > 0 {
+                let dx = seg_dpos(&sg, pos - seg_trim) - seg_dpos(&sg, pos);
+                seg_dx = (dx != 0).then_some((sg.el, dx));
+            }
+            finish_seg(&sg, &mut cells, &mut caret, &mut pos, &mut col, &mut None);
             if let (true, Some(k)) = (whole, caret.first_mut()) {
                 // (the place in front of the first character moves too)
                 k.0 += col - before.0;
@@ -1689,10 +1873,11 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         };
         if had_seg {
         } else if matches!(line_just, Justify::Center | Justify::Right) && !cells.is_empty() {
-            // trailing spaces don't count
+            // trailing spaces don't count, nor the dots of a left tab's
+            // leader (as 2.0.9 placed such a line)
             let mut used_cols = 0;
             for c in cells.iter().rev() {
-                if c.ch != ' ' {
+                if c.ch != ' ' && !leaders.iter().any(|l| l.0 == c.el) {
                     used_cols = c.col - lm_col + 1;
                     break;
                 }
@@ -1706,7 +1891,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                     k.0 += d;
                     k.1 += d * COL_WPU;
                 }
-            } else if let Some(last) = cells.iter().rev().find(|c| c.ch != ' ') {
+            } else if let Some(last) = cells.iter().rev().find(|c| c.ch != ' ' && !leaders.iter().any(|l| l.0 == c.el)) {
                 // more characters than screen columns (small print, a long
                 // [Date]): centred or flush right by its width on paper
                 let end = caret.get(last.el + 1 - line_start).map_or(pos, |k| k.1);
@@ -1728,7 +1913,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
             let bar = els[line_start..i.min(n)]
                 .iter()
                 .filter_map(|e| match e {
-                    El::Code(Code::GLine(g)) if !g.vertical && g.valign == 0 => Some(g.width.max(1) + 2 * g.space.max(0)),
+                    El::Code(Code::GLine(g)) if !g.vertical && g.valign == 0 => Some(g.width.max(1) + g.space.max(0) + g.below()),
                     _ => None,
                 })
                 .max();
@@ -1789,6 +1974,9 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
             tab_kinds,
             right: rm_limit,
             hyph: hyph_end,
+            leaders,
+            adv: vec![],
+            seg_dx,
         };
         lines.push(line);
         // drop cap: one line less beside the letter
@@ -1904,6 +2092,9 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                 tab_kinds: vec![],
                 right: rm,
                 hyph: false,
+                leaders: vec![],
+                adv: vec![],
+                seg_dx: None,
             });
             if let Some(mut t) = tbl.take() {
                 finish_row(&mut t, &mut next_vrow, &mut vrows, BorderKind::Bottom);
@@ -1941,6 +2132,9 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
             tab_kinds: vec![],
             right: st.page_w - st.right,
             hyph: false,
+            leaders: vec![],
+            adv: vec![],
+            seg_dx: None,
         });
         vrows = vec![VRow::Lines(vec![0])];
         line_vrow = vec![0];
@@ -2019,8 +2213,135 @@ pub fn block_line_heights(doc: &Document, els: &[El], m: &dyn Metrics) -> Vec<i3
     // Nested blocks never contain notes/headers, so a plain layout is fine;
     // avoid recursion through paginate by laying out a copy without them.
     d.els = els.iter().filter(|e| !matches!(e, El::Code(Code::Note { .. } | Code::HeadFoot { .. }))).cloned().collect();
-    let l = layout(&d, m);
-    line_slots(&l, block_lines(&l)).iter().map(|s| s.1).collect()
+    let l = nest_layout(doc, &d, m);
+    let slots = line_slots(&l, block_lines(&l));
+    let mut h: Vec<i32> = slots.iter().map(|s| s.1).collect();
+    // (an advance before its first line: the room down to it counts, as in
+    // 5.1: a header with `[AdvToLn]` pushes the text of the page down)
+    if let (Some(f), Some(s)) = (h.first_mut(), slots.first()) {
+        *f += (s.0 - d.init.top).max(0);
+    }
+    h
+}
+
+/// Nested text (`d`: a header, a footer, a note of `doc`) laid out on a
+/// page of no end: its advances stop at the bottom margin of `doc`'s page.
+pub fn nest_layout(doc: &Document, d: &Document, m: &dyn Metrics) -> Layout {
+    // (the page it prints on, when known: `on_page`; an advance to a line
+    // goes to that place on the page, between its margins)
+    let (top, bottom) = NEST_PAGE.with(|p| p.get()).unwrap_or((doc.init.top, crate::fmtlayout::paper_height(&doc.init, &None) - doc.init.bottom));
+    let before = NEST_BOTTOM.with(|b| b.replace(Some(bottom)));
+    let before_top = NEST_TOP.with(|b| b.replace(Some(top)));
+    let l = layout(d, m);
+    NEST_BOTTOM.with(|b| b.set(before));
+    NEST_TOP.with(|b| b.set(before_top));
+    l
+}
+
+/// `f` with the nested texts it lays out (headers, footers) on a page whose
+/// top margin is at `top` and bottom margin at `bottom` (WPU from the top
+/// of its paper: an envelope's page has its own).
+pub fn on_page<T>(top: i32, bottom: i32, f: impl FnOnce() -> T) -> T {
+    let before = NEST_PAGE.with(|p| p.replace(Some((top, bottom))));
+    let r = f();
+    NEST_PAGE.with(|p| p.set(before));
+    r
+}
+
+/// A header or footer so high with its advances that less than one line of
+/// body text would be left on the page (5.1 does not leave its editor with
+/// such a one: "ERROR: Too much text"; measured: the height from the top
+/// margin to the end of its last line may be the text area less one line).
+/// On the paper and margins the document starts with (`hf_too_high_at`:
+/// those in force where its code stands).
+pub fn hf_too_high(doc: &Document, els: &[El], m: &dyn Metrics) -> bool {
+    hf_too_high_in(doc, els, m, (crate::fmtlayout::paper_height(&doc.init, &None), doc.init.top, doc.init.bottom), (0, 0), true)
+}
+
+/// `hf_too_high` for a header or footer whose code is element `at` of `doc`.
+pub fn hf_too_high_at(doc: &Document, els: &[El], m: &dyn Metrics, at: usize) -> bool {
+    let which = match doc.els.get(at) {
+        Some(El::Code(Code::HeadFoot { which, .. })) => *which,
+        _ => 0,
+    };
+    hf_too_high_for(doc, els, m, at, which)
+}
+
+/// `hf_too_high_at` for header or footer `which` going in at element `at`:
+/// the other headers and footers in force there count with it.
+pub fn hf_too_high_for(doc: &Document, els: &[El], m: &dyn Metrics, at: usize, which: u8) -> bool {
+    let frame = page_frame_at(doc, at);
+    hf_too_high_in(doc, els, m, frame, hf_others(doc, m, at, which, frame), which < 2)
+}
+
+/// The highest header and the highest footer in force at element `at`
+/// of `doc` other than `which` (on the frame given).
+fn hf_others(doc: &Document, m: &dyn Metrics, at: usize, which: u8, (page_h, top, bottom): (i32, i32, i32)) -> (i32, i32) {
+    let mut cur: [Option<&[El]>; HF_WATERMARK as usize] = [None; HF_WATERMARK as usize];
+    for e in &doc.els[..at.min(doc.els.len())] {
+        if let El::Code(Code::HeadFoot { which: w, occ, els }) = e {
+            if let Some(c) = cur.get_mut(*w as usize) {
+                *c = (*occ != Occurrence::Discontinue).then_some(els.as_slice());
+            }
+        }
+    }
+    let h = |k: usize| match cur[k] {
+        Some(els) if k != which as usize => on_page(top, page_h - bottom, || block_height(doc, els, m)),
+        _ => 0,
+    };
+    (h(0).max(h(1)), h(2).max(h(3)))
+}
+
+fn hf_too_high_in(doc: &Document, els: &[El], m: &dyn Metrics, (page_h, top, bottom): (i32, i32, i32), (oh, of): (i32, i32), header: bool) -> bool {
+    if !els.iter().any(is_vadv) {
+        return false;
+    }
+    let room = page_h - top - bottom - line_height(&doc.init.font, 100);
+    let h = on_page(top, page_h - bottom, || block_height(doc, els, m));
+    let (hh, ff) = if header { (h.max(oh), of) } else { (oh, h.max(of)) };
+    hh + ff > room
+}
+
+/// The height of the paper and the top and bottom margins in force at
+/// element `at` of `doc` (its Initial Codes, `[T/B Mar]`, `[Paper Sz/Typ]`
+/// and labels before it), as pagination takes them.
+pub fn page_frame_at(doc: &Document, at: usize) -> (i32, i32, i32) {
+    let init = &doc.init;
+    let mut paper: Option<crate::fmt::Paper> = None;
+    let (mut top, mut bottom) = (init.top, init.bottom);
+    for e in doc.initial_codes.iter().chain(doc.els[..at.min(doc.els.len())].iter()) {
+        match e {
+            El::Code(Code::TBMargin { top: t, bottom: b }) => {
+                top = *t;
+                bottom = *b;
+            }
+            El::Code(Code::Fmt(crate::fmt::Fmt::Paper(p))) => {
+                if let Some(lb) = &p.labels {
+                    top = lb.mt;
+                    bottom = lb.mb;
+                }
+                paper = crate::pagex::set_paper(&paper, p);
+            }
+            El::Code(Code::Fmt(crate::fmt::Fmt::Subdivide(s))) => paper = crate::pagex::subdivide(init, &paper, *s),
+            _ => {}
+        }
+    }
+    (crate::fmtlayout::paper_height(init, &paper), top, bottom)
+}
+
+fn is_vadv(e: &El) -> bool {
+    matches!(e, El::Code(Code::Fmt(crate::fmt::Fmt::Adv(crate::fmt::Adv::Up | crate::fmt::Adv::Down | crate::fmt::Adv::ToLine, _))))
+}
+
+/// A header or footer as it is laid out and printed: one that is too high
+/// where its code `at` stands (`hf_too_high_at`, from a file) without its
+/// advances, never a body of less than a line per page.
+pub fn hf_text<'a>(doc: &Document, els: &'a [El], m: &dyn Metrics, at: usize) -> std::borrow::Cow<'a, [El]> {
+    if hf_too_high_at(doc, els, m, at) {
+        std::borrow::Cow::Owned(els.iter().filter(|e| !is_vadv(e)).cloned().collect())
+    } else {
+        std::borrow::Cow::Borrowed(els)
+    }
 }
 
 /// How many lines of a laid-out nested text count: the empty line after a
@@ -2230,6 +2551,70 @@ fn paginate(doc: &Document, l: &mut Layout, m: &dyn Metrics) {
     }
 }
 
+/// The height an `[AdvToLn]` before any text of the line `ids` (one line
+/// outside columns and tables) moves it to.
+/// Where a line goes with its Advance codes (`[AdvToLn]`, `[AdvDn]`,
+/// `[AdvUp]`), for pagination and printing alike: `y`, the top it has
+/// without them; every advance moves the place from where the text before
+/// it stands (to a line: the place on the page itself) and keeps it between
+/// `lo` (the top margin) and `hi` (the bottom margin: 5.1 puts a line it
+/// would take farther at 10" on Letter paper, measured), never off the
+/// paper.  Codes before the line's first character or tab move the whole
+/// line: its top; those after it the text behind them (5.1: `abc[AdvToLn:3"]def`
+/// prints "def" 3" down, behind "abc"), each with the top it gives.  None
+/// for a line without advance codes.
+pub(crate) fn adv_place(els: &[El], start: usize, end: usize, y: i32, lo: i32, hi: i32) -> Option<(i32, Vec<(usize, i32)>)> {
+    let (lo, hi) = (lo.max(0), hi.max(lo.max(0)));
+    let mut top = y;
+    let mut cur = y;
+    let mut leading = true;
+    let mut moves = vec![];
+    let mut any = false;
+    for (k, e) in els.iter().enumerate().take(end.min(els.len())).skip(start) {
+        match e {
+            El::Code(Code::Fmt(crate::fmt::Fmt::Adv(a @ (crate::fmt::Adv::Up | crate::fmt::Adv::Down | crate::fmt::Adv::ToLine), v))) => {
+                any = true;
+                cur = match a {
+                    crate::fmt::Adv::Up => cur - v,
+                    crate::fmt::Adv::Down => cur + v,
+                    _ => *v,
+                }
+                .clamp(lo, hi);
+                if leading {
+                    top = cur;
+                } else {
+                    moves.push((k, cur));
+                }
+            }
+            e if crate::editor::is_invisible(e) => {}
+            _ => leading = false,
+        }
+    }
+    any.then_some((top, moves))
+}
+
+/// The top of the line's last text (after its advances), for the line below.
+fn adv_end(top: i32, moves: &[(usize, i32)]) -> i32 {
+    moves.last().map_or(top, |m| m.1)
+}
+
+/// The lowest top of a line's text with its advances (whether it fits).
+fn adv_low(top: i32, moves: &[(usize, i32)]) -> i32 {
+    moves.iter().map(|m| m.1).fold(top, i32::max)
+}
+
+thread_local! {
+    /// The bottom margin of the page while nested text (a header, a footer)
+    /// is laid out on a page of no end: where its advances stop.
+    pub(crate) static NEST_BOTTOM: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+    /// The top margin of that page: an advance to a line in a footer goes
+    /// to that line of the page, above the footer's own place too (5.1
+    /// prints a footer's `[AdvToLn:5"]` at 5", measured).
+    static NEST_TOP: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+    /// The page a header or footer is printed on (`on_page`).
+    static NEST_PAGE: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
+}
+
 fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool], forced: &std::collections::HashSet<usize>) -> Option<usize> {
     let init = &doc.init;
     let mut paper: Option<crate::fmt::Paper> = None;
@@ -2265,14 +2650,32 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
     // [Header Sep], [Footer Sep]: the room between header and text, text
     // and footer
     let hf_sep = std::cell::Cell::new(crate::fmtpage::hf_sep_start(doc));
-    let body_top = |hf: &Hf, page: u32, top: i32| {
-        let h = hf[..2].iter().flatten().filter(|x| x.1.applies(page)).map(|x| x.2 + hf_sep.get()[0]).max().unwrap_or(0);
-        top + h
+    let tallest = l.lines.iter().map(|x| x.height).max().unwrap_or(0);
+    let need = tallest.max(2 * line_height(&doc.init.font, 100));
+    // the room of the headers and of the footers of a page: those with an
+    // advance give up what leaves less than two lines of text (or the
+    // tallest line) between them all, footers first
+    let hf_room = |hf: &Hf, page: u32, top: i32, bottom: i32, page_h: i32| {
+        let side = |r: std::ops::Range<usize>, sep: i32| {
+            let on: Vec<_> = hf[r].iter().flatten().filter(|x| x.1.applies(page)).collect();
+            let h = on.iter().map(|x| x.2 + sep).max().unwrap_or(0);
+            let adv = on.iter().any(|x| matches!(&doc.els[x.0], El::Code(Code::HeadFoot { els, .. }) if els.iter().any(is_vadv)));
+            (h, adv)
+        };
+        let ((mut h, ha), (mut f, fa)) = (side(0..2, hf_sep.get()[0]), side(2..4, hf_sep.get()[1]));
+        let mut over = h + f - (page_h - top - bottom - need);
+        if over > 0 && fa {
+            let cut = over.min(f);
+            f -= cut;
+            over -= cut;
+        }
+        if over > 0 && ha {
+            h -= over.min(h);
+        }
+        (h, f)
     };
-    let body_bottom = |hf: &Hf, page: u32, bottom: i32, page_h: i32| {
-        let h = hf[2..4].iter().flatten().filter(|x| x.1.applies(page)).map(|x| x.2 + hf_sep.get()[1]).max().unwrap_or(0);
-        page_h - bottom - h
-    };
+    let body_top = |hf: &Hf, page: u32, top: i32, bottom: i32, page_h: i32| top + hf_room(hf, page, top, bottom, page_h).0;
+    let body_bottom = |hf: &Hf, page: u32, top: i32, bottom: i32, page_h: i32| page_h - bottom - hf_room(hf, page, top, bottom, page_h).1;
     let snap = |hf: &Hf| hf.map(|x| x.map(|x| x.0));
     let scan_codes = |range: std::ops::Range<usize>,
                       hf: &mut Hf,
@@ -2289,7 +2692,14 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                             hf[w] = None;
                         } else {
                             // a watermark takes no room: it lies behind the text
-                            let h = if w >= HF_WATERMARK as usize { 0 } else { *hf_cache.entry(k).or_insert_with(|| block_height(doc, els, m)) };
+                            let h = if w >= HF_WATERMARK as usize { 0 } else { *hf_cache.entry(k).or_insert_with(|| {
+                                // (on the paper and margins in force there)
+                                let (ph, t, b) = page_frame_at(doc, k);
+                                // (an advanced one may keep less: `hf_room`;
+                                // it prints where its advances take it, as
+                                // 5.1 prints a footer over the text)
+                                on_page(t, ph - b, || block_height(doc, &hf_text(doc, els, m, k), m))
+                            }) };
                             hf[w] = Some((k, *occ, h));
                         }
                     }
@@ -2386,14 +2796,41 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
         }
     }
     page_h = crate::fmtlayout::paper_height(init, &paper);
-    let mut y = body_top(&hf, page, top);
+    let mut y = body_top(&hf, page, top, bottom, page_h);
     page_hf.push(snap(&hf));
     page_paper.push(paper.clone());
     let mut first_on_page = true;
     // newspaper columns being filled
     let mut flow: Option<crate::columns::Flow> = None;
     let mut page_first_v = 0usize;
+    // Advance codes in table cells and parallel columns: the row (group)
+    // the lines being placed belong to, how far each cell (column) of it
+    // went down beyond its lines, and where its lowest text ends (5.1
+    // prints `[AdvDn:2"]a1` 2" below the top of its cell and makes the row
+    // that much higher, the cell beside it unchanged; measured)
+    let mut adv_group: Option<(usize, usize, usize)> = None;
+    let mut adv_off: std::collections::HashMap<i32, i32> = Default::default();
+    let mut adv_bottom = i32::MIN;
+    // (the first visual row of that row or group)
+    let mut adv_group_v = 0usize;
     for v in 0..nv {
+        // (the row ended: what comes next stands below its lowest text)
+        let group = match &l.vrows[v] {
+            VRow::Lines(ls) if ls.len() > 1 || vrow_tbl[v].is_some() => match vrow_tbl[v] {
+                Some((t, r)) => Some((0, t, r)),
+                None => ls.first().and_then(|&li| l.line_col.get(li).copied().flatten()).filter(|c| !l.col_blocks[c.block].kind.newspaper()).map(|c| (1, c.block, c.group)),
+            },
+            _ => None,
+        };
+        if group != adv_group {
+            if adv_group.is_some() && !adv_off.is_empty() {
+                y = y.max(adv_bottom);
+            }
+            adv_group = group;
+            adv_off.clear();
+            adv_bottom = i32::MIN;
+            adv_group_v = v;
+        }
         let (height, hard_after, line_ids): (i32, bool, Vec<usize>) = match &l.vrows[v] {
             VRow::Lines(ls) => (
                 ls.iter().map(|&li| l.lines[li].height).max().unwrap_or(0),
@@ -2416,7 +2853,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             }
             if first_on_page {
                 page_h = crate::fmtlayout::paper_height(init, &paper);
-                y = body_top(&hf, page, top);
+                y = body_top(&hf, page, top, bottom, page_h);
                 page_hf[page as usize - 1] = snap(&hf);
                 page_paper[page as usize - 1] = paper.clone();
             }
@@ -2438,14 +2875,34 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
         }
         // (footnotes are split outside text columns only)
         let cols = flow.is_some() || line_ids.iter().any(|&li| l.line_col.get(li).is_some_and(|c| c.is_some()));
+        // Advance codes (6.x's [VAdvFromTop] too, the mailing address of
+        // an envelope): where the line goes (`adv_place`); the lines after
+        // it that no longer fit go to the next page, as 6.2 does (measured:
+        // a 13-line address on a COM 10 envelope breaks after its 10th
+        // line); page.rs prints it there
+        let adv_hi = |page_h: i32| NEST_BOTTOM.with(|b| b.get()).unwrap_or(page_h - bottom);
+        let span = match (cols || vrow_tbl[v].is_some(), &line_ids[..]) {
+            (false, &[li]) => Some((l.lines[li].start, l.lines[li].end)),
+            _ => None,
+        };
+        // (never so low that the line's foot is off the paper)
+        let place = |y: i32, page_h: i32| span.and_then(|(s, e)| adv_place(&doc.els, s, e, y, NEST_TOP.with(|t| t.get()).unwrap_or(top), adv_hi(page_h).min(page_h - height)));
+        let mut adv = place(y, page_h);
+        if let Some((t, _)) = &adv {
+            y = *t;
+        }
+        // (the last line of the document, with no return after it, is
+        // never moved to the next page by its advance: 5.1 leaves it in the
+        // bottom margin, measured) — as long as it is on the paper
+        let adv_stays = adv.is_some() && line_ids.iter().all(|&li| l.lines[li].term == LineEnd::Eof) && adv.as_ref().map_or(y, |a| adv_low(a.0, &a.1)) + height <= page_h;
         if first_on_page {
-            foot.start_page(body_bottom(&hf, page, bottom, page_h) - y - height);
+            foot.start_page(body_bottom(&hf, page, top, bottom, page_h) - y - height);
         }
         // where the text of the page must end: above its footnotes, those
         // of this row included — whole, or as much of the last one as must
         // stay with its reference
         let limit = {
-            let room = body_bottom(&hf, page, bottom, page_h) - foot.h;
+            let room = body_bottom(&hf, page, top, bottom, page_h) - foot.h;
             let sep = if foot.h == 0 { NOTE_SEP } else { 0 };
             if cols {
                 room - if row_notes.is_empty() { 0 } else { sep + row_notes.iter().map(|x| foot.whole(x.0)).sum::<i32>() }
@@ -2455,7 +2912,37 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                 room
             }
         };
-        let overflow = y + height > limit;
+        // (cells and parallel columns: where each of the row's lines would
+        // go after the advances made in its cell so far; one that would
+        // end below the text area breaks the page as a line does)
+        let group_low = |y: i32, adv_off: &std::collections::HashMap<i32, i32>, l: &Layout| -> i32 {
+            let mut low = i32::MIN;
+            if adv_group.is_none() {
+                return low;
+            }
+            for &li in &line_ids {
+                let key = match l.line_col.get(li).copied().flatten() {
+                    Some(c) if vrow_tbl[v].is_none() => c.col as i32,
+                    _ => l.lines[li].right,
+                };
+                let h = l.lines[li].height;
+                let base = y + pad.0 + adv_off.get(&key).copied().unwrap_or(0);
+                match adv_place(&doc.els, l.lines[li].start, l.lines[li].end, base, top, adv_hi(page_h).min(page_h - h)) {
+                    Some((t, moves)) => low = low.max(adv_low(t, &moves) + h),
+                    None if adv_off.contains_key(&key) => low = low.max(base + h),
+                    None => {}
+                }
+            }
+            low
+        };
+        let in_group = group_low(y, &adv_off, l) > limit;
+        if in_group && !first_on_page && adv_group_v > page_first_v && adv_group_v < v && !forced.contains(&adv_group_v) && flow.is_none() {
+            // (the whole row to the next page, as 5.1 moves a row with an
+            // advanced cell, measured: x6celladv)
+            return Some(adv_group_v);
+        }
+        // (a line with advances: its lowest text must fit, not only the last)
+        let overflow = (adv.as_ref().map_or(y, |a| adv_low(a.0, &a.1)) + height > limit || in_group) && !adv_stays;
         if overflow && !first_on_page && flow.is_none() {
             // keep-together rows: break before the first of them instead
             let mut b = v;
@@ -2468,6 +2955,20 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
         }
         let mut brk = (overflow || forced.contains(&v)) && !first_on_page;
         crate::columns::paginate_row(l, &line_ids, &mut flow, &mut y, height, limit, first_on_page, &mut brk);
+        // (a line of newspaper columns: from where its column put it)
+        let news_span = match (&flow, &line_ids[..]) {
+            (Some(_), &[li]) if l.line_col.get(li).copied().flatten().is_some_and(|c| l.col_blocks[c.block].kind.newspaper()) => Some((l.lines[li].start, l.lines[li].end)),
+            _ => None,
+        };
+        // (in newspaper columns an advance takes the line no lower than the
+        // foot of the column)
+        let news_hi = |page_h: i32| adv_hi(page_h).min(limit - height).min(page_h - height);
+        if let (Some((s, e)), false) = (news_span, brk) {
+            adv = adv_place(&doc.els, s, e, y, top, news_hi(page_h));
+            if let Some((t, _)) = &adv {
+                y = *t;
+            }
+        }
         if brk {
             drows.push(DRow::Break(PageBreak::Soft));
             // mark on the last line before this row (for Reveal Codes [SPg])
@@ -2482,13 +2983,26 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             page += 1;
             foot.new_page();
             page_h = crate::fmtlayout::paper_height(init, &paper);
-            y = body_top(&hf, page, top);
+            y = body_top(&hf, page, top, bottom, page_h);
             page_hf.push(snap(&hf));
             if let Some(f) = flow.as_mut() {
                 f.new_page(y);
             }
             page_paper.push(paper.clone());
-            foot.start_page(body_bottom(&hf, page, bottom, page_h) - y - height);
+            // (on the new page the advance is made again: 5.1 puts the
+            // line at its place there, measured)
+            adv = match news_span {
+                Some((s, e)) => adv_place(&doc.els, s, e, y, top, news_hi(page_h)),
+                None => place(y, page_h),
+            };
+            // (a row of cells or columns going on on the new page: from
+            // its top, the advances made on the last page forgotten)
+            adv_off.clear();
+            adv_bottom = i32::MIN;
+            if let Some((t, _)) = &adv {
+                y = *t;
+            }
+            foot.start_page(body_bottom(&hf, page, top, bottom, page_h) - y - height);
         }
         if first_on_page || vrow_page.get(v.wrapping_sub(1)).is_some_and(|p| *p != page) {
             page_first_v = v;
@@ -2515,7 +3029,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                     // the header rows, too
                     let last = if border.is_some() { end - 1 } else { end };
                     let h = vrow_y[last] + vrow_h[last] - vrow_y[first];
-                    let room = body_bottom(&hf, page, bottom, page_h) - foot.h - y;
+                    let room = body_bottom(&hf, page, top, bottom, page_h) - foot.h - y;
                     // (the header rows must stand on one page themselves
                     // and leave room for text below them)
                     if end < v && last > first && vrow_page[first] == vrow_page[last] && h > 0 && h + height <= room {
@@ -2552,7 +3066,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             } else if foot.full {
                 // (the rest of an earlier note fills the page)
                 foot.carry.extend(row_notes);
-            } else if let Some(f) = foot.fit(&row_notes, body_bottom(&hf, page, bottom, page_h) - foot.h - sep - y - height, true, false) {
+            } else if let Some(f) = foot.fit(&row_notes, body_bottom(&hf, page, top, bottom, page_h) - foot.h - sep - y - height, true, false) {
                 foot.add(f);
             }
         }
@@ -2575,17 +3089,53 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             line.page = page;
             line.y = y + pad.0;
             line.break_after = if line.term == LineEnd::HardPage && !hard_after_col(&l.line_col, li) { Some(PageBreak::Hard) } else { None };
+            line.adv = adv.as_ref().map(|a| a.1.iter().map(|&(k, t)| (k, t + pad.0)).collect()).unwrap_or_default();
         }
-        y += height;
+        if adv_group.is_some() {
+            // each line of the row from where its cell (column) went
+            for &li in &line_ids {
+                let key = match l.line_col.get(li).copied().flatten() {
+                    Some(c) if vrow_tbl[v].is_none() => c.col as i32,
+                    _ => l.lines[li].right,
+                };
+                let base = y + pad.0 + adv_off.get(&key).copied().unwrap_or(0);
+                let (s, e) = (l.lines[li].start, l.lines[li].end);
+                let line = &mut l.lines[li];
+                let h = line.height;
+                match adv_place(&doc.els, s, e, base, top, adv_hi(page_h).min(page_h - h)) {
+                    Some((t, moves)) => {
+                        let end = adv_end(t, &moves);
+                        line.y = t;
+                        line.adv = moves;
+                        adv_off.insert(key, end - (y + pad.0));
+                        adv_bottom = adv_bottom.max(end + line.height);
+                    }
+                    None => {
+                        line.y = base;
+                        if adv_off.contains_key(&key) {
+                            adv_bottom = adv_bottom.max(base + line.height);
+                        }
+                    }
+                }
+            }
+        }
+        y = adv.as_ref().map_or(y, |a| adv_end(a.0, &a.1)) + height;
         first_on_page = false;
         let col_page_break = crate::columns::placed(l, &line_ids, &mut flow, &mut y) && v + 1 < nv;
+        if col_page_break || hard_after && v + 1 < nv {
+            adv_off.clear();
+            adv_bottom = i32::MIN;
+        }
         if col_page_break {
             // [HPg] in the last newspaper column: next page
             drows.push(DRow::Break(PageBreak::Hard));
             page += 1;
             foot.new_page();
-            y = body_top(&hf, page, top);
+            page_h = crate::fmtlayout::paper_height(init, &paper);
+            y = body_top(&hf, page, top, bottom, page_h);
             page_hf.push(snap(&hf));
+            // (a page like every other: its paper, too)
+            page_paper.push(paper.clone());
             first_on_page = true;
             if let Some(f) = flow.as_mut() {
                 f.new_page(y);
@@ -2596,7 +3146,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             page += 1;
             foot.new_page();
             page_h = crate::fmtlayout::paper_height(init, &paper);
-            y = body_top(&hf, page, top);
+            y = body_top(&hf, page, top, bottom, page_h);
             page_hf.push(snap(&hf));
             page_paper.push(paper.clone());
             first_on_page = true;
@@ -2608,7 +3158,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
         foot.new_page();
         page_hf.push(snap(&hf));
         page_paper.push(paper.clone());
-        foot.start_page(body_bottom(&hf, page, bottom, page_h) - body_top(&hf, page, top));
+        foot.start_page(body_bottom(&hf, page, top, bottom, page_h) - body_top(&hf, page, top, bottom, page_h));
     }
     l.pages = page;
     l.page_hf = page_hf;
@@ -2904,5 +3454,229 @@ mod tests {
         let l = layout(&d, &MonoMetrics);
         let after = &l.lines[l.line_of(d.els.len() - 1)];
         assert_eq!((after.page, fmt_inches_raw(after.y)), (1, "2.35\"".to_string()));
+    }
+}
+
+/// Dot leaders as real 5.1 and 6.2 make them (round 2.0.10): measured on
+/// both with a PostScript printer, printed to a file (positions in 1/1200",
+/// as our WPU), and on their text screens.
+#[cfg(test)]
+mod leader_tests {
+    use super::*;
+    use crate::doc::{TabSet, TabStop};
+
+    /// Widths of Times Roman 12pt as the real programs print it (a space a
+    /// third of an em), WPU.
+    struct TimesLike;
+    impl Metrics for TimesLike {
+        fn width(&self, _f: &FontSpec, _s: u32, ch: char) -> i32 {
+            match ch {
+                '.' => 50,
+                ' ' => 67,
+                'A' | 'X' => 144,
+                'b' | 'y' | '1' | 'g' | 'h' | 'N' => 100,
+                'L' => 122,
+                'e' | 'z' | 'a' => 89,
+                'f' => 67,
+                't' | 'i' | 'l' => 55,
+                'W' => 189,
+                'm' => 156,
+                'R' => 133,
+                _ => 100,
+            }
+        }
+    }
+
+    /// `>` flush right with dot leader, `\t` a tab, `\n` a hard return.
+    fn doc_of(s: &str) -> Document {
+        let mut d = Document::new();
+        d.init.page_width = 10200;
+        d.init.justify = Justify::Left;
+        d.els = s
+            .chars()
+            .map(|c| match c {
+                '>' => El::Code(Code::FlushRightDot),
+                '\t' => El::Code(Code::Tab),
+                '\n' => El::Code(Code::HRt),
+                c => El::Ch(c),
+            })
+            .collect();
+        d
+    }
+
+    /// The printed dots of each line: (first x, number, distance).
+    fn printed(d: &Document, m: &dyn Metrics) -> Vec<Vec<(i32, usize, i32)>> {
+        let l = layout(d, m);
+        let pages = crate::page::build_pages(d, &l, m);
+        let mut ys: Vec<i32> = pages[0].runs.iter().map(|r| r.y).collect();
+        ys.dedup();
+        ys.iter()
+            .map(|y| pages[0].runs.iter().filter(|r| r.y == *y && !r.text.is_empty() && r.text.iter().all(|c| *c == '.')).map(|r| (r.x, r.text.len(), r.adv[0])).collect())
+            .collect()
+    }
+
+    /// The text screen of each line as a string from column 10 (1").
+    fn screen(d: &Document, on62: bool) -> Vec<String> {
+        crate::dlg::set(on62);
+        let l = layout(d, &MonoMetrics);
+        crate::dlg::set(false);
+        l.lines
+            .iter()
+            .map(|line| {
+                let mut row = vec![' '; 90];
+                for c in &line.cells {
+                    row[c.col as usize] = c.ch;
+                }
+                row[10..].iter().collect::<String>().trim_end().to_string()
+            })
+            .collect()
+    }
+
+    /// Courier 10 pitch, 1" margins: a dot and a blank, the dots on every
+    /// even tenth of an inch, the first a space behind the text, the last
+    /// a space before the text on the right.
+    #[test]
+    fn printed_like_the_real_programs_in_courier() {
+        crate::dlg::set(false);
+        let d = doc_of("Lefts>Righ\nAb>Xyz1\nLeft>Right\n");
+        assert_eq!(printed(&d, &MonoMetrics), [vec![(1920, 27, 240)], vec![(1680, 28, 240)], vec![(1920, 27, 240)]]);
+        // margins of 1.5": the dots counted from the margin (1.9", 2.1"...)
+        let mut d = doc_of("Ab>Xyz1\nLeft>Right\niil>W\n");
+        d.init.left = 1800;
+        assert_eq!(printed(&d, &MonoMetrics)[..3], [vec![(2280, 26, 240)], vec![(2520, 24, 240)], vec![(2280, 27, 240)]]);
+        // the same on the 6.2 screen
+        crate::dlg::set(true);
+        assert_eq!(printed(&doc_of("Ab>Xyz1\n"), &MonoMetrics)[0], [(1680, 28, 240)]);
+        crate::dlg::set(false);
+    }
+
+    /// A proportional font: the dots one dot and one space apart (117 WPU
+    /// in Times 12pt) from the left margin, also behind an indent.
+    #[test]
+    fn printed_like_the_real_programs_in_times() {
+        crate::dlg::set(false);
+        let d = doc_of("Ab>Xyz1\nLeft>Right\niil>W\nWWm>i\n");
+        assert_eq!(printed(&d, &TimesLike)[..4], [vec![(1551, 59, 117)], vec![(1668, 58, 117)], vec![(1434, 63, 117)], vec![(1902, 60, 117)]]);
+        let mut d = doc_of("Ab>X\n");
+        d.els.insert(0, El::Code(Code::Indent));
+        d.init.tabs = TabSet { stops: vec![TabStop { pos: 3600, kind: TabKind::Left, dot_leader: false }], relative: false };
+        assert_eq!(printed(&d, &TimesLike)[0], [(4008, 41, 117)]);
+    }
+
+    /// Tabs with dot leaders, left ones too (they printed and showed no dots
+    /// before): the same rule up to the tab stop or the text aligned on it.
+    #[test]
+    fn tab_leaders_left_right_centre() {
+        let mut d = doc_of("Na\tV\tR1\tC1\n");
+        let stop = |pos, kind| TabStop { pos, kind, dot_leader: true };
+        d.init.tabs = TabSet { stops: vec![stop(3600, TabKind::Left), stop(5400, TabKind::Right), stop(7200, TabKind::Center)], relative: false };
+        crate::dlg::set(false);
+        assert_eq!(printed(&d, &MonoMetrics)[0], [(1680, 8, 240), (3840, 5, 240), (5520, 6, 240)]);
+        assert_eq!(screen(&d, false)[0], "Na . . . . . . . . .V. . . . . . R1. . . . . . . C1");
+        assert_eq!(screen(&d, true)[0], "Na. . . . . . . . . V . . . . .  R1 . . . . . .  C1");
+        // Times: as printed by real 5.1
+        assert_eq!(printed(&d, &TimesLike)[0][0], (1551, 17, 117));
+    }
+
+    /// The text screens: 5.1 dots on odd columns up to the text after, 6.2
+    /// on even columns with a blank before the text after (1" margins).
+    #[test]
+    fn on_the_screen_of_each_interface() {
+        let d = doc_of("Left>Right\nLefts>Righ\nAb>Xyz1\n");
+        assert_eq!(
+            screen(&d, true)[..3],
+            ["Left. . . . . . . . . . . . . . . . . . . . . . . . . . . . Right", "Lefts . . . . . . . . . . . . . . . . . . . . . . . . . . .  Righ", "Ab. . . . . . . . . . . . . . . . . . . . . . . . . . . . .  Xyz1"]
+        );
+        assert_eq!(screen(&d, false)[..3], ["Left . . . . . . . . . . . . . . . . . . . . . . . . . . . .Right", "Lefts. . . . . . . . . . . . . . . . . . . . . . . . . . . . Righ", "Ab . . . . . . . . . . . . . . . . . . . . . . . . . . . . . Xyz1"]);
+        // 5.1, margins of 1.5": the odd columns of the screen still
+        let mut d = doc_of("Ab>Xyz1\n");
+        d.init.left = 1800;
+        assert_eq!(screen(&d, false)[0], "     Ab. . . . . . . . . . . . . . . . . . . . . . . . . . . Xyz1");
+    }
+
+    /// Spaces Between Dots (6.2's Character Format): 2 and 0, printed and
+    /// on the 6.2 screen as real 6.2 has them.
+    #[test]
+    fn spaces_between_dots() {
+        use crate::fmt::Fmt;
+        let with = |n: u8| {
+            let mut d = doc_of("Ab>Xyz1\nLeft>Right\niil>W\na>I I\n");
+            d.els.insert(0, El::Code(Code::Fmt(Fmt::DotLeader { ch: '.', spaces: n })));
+            d
+        };
+        crate::dlg::set(true);
+        assert_eq!(printed(&with(2), &MonoMetrics)[..4], [vec![(1560, 19, 360)], vec![(1920, 18, 360)], vec![(1920, 19, 360)], vec![(1560, 20, 360)]]);
+        assert_eq!(printed(&with(0), &MonoMetrics)[..4], [vec![(1560, 58, 120)], vec![(1800, 55, 120)], vec![(1680, 60, 120)], vec![(1440, 60, 120)]]);
+        crate::dlg::set(false);
+        assert_eq!(
+            screen(&with(2), true)[..4],
+            ["Ab.  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . Xyz1", "Left .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .   Right", "iil  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . W", "a .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  I I"]
+        );
+        assert_eq!(screen(&with(0), true)[0], "Ab...........................................................Xyz1");
+        // another character
+        let mut d = doc_of("Ab>Xyz1\n");
+        d.els.insert(0, El::Code(Code::Fmt(Fmt::DotLeader { ch: '-', spaces: 1 })));
+        assert!(screen(&d, false)[0].starts_with("Ab - - -"), "{:?}", screen(&d, false));
+    }
+
+    /// The editing screen of each interface: Alt-F6 twice, as in the real
+    /// programs; 6.2's Character Format shows 1 space between dots, or the
+    /// number of a [Dot Lead Char] code in force.
+    #[test]
+    fn editing_screen_and_character_format() {
+        use crate::keys::{Func, Input};
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        let shown = |wp: &crate::ui::Wp| {
+            let mut g = crate::grid::Grid::new(wp.cols, wp.rows, wp.theme.normal);
+            wp.draw(&mut g);
+            g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>().trim_end().to_string()).collect::<Vec<_>>().join("\n")
+        };
+        for on62 in [false, true] {
+            crate::dlg::set(on62);
+            let mut wp = crate::ui::Wp::new(80, 25);
+            if on62 {
+                wp.settings.interface = "62".into();
+            }
+            wp.ed().doc.init.page_width = 10200;
+            wp.ed().doc.init.justify = Justify::Left;
+            for c in "Ab".chars() {
+                wp.input(Input::Char(c));
+            }
+            wp.input(Input::Func(Func::FlushRight));
+            wp.input(Input::Func(Func::FlushRight));
+            for c in "Xyz1".chars() {
+                wp.input(Input::Char(c));
+            }
+            let s = shown(&wp);
+            let want = if on62 { "Ab. . . . . . . . . . . . . . . . . . . . . . . . . . . . .  Xyz1" } else { "Ab . . . . . . . . . . . . . . . . . . . . . . . . . . . . . Xyz1" };
+            assert!(s.lines().any(|l| l.trim_start() == want), "{on62}: {s}");
+            if on62 {
+                wp.input(Input::Func(Func::Format));
+                wp.input(Input::Char('6'));
+                let s = shown(&wp);
+                assert!(s.lines().any(|l| l.contains("Spaces Between Dots:    1")), "{s}");
+                wp.close_menus();
+                let at = wp.ed_ref().cursor;
+                wp.ed().doc.els.insert(at, El::Code(Code::Fmt(crate::fmt::Fmt::DotLeader { ch: '.', spaces: 2 })));
+                wp.ed().cursor = at + 1;
+                wp.ed().relayout();
+                wp.input(Input::Func(Func::Format));
+                wp.input(Input::Char('6'));
+                assert!(shown(&wp).lines().any(|l| l.contains("Spaces Between Dots:    2")), "{}", shown(&wp));
+            }
+        }
+        crate::dlg::set(false);
+    }
+
+    /// Center pressed twice in 5.1 (nothing before the dots on the line):
+    /// the dots start at the margin.  (Our flush right with leader at the
+    /// start of a line does the same.)
+    #[test]
+    fn nothing_before_the_dots() {
+        crate::dlg::set(false);
+        let d = doc_of(">X\n");
+        assert_eq!(printed(&d, &MonoMetrics)[0], [(1200, 32, 240)]);
+        assert_eq!(leader_dots(1200, 4920, 1200, (120, 120), 1, true), (1200, 15));
+        assert_eq!(leader_dots(1200, 4939, 1200, (50, 67), 1, true), (1200, 31));
     }
 }

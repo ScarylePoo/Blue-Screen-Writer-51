@@ -446,6 +446,7 @@ impl Writer {
             }
             Code::MarRel => c1(o, 0x80, (st.left - 600).max(0)),
             Code::Center => c1(o, 0xE0, (st.left + st.page_w - st.right) / 2),
+            Code::CenterDot => c1(o, 0xF0, (st.left + st.page_w - st.right) / 2),
             Code::FlushRight => c1(o, 0x60, st.page_w - st.right),
             Code::FlushRightDot => c1(o, 0x70, st.page_w - st.right),
             Code::HardSpace => o.push(0xA0),
@@ -609,7 +610,7 @@ impl Writer {
             Code::BoxNewNum(kind, n) => Pay::new(8).w(6, (((*n).clamp(1, 2047) - 1) << 5) as i32).put(o, 0xD3, 0x0C + kind.idx() as u8),
             Code::GLine(l) => {
                 let (w, h) = if l.vertical { (l.width, l.length) } else { (l.length, l.width) };
-                if l.pen != crate::linefill::Pen::default() || l.space != 0 {
+                if l.pen != crate::linefill::Pen::default() || l.space != 0 || l.space2.is_some() {
                     self.lose("line styles, colours and spacing of graphics lines (written as plain lines)");
                 }
                 Pay::new(121).b(6, l.valign << 2).b(7, l.halign).w(8, w).w(10, h).w(12, l.x).w(14, l.y).b(36, l.gray).w(44, 100).w(46, 100).put(o, 0xDA, if l.vertical { 6 } else { 5 });
@@ -1225,7 +1226,7 @@ fn paper(p: &crate::fmt::Paper, o: &mut Vec<u8>) {
         "Bond" => 2,
         "Letterhead" => 3,
         "Labels" => 4,
-        "Envelope" => 5,
+        t if t == "Envelope" || t.starts_with("Envelope (") => 5,
         "Transparency" => 6,
         "Cardstock" => 7,
         _ => 9,
@@ -1475,6 +1476,19 @@ pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
 mod tests {
     use super::*;
     use crate::wp5::read;
+
+    /// Review 2B 9: the paper of a 6.2 envelope (`Envelope (COM 10)`) is
+    /// written with the paper type Envelope (5), its name kept.
+    #[test]
+    fn an_envelope_paper_of_6_2_is_an_envelope() {
+        for (ty, want) in [("Envelope (COM 10)", 5u8), ("Envelope", 5), ("Card", 9)] {
+            let mut o = vec![];
+            paper(&crate::fmt::Paper { w: 11400, h: 4950, ty: ty.into(), labels: None }, &mut o);
+            let mut needle = vec![want, ty.len() as u8];
+            needle.extend(ty.bytes());
+            assert!(o.windows(needle.len()).any(|w| w == needle), "{ty}");
+        }
+    }
 
     fn c(x: Code) -> El {
         El::Code(x)

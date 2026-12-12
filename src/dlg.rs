@@ -156,7 +156,10 @@ pub fn frame(g: &mut Grid, x: usize, y: usize, w: usize, h: usize, title: &str) 
     let t: String = title.chars().filter(|&c| c != '~').collect();
     let t = t.trim().trim_end_matches(':').trim();
     if !t.is_empty() && t.chars().count() + 4 <= w {
-        let c = x + (w - t.chars().count() - 2) / 2;
+        // (as 6.2 centres it: half the box less half the title, each
+        // rounded down — measured on Graphics, Create Paragraph Border,
+        // Fill Style and Color, Customize Page Border, Shadow)
+        let c = x + (w / 2).saturating_sub(t.chars().count() / 2 + 1);
         g.put(c, y, ' ', BOX);
         let e = g.text(c + 1, y, t, MN);
         g.put(e, y, ' ', BOX);
@@ -629,9 +632,11 @@ const BANDS: [(&str, &[Band]); 9] = [
         "Graphics",
         &[(
             &[
-                Li('1', &[('1', "~Create..."), ('2', "~Edit..."), ('3', "~Numbering..."), ('4', "St~yles..."), ('5', "~Options...")]),
+                // (as in 6.2; Options of the boxes and the lines of one
+                // direction are in the boxes the groups open: B or L again)
+                Li('1', &[('1', "~Create..."), ('2', "~Edit..."), ('3', "~Numbering..."), ('4', "St~yles...")]),
                 Gap,
-                Li('2', &[('1', "Create ~Horizontal..."), ('2', "Create ~Vertical..."), ('3', "Edit H~orizontal..."), ('4', "Edit V~ertical..."), ('5', "St~yles...")]),
+                Li('2', &[('1', "~Create..."), ('2', "~Edit..."), ('3', "St~yles...")]),
             ],
             &[Li('3', &[('1', "~Paragraph..."), ('2', "P~age..."), ('3', "~Column..."), ('4', "~Styles...")]), Gap, It('4')],
         )],
@@ -1033,7 +1038,9 @@ const GROUPS: [(&str, &str); 13] = [
     ("Page Format", "137"),
     ("Margin Format", "246"),
     ("Document Format", "3467"),
-    ("Character Format", "1234V"),
+    // (V, this program's own, takes the blank line of 6.2 below 6: the box
+    // as tall as 6.2's, at its row)
+    ("Character Format", "12347"),
     ("Other Format", "249"),
     ("Environment", "57"),
     ("Mark", "13479"),
@@ -1593,4 +1600,58 @@ mod tests {
         let line: String = full.cells[r * full.cols..(r + 1) * full.cols].iter().map(|c| c.ch).collect();
         Err(format!("{} cells differ, first at row {r} col {}: {line}", bad.len(), bad[0] % full.cols))
     }
+}
+
+// ------------------------------------------------ the keys of a box (tests)
+
+/// The keys the items of a box answer to: for each item its label and
+/// its keys (its number or letter, and the letter marked in its label).
+/// A key that two items of one box answer to is a fault: only one of the
+/// two can be reached with it (`clashes`).
+#[cfg(test)]
+pub type Answers = Vec<(String, Vec<char>)>;
+
+#[cfg(test)]
+thread_local! {
+    /// The boxes drawn since the last `take_answers`: title, answers, and
+    /// the keys of the items that open another box.
+    static ANSWERS: std::cell::RefCell<Vec<(String, Answers, Vec<char>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// (tests) A box of the 6.2 interface was drawn: what its items answer
+/// to, and the keys of those that open another box (`subs`).
+#[cfg(test)]
+pub fn note_answers(title: &str, items: Answers, subs: Vec<char>) {
+    ANSWERS.with(|a| a.borrow_mut().push((title.to_string(), items, subs)));
+}
+
+/// (tests) The boxes noted since the last call, the last drawn last.
+#[cfg(test)]
+pub fn take_answers() -> Vec<(String, Answers, Vec<char>)> {
+    ANSWERS.with(|a| std::mem::take(&mut *a.borrow_mut()))
+}
+
+/// (tests) The keys of an item: `key`, and the letter after `~` in
+/// `label` when the label has one, both in lower case.
+#[cfg(test)]
+pub fn answer(key: char, label: &str) -> (String, Vec<char>) {
+    let mut keys = vec![key.to_ascii_lowercase()];
+    if let Some(m) = mnemonic(label).filter(|&m| m != keys[0]) {
+        keys.push(m);
+    }
+    (label.chars().filter(|&c| c != '~').collect(), keys)
+}
+
+/// (tests) The keys two items of a box answer to, as messages.
+#[cfg(test)]
+pub fn clashes(title: &str, items: &Answers) -> Vec<String> {
+    let mut out = vec![];
+    for (i, (a, ka)) in items.iter().enumerate() {
+        for (b, kb) in &items[i + 1..] {
+            for k in ka.iter().filter(|k| kb.contains(k)) {
+                out.push(format!("{title}: \"{a}\" and \"{b}\" both answer to {}", k.to_ascii_uppercase()));
+            }
+        }
+    }
+    out
 }

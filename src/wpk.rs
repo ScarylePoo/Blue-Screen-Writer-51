@@ -40,11 +40,14 @@ pub struct Keyboard {
     /// original keyboard).
     pub v6: bool,
     /// Keys of a 6.x keyboard whose command this program does not know:
-    /// they keep their usual action.
+    /// pressed, they say so (`notes`).
     pub unknown: Vec<String>,
     /// A keyboard of 6.x: the word of its key table for each key it
     /// redefines (?KeyPressed of such a key; PRESSKEY of it plays the key).
     pub words: HashMap<KeyIn, u16>,
+    /// Keys whose action this program does not carry out: pressed, the
+    /// key says so on the status line and does nothing else.
+    pub notes: HashMap<KeyIn, String>,
 }
 
 impl Keyboard {
@@ -103,6 +106,11 @@ impl Keyboard {
         let mut keys: Vec<&KeyIn> = self.words.iter().filter(|(_, v)| **v == w).map(|(k, _)| k).collect();
         keys.sort_by_key(|k| key_label(k));
         keys.first().and_then(|k| self.map.get(k))
+    }
+
+    /// What Help says of a key this keyboard gives no action (`notes`).
+    pub fn no_action(&self, k: KeyIn) -> Option<String> {
+        self.notes.contains_key(&k).then(|| format!("{}: the keyboard {} gives this key no action", key_label(&k), self.name))
     }
 
     /// What `k` does with this keyboard: its own action, or the usual one.
@@ -718,6 +726,7 @@ fn parse6(d: &[u8], name: &str) -> Result<Keyboard, String> {
                     // (a macro that cannot be read never keeps the keyboard from loading)
                     Some(m) => KeyAction::Macro6 { name, src: std::panic::catch_unwind(|| macro6_source(m)).unwrap_or_else(|_| Err("its compiled form cannot be read".into())) },
                     None => {
+                        kb.notes.insert(key, format!("ERROR: {label}: its macro {n} is missing from the keyboard {name}", name = kb.name));
                         kb.unknown.push(label);
                         continue;
                     }
@@ -726,6 +735,7 @@ fn parse6(d: &[u8], name: &str) -> Result<Keyboard, String> {
             v @ 0xFF00..=0xFFFE => match parts.texts.get(&((v & 0xFF) as u8)) {
                 Some(t) => KeyAction::Macro { name: format!("{label}: {t}"), body: t.chars().filter_map(crate::wpm::char_word).collect() },
                 None => {
+                    kb.notes.insert(key, format!("ERROR: {label}: its text is missing from the keyboard {}", kb.name));
                     kb.unknown.push(label);
                     continue;
                 }
@@ -734,11 +744,22 @@ fn parse6(d: &[u8], name: &str) -> Result<Keyboard, String> {
                 Some(Cmd6::Input(i)) => KeyAction::Input(i),
                 Some(Cmd6::Key(k)) => match crate::keys::default_map(k) {
                     Some(i) => KeyAction::Input(i),
-                    None => continue,
+                    None => {
+                        kb.notes.insert(key, format!("{label} ({}) does nothing here", word6_name(v)));
+                        kb.words.insert(key, v);
+                        continue;
+                    }
                 },
                 Some(Cmd6::Macro(c)) => KeyAction::Macro6 { name: if desc.is_empty() { c.to_string() } else { desc.clone() }, src: Ok(c.to_string()) },
-                Some(Cmd6::Nothing) => continue,
+                // (as in 6.2: an Alt+digit does nothing on the editing screen)
+                Some(Cmd6::Nothing) => {
+                    kb.notes.insert(key, format!("{label} ({}) does nothing on the editing screen", word6_name(v)));
+                    kb.words.insert(key, v);
+                    continue;
+                }
                 None => {
+                    kb.notes.insert(key, format!("ERROR: {label}: the command {} of the keyboard is not available in this program", word6_name(v)));
+                    kb.words.insert(key, v);
                     kb.unknown.push(format!("{label} ({})", word6_name(v)));
                     continue;
                 }
@@ -752,6 +773,12 @@ fn parse6(d: &[u8], name: &str) -> Result<Keyboard, String> {
             kb.descriptions.insert(id, desc);
         }
         kb.words.insert(key, e.value);
+        // (two places of the table can give one key, the keypad and the grey
+        // cursor keys: one with an action wins over one without)
+        if kb.notes.remove(&key).is_some() {
+            let label = key_label(&key);
+            kb.unknown.retain(|u| *u != label && !u.starts_with(&format!("{label} (")));
+        }
         kb.map.insert(key, action);
     }
     Ok(kb)
@@ -1099,6 +1126,15 @@ fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// the user.
 pub fn save_keyboard(path: &Path, defs: &[KeyDef], v6: bool, base: Option<&[u8]>) -> Result<Option<String>, String> {
     if !v6 {
+        // (the file numbers its key macros with one byte and gives each a
+        // length of two bytes)
+        let long: Vec<&KeyDef> = defs.iter().filter(|d| d.simple().is_none()).collect();
+        if long.len() > 255 {
+            return Err(format!("a keyboard of 5.1 holds at most 255 keys with a macro, this one has {}", long.len()));
+        }
+        if let Some(d) = long.iter().find(|d| d.words.len() > 30_000) {
+            return Err(format!("the macro of {} is too long for a keyboard of 5.1", key_label(&d.key)));
+        }
         replace_file(path, &encode(defs))?;
         return Ok(None);
     }
@@ -1143,6 +1179,20 @@ impl KeyDef {
             _ => None,
         }
     }
+}
+
+/// Has the key table of a keyboard file (of 5.1, or of 6.x: `v6`) a place
+/// for `key`?  The PC gives Shift with a cursor key the code of the key
+/// alone, so Shift-Right, for one, has none.
+pub fn storable(key: &KeyIn, v6: bool) -> bool {
+    let t = if v6 { default62() } else { default_table() };
+    table_entries(&t).into_iter().any(|e| slot_key(e.slot).as_ref() == Some(key))
+}
+
+/// What the keyboard editor says for a key a keyboard file cannot hold.
+pub fn not_storable(key: &KeyIn) -> String {
+    let sel = if key.m.shift && matches!(key.k, K::Left | K::Right | K::Up | K::Down | K::Home | K::End | K::PgUp | K::PgDn) { " (Shift with a cursor key selects text with every keyboard)" } else { "" };
+    format!("ERROR: {} cannot be put in a keyboard file -- its key table has no place for it{sel}", key_label(key))
 }
 
 /// The action word the original keyboard gives `key`.
@@ -1205,6 +1255,8 @@ pub fn encode(defs: &[KeyDef]) -> Vec<u8> {
     for d in defs {
         let value = match d.simple() {
             Some(v) => v,
+            // (more than 255 cannot be numbered: save_keyboard refuses them)
+            None if macros.len() >= 255 => continue,
             None => {
                 let n = macros.len() as u8 + 1;
                 macros.push((n, d.words.clone()));
@@ -1442,6 +1494,27 @@ pub(crate) mod tests {
         2 + 2 * (scan as usize - 0x0F)
     }
 
+    /// Two places of the table that give one key (keypad and grey cursor
+    /// key): the one with an action wins over one without, whichever
+    /// comes first; the key is then not listed as lacking.
+    #[test]
+    fn a_key_with_an_action_wins_over_its_twin_without_one() {
+        let lacking = (0xE000u16..=0xEFFF).find(|&v| word_action(v).is_none() && cmd6(v).is_none() && !word6_name(v).starts_with("Command ")).unwrap();
+        let es = table_entries(&default62());
+        let (a, b) = es.iter().enumerate().find_map(|(i, a)| es[i + 1..].iter().find(|b| slot_key(b.slot).is_some() && slot_key(b.slot) == slot_key(a.slot)).map(|b| (a, b))).expect("two places for one key");
+        let key = slot_key(a.slot).unwrap();
+        let kb = parse(&v6_file(&[(a.off, lacking), (b.off, 0x0078)], &[], &[], &[]), "TWIN.WPK").unwrap();
+        assert!(matches!(kb.map.get(&key), Some(KeyAction::Input(Input::Char('x')))), "{:?}", kb.map.get(&key));
+        assert!(!kb.notes.contains_key(&key) && kb.no_action(key).is_none(), "{:?}", kb.notes);
+        assert!(kb.unknown.is_empty(), "{:?}", kb.unknown);
+        // the other way round: the first has the action, the second is not read
+        let kb = parse(&v6_file(&[(a.off, 0x0078), (b.off, lacking)], &[], &[], &[]), "TWIN.WPK").unwrap();
+        assert!(matches!(kb.map.get(&key), Some(KeyAction::Input(Input::Char('x')))) && kb.notes.is_empty());
+        // alone, the key says so, and Help says the keyboard gives it no action
+        let kb = parse(&v6_file(&[(a.off, lacking)], &[], &[], &[]), "TWIN.WPK").unwrap();
+        assert!(kb.notes.contains_key(&key) && kb.no_action(key).is_some_and(|m| m.contains("TWIN.WPK") && m.contains("no action")));
+    }
+
     #[test]
     fn a_keyboard_of_6_x_is_read() {
         let altk = KeyIn { k: K::Char('k'), m: Mods { alt: true, ..Default::default() } };
@@ -1457,8 +1530,10 @@ pub(crate) mod tests {
         assert!(matches!(kb.map.get(&key(K::F(9))), Some(KeyAction::Macro { body, .. }) if body.len() == 5));
         assert!(matches!(kb.map.get(&key(K::F(5))), Some(KeyAction::Input(Input::Func(Func::Other(crate::keys::K62_TAB_SET))))));
         assert!(matches!(kb.map.get(&KeyIn { k: K::Char('q'), m: Mods { alt: true, ..Default::default() } }), Some(KeyAction::Input(Input::Char('x')))));
-        // a command this program does not know: named, the key keeps its action
+        // a command this program does not know: named, and pressed the key says so
         assert_eq!(kb.unknown, vec!["F10 (Command FFE)".to_string()]);
+        assert!(kb.notes.get(&key(K::F(10))).is_some_and(|n| n.contains("Command FFE") && n.contains("not available")), "{:?}", kb.notes);
+        assert!(kb.notes.get(&key(K::F(6))).is_some_and(|n| n.contains("Alt+2") && n.contains("does nothing")), "{:?}", kb.notes);
         // commands by their number: Go To as our Go To key, Hard Page
         // Break played as a command of a macro; Ctrl-P of 6.2 by its other number
         assert_eq!(command6(0xE2D6), Some(Input::Func(Func::CtrlLetter('P'))));

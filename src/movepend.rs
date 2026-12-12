@@ -45,7 +45,7 @@ pub fn key(wp: &mut Wp, i: &Input) -> bool {
             wp.message = None;
             match w {
                 What::Block => {
-                    if let Some(c) = wp.block_buffer.clone() {
+                    if let Some(c) = crate::carry::block_for(wp) {
                         wp.ed().insert_els(&c);
                     }
                     wp.after_edit();

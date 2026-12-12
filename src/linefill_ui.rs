@@ -51,7 +51,14 @@ impl<T: Copy + 'static> Screen for Picker<T> {
         }
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
-        self.form.draw(wp, g)
+        self.form.draw(wp, g);
+        // (a style in use not deleted: the 5.1 screen says so on its
+        // bottom line, until the next key, as the 6.2 box on the status line)
+        if self.form.full_screen() && wp.message.as_deref() == Some(crate::border62::STYLE_IN_USE) && g.rows > 0 {
+            let r = g.rows - 1;
+            g.fill_row(r, 0, g.cols, ' ', wp.theme.normal);
+            g.text(0, r, crate::border62::STYLE_IN_USE, wp.theme.normal);
+        }
     }
 }
 
@@ -455,7 +462,7 @@ pub fn deco_screen(_wp: &Wp, title: &str, cur: Deco, done: Done<Deco>) -> Box<dy
             0 => String::new(),
             n => n.to_string(),
         }]),
-        edit: Edit::Sub(Rc::new(move |_| named_screen("Border Styles of the Document", a.clone(), |d| d.deco_defs.iter().map(|x| x.0.clone()).collect(), set_deco_def, |d, k| drop(d.deco_defs.remove(k))))),
+        edit: Edit::Sub(Rc::new(move |_| border_named_screen("Border Styles of the Document", a.clone()))),
     });
     let (a, b) = (s(), s());
     items.push(Item {
@@ -629,7 +636,53 @@ pub fn border_style_list(wp: &Wp, st: Rc<RefCell<Deco>>) -> Box<dyn Screen> {
 /// 1 saves the value being edited under a name (an existing name is
 /// replaced, and what used that style follows), 2 deletes one.  To
 /// edit a style: choose it, change it, save it under its name again.
-pub(crate) fn named_screen<T: Copy + 'static>(title: &str, st: Rc<RefCell<T>>, names: fn(&crate::doc::Document) -> Vec<String>, save: fn(&mut crate::doc::Document, &str, T), del: fn(&mut crate::doc::Document, usize)) -> Box<dyn Screen> {
+/// What a value being edited becomes once saved under a name: a border
+/// uses the style now (it follows when the style changes), a fill is as
+/// it was.
+pub(crate) trait Named {
+    fn named(self, _name: &str) -> Self;
+}
+
+impl Named for Deco {
+    fn named(self, name: &str) -> Deco {
+        Deco { style: Some(style_ref(name)), ..self.look() }
+    }
+}
+
+impl Named for Fill {
+    fn named(self, _name: &str) -> Fill {
+        self
+    }
+}
+
+pub(crate) fn named_screen<T: Copy + Named + 'static>(title: &str, st: Rc<RefCell<T>>, names: fn(&crate::doc::Document) -> Vec<String>, save: fn(&mut crate::doc::Document, &str, T), del: fn(&mut crate::doc::Document, usize)) -> Box<dyn Screen> {
+    named_screen_with(title, st, names, save, Rc::new(move |wp: &mut Wp, k: usize| {
+        wp.ed().snapshot();
+        crate::border62::each_doc(wp, |d| del(d, k));
+        wp.after_edit();
+    }))
+}
+
+/// `named_screen` for the border styles of the document: Delete goes the
+/// way of the Border Styles list of 6.2 (`border62::defs_event`): one in
+/// use is refused, another is deleted after the question.
+pub(crate) fn border_named_screen(title: &str, st: Rc<RefCell<Deco>>) -> Box<dyn Screen> {
+    named_screen_with(title, st, |d| d.deco_defs.iter().map(|x| x.0.clone()).collect(), set_deco_def, Rc::new(|wp: &mut Wp, k: usize| {
+        let Some(name) = wp.ed_ref().doc.deco_defs.get(k).map(|x| x.0.clone()) else { return };
+        if crate::border62::deco_used(wp, &name) {
+            wp.flash(crate::border62::STYLE_IN_USE);
+            return;
+        }
+        wp.push(crate::screens::YesNo::new(&format!("Delete: {name}?"), false, move |wp, yes| {
+            if yes {
+                crate::border62::defs_event(wp, crate::linefill::DefEvent::DecoDeleted(name.clone()));
+            }
+            None
+        }));
+    }))
+}
+
+fn named_screen_with<T: Copy + Named + 'static>(title: &str, st: Rc<RefCell<T>>, names: fn(&crate::doc::Document) -> Vec<String>, save: fn(&mut crate::doc::Document, &str, T), del: Rc<dyn Fn(&mut Wp, usize)>) -> Box<dyn Screen> {
     let items = vec![
         Item {
             key: '1',
@@ -638,10 +691,11 @@ pub(crate) fn named_screen<T: Copy + 'static>(title: &str, st: Rc<RefCell<T>>, n
             edit: Edit::Fields(Rc::new(move |wp, v| {
                 if let Some(n) = v.first().map(|t| t.trim()).filter(|t| !t.is_empty()) {
                     let val = *st.borrow();
-                    let e = wp.ed();
-                    e.snapshot();
-                    save(&mut e.doc, n, val);
-                    e.dirty();
+                    wp.ed().snapshot();
+                    // (in every text of the document: from inside a note
+                    // the borders of the text below follow too)
+                    crate::border62::each_doc(wp, |d| save(d, n, val));
+                    *st.borrow_mut() = val.named(n);
                     wp.after_edit();
                 }
             })),
@@ -651,13 +705,10 @@ pub(crate) fn named_screen<T: Copy + 'static>(title: &str, st: Rc<RefCell<T>>, n
             labels: vec!["~Delete"],
             value: Rc::new(move |wp| vec![names(&wp.ed_ref().doc).join(", ")]),
             edit: Edit::Sub(Rc::new(move |wp| {
+                let del = del.clone();
                 list_screen("Delete Style", names(&wp.ed_ref().doc), 0, Rc::new(move |wp, k| {
-                    let e = wp.ed();
-                    if k < names(&e.doc).len() {
-                        e.snapshot();
-                        del(&mut e.doc, k);
-                        e.dirty();
-                        wp.after_edit();
+                    if k < names(&wp.ed_ref().doc).len() {
+                        del(wp, k);
                     }
                 }))
             })),
@@ -690,42 +741,50 @@ fn pattern_text(d: &LineDef) -> String {
 /// Put a line style into the document's list: a new one (`at` None; its
 /// number comes back) or in place of one.
 pub fn set_line_def(wp: &mut Wp, at: Option<usize>, d: LineDef) -> usize {
-    let e = wp.ed();
-    e.snapshot();
-    let k = match at.filter(|k| *k < e.doc.line_defs.len()) {
-        Some(k) => {
-            e.doc.line_defs[k] = d;
-            k
+    let n = wp.ed_ref().doc.line_defs.len();
+    let k = at.filter(|k| *k < n).unwrap_or(n);
+    // (in every text of the document: a note's editor and the text below)
+    crate::border62::each_doc(wp, |doc| {
+        if k < doc.line_defs.len() {
+            doc.line_defs[k] = d.clone();
+        } else {
+            doc.line_defs.push(d.clone());
         }
-        None => {
-            e.doc.line_defs.push(d);
-            e.doc.line_defs.len() - 1
-        }
-    };
-    e.dirty();
+    });
     wp.after_edit();
     k
 }
 
 /// Take a line style out of the document's list: lines of that style
-/// become single lines, the styles behind it keep their lines.
+/// become single lines, the styles behind it keep their lines (their
+/// numbers move down by one: in every text of the document, its Initial
+/// Codes, tables, boxes and its border and box styles alike, also from
+/// inside a note).  Not a step of Undo; the earlier steps and Undelete
+/// are dropped, a block kept aside and the clipboard renumbered
+/// (`border62::defs_event`): nothing may bring back the old numbers.
 pub fn delete_line_def(wp: &mut Wp, k: usize) {
-    let e = wp.ed();
-    if k >= e.doc.line_defs.len() {
+    if k >= wp.ed_ref().doc.line_defs.len() {
         return;
     }
-    e.snapshot();
-    e.doc.line_defs.remove(k);
-    let gone = USER + k as u8;
-    crate::linefill::each_pen(&mut e.doc, &mut |p: &mut Pen| {
-        if p.style == gone {
-            p.style = SINGLE;
-        } else if p.style > gone {
-            p.style -= 1;
+    crate::border62::defs_event(wp, crate::linefill::DefEvent::LineDeleted(k));
+}
+
+/// Delete line style `k` from a list (Graphics, Line Styles, Delete, both
+/// interfaces): one in use is refused, as the Line Styles list of a
+/// border box does (Delete dim there); another is deleted after the
+/// question 6.2 asks there ("Delete: name?", No as it opens).
+pub fn ask_delete_line_def(wp: &mut Wp, k: usize) {
+    let Some(name) = wp.ed_ref().doc.line_defs.get(k).map(|d| d.name.clone()) else { return };
+    if k >= 200 || crate::border62::line_used(wp, USER + k as u8) {
+        wp.flash(crate::border62::STYLE_IN_USE);
+        return;
+    }
+    wp.push(crate::screens::YesNo::new(&format!("Delete: {name}?"), false, move |wp, yes| {
+        if yes {
+            delete_line_def(wp, k);
         }
-    });
-    e.dirty();
-    wp.after_edit();
+        None
+    }));
 }
 
 /// Create or edit a line style of the document: 1 its name, 2 its
@@ -734,6 +793,16 @@ pub fn delete_line_def(wp: &mut Wp, k: usize) {
 pub fn line_def_screen(wp: &Wp, at: Option<usize>) -> Box<dyn Screen> {
     let defs = &wp.ed_ref().doc.line_defs;
     let cur = at.and_then(|k| defs.get(k).cloned()).unwrap_or_else(|| LineDef { name: format!("Line Style {}", defs.len() + 1), pattern: vec![], width: 16 });
+    def_screen(cur, at)
+}
+
+/// Create Line Style for a new style named `name` (6.2: the name is
+/// asked first, New Line Style Name).
+pub fn line_def_screen_named(_wp: &Wp, name: String) -> Box<dyn Screen> {
+    def_screen(LineDef { name, pattern: vec![], width: 16 }, None)
+}
+
+fn def_screen(cur: LineDef, at: Option<usize>) -> Box<dyn Screen> {
     let st = Rc::new(RefCell::new(cur));
     let s = || st.clone();
     let (s1, s2, s3, s4, s5, s6, s7, s8) = (s(), s(), s(), s(), s(), s(), s(), s());
@@ -807,9 +876,15 @@ impl Screen for DefForm {
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match self.form.input(wp, i) {
-            Outcome::Close | Outcome::CloseAll => {
+            o @ (Outcome::Close | Outcome::CloseAll) => {
                 if !matches!(i, Input::Func(Func::Cancel | Func::Esc)) {
                     let d = self.st.borrow().clone();
+                    // (the name of another line style: refused, as 6.2
+                    // does, and the box stays to change it)
+                    if wp.ed_ref().doc.line_defs.iter().enumerate().any(|(j, x)| Some(j) != self.at && x.name.trim().eq_ignore_ascii_case(d.name.trim())) {
+                        wp.flash(crate::border62::NAME_TAKEN);
+                        return if matches!(o, Outcome::CloseAll) { Outcome::Close } else { Outcome::Keep };
+                    }
                     set_line_def(wp, self.at, d);
                 }
                 Outcome::Close
@@ -851,7 +926,7 @@ pub fn line_styles_screen(_wp: &Wp) -> Box<dyn Screen> {
             key: '3',
             labels: vec!["~Delete"],
             value: Rc::new(|_| vec![]),
-            edit: Edit::Sub(Rc::new(move |wp| list_screen("Delete Line Style", names(wp), 0, Rc::new(delete_line_def)))),
+            edit: Edit::Sub(Rc::new(move |wp| list_screen("Delete Line Style", names(wp), 0, Rc::new(ask_delete_line_def)))),
         },
     ];
     Form::new("Line Styles", items)
@@ -1061,16 +1136,26 @@ mod tests {
         enter(&mut wp);
         assert_eq!(wp.ed_ref().doc.line_defs[1], LineDef { name: "Line Style 2".into(), pattern: vec![120, 60], width: 16 });
         assert!(shown(&wp).contains("2: Rail, Line Style 2"), "{}", shown(&wp));
-        // lines that use them; deleting the first moves the second
+        // lines that use them: a style in use is not deleted (as in the
+        // list of a border box; review 5B, 5)
         use crate::doc::{Code, El};
         let line = |style: u8| El::Code(Code::GLine(crate::gfx::GLine { pen: Pen::of(style), ..crate::gfx::GLine::new(false, 0) }));
         wp.ed().doc.els = vec![line(USER), line(USER + 1), line(DASHED)];
         keys(&mut wp, "31");
+        assert_eq!(wp.message.as_deref(), Some(crate::border62::STYLE_IN_USE));
+        assert_eq!(wp.ed_ref().doc.line_defs.len(), 2);
+        // one not in use: asked first; deleting it moves the second
+        wp.ed().doc.els = vec![line(USER + 1), line(DASHED)];
+        keys(&mut wp, "31");
+        assert!(shown(&wp).contains("Delete: Rail?"), "{}", shown(&wp));
+        keys(&mut wp, "n");
+        assert_eq!(wp.ed_ref().doc.line_defs.len(), 2);
+        keys(&mut wp, "31y");
         let styles: Vec<u8> = wp.ed_ref().doc.els.iter().filter_map(|e| match e {
             El::Code(Code::GLine(l)) => Some(l.pen.style),
             _ => None,
         }).collect();
-        assert_eq!(styles, [SINGLE, USER, DASHED]);
+        assert_eq!(styles, [USER, DASHED]);
         assert_eq!(wp.ed_ref().doc.line_defs.len(), 1);
         // undo brings the style and the lines back
         wp.input(Input::Func(Func::Exit));

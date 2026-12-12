@@ -360,7 +360,15 @@ pub fn save_as(wp: &mut Wp, p: &std::path::Path, ext: &str, enc: Option<crate::e
                 }
             })
         }
-        _ => crate::fileio::save(p, &doc).map(|()| wp.flash(&format!("Saved {name}"))),
+        _ => crate::fileio::save(p, &doc).map(|()| {
+            // (RTF and OpenDocument have no Delay Codes)
+            let lost = crate::borders::format_losses(p, &doc);
+            if lost.is_empty() {
+                wp.flash(&format!("Saved {name}"));
+            } else {
+                wp.flash(&format!("Saved {name} — not kept: {}", lost.join(", ")));
+            }
+        }),
     };
     if let Err(e) = res {
         wp.flash(&format!("ERROR: Can't save file — {e}"));

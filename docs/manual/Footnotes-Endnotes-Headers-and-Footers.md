@@ -44,6 +44,8 @@ The note number appears in the text, and a code such as **[Footnote:#;[Note Num]
 
 ### The number in the note
 
+As in 5.1 and 6.2, Print (**Shift-F7**) does nothing on the editing screen of a footnote, endnote, header, footer or watermark (nor in a style's codes or a box's text); exit first to print or to see the page.
+
 On the editing screen the number is a code, **[Note Num]**, as in 5.1. Reveal Codes shows it, with the codes of the style around it. You can type text before it, or delete it: a note without [Note Num] prints no number. To put the number back, put the cursor where it belongs and press **Ctrl-F7**, then **1** (Footnote) or **2** (Endnote).
 
 A note that still starts with the style of the options follows the options: change *Style for Number in Note* later and the note changes with it. A note whose number part you changed keeps it as you typed it.

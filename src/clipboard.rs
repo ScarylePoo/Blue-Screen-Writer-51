@@ -4,6 +4,7 @@
 //! our own codes (if the clipboard still holds what we copied), then RTF,
 //! then plain text.
 
+use crate::carry::Origin;
 use crate::doc::*;
 use crate::ui::Wp;
 
@@ -11,8 +12,9 @@ pub const CLIP_PASTE: u16 = 0xC101;
 pub const CLIP_COPY: u16 = 0xC102;
 pub const CLIP_CUT: u16 = 0xC103;
 
-/// What was last copied from here: (plain text, exact elements).
-static LAST: std::sync::Mutex<Option<(String, Vec<El>)>> = std::sync::Mutex::new(None);
+/// What was last copied from here: (plain text, exact elements, the
+/// document they came from).
+static LAST: std::sync::Mutex<Option<(String, Vec<El>, Origin)>> = std::sync::Mutex::new(None);
 
 /// How often the system's clipboard was opened (never in a headless run
 /// or a test: see `private`).
@@ -25,14 +27,14 @@ fn private() -> bool {
 }
 
 type Mem = Option<(String, Option<String>)>;
-type Last = Option<(String, Vec<El>)>;
+type Last = Option<(String, Vec<El>, Origin)>;
 thread_local! {
     /// The private clipboard (one per thread: tests run side by side) and
     /// what was last copied to it.
     static PRIVATE: std::cell::RefCell<(Mem, Last)> = const { std::cell::RefCell::new((None, None)) };
 }
 
-fn set_last(l: (String, Vec<El>)) {
+fn set_last(l: (String, Vec<El>, Origin)) {
     if private() {
         PRIVATE.with(|p| p.borrow_mut().1 = Some(l));
     } else {
@@ -42,6 +44,22 @@ fn set_last(l: (String, Vec<El>)) {
 
 fn last() -> Last {
     if private() { PRIVATE.with(|p| p.borrow().1.clone()) } else { LAST.lock().unwrap().clone() }
+}
+
+/// What was last copied from here made to read as before after line
+/// style `k` of document `key` was deleted (its numbers move down): only
+/// if it came from that document.
+pub fn line_deleted(key: u64, k: usize) {
+    let f = |l: &mut Last| {
+        if let Some((_, els, o)) = l.as_mut() {
+            o.line_deleted(key, k, els);
+        }
+    };
+    if private() {
+        PRIVATE.with(|p| f(&mut p.borrow_mut().1));
+    } else {
+        f(&mut LAST.lock().unwrap_or_else(|e| e.into_inner()));
+    }
 }
 
 /// The clipboard in use: the system's, or the private one.
@@ -244,30 +262,46 @@ pub fn put_els(els: &[El], like: &Document) -> Result<(), String> {
     let rtf = crate::export::to_rtf(&d);
     let html = crate::export::to_html(&d);
     let frag = html.split_once("<body>\n").map(|(_, b)| b).and_then(|b| b.rsplit_once("</body>")).map(|(b, _)| b).unwrap_or(&html);
-    set_last((text.clone(), els.to_vec()));
+    set_last((text.clone(), els.to_vec(), Origin::of(like)));
     sys::set(&text, Some(&rtf), Some(&cf_html(frag)))
 }
 
 /// Elements to paste from the clipboard.
+#[cfg(test)]
 pub fn get_els() -> Result<Option<Vec<El>>, String> {
+    Ok(get_els_from()?.map(|x| x.0))
+}
+
+/// Elements to paste from the clipboard, made to fit the document in
+/// front (its line styles: `carry::bring`).
+pub fn get_els_here(wp: &Wp) -> Result<Option<Vec<El>>, String> {
+    Ok(get_els_from()?.map(|(mut els, o)| {
+        crate::carry::bring(&o, &wp.ed_ref().doc, &mut els);
+        els
+    }))
+}
+
+/// … with the document they came from (not known: key 0).
+fn get_els_from() -> Result<Option<(Vec<El>, Origin)>, String> {
     let c = sys::get_all()?;
-    if let (Some(t), Some((lt, els))) = (&c.text, &last()) {
+    if let (Some(t), Some((lt, els, o))) = (&c.text, &last()) {
         if t.replace("\r\n", "\n") == lt.replace("\r\n", "\n") {
-            return Ok(Some(els.clone()));
+            return Ok(Some((els.clone(), o.clone())));
         }
     }
     if let Some(r) = &c.rtf {
         if let Ok(d) = crate::rtf::read(r) {
+            let lines = d.line_defs;
             let mut els = d.els;
             // keep only text-level codes: page setup from another program
             // should not change this document
             els.retain(|e| !matches!(e, El::Code(Code::HeadFoot { .. })));
             if !els.is_empty() {
-                return Ok(Some(els));
+                return Ok(Some((els, Origin { key: 0, lines })));
             }
         }
     }
-    Ok(c.text.map(|t| Document::from_text(&t.replace("\r\n", "\n")).els))
+    Ok(c.text.map(|t| (Document::from_text(&t.replace("\r\n", "\n")).els, Origin::default())))
 }
 
 /// Block Move/Copy: also place the block on the Windows clipboard.
@@ -282,7 +316,7 @@ pub fn export_block(wp: &mut Wp, els: &[El]) {
 pub fn handle(wp: &mut Wp, code: u16) -> bool {
     match code {
         CLIP_PASTE => {
-            match get_els() {
+            match get_els_here(wp) {
                 Ok(Some(els)) => {
                     if wp.ed_ref().block_anchor.is_some() {
                         wp.ed().delete_block();

@@ -94,6 +94,7 @@ fn plain_format(e: &El) -> bool {
                 | Code::DblIndent
                 | Code::MarRel
                 | Code::Center
+                | Code::CenterDot
                 | Code::FlushRight
                 | Code::HardSpace
                 | Code::HardHyphen

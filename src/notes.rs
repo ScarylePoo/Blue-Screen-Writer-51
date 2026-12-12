@@ -241,6 +241,9 @@ pub fn foot_block(o: &NoteOpts, n: u32, els: &[El]) -> Vec<El> {
         v.push(El::Code(Code::LineSpacing(o.within)));
     }
     v.extend(with_number(o, &o.label(n), els));
+    // (no advance up or down in a note: it prints in the room the note
+    // takes at the foot of the page, never off the paper)
+    v.retain(|e| !matches!(e, El::Code(Code::Fmt(crate::fmt::Fmt::Adv(crate::fmt::Adv::Up | crate::fmt::Adv::Down | crate::fmt::Adv::ToLine, _)))));
     v
 }
 

@@ -319,16 +319,21 @@ pub struct DropOpt {
     pub pct: u8,
     /// The text keeps clear of the cap; off: it runs through it.
     pub wrap: bool,
+    /// 6.x Shift Text Left/Right: the text beside the cap moved this far
+    /// to the right (WPU; to the left when below 0).
+    pub shift: i32,
 }
 
 impl Default for DropOpt {
     fn default() -> Self {
-        DropOpt { chars: 1, font: String::new(), attrs: AttrSet(0), pct: 0, wrap: true }
+        DropOpt { chars: 1, font: String::new(), attrs: AttrSet(0), pct: 0, wrap: true, shift: 0 }
     }
 }
 
 impl DropOpt {
     pub const MAX_CHARS: u8 = 40;
+    /// The farthest Shift Text Left/Right moves the text (2").
+    pub const MAX_SHIFT: i32 = 2400;
     /// `2 Chars;Arial;Bold;50% in Margin;No Wrap` — what differs from the
     /// plain drop cap (`Default` when nothing does).
     pub fn text(&self) -> String {
@@ -347,6 +352,9 @@ impl DropOpt {
         }
         if !self.wrap {
             p.push("No Wrap".into());
+        }
+        if self.shift != 0 {
+            p.push(format!("Shift {} {}", if self.shift > 0 { "Right" } else { "Left" }, crate::doc::fmt_inches(self.shift.abs())));
         }
         if p.is_empty() { "Default".into() } else { p.join(";") }
     }
@@ -691,6 +699,8 @@ impl Fmt {
             Fmt::DecTab => "DT".into(),
             Fmt::ISRt => "IS".into(),
             Fmt::DropCap { lines, margin } => format!("DC;{lines};{}", b(*margin)),
+            // (the shift only when there is one: files of earlier versions stay as they were)
+            Fmt::DropCapOpt(o) if o.shift != 0 => format!("DO;{};{};{};{};{};{}", o.chars, esc(&o.font), o.attrs.0, o.pct, b(o.wrap), o.shift),
             Fmt::DropCapOpt(o) => format!("DO;{};{};{};{};{}", o.chars, esc(&o.font), o.attrs.0, o.pct, b(o.wrap)),
             Fmt::Subdivide(None) => "SD".into(),
             Fmt::Subdivide(Some((c, r))) => format!("SD;{c};{r}"),
@@ -799,7 +809,7 @@ impl Fmt {
             "DT" => Fmt::DecTab,
             "IS" => Fmt::ISRt,
             "DC" => Fmt::DropCap { lines: (u(1) as u8).clamp(2, 9), margin: b(2) },
-            "DO" => Fmt::DropCapOpt(Box::new(DropOpt { chars: u(1).min(DropOpt::MAX_CHARS as u32) as u8, font: g(2).into(), attrs: AttrSet(u(3)), pct: u(4).min(100) as u8, wrap: b(5) })),
+            "DO" => Fmt::DropCapOpt(Box::new(DropOpt { chars: u(1).min(DropOpt::MAX_CHARS as u32) as u8, font: g(2).into(), attrs: AttrSet(u(3)), pct: u(4).min(100) as u8, wrap: b(5), shift: n(6).clamp(-DropOpt::MAX_SHIFT, DropOpt::MAX_SHIFT) })),
             "SD" if p.len() < 3 => Fmt::Subdivide(None),
             "SD" => Fmt::Subdivide(Some((u(1).clamp(1, 32), u(2).clamp(1, 32)))),
             "DY" => Fmt::Delay(u(1), crate::stream::string_to_els(g(2))),

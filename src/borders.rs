@@ -201,18 +201,38 @@ pub fn vrow_pads(doc: &Document, l: &Layout) -> Option<Vec<(i32, i32)>> {
 pub fn page_borders(doc: &Document, l: &Layout) -> Vec<Option<Border>> {
     let n = l.pages.max(1) as usize;
     let mut cur = None;
+    // (a page border in a `[Delay]`: from the page it waits for, as the
+    // pages print it, pagex.rs; 6.2 puts one so for a page that begins
+    // inside a table)
+    let mut pending: Vec<(usize, Option<Border>)> = vec![];
     for e in &doc.initial_codes {
         if let Some(b) = page_code(e) {
             cur = b;
         }
+        if let Some((k, b)) = delayed_page(e) {
+            pending.push((k as usize, b));
+        }
     }
+    let take = |pending: &mut Vec<(usize, Option<Border>)>, cur: &mut Option<Border>, p: usize| {
+        pending.retain(|&(t, b)| {
+            if t <= p {
+                *cur = b;
+            }
+            t > p
+        });
+    };
+    take(&mut pending, &mut cur, 0);
     let mut out = vec![cur; n];
     let (mut scan, mut last) = (0usize, 0usize);
     for line in &l.lines {
         let p = (line.page.max(1) as usize - 1).min(n - 1);
         if p > last {
             // (pages without lines of their own keep what was in effect)
-            out[last + 1..p].fill(cur);
+            for q in last + 1..p {
+                take(&mut pending, &mut cur, q);
+                out[q] = cur;
+            }
+            take(&mut pending, &mut cur, p);
             last = p;
         }
         let end = line.end.min(doc.els.len());
@@ -220,12 +240,27 @@ pub fn page_borders(doc: &Document, l: &Layout) -> Vec<Option<Border>> {
             if let Some(b) = page_code(&doc.els[k]) {
                 cur = b;
             }
+            if let Some((d, b)) = delayed_page(&doc.els[k]) {
+                pending.push((p + d as usize, b));
+            }
         }
         scan = scan.max(end);
         out[p] = cur;
     }
-    out[(last + 1).min(n)..].fill(cur);
+    for q in (last + 1).min(n)..n {
+        take(&mut pending, &mut cur, q);
+        out[q] = cur;
+    }
     out
+}
+
+/// A `[Delay]` that holds a page border: how many pages it waits, and
+/// the border.
+fn delayed_page(e: &El) -> Option<(u32, Option<Border>)> {
+    match e {
+        El::Code(Code::Fmt(Fmt::Delay(n, els))) => els.iter().filter_map(page_code).last().map(|b| (*n, b)),
+        _ => None,
+    }
 }
 
 /// Page and paragraph borders as rules, their fills as gray areas behind
@@ -384,6 +419,13 @@ pub fn block_borders(doc: &Document, l: &Layout) -> Vec<Option<ColBorder>> {
 /// columns the cursor is in and of the ones turned on after them; outside
 /// columns, of the ones turned on from here.
 pub fn set_col(e: &mut Editor, b: Option<ColBorder>) {
+    set_col_at(e, b, false)
+}
+
+/// `set_col`; `here`: outside columns, at the cursor (the border made in
+/// the Columns box, which puts the column definition there); a code
+/// right in front of it is replaced.
+pub fn set_col_at(e: &mut Editor, b: Option<ColBorder>, here: bool) {
     let b = b.filter(|b| !b.b.is_empty());
     e.snapshot();
     let at = match col_region(&e.doc.els, e.cursor) {
@@ -391,15 +433,23 @@ pub fn set_col(e: &mut Editor, b: Option<ColBorder>) {
             remove_codes(e, a, z, |x| col_code(x).is_some());
             a
         }
-        None => {
-            // (a code right in front of the cursor is replaced)
+        None if here => {
             if e.cursor > 0 && e.doc.els.get(e.cursor - 1).and_then(col_code).is_some() {
                 e.doc.els.remove(e.cursor - 1);
                 e.cursor -= 1;
             }
             e.cursor
         }
+        None => {
+            // (at the start of the paragraph, as 6.2 puts it, never inside
+            // a word; one there already is replaced)
+            let a = para_start(&e.doc.els, e.cursor);
+            let z = para_end(&e.doc.els, e.cursor);
+            remove_codes(e, a, z, |x| col_code(x).is_some());
+            a
+        }
     };
+    let at = at.max(note_start(e));
     let before = e.doc.initial_codes.iter().chain(e.doc.els[..at.min(e.doc.els.len())].iter()).filter_map(col_code).last().flatten();
     if b != before {
         insert_at(e, at, Fmt::ColBorder(b));
@@ -429,6 +479,11 @@ pub fn col_form(wp: &Wp) -> Box<dyn Screen> {
 
 /// The Column Border box; `nested`: on top of the columns screen.
 pub fn col_form_in(wp: &Wp, nested: bool) -> Box<dyn Screen> {
+    // (the 6.2 interface: the box of 6.2, border62.rs; F7 there goes back
+    // to the box it came from)
+    if crate::dlg::on() {
+        return if nested { crate::border62::col_box_in_columns(wp) } else { crate::border62::col_box(wp) };
+    }
     let e = wp.ed_ref();
     let st = Rc::new(RefCell::new(col_border_at(&e.doc, &e.doc.els, e.cursor).unwrap_or_default()));
     let off = Rc::new(Cell::new(false));
@@ -697,7 +752,41 @@ fn remove_codes(e: &mut Editor, a: usize, mut b: usize, is: fn(&El) -> bool) -> 
     b
 }
 
-fn insert_at(e: &mut Editor, at: usize, c: Fmt) {
+/// In the text of a footnote or endnote: where a page or column border
+/// code may go at the earliest, behind the note's number (`[Note Num]`
+/// and the codes that end its look), as 2.0.9 put them; never behind the
+/// cursor.  0 elsewhere.  (A paragraph border goes to the start of the
+/// note, in front of the number, as in 2.0.9.)
+fn note_start(e: &Editor) -> usize {
+    if e.doc.note_label.is_empty() {
+        return 0;
+    }
+    let els = &e.doc.els;
+    let Some(k) = els.iter().position(crate::notes::is_num) else { return 0 };
+    let mut at = k + 1;
+    while matches!(els.get(at), Some(El::Code(Code::AttrOff(_)))) {
+        at += 1;
+    }
+    at.min(e.cursor)
+}
+
+/// A border as it goes into a code: it names a style of the document
+/// only while it looks like it.
+fn settle_code(e: &Editor, c: &mut Fmt) {
+    let settle = |b: &mut Border, doc: &crate::doc::Document| {
+        if let Some(d) = b.deco {
+            *b = Border::from_deco(crate::linefill::settled(doc, *d));
+        }
+    };
+    match c {
+        Fmt::ParaBorder(Some(b)) | Fmt::PageBorder(Some(b)) => settle(b, &e.doc),
+        Fmt::ColBorder(Some(cb)) => settle(&mut cb.b, &e.doc),
+        _ => {}
+    }
+}
+
+fn insert_at(e: &mut Editor, at: usize, mut c: Fmt) {
+    settle_code(e, &mut c);
     let at = at.min(e.doc.els.len());
     e.doc.els.insert(at, El::Code(Code::Fmt(c)));
     if e.cursor >= at {
@@ -730,6 +819,20 @@ pub fn set_para(e: &mut Editor, b: Option<Border>) {
     if b != before {
         insert_at(e, start, Fmt::ParaBorder(b));
     }
+    // (a code further on that now says what is in force already, as an
+    // Off behind Off, goes: it would do nothing)
+    let from = para_end(&e.doc.els, e.cursor.min(e.doc.els.len()));
+    loop {
+        let Some(k) = (from..e.doc.els.len()).find(|&k| para_code(&e.doc.els[k]).is_some()) else { break };
+        let now = state(e, k);
+        if para_code(&e.doc.els[k]) != Some(now) {
+            break;
+        }
+        e.doc.els.remove(k);
+        if e.cursor > k {
+            e.cursor -= 1;
+        }
+    }
     e.block_anchor = None;
     e.dirty();
 }
@@ -750,17 +853,136 @@ pub fn set_page(e: &mut Editor, b: Option<Border>) {
     let before = if p0 > 1 { states.get(p0 as usize - 2).copied().flatten() } else { e.doc.initial_codes.iter().filter_map(page_code).last().flatten() };
     let after = states.get(p1 as usize - 1).copied().flatten();
     let more = to < e.doc.els.len();
+    // A page that begins inside a table (measured on the real 6.2: it
+    // puts `[Delay]` with the border at the top of the page the table
+    // begins on, and the border shows from the page of the cursor on):
+    // the same here, never a code among the table's.
+    let top_of = |e: &Editor, p: u32| e.layout.lines.iter().find(|l| l.page == p).map_or(0, |l| l.start);
+    let mut wait = None;
+    if block.is_none() && crate::tables::table_at(&e.doc.els, from).is_some() {
+        let mut top = from;
+        let mut pg = p0;
+        while let Some(t) = crate::tables::table_at(&e.doc.els, top) {
+            let q = page_of(e, t.def);
+            if q >= pg {
+                break;
+            }
+            pg = q;
+            top = top_of(e, q);
+        }
+        if pg < p0 && crate::tables::table_at(&e.doc.els, top).is_none() {
+            wait = Some((top, p0 - pg));
+        }
+    }
     e.snapshot();
+    // (a page border waiting in a `[Delay]` for one of these pages: out
+    // of it, wherever the pages begin; the Delay's other codes stay)
+    let (from, to, a) = {
+        let gone = strip_delayed(e, p0, p1);
+        let before_k = |k: usize| gone.iter().filter(|g| **g < k).count();
+        (from - before_k(from), to - before_k(to), a - before_k(a))
+    };
+    // (a block whose start moves when codes in front of it go)
+    let a = a - e.doc.els[from.min(a)..a.min(e.doc.els.len())].iter().filter(|x| page_code(x).is_some()).count();
     let to = remove_codes(e, from, to, |x| page_code(x).is_some());
+    if let Some((_, n)) = wait {
+        e.dirty();
+        e.ensure_layout();
+        let top = (p0 > n).then(|| top_of(e, p0 - n)).unwrap_or(0);
+        let before = page_borders(&e.doc, &e.layout).get(p0 as usize - 2).copied().flatten();
+        if b != before {
+            let mut code = Fmt::PageBorder(b);
+            settle_code(e, &mut code);
+            // (into a Delay for that page that is there already, else a
+            // new one at the top of the page the table begins on)
+            let end = e.layout.lines.iter().rev().find(|l| l.page == p0 - n).map_or(top, |l| l.end).min(e.doc.els.len());
+            let held = (top..end).find(|&k| matches!(&e.doc.els[k], El::Code(Code::Fmt(Fmt::Delay(d, _))) if *d == n));
+            match held {
+                Some(k) => {
+                    if let El::Code(Code::Fmt(Fmt::Delay(_, els))) = &mut e.doc.els[k] {
+                        els.push(El::Code(Code::Fmt(code)));
+                    }
+                }
+                None => {
+                    e.doc.els.insert(top, El::Code(Code::Fmt(Fmt::Delay(n, vec![El::Code(Code::Fmt(code))]))));
+                    if e.cursor >= top {
+                        e.cursor += 1;
+                    }
+                }
+            }
+        }
+        e.block_anchor = None;
+        e.dirty();
+        return;
+    }
     if block.is_some() && more && after != b {
         insert_at(e, to, Fmt::PageBorder(after));
     }
+    // (at the top of the page, as 6.2 puts it, never inside a word)
     if b != before {
-        let at = if block.is_some() { a.min(to) } else { e.cursor };
-        insert_at(e, at, Fmt::PageBorder(b));
+        let at = if block.is_some() { a.min(to) } else { from.min(e.cursor) };
+        insert_at(e, at.max(note_start(e)), Fmt::PageBorder(b));
     }
     e.block_anchor = None;
     e.dirty();
+}
+
+/// What an RTF or OpenDocument file loses of the document (they have no
+/// Delay Codes: a page border waiting in a `[Delay]`, and any other code
+/// held there): for the save line.  Empty for other formats.
+pub fn format_losses(p: &std::path::Path, doc: &crate::doc::Document) -> Vec<&'static str> {
+    let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if !matches!(ext.as_str(), "rtf" | "odt" | "ott" | "fodt") {
+        return vec![];
+    }
+    let held = |f: fn(&El) -> bool| crate::linefill::any_code(doc, &|c| matches!(c, Code::Fmt(Fmt::Delay(_, els)) if els.iter().any(f)));
+    let mut v = vec![];
+    if held(|x| page_code(x).is_some()) {
+        v.push("page border in [Delay]");
+    }
+    if held(|x| page_code(x).is_none()) {
+        v.push("other codes in [Delay]");
+    }
+    v
+}
+
+/// Take the page border out of every `[Delay]` that puts one on a page
+/// of `p0..=p1` (the page of the Delay and the pages it waits); a Delay
+/// that held nothing else goes.  Returns where the Delays that went
+/// were (indices before any went).
+fn strip_delayed(e: &mut Editor, p0: u32, p1: u32) -> Vec<usize> {
+    e.ensure_layout();
+    let page_of = |e: &Editor, i: usize| e.layout.lines.get(e.layout.line_of(i)).map_or(1, |l| l.page);
+    let mut hits = vec![];
+    for k in 0..e.doc.els.len() {
+        if let Some((n, _)) = delayed_page(&e.doc.els[k]) {
+            let t = page_of(e, k) + n;
+            if t >= p0 && t <= p1 {
+                hits.push(k);
+            }
+        }
+    }
+    let mut gone = vec![];
+    for &k in hits.iter().rev() {
+        let empty = match &mut e.doc.els[k] {
+            El::Code(Code::Fmt(Fmt::Delay(_, els))) => {
+                els.retain(|x| page_code(x).is_none());
+                els.is_empty()
+            }
+            _ => false,
+        };
+        if empty {
+            e.doc.els.remove(k);
+            if e.cursor > k {
+                e.cursor -= 1;
+            }
+            gone.push(k);
+        }
+    }
+    if !hits.is_empty() {
+        e.dirty();
+    }
+    gone
 }
 
 // ================================================================= menus
@@ -794,7 +1016,17 @@ fn current(wp: &Wp, page: bool) -> Option<Border> {
     }
 }
 
+/// The border (paragraph or page) in force where the cursor is (the
+/// boxes of the 6.2 interface, border62.rs).
+pub(crate) fn current_at(wp: &Wp, page: bool) -> Option<Border> {
+    current(wp, page)
+}
+
 pub fn form(wp: &Wp, page: bool) -> Box<dyn Screen> {
+    // (the 6.2 interface: the boxes of 6.2, border62.rs)
+    if crate::dlg::on() {
+        return crate::border62::border_box(wp, if page { crate::border62::Kind::Page } else { crate::border62::Kind::Para });
+    }
     use crate::linefill::{Deco, Fill, FillKind};
     let st = Rc::new(RefCell::new(current(wp, page).unwrap_or_default()));
     let off = Rc::new(Cell::new(false));
@@ -1117,16 +1349,17 @@ mod tests {
         assert_eq!(shown(&wp.ed_ref().doc), ["[Para Border:Thick;Fill 10%]", "[Para Border:Off]"]);
         let k = wp.ed_ref().doc.els.iter().position(|e| *e == code(None)).unwrap();
         assert_eq!(wp.ed_ref().doc.els[k - 1], El::Code(Code::HRt));
-        // off where it began: the code goes, and the Off behind it is still there
+        // off where it began: the code goes, and the Off behind it, which
+        // would now do nothing, too (review 3B, 10)
         wp.ed().cursor = 6;
         wp.input(Input::Func(Func::Graphics));
         keys(&mut wp, "713");
-        assert_eq!(shown(&wp.ed_ref().doc), ["[Para Border:Off]"]);
+        assert!(shown(&wp.ed_ref().doc).is_empty(), "{:?}", shown(&wp.ed_ref().doc));
         // Cancel changes nothing
         wp.input(Input::Func(Func::Graphics));
         keys(&mut wp, "7113");
         wp.input(Input::Func(Func::Cancel));
-        assert_eq!(shown(&wp.ed_ref().doc), ["[Para Border:Off]"]);
+        assert!(shown(&wp.ed_ref().doc).is_empty());
     }
 
     #[test]

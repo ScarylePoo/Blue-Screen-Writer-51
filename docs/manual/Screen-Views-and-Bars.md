@@ -130,7 +130,7 @@ You can make bars of your own, with the buttons you want, and choose which bar i
 
 | Key | What it does |
 |---|---|
-| **1** Add Menu Item | A list of every item of the pull-down menus, as `View > Ruler`. Type a few letters to find one, Enter adds it. The button does what that menu item does. |
+| **1** Add Menu Item | A list of every item of the pull-down menus, as `View > Ruler`. Type a few letters to find one, Enter adds it. The button does what that menu item does. (A button made by version 2.0.9 for Graphics, Graphics Lines, Create Horizontal, Create Vertical, Edit Horizontal or Edit Vertical opens the box Create Graphics Line with that orientation, or the box to pick the line to edit; that menu is now Create, Edit and Styles as in 6.2.) |
 | **2** Add Feature | A list of features such as Bold, Save, Spell or Undo. The button presses that key. |
 | **3** Add Macro | Type the name of a macro. The button plays it, as Alt-F10 does. |
 | **4** Delete Button | Takes the highlighted button off the bar. |

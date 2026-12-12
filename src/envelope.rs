@@ -121,29 +121,234 @@ pub fn sizes(wp: &Wp) -> Vec<(String, i32, i32)> {
     v
 }
 
+/// 6.2: the names of the sizes above as its lists show them (the paper
+/// type of the envelope page carries it too: `Envelope (COM 10)`).
+const NAMES62: [&str; 5] = ["Envelope (COM 10)", "Envelope (COM 9)", "Envelope (6 3/4)", "Envelope (DL)", "Envelope (C5)"];
+
+/// 6.2: the name of size `k` and its measurements (`9.5" x 4.13"`), as
+/// the Envelope box and Envelope Setup list them.
+pub fn size62(wp: &Wp, k: usize) -> (String, String) {
+    let all = sizes(wp);
+    let Some((n, w, h)) = all.get(k).cloned() else { return (String::new(), String::new()) };
+    let name = NAMES62.get(k).map_or(n, |s| s.to_string());
+    (name, format!("{}\" x {}\"", crate::doc::fmt_inches_raw(w).trim_end_matches('"'), crate::doc::fmt_inches_raw(h).trim_end_matches('"')))
+}
+
+/// 6.2: the mailing address the box opens with when no block is on: the
+/// first lines of the document, up to the first empty line, wherever the
+/// cursor is (as 6.2 does; empty lines before them are passed over).
+pub fn first_lines(text: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for l in text.split(['\n', '\u{c}']) {
+        let l = l.trim_end();
+        if l.trim().is_empty() {
+            if out.is_empty() {
+                continue;
+            }
+            break;
+        }
+        out.push(l);
+        if out.len() == 12 {
+            break;
+        }
+    }
+    out.join("\n")
+}
+
+/// 6.2: the margins of an envelope page and where its return address
+/// starts: 0.3" (1/1200": 360), as 6.2 writes them (`[Lft Mar:0.3"]`).
+pub const EDGE62: i32 = 360;
+
+/// 6.2: where the mailing address starts on an envelope `w` x `h` when
+/// Setup has no positions of its own: 6.2 puts it at 4.5" across and
+/// 2.06" down on a COM 10 envelope (9.5" x 4.13"), half the width less a
+/// quarter inch and half the height; the other sizes by the same rule.
+pub fn mail_at62(w: i32, h: i32) -> (i32, i32) {
+    ((w / 2 - 300).max(0), h / 2)
+}
+
+/// 6.2: the codes and text of an envelope as 6.2's Insert writes them
+/// (measured on 6.2): `[Lft Mar:0.3"][Top Mar:0.3"][Rgt Mar:0.3"]
+/// [Bot Mar:0.3"][Ln Num:Off][Paper Sz/Typ:9.5" x 4.13",Envelope (COM
+/// 10)]`, the return address (or an empty line), `[Lft Mar:4.5"]
+/// [VAdvFromTop:2.06"]`, the bar code on a line of its own (above the
+/// address, or below it with Setup's Bar Code Position), the mailing
+/// address.  This program's codes: `[L/R Mar]`, `[T/B Mar]`, `[AdvToLn]`.
+/// `env.ret`, `env.mail`: the corner of each address (Setup's positions).
+pub fn page_els_62(env: &Env, name: &str, ret: &str, mail: &str, bar_below: bool) -> Vec<El> {
+    let (w, h) = (env.w, env.h);
+    let code = |c: Code| El::Code(c);
+    let mut v = vec![
+        code(Code::LRMargin { left: env.ret.0.clamp(0, w / 2), right: EDGE62 }),
+        code(Code::TBMargin { top: env.ret.1.clamp(0, h / 2), bottom: EDGE62 }),
+        code(Code::Fmt(Fmt::LnNum(None))),
+        code(Code::Fmt(Fmt::Paper(Paper { w, h, ty: name.to_string(), labels: None }))),
+    ];
+    let lines = |v: &mut Vec<El>, s: &str| {
+        for l in s.lines() {
+            v.extend(l.trim_end().chars().map(|c| if c == '\t' { El::Code(Code::Tab) } else { El::Ch(c) }));
+            v.push(El::Code(Code::HRt));
+        }
+    };
+    if ret.trim().is_empty() {
+        v.push(code(Code::HRt));
+    } else {
+        lines(&mut v, ret);
+    }
+    v.push(code(Code::LRMargin { left: env.mail.0.clamp(0, (w - 1200).max(0)), right: EDGE62 }));
+    v.push(code(Code::Fmt(Fmt::Adv(crate::fmt::Adv::ToLine, env.mail.1.clamp(0, (h - EDGE62).max(0))))));
+    let bar = |v: &mut Vec<El>| {
+        if let Some(d) = &env.bar {
+            v.push(code(Code::Fmt(Fmt::BarCode(d.clone()))));
+            v.push(code(Code::HRt));
+        }
+    };
+    if !bar_below {
+        bar(&mut v);
+    }
+    lines(&mut v, mail);
+    if bar_below {
+        bar(&mut v);
+    }
+    if matches!(v.last(), Some(El::Code(Code::HRt))) {
+        v.pop();
+    }
+    v
+}
+
+/// What the document has in force at its end that does not belong on an
+/// envelope, turned off for the envelope page: page numbering
+/// (`[Pg Num Pos:None]`) and the headers, footers and watermarks
+/// (`[Header A:Discontinue]` …).  Measured on the real 6.2: its Insert
+/// into a document with Header A and page numbering writes `[Pg Num Pos]`
+/// and `[Header A]` among the codes of the envelope page.  (Nothing then
+/// prints on the envelope that the paper has no room for.)
+pub fn off_codes(doc: &Document) -> (Vec<El>, Vec<El>) {
+    let mut hf = [false; 6];
+    let mut pg = false;
+    for e in doc.initial_codes.iter().chain(doc.els.iter()) {
+        match e {
+            El::Code(Code::HeadFoot { which, occ, .. }) if (*which as usize) < hf.len() => hf[*which as usize] = *occ != Occurrence::Discontinue,
+            El::Code(Code::PageNumberPos(p)) => pg = *p != 0,
+            _ => {}
+        }
+    }
+    let pg = if pg { vec![El::Code(Code::PageNumberPos(0))] } else { vec![] };
+    let hf = (0..hf.len() as u8).filter(|&k| hf[k as usize]).map(|which| El::Code(Code::HeadFoot { which, occ: Occurrence::Discontinue, els: vec![] })).collect();
+    (pg, hf)
+}
+
+/// The envelope page of 6.2 with `off_codes` of `doc` in their places
+/// (as 6.2 orders them: margins, page numbering, line numbering, headers,
+/// paper size).
+fn with_offs_62(doc: &Document, mut page: Vec<El>) -> Vec<El> {
+    let (pg, hf) = off_codes(doc);
+    let at = page.iter().position(|e| matches!(e, El::Code(Code::Fmt(Fmt::LnNum(_))))).unwrap_or(0);
+    page.splice(at + 1..at + 1, hf);
+    page.splice(at..at, pg);
+    page
+}
+
+/// 6.2, Insert: the envelope at the end of the document: in an empty one
+/// by itself, after a page break in one with text (6.2 writes no other);
+/// columns still on at the end are turned off first (6.2 writes its
+/// column definition Off on the envelope page; here `[Col Off]` goes
+/// before the page break, as a page break inside columns only ends a
+/// column).  No message, as in 6.2.
+fn insert_62(wp: &mut Wp, page: &[El]) {
+    let e = wp.ed();
+    let els = &e.doc.els;
+    let empty = els.iter().all(only_format);
+    let cols_on = columns_on(els);
+    let mut v = Vec::new();
+    if cols_on {
+        v.push(El::Code(Code::ColOff));
+    }
+    if !empty && (cols_on || !matches!(els.last(), Some(El::Code(Code::HPg)))) {
+        v.push(El::Code(Code::HPg));
+    }
+    v.extend_from_slice(page);
+    at_end(e, v);
+    wp.after_edit();
+}
+
+/// Does `x` only format what follows (no text, no line, no note, box or
+/// anything else that takes room on the page)?  A document of such codes
+/// alone is empty: the envelope goes in without a page break before it.
+/// (A code not named here counts as content: at worst a page break too
+/// many, never an envelope printed on a page with something on it.)
+fn only_format(x: &El) -> bool {
+    use crate::fmt::Fmt as F;
+    match x {
+        El::Ch(_) => false,
+        El::Code(c) => match c {
+            Code::AttrOn(_) | Code::AttrOff(_) | Code::Font(_) | Code::LRMargin { .. } | Code::TBMargin { .. } | Code::LineSpacing(..) | Code::Just(_) | Code::TabSet(..) => true,
+            Code::CenterPage | Code::Hyphenation(..) | Code::WidowOrphan(..) | Code::PageNumberPos(..) | Code::Suppress(..) | Code::ColDef { .. } | Code::OpenStyle(..) => true,
+            Code::Fmt(f) => !matches!(f, F::InsertPgNum(_) | F::HardTab(_) | F::DecTab | F::BarCode(_) | F::FileName { .. } | F::Counter { .. } | F::Ovrstk(_) | F::ISRt),
+            _ => false,
+        },
+    }
+}
+
+/// The envelope's elements `v` at the end of the document, in one step of
+/// Undo; with Track Changes on, marked as inserted (as typed text is).
+fn at_end(e: &mut crate::editor::Editor, mut v: Vec<El>) {
+    if e.doc.track {
+        v.insert(0, El::Code(Code::RevOn { del: false, author: crate::track::author(), date: crate::track::now_iso() }));
+        v.push(El::Code(Code::RevOff { del: false }));
+    }
+    e.cursor = e.doc.els.len();
+    e.insert_els(&v);
+}
+
+/// Are text columns on at the end of `els`?
+fn columns_on(els: &[El]) -> bool {
+    els.iter().rev().find_map(|x| match x {
+        El::Code(Code::ColOn) => Some(true),
+        El::Code(Code::ColOff) => Some(false),
+        _ => None,
+    }) == Some(true)
+}
+
 /// The envelope being made in the Envelope box.
 #[derive(Clone, Default)]
-struct Draft {
-    size: usize,
-    ret: String,
-    mail: String,
-    omit: bool,
-    save: bool,
-    bar: String,
+pub(crate) struct Draft {
+    pub size: usize,
+    pub ret: String,
+    pub mail: String,
+    pub omit: bool,
+    pub save: bool,
+    pub bar: String,
     /// Address positions typed in Setup (return, mailing).
-    pos: Option<((i32, i32), (i32, i32))>,
+    pub pos: Option<((i32, i32), (i32, i32))>,
 }
 
 thread_local! {
     static DRAFT: RefCell<Draft> = RefCell::new(Draft::default());
+    /// 6.2: the size chosen last (and Setup's positions for it): the box
+    /// opens with it again (the addresses and check boxes it does not
+    /// keep, as in 6.2).
+    static KEPT: RefCell<Option<(usize, Option<((i32, i32), (i32, i32))>)>> = const { RefCell::new(None) };
 }
 
-fn draft() -> Draft {
+pub(crate) fn draft() -> Draft {
     DRAFT.with(|d| d.borrow().clone())
 }
 
-fn change(f: impl FnOnce(&mut Draft)) {
+pub(crate) fn change(f: impl FnOnce(&mut Draft)) {
     DRAFT.with(|d| f(&mut d.borrow_mut()))
+}
+
+/// 6.2: the size of the box (and its positions) for the next time.
+pub(crate) fn keep_size() {
+    let d = draft();
+    KEPT.with(|k| *k.borrow_mut() = Some((d.size, d.pos)));
+}
+
+/// (tests) Nothing kept for the next time.
+#[cfg(test)]
+pub(crate) fn forget_kept() {
+    KEPT.with(|k| *k.borrow_mut() = None);
 }
 
 fn yn(b: bool) -> String {
@@ -155,19 +360,34 @@ const BAR: [&str; 3] = ["From the Mailing Address", "Typed", "None"];
 
 /// The envelope as the last page of the document.
 fn insert(wp: &mut Wp, env: &Env, ret: &str, mail: &str) {
-    let page = page_els(env, ret, mail);
+    let mut page = page_els(env, ret, mail);
+    // (page numbering, headers, footers and watermarks off for it)
+    let (pg, hf) = off_codes(&wp.ed_ref().doc);
+    page.splice(1..1, pg.into_iter().chain(hf));
     let e = wp.ed();
-    e.cursor = e.doc.els.len();
-    e.insert_els(&page);
+    // (columns still on at the end: turned off first, else the page break
+    // would only end a column)
+    if columns_on(&e.doc.els) {
+        page.insert(0, El::Code(Code::ColOff));
+    }
+    at_end(e, page);
     wp.after_edit();
     wp.flash("The envelope is the last page — print it with Shift-F7, 2 Page");
 }
 
 /// The Envelope box (6.x; in 5.1 the choice Options of the size line).
 fn open_box(wp: &mut Wp, mail: String) -> Box<dyn Screen> {
+    // (6.2 opens it with the default return address and the mailing
+    // address found in the document, or the block; the check boxes off;
+    // the size chosen last)
+    let kept = if crate::dlg::on() { KEPT.with(|k| *k.borrow()) } else { None };
     let bar = if wp.settings.envelope_bar == 0 { crate::barcode::find_zip(&mail) } else { String::new() };
-    let ret = wp.settings.envelope_return.replace('|', "\n");
-    DRAFT.with(|d| *d.borrow_mut() = Draft { ret, mail, bar, ..Default::default() });
+    let ret = crate::settings::unpack_lines(&wp.settings.envelope_return);
+    let size = kept.map_or(0, |k| k.0.min(sizes(wp).len().saturating_sub(1)));
+    DRAFT.with(|d| *d.borrow_mut() = Draft { ret, mail, bar, size, omit: false, save: false, pos: kept.and_then(|k| k.1) });
+    if crate::dlg::on() {
+        return crate::envbox62::open();
+    }
     envelope_box(wp)
 }
 
@@ -222,7 +442,7 @@ fn size_list(wp: &mut Wp) -> Box<dyn Screen> {
 }
 
 /// A size of one's own: its name, width and height, kept in the settings.
-fn create_size() -> Box<dyn Screen> {
+pub(crate) fn create_size() -> Box<dyn Screen> {
     Prompt::new("Name of the envelope size: ", "", |_, s| {
         let name = s?.trim().replace(['|', ';'], " ");
         if name.is_empty() {
@@ -254,9 +474,13 @@ fn create_size() -> Box<dyn Screen> {
     })
 }
 
+fn setup(_: &mut Wp) -> Box<dyn Screen> {
+    setup_form()
+}
+
 /// Setup of the Envelope box: the bar code, the address positions, a size
 /// of one's own.
-fn setup(_: &mut Wp) -> Box<dyn Screen> {
+fn setup_form() -> Box<dyn Screen> {
     let items = vec![
         Item {
             key: 'B',
@@ -294,7 +518,7 @@ fn setup(_: &mut Wp) -> Box<dyn Screen> {
 }
 
 /// The envelope of the box as it stands.
-fn draft_env(wp: &Wp) -> Env {
+pub(crate) fn draft_env(wp: &Wp) -> Env {
     let d = draft();
     let all = sizes(wp);
     let (_, w, h) = all.get(d.size).cloned().unwrap_or_else(|| all[0].clone());
@@ -343,18 +567,83 @@ fn insert_draft(wp: &mut Wp) {
         env.bar = crate::barcode::digits(&d.bar);
     }
     if d.save {
-        let keep = d.ret.replace('\n', "|");
+        let keep = crate::settings::pack_lines(&d.ret);
         crate::setup::change(wp, move |s| s.envelope_return = keep);
     }
     insert(wp, &env, if d.omit { "" } else { &d.ret }, &d.mail);
 }
 
+/// The envelope of the box as it stands: its shape, return address (none
+/// when it is omitted) and mailing address.
+fn draft_page(wp: &Wp) -> (Env, String, String) {
+    let d = draft();
+    let mut env = draft_env(wp);
+    if wp.settings.envelope_bar != 2 && !d.bar.trim().is_empty() {
+        env.bar = crate::barcode::digits(&d.bar);
+    }
+    (env, if d.omit { String::new() } else { d.ret }, d.mail)
+}
+
+/// 6.2: the page of the envelope of the box, as 6.2 writes it.
+fn draft_page_62(wp: &Wp) -> Vec<El> {
+    let d = draft();
+    let (mut env, ret, mail) = draft_page(wp);
+    if d.pos.is_none() {
+        env.ret = (EDGE62, EDGE62);
+        env.mail = mail_at62(env.w, env.h);
+    }
+    let page = page_els_62(&env, &size62(wp, d.size).0, &ret, &mail, wp.settings.envelope_bar_below);
+    with_offs_62(&wp.ed_ref().doc, page)
+}
+
+/// 6.2, Insert: the envelope at the end of the document (the box has kept
+/// the return address and the lists already).
+pub(crate) fn insert_draft_62(wp: &mut Wp) {
+    let page = draft_page_62(wp);
+    insert_62(wp, &page);
+}
+
+/// 6.2, Print: the envelope printed by itself; the document is not changed.
+/// The page is made as Insert would make it at the end of the document:
+/// with its Initial Codes, styles and the font in force there
+/// (`print_document`).
+pub(crate) fn print_draft(wp: &mut Wp) {
+    let d = print_document(wp);
+    let m = crate::fonts::TtfMetrics::new();
+    let l = crate::layout::layout(&d, &m);
+    let pages = crate::page::build_pages(&d, &l, &m);
+    crate::print::send_to_printer(wp, &pages, "Envelope");
+}
+
+/// The document Print prints: the envelope's page alone, with what the
+/// document has around its text (Initial Codes, styles, …) and the font in
+/// force at its end.
+pub(crate) fn print_document(wp: &Wp) -> Document {
+    let mut els = draft_page_62(wp);
+    let e = wp.ed_ref();
+    let font = e.format_state_at(e.doc.els.len()).font;
+    if font != e.doc.init.font {
+        els.insert(0, El::Code(Code::Font(font)));
+    }
+    Document { els, ..e.doc.clone() }
+}
+
 /// Layout, Envelope.
 pub fn menu(wp: &mut Wp) {
-    // the blocked text, or the address found in the letter
+    // (not from a footnote, header or other text of its own: 6.2 does
+    // nothing there; 5.1 says why)
+    if wp.in_sub_editor() {
+        if !crate::dlg::on() {
+            wp.refuse_in_sub_editor();
+        }
+        return;
+    }
+    // the blocked text, or the address found in the letter (6.2: its first
+    // lines up to an empty line)
     let e = wp.ed_ref();
     let mail = match e.block_els() {
         Some(els) => crate::comments::els_to_text(&els).trim().to_string(),
+        None if crate::dlg::on() => first_lines(&e.doc.plain_text(0, e.doc.len())),
         None => guess_address(&e.doc.plain_text(0, e.doc.len())),
     };
     wp.ed().block_anchor = None;
@@ -374,11 +663,11 @@ pub fn menu(wp: &mut Wp) {
         let Some(&(w, h)) = dims.get(k) else {
             return Some(open_box(wp, mail));
         };
-        let ret = wp.settings.envelope_return.replace('|', "\n");
+        let ret = crate::settings::unpack_lines(&wp.settings.envelope_return);
         let mail = mail.clone();
         crate::subedit::open(wp, "Envelope: Return Address (may be empty)", crate::comments::text_to_els(&ret), false, move |wp, els| {
             let ret = crate::comments::els_to_text(&els).trim_end().to_string();
-            let keep = ret.replace('\n', "|");
+            let keep = crate::settings::pack_lines(&ret);
             crate::setup::change(wp, move |s| s.envelope_return = keep);
             crate::subedit::open(wp, "Envelope: Mailing Address", crate::comments::text_to_els(&mail), false, move |wp, els| {
                 let mail = crate::comments::els_to_text(&els).trim().to_string();

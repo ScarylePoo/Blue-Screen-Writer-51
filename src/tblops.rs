@@ -307,6 +307,14 @@ pub fn from_block(wp: &mut Wp, parallel: bool) -> bool {
         wp.flash("ERROR: No text to make a table of");
         return false;
     }
+    // (no more columns and rows than a table may have)
+    let cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let n = rows.len();
+    if !crate::tables::size_ok(wp, cols, n) {
+        wp.ed().block_anchor = None;
+        return false;
+    }
+    let e = wp.ed();
     let mut v = table_of(rows, width, widths);
     // a table starts on its own line, and text goes on below it
     let lead = a > 0 && !matches!(e.doc.els[a - 1], El::Code(Code::HRt | Code::HPg | Code::TblOff));

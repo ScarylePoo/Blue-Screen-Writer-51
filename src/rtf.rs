@@ -166,6 +166,8 @@ struct GState {
     pcbpat: i32,
     dropli: i32,
     dropt: i32,
+    /// `\dfrmtxtx` (twips): the room between a drop cap and its text
+    dropx: i32,
     /// … of each side what a `LineStyle` does not say (linefill.rs)
     pbx: [BrdrX; 4],
 }
@@ -240,22 +242,23 @@ impl GState {
             pcbpat: 0,
             dropli: 0,
             dropt: 0,
+            dropx: 0,
             pbx: [BrdrX::default(); 4],
         }
     }
     fn plain(&mut self) {
         let keep = (self.uc, self.just, self.intbl, self.dest, self.in_field, self.pb, self.pshading, self.pcbpat, self.dropli, self.dropt);
-        let pbx = self.pbx;
+        let (pbx, dropx) = (self.pbx, self.dropx);
         *self = GState::new();
         (self.uc, self.just, self.intbl, self.dest, self.in_field, self.pb, self.pshading, self.pcbpat, self.dropli, self.dropt) = keep;
-        self.pbx = pbx;
+        (self.pbx, self.dropx) = (pbx, dropx);
     }
     /// `\pard`: the paragraph properties start again.
     fn pard(&mut self) {
         self.just = Justify::Left;
         (self.fi, self.sa, self.sl) = (0, 0, 0);
         self.intbl = false;
-        (self.pb, self.pshading, self.pcbpat, self.dropli, self.dropt) = ([None; 4], 0, 0, 0, 0);
+        (self.pb, self.pshading, self.pcbpat, self.dropli, self.dropt, self.dropx) = ([None; 4], 0, 0, 0, 0, 0);
         self.pbx = [BrdrX::default(); 4];
     }
     /// The paragraph holds the letter of a drop cap.
@@ -320,6 +323,8 @@ struct Target {
     drop_at: Option<usize>,
     /// how many characters the drop caps hold as the last `[Drop Cap Def]` says
     drop_len: u8,
+    /// … and how far the text beside them is shifted right (WPU)
+    drop_shift: i32,
     /// where the codes of the current paragraph stand
     para_at: usize,
 }
@@ -550,7 +555,7 @@ pub(crate) fn widths_from_bounds(bounds: &[i32], left: i32) -> Vec<i32> {
 
 impl Target {
     fn new(kind: TKind, depth: usize, font: FontSpec) -> Target {
-        Target { els: vec![], attrs: AttrSet::default(), font, just: Justify::Left, par: (0, 100), para_started: false, pending_tab: false, depth, kind, tbl: TableState::default(), rev: None, color: 0, drop_at: None, drop_len: 1, para_at: 0 }
+        Target { els: vec![], attrs: AttrSet::default(), font, just: Justify::Left, par: (0, 100), para_started: false, pending_tab: false, depth, kind, tbl: TableState::default(), rev: None, color: 0, drop_at: None, drop_len: 1, drop_shift: 0, para_at: 0 }
     }
 }
 
@@ -847,6 +852,8 @@ impl<'a> Parser<'a> {
         }
         self.table_sync();
         let rev = self.want_rev();
+        // (`\dfrmtxtx` of a drop cap: Shift Text Right, twips to WPU)
+        let shift = ((self.st.dropx.clamp(0, 1_000_000) as i64 * 1200 + 720) / 1440).min(crate::fmt::DropOpt::MAX_SHIFT as i64) as i32;
         let t = self.target();
         if t.pending_tab {
             t.pending_tab = false;
@@ -857,9 +864,9 @@ impl<'a> Parser<'a> {
             // (several characters in it: a [Drop Cap Def] in front)
             if let Some(at) = t.drop_at.filter(|at| *at < t.els.len()) {
                 let n = t.els[at + 1..].iter().filter(|e| matches!(e, El::Ch(_))).count().clamp(1, crate::fmt::DropOpt::MAX_CHARS as usize) as u8;
-                if n != t.drop_len {
-                    t.drop_len = n;
-                    t.els.insert(at, El::Code(Code::Fmt(Fmt::DropCapOpt(Box::new(crate::fmt::DropOpt { chars: n, ..Default::default() })))));
+                if (n, shift) != (t.drop_len, t.drop_shift) {
+                    (t.drop_len, t.drop_shift) = (n, shift);
+                    t.els.insert(at, El::Code(Code::Fmt(Fmt::DropCapOpt(Box::new(crate::fmt::DropOpt { chars: n, shift, ..Default::default() })))));
                     t.drop_at = Some(at + 1);
                 }
             }
@@ -1155,6 +1162,7 @@ impl<'a> Parser<'a> {
             "cbpat" => self.st.pcbpat = p.unwrap_or(0),
             "dropcapli" => self.st.dropli = p.unwrap_or(0),
             "dropcapt" => self.st.dropt = p.unwrap_or(0),
+            "dfrmtxtx" => self.st.dropx = p.unwrap_or(0),
             "ql" => self.st.just = Justify::Left,
             "qc" => self.st.just = Justify::Center,
             "qr" => self.st.just = Justify::Right,

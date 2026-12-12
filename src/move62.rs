@@ -92,7 +92,7 @@ pub fn can_paste(wp: &Wp) -> bool {
 pub fn paste(wp: &mut Wp) {
     match paste_kind(wp) {
         Some(0) => {
-            if let Some(c) = wp.block_buffer.clone() {
+            if let Some(c) = crate::carry::block_for(wp) {
                 wp.ed().insert_els(&c);
             }
             wp.after_edit();
@@ -115,7 +115,7 @@ fn block_act(wp: &mut Wp, k: usize) -> Next {
                 wp.ed().block_anchor = None;
             }
             crate::clipboard::export_block(wp, &els);
-            wp.block_buffer = Some(els);
+            crate::carry::keep_block(wp, els);
             LAST.with(|l| l.set(0));
             crate::movepend::start(wp, crate::movepend::What::Block);
             None
@@ -158,7 +158,7 @@ pub fn copy(wp: &mut Wp) {
 fn to_clipboard(wp: &mut Wp, cut: bool) {
     let Some(els) = wp.ed_ref().block_els() else { return };
     crate::clipboard::export_block(wp, &els);
-    wp.block_buffer = Some(els);
+    crate::carry::keep_block(wp, els);
     LAST.with(|l| l.set(0));
     if cut {
         wp.ed().delete_block();

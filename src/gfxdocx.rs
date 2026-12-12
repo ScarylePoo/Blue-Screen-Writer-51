@@ -378,8 +378,8 @@ pub fn line_xml(doc: &Document, l: &GLine) -> String {
     let body = i.page_height - i.top - i.bottom;
     let len = if l.valign == 0 || l.length <= 0 { body } else { l.length };
     let x = match l.halign {
-        0 => i.left - 100 - l.width,
-        1 => i.page_width - i.right + 100,
+        0 => i.left - l.margin_gap() - l.width,
+        1 => i.page_width - i.right + l.margin_gap(),
         2 => i.left + avail / 2,
         _ => l.x,
     };
@@ -572,7 +572,7 @@ fn drawing_to_code(x: &str, cx: &ReadCtx) -> Option<Code> {
             let special = shadow.dir != 0 || radius > 0 || pen.is_some_and(|p| p.color.is_some() || p.style > 6) || !matches!(fill.kind, lf::FillKind::None | lf::FillKind::Shade) || fill.fg.is_some();
             if special {
                 let o = BoxOpts::default_for(b.kind);
-                b.x.deco = Some(lf::Deco { sides: [pen.unwrap_or(lf::Pen::OFF); 4], fill, inside: o.inside, outside: o.outside, radius, shadow });
+                b.x.deco = Some(lf::Deco { sides: [pen.unwrap_or(lf::Pen::OFF); 4], fill, inside: o.inside, outside: o.outside, radius, shadow, style: None });
             }
         }
     }

@@ -216,7 +216,9 @@ fn file_retrieve(wp: &mut Wp, a: &Args) -> R {
             return err("The file is protected by a password");
         }
         let doc = io(crate::fileio::load(&p))?;
-        wp.ed().insert_els(&doc.els);
+        let mut els = doc.els.clone();
+        crate::carry::adopt_from(wp, &doc, &mut els);
+        wp.ed().insert_els(&els);
     }
     wp.after_edit();
     ok()
@@ -274,7 +276,7 @@ fn block_or_doc(wp: &Wp) -> Vec<El> {
 fn append_to(wp: &mut Wp, a: &Args, delete: bool) -> R {
     let p = doc_path(wp, &a.s(0))?;
     let els = block_or_doc(wp);
-    io(crate::fileio::append(&p, &els))?;
+    io(crate::fileio::append(&p, &els, &wp.ed_ref().doc))?;
     crate::mac6c::ed(wp, |e| {
         if !delete {
             e.block_anchor = None;
@@ -564,6 +566,10 @@ fn take_block(wp: &mut Wp, cut: bool) -> R {
             if p.is_empty() {
                 return err("Block not on");
             }
+            // (not through a table: its codes would be cut apart)
+            if crate::colmove::refused(wp, sh, &p) {
+                return err(wp.message.clone().unwrap_or_default().trim_start_matches("ERROR: "));
+            }
             let rows = crate::colmove::rows_of(&wp.ed_ref().doc.els, &p);
             if cut {
                 crate::colmove::cut(wp.ed(), &p);
@@ -571,6 +577,7 @@ fn take_block(wp: &mut Wp, cut: bool) -> R {
                 wp.ed().block_anchor = None;
             }
             crate::colmove::BUFFER.with(|b| b.borrow_mut()[sh as usize] = Some(rows));
+            crate::carry::keep_shape(wp, sh as usize);
         }
         None => {
             let els = wp.ed_ref().block_els().unwrap_or_default();
@@ -580,7 +587,7 @@ fn take_block(wp: &mut Wp, cut: bool) -> R {
                 wp.ed().block_anchor = None;
             }
             crate::clipboard::export_block(wp, &els);
-            wp.block_buffer = Some(els);
+            crate::carry::keep_block(wp, els);
         }
     }
     st(|s| s.taken = shape);
@@ -592,7 +599,7 @@ fn paste(wp: &mut Wp) -> R {
     match st(|s| s.taken) {
         Some(sh) => crate::colmove::retrieve(wp, sh),
         None => {
-            if let Some(c) = wp.block_buffer.clone() {
+            if let Some(c) = crate::carry::block_for(wp) {
                 if wp.settings.typing_replaces_block && wp.ed_ref().block_anchor.is_some() {
                     wp.ed().delete_block();
                 }
@@ -617,7 +624,7 @@ fn block_shape(wp: &mut Wp, sh: Shape) -> R {
 
 /// The system's clipboard (in a headless run the program's private one).
 fn clipboard_save(wp: &mut Wp, append: bool) -> R {
-    let mut els = if append { crate::clipboard::get_els().ok().flatten().unwrap_or_default() } else { vec![] };
+    let mut els = if append { crate::clipboard::get_els_here(wp).ok().flatten().unwrap_or_default() } else { vec![] };
     els.extend(block_or_doc(wp));
     wp.ed().block_anchor = None;
     crate::clipboard::export_block(wp, &els);
@@ -931,8 +938,8 @@ fn summary_save(wp: &mut Wp, a: &Args) -> R {
     // Append! (0) adds it to the end of the file, Replace! (1) writes the file anew
     let r = if a.int_or(1, 1) == 0 && p.is_file() {
         let mut els = vec![El::Code(Code::HRt)];
-        els.extend(d.els);
-        crate::fileio::append(&p, &els)
+        els.extend(d.els.iter().cloned());
+        crate::fileio::append(&p, &els, &d)
     } else {
         crate::fileio::save(&p, &d)
     };
@@ -1040,7 +1047,7 @@ pub const CMDS: &[(&str, H)] = &[
     ("BlockSave", |wp, a| {
         let p = doc_path(wp, &a.s(0))?;
         let Some(els) = wp.ed_ref().block_els() else { return err("Block not on") };
-        let d = Document { els, ..Document::new() };
+        let d = crate::carry::doc_of(&wp.ed_ref().doc, els);
         io(crate::fileio::save(&p, &d))?;
         // (the block stays on, as in the real 6.2)
         ok()
@@ -1710,7 +1717,7 @@ mod tests {
     /// A folder of its own for a test's files; the settings folder of the tests.
     fn dir(name: &str) -> PathBuf {
         let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
-        let d = std::env::temp_dir().join(format!("bsw51-m6f-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("bsw51-m6f-{name}-{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         // (the macro commands of the test work in this folder only)
@@ -1920,7 +1927,7 @@ mod tests {
     #[test]
     fn mac6c_files_printing() {
         let before = crate::print::SPOOL_CALLS.load(std::sync::atomic::Ordering::Relaxed);
-        let _ = dir("print");
+        let d = dir("print");
         let w = played("Type(\"abc\") PrintCopies(3) PrintCopiesBy(Printer!) PrintGraphicsQuality(Draft!) PrintTextQuality(Medium!) PrintFullDoc PrintPage PrintMultiplePages(\"1-2\"; ; ; ; PrintOdd!) BlockOn(CharMode!) PosLineBeg PrintBlock PrinterSelect(\"Laser\") PrinterInitialize");
         assert_eq!((w.print_copies, w.settings.copies_by_printer, w.settings.graphics_quality, w.settings.text_quality), (3, true, 1, 2));
         assert_eq!(w.settings.printer, "Laser");
@@ -1949,6 +1956,7 @@ mod tests {
         let w = played("PrintGraphicsJob(On!) PrinterControlCancel(AllJobs!) PrinterControlStop PrinterControlGo PrinterControlCancelImmediate");
         assert!(w.settings.print_graphically);
         assert_eq!(crate::printx::QUEUE_CALLS.load(std::sync::atomic::Ordering::Relaxed), calls);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -2007,7 +2015,7 @@ mod tests {
 
     #[test]
     fn mac6c_files_file_manager_setup() {
-        let _ = dir("fm");
+        let d = dir("fm");
         let w = played("FileManagerSortBySetup(Size!) FileManagerSortDescending(Yes!) DisplayListMode(DescriptiveNames!) WPDocsOnly(Yes!) CompressedPrintForList(Yes!) FileManagerSaveSetup FileManagerUseSpeedupFile(No!)");
         let o = crate::filelist::more::opts();
         assert_eq!((o.sort, o.descending, o.names, o.wp_only, o.compressed), (3, true, true, true, true));
@@ -2015,6 +2023,7 @@ mod tests {
         let mut w = wp();
         start(&mut w, "FileManagerSortBySetup(9)");
         assert!(last_error(&w).is_some());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

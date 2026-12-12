@@ -2026,6 +2026,8 @@ fn code_number(c: &Code) -> i64 {
         Code::DblIndent => 49665,
         Code::MarRel => 49536,
         Code::Center => 49632,
+        // (C1 F0: centre with dot leader, as 5.1 writes it)
+        Code::CenterDot => 49648,
         Code::FlushRight => 49504,
         Code::HardSpace => 40960,
         Code::HardHyphen => 43264,

@@ -559,7 +559,7 @@ impl<'a> W<'a> {
             // leading format codes → paragraph properties
             let mut para_just = None;
             let mut k = 0;
-            while k < p.len() && p[k].code().is_some() && !matches!(p[k], El::Code(Code::Center | Code::FlushRight)) {
+            while k < p.len() && p[k].code().is_some() && !matches!(p[k], El::Code(Code::Center | Code::CenterDot | Code::FlushRight)) {
                 if let El::Code(c) = &p[k] {
                     apply_para(&mut st.pf, &mut st.font, c);
                 }
@@ -567,7 +567,7 @@ impl<'a> W<'a> {
             }
             if k < p.len() {
                 match p[k] {
-                    El::Code(Code::Center) => para_just = Some(Justify::Center),
+                    El::Code(Code::Center | Code::CenterDot) => para_just = Some(Justify::Center),
                     El::Code(Code::FlushRight) => para_just = Some(Justify::Right),
                     _ => {}
                 }
@@ -666,11 +666,14 @@ impl<'a> W<'a> {
             if let Some((dc, _)) = crate::docx::drop_cap_at(p) {
                 if let El::Code(Code::Fmt(Fmt::DropCap { lines, .. })) = &p[dc] {
                     // ([Drop Cap Def]: several characters or the first word)
-                    let len = match crate::fmt::DropOpt::before(els, i + dc).chars {
+                    let opt = crate::fmt::DropOpt::before(els, i + dc);
+                    let len = match opt.chars {
                         0 => "word".to_string(),
                         n => n.to_string(),
                     };
-                    kids.push_str(&format!("<style:drop-cap style:lines=\"{lines}\" style:length=\"{len}\" style:distance=\"0.03in\"/>"));
+                    // (Shift Text Left/Right: the distance to the text, never below 0)
+                    let dist = if opt.shift == 0 { "0.03in".to_string() } else { format!("{:.4}in", (0.03 + opt.shift as f64 / crate::doc::WPU_PER_INCH as f64).max(0.0)) };
+                    kids.push_str(&format!("<style:drop-cap style:lines=\"{lines}\" style:length=\"{len}\" style:distance=\"{dist}\"/>"));
                 }
             }
             if st.pf.tabs != TabSet::default_tabs() {
@@ -1346,6 +1349,9 @@ struct SInfo {
     drop: Option<u8>,
     /// … and its length in characters (0 = the first word)
     drop_len: u8,
+    /// … and Shift Text Right (WPU): `style:distance` beyond the 0.03"
+    /// the program writes for none
+    drop_shift: i32,
 }
 
 /// One `fo:border…` / `fo:background-color` attribute of a paragraph or
@@ -1384,6 +1390,7 @@ fn sinfo(n: &Node) -> SInfo {
                         Some("word") => 0,
                         v => v.and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).clamp(1, crate::fmt::DropOpt::MAX_CHARS as u32) as u8,
                     };
+                    s.drop_shift = dc.attr("style:distance").and_then(len_wpu).map_or(0, |d| (d - 36).clamp(0, crate::fmt::DropOpt::MAX_SHIFT));
                 }
                 if let Some(ts) = k.child("style:tab-stops") {
                     let mut v = vec![];
@@ -1483,6 +1490,7 @@ struct PP {
     /// lines of a drop cap, its length in characters (0 = the first word)
     drop: u8,
     drop_len: u8,
+    drop_shift: i32,
 }
 
 fn list_levels(n: &Node) -> Vec<ListLevel> {
@@ -1777,6 +1785,7 @@ impl Styles {
             if let Some(n) = s.drop {
                 p.drop = n;
                 p.drop_len = s.drop_len;
+                p.drop_shift = s.drop_shift;
             }
         }
         p
@@ -1825,6 +1834,8 @@ struct Rd<'a> {
     para_at: usize,
     /// the length of the drop caps as the last `[Drop Cap Def]` has it
     drop_len: u8,
+    /// … and its Shift Text Right
+    drop_shift: i32,
     /// `[First Ln Ind]` and `[Para Spacing]` in effect
     par: (i32, u32),
 }
@@ -1991,6 +2002,7 @@ impl<'a> Rd<'a> {
             nested: false,
             para_at: 0,
             drop_len: 1,
+            drop_shift: 0,
             par: (0, 100),
         }
     }
@@ -2174,9 +2186,9 @@ impl<'a> Rd<'a> {
             }
         }
         if pp.drop >= 2 {
-            if pp.drop_len != self.drop_len {
-                self.drop_len = pp.drop_len;
-                self.els.push(El::Code(Code::Fmt(Fmt::DropCapOpt(Box::new(crate::fmt::DropOpt { chars: pp.drop_len, ..Default::default() })))));
+            if (pp.drop_len, pp.drop_shift) != (self.drop_len, self.drop_shift) {
+                (self.drop_len, self.drop_shift) = (pp.drop_len, pp.drop_shift);
+                self.els.push(El::Code(Code::Fmt(Fmt::DropCapOpt(Box::new(crate::fmt::DropOpt { chars: pp.drop_len, shift: pp.drop_shift, ..Default::default() })))));
             }
             self.els.push(El::Code(Code::Fmt(Fmt::DropCap { lines: pp.drop, margin: false })));
         }
@@ -3282,7 +3294,8 @@ mod tests {
         assert!(read_odt(&zip_of(&[("x", "y")])).is_err());
     }
 
-    /// Writes target/odt_check/sample.{odt,ott,fodt} for checking with
+    /// Writes bsw51_odt_check/sample.{odt,ott,fodt} in the temp folder
+    /// (never in the project: a test there would see it) for checking with
     /// LibreOffice; when LibreOffice re-saved versions exist (`soffice
     /// --headless --convert-to odt --outdir lo sample.odt`, and `--outdir lof
     /// sample.fodt`) they must read back to the same code stream.
@@ -3314,12 +3327,13 @@ mod tests {
         d.els.push(code(Code::AttrOff(Attr::Large)));
         d.els.push(code(Code::HRt));
         d.els.extend(table_doc().els);
-        std::fs::create_dir_all("target/odt_check").unwrap();
-        std::fs::write("target/odt_check/sample.odt", write_odt(&d).unwrap()).unwrap();
-        std::fs::write("target/odt_check/sample.ott", write_ott(&d).unwrap()).unwrap();
-        std::fs::write("target/odt_check/sample.fodt", write_fodt(&d)).unwrap();
-        for f in ["target/odt_check/lo/sample.odt", "target/odt_check/lof/sample.odt"] {
-            if let Ok(b) = std::fs::read(f) {
+        let dir = std::env::temp_dir().join("bsw51_odt_check");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("sample.odt"), write_odt(&d).unwrap()).unwrap();
+        std::fs::write(dir.join("sample.ott"), write_ott(&d).unwrap()).unwrap();
+        std::fs::write(dir.join("sample.fodt"), write_fodt(&d)).unwrap();
+        for f in [dir.join("lo/sample.odt"), dir.join("lof/sample.odt")] {
+            if let Ok(b) = std::fs::read(&f) {
                 let l = read_odt(&b).unwrap();
                 assert_eq!(text(&l), text(&d));
                 balanced(&l.els);
@@ -3331,7 +3345,7 @@ mod tests {
                         })
                         .collect()
                 };
-                assert_eq!(strip(&l.els), strip(&d.els), "{f}");
+                assert_eq!(strip(&l.els), strip(&d.els), "{}", f.display());
             }
         }
     }

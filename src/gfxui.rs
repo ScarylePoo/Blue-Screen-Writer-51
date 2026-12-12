@@ -858,10 +858,40 @@ pub(crate) fn line_menu() -> Box<dyn Screen> {
     .title62("Graphics Lines")
 }
 
+/// 6.2, Alt-F9, Graphics Lines, Create: the box Create Graphics Line
+/// (its Line Orientation the direction).
+pub(crate) fn create_line62() -> Box<dyn Screen> {
+    // (the box Create Graphics Line of 6.2, gline62.rs)
+    crate::ibox62::later(|wp| crate::gline62::line_box(wp, None))
+}
+
+/// 6.2, Alt-F9, Graphics Lines, Edit: the line nearest before the cursor
+/// (else the first after it), horizontal or vertical.
+pub(crate) fn edit_nearest_line(wp: &mut Wp) -> Option<Box<dyn Screen>> {
+    let e = wp.ed_ref();
+    let is = |el: &El| matches!(el, El::Code(Code::GLine(_)));
+    let found = e.doc.els[..e.cursor].iter().rposition(is).or_else(|| e.doc.els[e.cursor..].iter().position(is).map(|p| p + e.cursor));
+    let Some(idx) = found else {
+        wp.flash("ERROR: Graphics line not found");
+        return None;
+    };
+    let El::Code(Code::GLine(l)) = &e.doc.els[idx] else { return None };
+    if crate::dlg::on() {
+        return Some(crate::gline62::line_box(wp, Some(idx)));
+    }
+    Some(Box::new(LineScreen { l: l.clone(), target: Some(idx), ask: None, picked: Default::default() }))
+}
+
 /// Open the line screen for the graphics line at element `idx` of the
 /// document; false when there is no line there.
 pub fn edit_line_at(wp: &mut Wp, idx: usize) -> bool {
     let Some(El::Code(Code::GLine(l))) = wp.ed_ref().doc.els.get(idx) else { return false };
+    // (6.2: the box Edit Graphics Line)
+    if crate::dlg::on() {
+        let s = crate::gline62::line_box(wp, Some(idx));
+        wp.push(s);
+        return true;
+    }
     let s = LineScreen { l: l.clone(), target: Some(idx), ask: None, picked: Default::default() };
     wp.push(Box::new(s));
     true
@@ -899,6 +929,7 @@ impl LineScreen {
             (1, Answer::Pick(k)) => {
                 let set = if l.vertical { 3 } else { 4 };
                 l.halign = (k as u8).min(set);
+                l.centered = false;
                 if l.halign == set {
                     return Some(11);
                 }
@@ -976,10 +1007,10 @@ impl Screen for LineScreen {
                 let code = Code::GLine(self.l.clone());
                 let e = wp.ed();
                 match self.target {
+                    // (the line changed in its place: one step of Undo)
                     Some(idx) if idx < e.doc.els.len() => {
-                        e.delete_range(idx, idx + 1, false);
-                        e.cursor = idx;
-                        e.insert_code(code);
+                        crate::gline62::replace_code(e, idx, code);
+                        e.cursor = idx + 1;
                     }
                     _ => e.insert_code(code),
                 }

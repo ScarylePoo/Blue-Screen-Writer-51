@@ -105,6 +105,11 @@ fn closed(wp: &Wp) -> bool {
 fn sub(wp: &Wp) -> bool {
     wp.screens.last().is_some_and(|s| s.kind() == ScreenKind::SubEdit)
 }
+/// An address is being typed: on a screen of its own, or (6.2) in its
+/// frame of the Envelope box.
+fn address(wp: &Wp) -> bool {
+    sub(wp) || (wp.has_screens() && crate::envbox62::typing())
+}
 fn has(wp: &Wp, f: impl Fn(&Code) -> bool) -> bool {
     wp.ed_ref().doc.els.iter().any(|e| matches!(e, El::Code(c) if f(c)))
 }
@@ -376,19 +381,19 @@ const COACHES: &[Coach] = &[
         name: "An envelope for a letter",
         steps: &[
             edit2(
-                "With the letter on the screen: Shift-F8, 2 Page, E Envelope, and a size. 1 is the common long one.|With the letter on the screen: Shift-F8, 3 Page, 7 Envelope. In the box: E Envelope Size, 1 (the common long one), then R Return Address.",
+                "With the letter on the screen: Shift-F8, 2 Page, E Envelope, and a size. 1 is the common long one.|With the letter on the screen: Shift-F8, 3 Page, 7 Envelope (or Alt-F12). The box has the common long size already; R Return Address.",
                 &[k(F::Format), T("2e1")],
-                &[k(F::Format), T("37e1r")],
-                Some(sub),
+                &[k(F::Format), T("37r")],
+                Some(address),
             ),
             menu2(
-                "First the return address: type it, or leave it empty. Then F7.|First the return address: type it, or leave it empty. F7 goes back to the box, and M opens the mailing address.",
+                "First the return address: type it, or leave it empty. Then F7.|First the return address: type it in its frame, or leave it empty. F7 ends it, and M goes to the mailing address.",
                 &[k(F::Exit)],
                 &[k(F::Exit), T("m")],
-                Some(sub),
+                Some(address),
             ),
             menu2(
-                "Now the mailing address. It is taken from the letter if the letter starts with one. Correct it, then F7.|Now the mailing address. It is taken from the letter if the letter starts with one. Correct it, press F7, then I Insert.",
+                "Now the mailing address. It is taken from the letter if the letter starts with one. Correct it, then F7.|Now the mailing address. It is taken from the letter if the letter starts with one. Correct it in its frame, press F7, then I Insert.",
                 &[k(F::Exit)],
                 &[k(F::Exit), T("i")],
                 Some(|wp| closed(wp) && has(wp, |c| matches!(c, Code::Fmt(crate::fmt::Fmt::Paper(..))))),

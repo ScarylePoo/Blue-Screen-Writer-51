@@ -43,7 +43,8 @@ pub fn tabs_text(t: &TabSet) -> String {
 /// paragraph or a character style (6.x) say what kind of style it is; a
 /// paired style of 5.1 keeps `[Style On]`.
 pub fn doc_code_text(doc: &Document, c: &Code) -> String {
-    let (Code::StyleOn(n) | Code::StyleOff(n)) = c else { return code_text(c) };
+    // (a line style of the document by its name, not its number)
+    let (Code::StyleOn(n) | Code::StyleOff(n)) = c else { return if doc.line_defs.is_empty() { code_text(c) } else { crate::linefill::with_line_names(&doc.line_defs, || code_text(c)) } };
     let on = matches!(c, Code::StyleOn(_));
     match doc.styles.iter().find(|s| s.name == *n).map(|s| s.kind) {
         Some(StyleKind::Paragraph) if on => format!("[Para Style:{n}]"),
@@ -219,6 +220,7 @@ pub fn code_text(c: &Code) -> String {
         Code::Unknown { name, .. } => format!("[{name}]"),
         Code::Mark(m) => mark_text(m),
         Code::FlushRightDot => "[Dot Flsh Rgt]".into(),
+        Code::CenterDot => "[Dot Center]".into(),
     }
 }
 
@@ -527,6 +529,7 @@ mod edit_code_tests {
             | Code::DblIndent
             | Code::MarRel
             | Code::Center
+            | Code::CenterDot
             | Code::FlushRight
             | Code::FlushRightDot
             | Code::HardSpace
@@ -573,6 +576,7 @@ mod edit_code_tests {
             Code::DblIndent,
             Code::MarRel,
             Code::Center,
+            Code::CenterDot,
             Code::FlushRight,
             Code::FlushRightDot,
             Code::HardSpace,

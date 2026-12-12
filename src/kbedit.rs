@@ -99,12 +99,12 @@ fn is_cancel_key(wp: &Wp, k: KeyIn) -> bool {
 // =============================================================== the list
 
 /// What Select says: the keyboard in use, and the keys of a 6.x keyboard
-/// that keep their usual action.
+/// whose command is not available here (pressed, they say so).
 fn selected_note(kb: &crate::wpk::Keyboard) -> String {
     let what = if kb.v6 { "keyboard of WordPerfect 6" } else { "keyboard" };
     match kb.unknown.len() {
         0 => format!("{} is the {what} in use", kb.name),
-        n => format!("{} is in use; {n} of its keys use commands this program does not have and keep their usual action: {}", kb.name, kb.unknown.join(", ")),
+        n => format!("{} is in use; {n} of its keys use commands this program does not have (pressed, such a key says so): {}", kb.name, kb.unknown.join(", ")),
     }
 }
 
@@ -624,7 +624,11 @@ impl Screen for KbEdit {
                 return Outcome::Push(edit_action(&st, idx));
             }
             Input::Char('4') | Input::Char('c') | Input::Char('C') => {
-                return Outcome::Push(key_prompt("Key:", move |_wp, key| {
+                return Outcome::Push(key_prompt("Key:", move |wp, key| {
+                    if !crate::wpk::storable(&key, st.borrow().v6) {
+                        wp.flash(&crate::wpk::not_storable(&key));
+                        return None;
+                    }
                     let k = def_for(&st, key, false);
                     st.borrow_mut().sel = k;
                     Some(edit_action(&st, k))
@@ -633,6 +637,10 @@ impl Screen for KbEdit {
             Input::Char('5') | Input::Char('m') | Input::Char('M') if idx < n => {
                 return Outcome::Push(key_prompt("Key:", move |wp, key| {
                     let mut b = st.borrow_mut();
+                    if !crate::wpk::storable(&key, b.v6) {
+                        wp.flash(&crate::wpk::not_storable(&key));
+                        return None;
+                    }
                     if b.defs.iter().any(|d| d.key == key) {
                         wp.flash("ERROR: That key is already defined -- choose Original first");
                         return None;
@@ -670,6 +678,10 @@ impl Screen for KbEdit {
             }
             Input::Char('7') | Input::Char('r') | Input::Char('R') => {
                 return Outcome::Push(key_prompt("Key:", move |wp, key| {
+                    if !crate::wpk::storable(&key, st.borrow().v6) {
+                        wp.flash(&crate::wpk::not_storable(&key));
+                        return None;
+                    }
                     let p = Prompt::new("Macro:", "", move |wp, s| {
                         let name = s?;
                         let Some(p) = crate::macros::find_macro(wp, &name) else {

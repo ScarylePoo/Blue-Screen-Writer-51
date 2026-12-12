@@ -673,6 +673,8 @@ mod tests {
                 wp.input(Input::Func(Func::Up));
             }
             keys(&mut wp, "1");
+            // (5.1 puts the cursor on the first digit: End, then Backspace)
+            wp.input(Input::Func(Func::End));
             wp.input(Input::Func(Func::Backspace));
             wp.input(Input::Func(Func::Backspace));
             keys(&mut wp, "9");

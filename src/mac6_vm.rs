@@ -363,7 +363,7 @@ impl Vm {
                 // INDIRECT("name"), or an expression that gives the name
                 let n = match other {
                     Expr::Call(f, a) if f.eq_ignore_ascii_case("INDIRECT") => match a.first() {
-                        Some(Some(e)) => self.eval(wp, e)?.text(),
+                        Some(Some(e)) => indirect_name(self.eval(wp, e)?),
                         _ => String::new(),
                     },
                     e => self.eval(wp, e)?.text(),
@@ -622,6 +622,10 @@ impl Vm {
             Ins::Assign(lv, e) => {
                 let v = self.eval(wp, e)?;
                 let t = self.target(wp, lv)?;
+                // (6.2: ASSIGN(INDIRECT(2.5); …) names VAR2.5, which cannot be one)
+                if matches!(lv, Expr::Call(f, _) if f.eq_ignore_ascii_case("INDIRECT")) && t.name.contains('.') {
+                    return Err(Stop::Error("Variable name expected".into()).into());
+                }
                 self.assign(&t, v);
             }
             Ins::Jz(e, to) => {
@@ -1474,6 +1478,20 @@ fn load_path(wp: &Wp, p: &Path) -> Result<Loaded, String> {
     }
 }
 
+/// The variable INDIRECT names, as measured in 6.2: a name that starts
+/// with a digit is one of VAR (INDIRECT("1") and INDIRECT(1) are VAR1,
+/// INDIRECT("01") VAR01, INDIRECT(2.5) VAR2.5); a whole negative number
+/// counts back from 65536 (INDIRECT(-2) is VAR65534); a text is the name as
+/// it is (INDIRECT("-1") is -1).
+fn indirect_name(v: Val) -> String {
+    let t = match v {
+        Val::Num(x) if x.fract() == 0.0 && (-32768.0..0.0).contains(&x) => return format!("VAR{}", x as i64 + 65536),
+        Val::Num(x) if x.fract() == 0.0 && (0.0..1e15).contains(&x) => return format!("VAR{}", x as i64),
+        v => v.text(),
+    };
+    if t.starts_with(|c: char| c.is_ascii_digit()) { format!("VAR{t}") } else { t }
+}
+
 /// What the SHOW commands have painted: characters at screen places.
 #[derive(Default, Clone)]
 struct Show {
@@ -1487,6 +1505,8 @@ struct Show {
     /// AttrMnemonic: the next character alone is bold.
     mnemonic: bool,
     saved: Option<Box<Show>>,
+    /// Lines the screen has moved up (PosDown below the bottom line).
+    scrolled: usize,
 }
 
 impl Show {
@@ -1494,15 +1514,27 @@ impl Show {
         self.pos.unwrap_or((0, wp.rows.saturating_sub(1)))
     }
 
+    /// A place on the screen: a negative number counts from the right or
+    /// the bottom (6.2: SHOWPOSITION(0;-1) is the bottom line, (-1;3) the
+    /// last column), one past the edge stays on the edge.
     fn at(&mut self, wp: &Wp, x: i64, y: i64) {
-        self.pos = Some((x.clamp(0, wp.cols as i64 - 1) as usize, y.clamp(0, wp.rows as i64 - 1) as usize));
+        let from_end = |v: i64, n: usize| {
+            let n = n.max(1) as i64;
+            (if v < 0 { n.saturating_add(v) } else { v }).clamp(0, n - 1) as usize
+        };
+        self.pos = Some((from_end(x, wp.cols), from_end(y, wp.rows)));
     }
 
+    /// A text goes on at the start of the next line where the line ends
+    /// (6.2), and stops at the end of the screen.
     fn text(&mut self, wp: &Wp, t: &str) {
-        let (mut x, y) = self.place(wp);
-        for c in t.chars() {
+        let (mut x, mut y) = self.place(wp);
+        for c in t.chars().filter(|c| !c.is_control()) {
             if x >= wp.cols {
-                break;
+                if y + 1 >= wp.rows {
+                    break;
+                }
+                (x, y) = (0, y + 1);
             }
             let mut a = self.attrs;
             if std::mem::take(&mut self.mnemonic) {
@@ -1512,7 +1544,7 @@ impl Show {
             x += 1;
         }
         if !t.is_empty() {
-            self.pos = Some((x, y));
+            self.pos = Some((x.min(wp.cols), y));
         }
     }
 
@@ -1528,20 +1560,45 @@ impl Show {
         }
     }
 
+    /// The screen moves up one line (6.2 below the last line): the top line
+    /// is gone, the bottom one is empty.
+    fn scroll(&mut self) {
+        self.cells = std::mem::take(&mut self.cells).into_iter().filter(|((_, y), _)| *y > 0).map(|((x, y), v)| ((x, y - 1), v)).collect();
+        self.scrolled += 1;
+    }
+
+    /// The relative moves, as measured in 6.2 (80x25): Left at the start of
+    /// a line goes to the end of the line above (stays at the top left),
+    /// Right at the end to the start of the next line, Up from the top line
+    /// to the start of the bottom line; Down, Right and NextLine below the
+    /// bottom line move the screen up one line.
     fn code(&mut self, wp: &Wp, n: i64) {
         let (x, y) = self.place(wp);
-        let (x, y) = (x as i64, y as i64);
+        let (cols, rows) = (wp.cols.max(1), wp.rows.max(1));
+        let (x, y) = (x.min(cols), y.min(rows - 1));
+        let next_line = |s: &mut Self, x: usize| {
+            if y + 1 < rows {
+                s.pos = Some((x, y + 1));
+            } else {
+                s.scroll();
+                s.pos = Some((x, rows - 1));
+            }
+        };
         match n {
             0 => self.at(wp, 0, 0),
-            1 => self.at(wp, 0, y + 1),
-            2 => self.at(wp, 0, y),
-            3 => self.at(wp, x - 1, y),
-            4 => self.at(wp, x + 1, y),
-            5 => self.at(wp, x, y - 1),
-            6 => self.at(wp, x, y + 1),
+            1 => next_line(self, 0),
+            2 => self.at(wp, 0, y as i64),
+            3 if x > 0 => self.pos = Some((x - 1, y)),
+            3 if y > 0 => self.pos = Some((cols - 1, y - 1)),
+            3 => self.pos = Some((0, 0)),
+            4 if x + 1 < cols => self.pos = Some((x + 1, y)),
+            4 => next_line(self, 0),
+            5 if y > 0 => self.pos = Some((x.min(cols - 1), y - 1)),
+            5 => self.pos = Some((0, rows - 1)),
+            6 => next_line(self, x.min(cols - 1)),
             7 => {
-                for c in x as usize..wp.cols {
-                    self.cells.insert((c, y as usize), (' ', AttrSet::default(), false));
+                for c in x..wp.cols {
+                    self.cells.insert((c, y), (' ', AttrSet::default(), false));
                 }
             }
             8 => {
@@ -1576,6 +1633,37 @@ impl Show {
 pub fn draw_show(wp: &Wp, g: &mut crate::grid::Grid) {
     let Some(vm) = wp.mac6.as_ref().filter(|v| v.running()) else { return };
     let sh = &vm.show;
+    // the places the mouse clicks on the editing screen (drawn just before)
+    // follow it: up with the screen, gone when nothing of it is seen
+    if sh.cleared {
+        wp.hits.borrow_mut().clear();
+    } else if sh.scrolled > 0 {
+        let n = sh.scrolled;
+        wp.hits.borrow_mut().retain_mut(|h| match h.row.checked_sub(n) {
+            Some(r) => {
+                h.row = r;
+                true
+            }
+            None => false,
+        });
+    }
+    if !sh.cleared && sh.scrolled > 0 {
+        // (what was on the screen moved up with it)
+        let n = sh.scrolled.min(g.rows);
+        for r in 0..g.rows {
+            for c in 0..g.cols {
+                let cell = if r + n < g.rows { g.get(c, r + n).copied() } else { None };
+                match (cell, g.get_mut(c, r)) {
+                    (Some(from), Some(to)) => *to = from,
+                    (None, Some(to)) => {
+                        let st = wp.theme.normal;
+                        *to = crate::grid::Cell { ch: ' ', fg: st.fg, bg: st.bg, flags: st.flags };
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
     if sh.cleared {
         for r in 0..g.rows {
             g.fill_row(r, 0, g.cols, ' ', wp.theme.normal);

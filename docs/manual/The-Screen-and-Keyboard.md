@@ -80,7 +80,7 @@ As in 5.1, a start-up switch sets a text screen of any size for one session: `/s
 
 To use the switch every time without typing it (for example on a Mac, where a program is not normally started with switches), put it in a text file called `startup.txt` in the settings folder (`%APPDATA%\Blue Screen Writer 51` on Windows, `~/.config/blue-screen-writer-51` on Linux, `~/Library/Application Support/Blue Screen Writer 51` on macOS), for example a single line `/ss=43,80`.
 
-The easy way to get the file there: drag a file called `startup.txt` (or `settings.txt`) onto the program window. The program asks `1 Copy to the settings folder; 2 Open as text` and, if such a file is already there, `Replace …? No (Yes)`. Copied settings apply at once, `startup.txt` at the next start. **Shift-F1**, **6**, **8** opens the settings folder itself (*6.2 interface: **Shift-F1**, **5**, **E***).
+The easy way to get the file there: drag a file called `startup.txt` (or `settings.txt`) onto the program window. The program asks `1 Copy to the settings folder; 2 Open as text` and, if such a file is already there, `Replace …? No (Yes)`. Copied settings apply at once, `startup.txt` at the next start. **Shift-F1**, **6**, **8** opens the settings folder itself (*6.2 interface: **Shift-F1**, **5**, **S***).
 
 When a document contains Chinese, Japanese or Korean text, the screen uses a few more columns so that whole lines stay visible.
 
@@ -216,15 +216,18 @@ The Block can be dragged to another place with the left button (Ctrl copies), an
 Press **Alt-=** (or click the right mouse button) to open the menu bar at the top of the screen, as in WordPerfect 5.1:
 
 ```
-File  Edit  Search  Layout  Mark  Tools  Font  Graphics  Help
+File Edit Search Layout Mark Tools Font Graphics Help        (Press F1 for Help)
 ```
 
 - Press the highlighted letter, or move with the **arrow keys** and press **Enter**, to open a menu.
 - Choose an item with its highlighted letter, or with the arrow keys and **Enter**, or click it.
-- **Esc** (Cancel) goes back one level.
-- Items shown in `[ ]` cannot be used at the moment (some need a Block, some need no Block).
+- **Esc** (Cancel) goes back one level: from a sub-menu to its menu, from a menu to the bar, from the bar to the document, as in 5.1. **F7** (Exit) closes the bar and all its menus at once.
+- Items shown in `[ ]` cannot be used at the moment (some need a Block, some need no Block). **Up** and **Down** pass over them, and a menu opens on its first item that can be used (also when you click it open), as in 5.1. The letter of such an item does nothing: the highlight stays where it was, as in 5.1.
+- An item with an arrow (►) has a menu of its own. It appears beside the item as soon as the item is chosen; **Enter**, the item's letter or **Right** goes into it.
 
-Every item does exactly the same as the matching function key, so the menu bar is a good way to find a feature whose key you have forgotten. The key is shown on the right of each item.
+Every item does exactly the same as the matching function key, so the menu bar is a good way to find a feature whose key you have forgotten. The key is shown beside each item, in a column of its own.
+
+The menu bar and its menus look as in 5.1: blue letters on grey in a line frame, the highlighted letters red, the chosen menu and item grey on red, lines between the groups of items, and on the right of the bar the key that opens Help (*(Press F1 for Help)*, or F3 with the keyboard where F3 is Help). The status line stays on the bottom line. The colours come from the colour set, as in 5.1 (Setup: Display, Menu Options): the text has the colour of **Shadow**, the highlighted letters that of **Redline**, the chosen item that of **Blocked** (see Setup: Colors). A colour set in which Shadow is the colour of the normal text shows the menus in reverse of the text instead, and the highlighted letters as *Menu Letter Display* says. Where a letter would get the colours of the chosen item (Reverse does this in some colour sets), its ground is the bright (or the dark) shade of that colour instead, so that letters never look like a chosen item. With Black & White the menus are black and white like the rest of the screen.
 
 | Menu | Contains |
 |---|---|
@@ -237,6 +240,8 @@ Every item does exactly the same as the matching function key, so the menu bar i
 | **Font** | Base Font, Normal, Appearance, Superscript, Subscript, Fine, Small, Large, Very Large, Extra Large, Print Color, Characters, Hidden Text, Drop Cap |
 | **Graphics** | Figure, Table Box, Text Box, User Box, Equation, Line, Borders |
 | **Help** | Help, Index, How Do I, Coaches, Tutorial, Macros, Template, System Information |
+
+Items that cannot be chosen at the moment are shown in brackets and skipped by the arrow keys, as in 5.1. In the Edit menu, without a Block: Move (Cut), Copy, Append and Convert Case; with a Block on: Paste, Undelete, Switch Document and Window. **Delete** can be chosen either way: without a Block it deletes the character at the cursor, like the Del key.
 
 The menu bar can stay visible all the time: **Shift-F1**, **2** Display, **4** Menu Options, **8** Menu Bar Remains Visible. This and the Alt key that opens the bar are described in [Screen Views and Bars](Screen-Views-and-Bars#the-menu-bar).
 

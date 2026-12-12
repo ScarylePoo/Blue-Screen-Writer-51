@@ -30,6 +30,195 @@ pub fn is_invisible(e: &El) -> bool {
     }
 }
 
+/// `[Tbl Def][Tbl Opt][Row][Cell]` and `[Row][Cell]` are one unit for the
+/// cursor: true where `p` is inside one (between two of its codes).
+pub fn in_table_start(els: &[El], p: usize) -> bool {
+    p > 0 && matches!(els.get(p - 1), Some(El::Code(Code::TblDef { .. } | Code::TblOpt(_) | Code::Row))) && matches!(els.get(p), Some(El::Code(Code::TblOpt(_) | Code::Row | Code::Cell)))
+}
+
+/// The place behind the table or row start `p` is in: in its first cell.
+pub fn past_table_start(els: &[El], mut p: usize) -> usize {
+    while in_table_start(els, p) {
+        p += 1;
+    }
+    p
+}
+
+/// Where something inserted at `p` goes: at `p`, unless `p` is among the
+/// codes that start a table (`[Tbl Def][Tbl Opt][Row][Cell]`): then before
+/// the table, or among those of a later row (`[Row][Cell]`): then into its
+/// first cell.  Nothing may stand between them (the .wp5 and .odt writers
+/// would have no place for it).
+pub fn insertion_place(els: &[El], p: usize) -> usize {
+    if !in_table_start(els, p) {
+        return p;
+    }
+    let mut q = p;
+    while q > 0 && matches!(els[q - 1], El::Code(Code::TblOpt(_) | Code::Row)) {
+        q -= 1;
+    }
+    if q > 0 && matches!(els[q - 1], El::Code(Code::TblDef { .. })) {
+        q - 1
+    } else {
+        past_table_start(els, p)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: `Editor::settle_table_starts` does nothing (to find the paths
+    /// of insertion that would need it).
+    pub static NO_SETTLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The place in front of the table or row start `p` is in (`p` itself
+/// when it is in none): where something that ends at `p` ends.
+pub fn before_table_start(els: &[El], mut p: usize) -> usize {
+    while in_table_start(els, p) {
+        p -= 1;
+    }
+    p
+}
+
+/// Where the codes that go around the text `s..e` (a block) go: a start
+/// among the codes that start a table moves into the first cell, an end
+/// among them in front of them; None when nothing is left between.
+pub fn insertion_range(els: &[El], s: usize, e: usize) -> Option<(usize, usize)> {
+    let n = els.len();
+    let (s, e) = (past_table_start(els, s.min(n)), before_table_start(els, e.min(n)));
+    (s <= e).then_some((s, e))
+}
+
+/// A text stream with whatever stands among the codes that start a table
+/// (typed there by an earlier version, or read from a file) moved out:
+/// in front of the table, or for a later row into its first cell; None
+/// when there is nothing of the kind.  Every writer gets the text so, and
+/// a document is read so: nothing is lost on the way.
+pub fn lift_table_strays(els: &[El]) -> Option<Vec<El>> {
+    // (the texts inside codes first: notes, headers, footers, boxes)
+    let mut inner: Option<Vec<El>> = None;
+    for (k, e) in els.iter().enumerate() {
+        if let Some(c) = lift_nested(e) {
+            inner.get_or_insert_with(|| els.to_vec())[k] = c;
+        }
+    }
+    match lift_level(inner.as_deref().unwrap_or(els)) {
+        Some(v) => Some(v),
+        None => inner,
+    }
+}
+
+/// The same for a whole document: its text, and the codes of its styles.
+pub fn lift_table_strays_doc(d: &Document) -> Option<Document> {
+    let els = lift_table_strays(&d.els);
+    let mut styles: Option<Vec<crate::doc::StyleDef>> = None;
+    for (k, s) in d.styles.iter().enumerate() {
+        let (on, off) = (lift_table_strays(&s.on), lift_table_strays(&s.off));
+        if on.is_some() || off.is_some() {
+            let v = styles.get_or_insert_with(|| d.styles.clone());
+            if let Some(on) = on {
+                v[k].on = on;
+            }
+            if let Some(off) = off {
+                v[k].off = off;
+            }
+        }
+    }
+    if els.is_none() && styles.is_none() {
+        return None;
+    }
+    let mut out = d.clone();
+    if let Some(els) = els {
+        out.els = els;
+    }
+    if let Some(styles) = styles {
+        out.styles = styles;
+    }
+    Some(out)
+}
+
+/// A code that holds a text (note, header, footer, box) with the strays of
+/// the tables in that text lifted; None when there are none.
+fn lift_nested(e: &El) -> Option<El> {
+    match e {
+        El::Code(Code::Note { kind, els }) => lift_table_strays(els).map(|els| El::Code(Code::Note { kind: *kind, els })),
+        El::Code(Code::HeadFoot { which, occ, els }) => lift_table_strays(els).map(|els| El::Code(Code::HeadFoot { which: *which, occ: *occ, els })),
+        El::Code(Code::GBox(g)) => {
+            let (text, caption) = (lift_table_strays(&g.text), lift_table_strays(&g.caption));
+            if text.is_none() && caption.is_none() {
+                return None;
+            }
+            let mut g = g.clone();
+            if let Some(t) = text {
+                g.text = t;
+            }
+            if let Some(c) = caption {
+                g.caption = c;
+            }
+            Some(El::Code(Code::GBox(g)))
+        }
+        _ => None,
+    }
+}
+
+/// `lift_table_strays` on one level of text.  What stands behind a row's
+/// codes goes into its first cell; behind `[Tbl Def]` (or a row with no
+/// cell after it: malformed input) in front of the table or row.  A stray
+/// of codes only (an attribute off, a font) goes in front of the line end
+/// before the table, so that no empty line appears there (the writers put
+/// a line end before a table that does not start a line); what it turns
+/// on or off holds for the table as it did.
+fn lift_level(els: &[El]) -> Option<Vec<El>> {
+    let unit = |e: &El| matches!(e, El::Code(Code::TblDef { .. } | Code::TblOpt(_) | Code::Row));
+    let end = |e: &El| matches!(e, El::Code(Code::Cell | Code::TblOff));
+    // (a quick look first: a stray follows one of those codes directly)
+    if !els.windows(2).any(|w| unit(&w[0]) && !unit(&w[1]) && !end(&w[1])) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(els.len());
+    let mut moved = false;
+    let mut i = 0;
+    while i < els.len() {
+        if !unit(&els[i]) {
+            out.push(els[i].clone());
+            i += 1;
+            continue;
+        }
+        // the unit up to its [Cell]: its codes, and what strayed among them
+        let row = !matches!(els[i], El::Code(Code::TblDef { .. }));
+        let (mut head, mut strays) = (vec![], vec![]);
+        let mut j = i;
+        while j < els.len() && !end(&els[j]) && (j == i || !matches!(els[j], El::Code(Code::TblDef { .. }))) {
+            if unit(&els[j]) {
+                head.push(els[j].clone());
+            } else {
+                strays.push(els[j].clone());
+            }
+            j += 1;
+        }
+        let cell = matches!(els.get(j), Some(El::Code(Code::Cell)));
+        if strays.is_empty() {
+            out.extend_from_slice(&els[i..j]);
+        } else if row && cell {
+            out.extend(head);
+            out.push(els[j].clone());
+            out.extend(strays);
+            moved = true;
+            j += 1;
+        } else {
+            // (codes only, and the table starts a line: in front of that
+            // line end)
+            let codes_only = strays.iter().all(|e| matches!(e, El::Code(Code::AttrOn(_) | Code::AttrOff(_) | Code::Font(_))));
+            let at = if codes_only && !row && matches!(out.last(), Some(El::Code(Code::HRt))) { out.len() - 1 } else { out.len() };
+            out.splice(at..at, strays);
+            out.extend(head);
+            moved = true;
+        }
+        i = j;
+    }
+    moved.then_some(out)
+}
+
 pub struct Editor {
     pub doc: Document,
     pub path: Option<PathBuf>,
@@ -163,6 +352,10 @@ impl Editor {
     pub(crate) fn dirty(&mut self) {
         self.modified = true;
         self.layout_dirty = true;
+        // (a block whose end was in text that is gone (undo, a deletion
+        // behind the cursor) keeps its anchor, as in 2.0.9: Redo or
+        // Undelete can bring the text back; whatever uses the block takes
+        // it to the end of the text, `block_range`)
     }
 
     pub fn ensure_layout(&mut self) {
@@ -203,6 +396,9 @@ impl Editor {
         match self.undo.undo(&self.doc.els) {
             Some((els, cur)) => {
                 self.doc.els = els;
+                // (codes from before a change of the styles fit them as
+                // they are now: `linefill::fit_els`)
+                crate::linefill::fit_text(&mut self.doc);
                 self.cursor = cur.min(self.doc.els.len());
                 self.dirty();
                 true
@@ -215,6 +411,7 @@ impl Editor {
         match self.undo.redo(&self.doc.els, self.cursor) {
             Some((els, cur)) => {
                 self.doc.els = els;
+                crate::linefill::fit_text(&mut self.doc);
                 self.cursor = cur.min(self.doc.els.len());
                 self.dirty();
                 true
@@ -232,6 +429,12 @@ impl Editor {
             return;
         }
         self.skip_invisible();
+        // never among the codes that start a table or a row (typing there
+        // would put text between them)
+        if in_table_start(&self.doc.els, self.cursor) {
+            self.cursor = past_table_start(&self.doc.els, self.cursor);
+            self.skip_invisible();
+        }
         // never inside a cell hidden under a joined cell
         if let Some(p) = crate::tables::leave_covered(&self.doc.els, self.cursor, None) {
             self.cursor = p;
@@ -301,7 +504,9 @@ impl Editor {
         let li = self.cur_line();
         let l = &self.layout.lines[li];
         let (_, pos) = l.caret_of(self.cursor);
-        (l.page, l.y, pos)
+        // (behind an advance on the line: where the text there prints)
+        let y = l.adv.iter().rev().find(|a| a.0 < self.cursor).map_or(l.y, |a| a.1);
+        (l.page, y, pos)
     }
 
     pub fn caret_col(&mut self) -> i32 {
@@ -403,6 +608,8 @@ impl Editor {
         self.cursor = self.layout.idx_at_col(target, goal);
         let g = self.goal_col;
         self.settle_on_line(target);
+        // (never among the codes that start a table)
+        self.cursor = past_table_start(&self.doc.els, self.cursor);
         self.goal_col = g;
     }
 
@@ -427,7 +634,7 @@ impl Editor {
 
     pub fn line_start(&mut self) {
         let li = self.cur_line();
-        self.cursor = self.layout.lines[li].start;
+        self.cursor = past_table_start(&self.doc.els, self.layout.lines[li].start);
         self.goal_col = None;
         self.settle_on_line(li);
     }
@@ -435,7 +642,7 @@ impl Editor {
     /// Before every code at the beginning of the line (Home,Home,Home,←).
     pub fn line_start_before_codes(&mut self) {
         let li = self.cur_line();
-        self.cursor = self.layout.lines[li].start;
+        self.cursor = past_table_start(&self.doc.els, self.layout.lines[li].start);
         self.goal_col = None;
     }
 
@@ -535,8 +742,8 @@ impl Editor {
         let li = self.layout.line_of(self.cursor);
         let page = self.layout.lines[li].page as i32;
         let target = (page + delta).clamp(1, self.layout.pages as i32) as u32;
-        if let Some(l) = self.layout.lines.iter().find(|l| l.page == target) {
-            self.cursor = l.start;
+        if let Some(li) = self.layout.lines.iter().position(|l| l.page == target) {
+            self.cursor = self.line_home(li);
         }
         self.goal_col = None;
         self.settle();
@@ -545,11 +752,39 @@ impl Editor {
     pub fn goto_page(&mut self, page: u32) {
         self.ensure_layout();
         let target = page.clamp(1, self.layout.pages);
-        if let Some(l) = self.layout.lines.iter().find(|l| l.page == target) {
-            self.cursor = l.start;
+        if let Some(li) = self.layout.lines.iter().position(|l| l.page == target) {
+            self.cursor = self.line_home(li);
         }
         self.goal_col = None;
         self.settle();
+    }
+
+    /// Where the cursor stands at the start of line `li`.  A line that
+    /// begins with the codes of a table row (`[Row]`, the `[Cell]` of its
+    /// first cell) has its start after them, in the cell: before them the
+    /// cursor belongs to the last cell of the row above, which may be on
+    /// the page before.  One that begins with a whole table (`[Tbl Def]`)
+    /// has it before the table.
+    pub fn line_home(&self, li: usize) -> usize {
+        let Some(l) = self.layout.lines.get(li) else { return self.cursor };
+        let els = &self.doc.els;
+        let mut p = l.start;
+        // a table that starts the line: before it, as 5.1 puts the cursor
+        // there (measured: PgUp, Go To, Ctrl-Home Up, Home Home Up onto a
+        // page that begins with a table; Z typed goes in front of it)
+        if matches!(els.get(p), Some(El::Code(Code::TblDef { .. }))) {
+            return p;
+        }
+        // ([Tbl Opt] belongs to the unit as `right()` takes it: never
+        // between [Tbl Def], [Tbl Opt] and [Row], Reveal Codes on or off)
+        while matches!(els.get(p), Some(El::Code(Code::TblDef { .. } | Code::TblOpt(_) | Code::Row))) && p < l.end {
+            p += 1;
+        }
+        if matches!(els.get(p), Some(El::Code(Code::Cell))) && p < l.end {
+            p += 1;
+        }
+        // (a line cut short inside the unit: still into the cell)
+        past_table_start(els, p)
     }
 
     /// Go To by the page number the status line shows, as 5.1 does
@@ -581,8 +816,8 @@ impl Editor {
     pub fn page_top(&mut self) {
         let li = self.cur_line();
         let page = self.layout.lines[li].page;
-        if let Some(l) = self.layout.lines.iter().find(|l| l.page == page) {
-            self.cursor = l.start;
+        if let Some(li) = self.layout.lines.iter().position(|l| l.page == page) {
+            self.cursor = self.line_home(li);
         }
         self.settle();
     }
@@ -598,7 +833,61 @@ impl Editor {
 
     // --------------------------------------------------------------- editing
 
+    /// Before anything is inserted: the cursor out of the codes that start
+    /// a table (`insertion_place`).
+    fn to_insertion_place(&mut self) {
+        self.cursor = insertion_place(&self.doc.els, self.cursor.min(self.doc.els.len()));
+    }
+
+    /// After every key (and macro step) that changed the text: whatever
+    /// still went among the codes that start a table (a path of insertion
+    /// that does not ask `insertion_place`) moves out as `lift_table_strays`
+    /// moves it on saving: behind `[Tbl Def]` in front of the table, behind
+    /// a later `[Row]` into its first cell.  The cursor and the block go
+    /// with the text they were at.
+    pub fn settle_table_starts(&mut self) {
+        #[cfg(test)]
+        if NO_SETTLE.with(|n| n.get()) {
+            return;
+        }
+        if !self.layout_dirty {
+            return;
+        }
+        let unit = |e: &El| matches!(e, El::Code(Code::TblDef { .. } | Code::TblOpt(_) | Code::Row));
+        let own = |e: &El| matches!(e, El::Code(Code::TblDef { .. } | Code::TblOpt(_) | Code::Row | Code::Cell | Code::TblOff));
+        for _ in 0..1000 {
+            let els = &self.doc.els;
+            let Some(j) = (1..els.len()).find(|&j| unit(&els[j - 1]) && !own(&els[j])) else { return };
+            let m = j + els[j..].iter().position(own).unwrap_or(els.len() - j);
+            let mut q = j - 1;
+            while q > 0 && matches!(els[q], El::Code(Code::TblOpt(_) | Code::Row)) && unit(&els[q - 1]) {
+                q -= 1;
+            }
+            let len = m - j;
+            // (in coordinates without the strays)
+            let t = if matches!(els[q], El::Code(Code::TblDef { .. })) || !matches!(els.get(m), Some(El::Code(Code::Cell))) { q } else { m - len + 1 };
+            let moved: Vec<El> = self.doc.els.drain(j..m).collect();
+            self.doc.els.splice(t..t, moved);
+            let map = |p: usize| -> usize {
+                if (j..=m).contains(&p) {
+                    return t + (p - j);
+                }
+                let p = if p > m { p - len } else { p };
+                if p >= t {
+                    p + len
+                } else {
+                    p
+                }
+            };
+            self.cursor = map(self.cursor);
+            self.block_anchor = self.block_anchor.map(map);
+            self.typed_at = None;
+            self.dirty();
+        }
+    }
+
     pub fn insert_el(&mut self, e: El) {
+        self.to_insertion_place();
         self.snapshot_coalesce(&e);
         if self.typeover {
             if let El::Ch(_) = e {
@@ -632,6 +921,7 @@ impl Editor {
     }
 
     pub fn insert_code(&mut self, c: Code) {
+        self.to_insertion_place();
         self.snapshot();
         // Auto Code Placement (Setup, Work Like): paragraph and page codes go to the start
         if let Some((at, replace)) = crate::envx::auto_place(self, &c) {
@@ -654,9 +944,15 @@ impl Editor {
     }
 
     pub fn insert_els(&mut self, els: &[El]) {
+        self.to_insertion_place();
         self.snapshot();
+        // (from Undelete, the clipboard, a block, another document: line
+        // styles and border styles as this document has them)
+        // (a table cut apart, or one going into a cell: as text)
+        let mut els = crate::tables::pasted(els, crate::tables::table_at(&self.doc.els, self.cursor).is_some());
+        crate::linefill::fit_in(&self.doc, &mut els);
         let tail = self.doc.els.split_off(self.cursor);
-        self.doc.els.extend_from_slice(els);
+        self.doc.els.extend_from_slice(&els);
         self.doc.els.extend(tail);
         self.cursor += els.len();
         self.doc.normalize_attrs_keep(&mut self.cursor);
@@ -888,6 +1184,7 @@ impl Editor {
     /// Bold/Underline/etc. key without block: WP 5.1 inserts the pair and
     /// puts the cursor between; pressing again steps over the off-code.
     pub fn toggle_attr(&mut self, a: Attr) {
+        self.to_insertion_place();
         // already sitting right before the matching off code?
         let mut c = self.cursor;
         while c < self.doc.els.len() {
@@ -919,6 +1216,12 @@ impl Editor {
     /// Apply an attribute to the block range.
     pub fn attr_block(&mut self, a: Attr) {
         if let Some((s, e)) = self.block_range() {
+            // (a block end among the codes that start a table: the codes
+            // go into its first cell or in front of it, `insertion_range`)
+            let Some((s, e)) = insertion_range(&self.doc.els, s, e) else {
+                self.block_anchor = None;
+                return;
+            };
             self.snapshot();
             self.doc.els.insert(e, El::Code(Code::AttrOff(a)));
             self.doc.els.insert(s, El::Code(Code::AttrOn(a)));
@@ -938,8 +1241,9 @@ impl Editor {
     }
 
     pub fn block_range(&self) -> Option<(usize, usize)> {
-        let a = self.block_anchor?;
-        let (s, e) = if a <= self.cursor { (a, self.cursor) } else { (self.cursor, a) };
+        let n = self.doc.els.len();
+        let (a, cur) = (self.block_anchor?.min(n), self.cursor.min(n));
+        let (s, e) = if a <= cur { (a, cur) } else { (cur, a) };
         Some((s, e))
     }
 
@@ -989,6 +1293,7 @@ impl Editor {
             (Code::Fmt(x), Code::Fmt(y)) => x.same_kind(y),
             _ => std::mem::discriminant(a) == std::mem::discriminant(b),
         };
+        self.to_insertion_place();
         if self.cursor > 0 {
             if let El::Code(prev) = &self.doc.els[self.cursor - 1] {
                 if same_kind(prev, &c) {
@@ -1104,6 +1409,11 @@ pub struct UndoLog {
 impl UndoLog {
     pub fn is_empty(&self) -> bool {
         self.last.is_none()
+    }
+
+    /// Is there a step to undo or to redo?
+    pub fn has_steps(&self) -> bool {
+        self.last.is_some() || !self.back.is_empty() || !self.redo.is_empty()
     }
 
     /// Record the state *before* an edit.

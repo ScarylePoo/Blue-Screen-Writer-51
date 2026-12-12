@@ -37,7 +37,7 @@ A table is made of **cells**. Each cell has an address: the letter of its column
 
 1. Put the cursor where the table should go (it always starts on its own line).
 2. Press **Alt-F7**, **2** (Tables), **1** (Create).
-3. Type the `Number of Columns:` (1 to 32; 3 is offered) and press **Enter**.
+3. Type the `Number of Columns:` (1 to 32; 3 is offered) and press **Enter**. A table has at most 32 columns and 32765 rows, as in 5.1: more is refused with `ERROR: Too many columns` or `ERROR: Too many rows` here, in Table Edit (Size, Ins) and when a block is made a table; Size then leaves the table as it was.
 4. Type the `Number of Rows:` (1 is offered) and press **Enter**.
 
 The table is created across the full width between the margins, with equal columns, and **Table Edit** opens (see below). Press **F7** to leave Table Edit and type into the cells.
@@ -53,7 +53,7 @@ With **Block** on, Create makes the table from the blocked text instead: see [A 
 - **Alt + arrow keys** move to the neighbouring cell in that direction.
 - In Table Edit the cell address is shown at the right above the menu, for example *Cell B3*.
 
-Codes: **[Tbl Def:…]** starts the table, **[Row]** and **[Cell]** start rows and cells, **[Tbl Off]** ends it. Rows and cells cannot be deleted with Del in the text; use Table Edit. Deleting the [Tbl Def] code asks `Delete table structure (text remains)?` Answer **Y** to turn the table back into plain text: the cells of a row are then separated by tabs.
+Codes: **[Tbl Def:…]** starts the table, **[Row]** and **[Cell]** start rows and cells, **[Tbl Off]** ends it. Rows and cells cannot be deleted with Del in the text; use Table Edit. Nothing can be typed or inserted between the codes that start a table: with the cursor among them in Reveal Codes, the text goes in front of the table (among the codes of a later row: into its first cell); a document where an older version let text in there gets it moved in front of the table when it is opened or saved, in every format. PgUp, Go To a page, Ctrl-Home ↑ and Home Home ↑ onto a page that begins with a table put the cursor in front of the table, as in 5.1. Deleting the [Tbl Def] code asks `Delete table structure (text remains)?` Answer **Y** to turn the table back into plain text: the cells of a row are then separated by tabs.
 
 ### Table Edit
 

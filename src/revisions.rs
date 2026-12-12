@@ -107,16 +107,21 @@ impl Screen for Revisions {
                 let file = self.list[self.sel].file.clone();
                 return Outcome::Push(YesNo::new("Replace the current text with this version?", false, move |wp, yes| {
                     if yes && !wp.refuse_in_sub_editor() {
-                        if let Some(d) = history::load_revision(&file) {
+                        if let Some(mut d) = history::load_revision(&file) {
                             // keep the current text as a revision first
                             let p = wp.ed_ref().path.clone();
                             if !wp.ed_ref().is_empty() {
                                 history::record(&wp.ed_ref().doc, p.as_deref(), "restore");
                             }
+                            // (its line and border styles: those of the text in front)
+                            let mut els = std::mem::take(&mut d.els);
+                            crate::carry::adopt_from(wp, &d, &mut els);
+                            let mut ic = std::mem::take(&mut d.initial_codes);
+                            crate::carry::adopt_from(wp, &d, &mut ic);
                             let e = wp.ed();
                             let id = e.doc.id.clone();
-                            e.set_els(d.els); // one undo step: Ctrl-Z brings the text back
-                            e.doc.initial_codes = d.initial_codes;
+                            e.set_els(els); // one undo step: Ctrl-Z brings the text back
+                            e.doc.initial_codes = ic;
                             e.doc.init = d.init;
                             e.doc.id = id;
                             e.cursor = 0;

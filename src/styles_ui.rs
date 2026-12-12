@@ -248,8 +248,8 @@ pub fn open_styles(wp: &mut Wp) {
     // WP retrieves the default library into a document without styles
     if wp.ed_ref().doc.styles.is_empty() {
         if let Some(p) = default_library(wp) {
-            if let Ok(lib) = load_library(&p) {
-                merge_styles(&mut wp.ed().doc, lib, false);
+            if let Ok(lib) = load_library_with(&p) {
+                merge_library(wp, lib, false);
             }
         }
     }
@@ -537,7 +537,7 @@ impl StylesList {
                 Outcome::Replace(crate::fileprompt::FilePrompt::new(Prompt::new("Filename:", &dflt, move |wp, s| {
                     if let Some(s) = s.filter(|s| !s.trim().is_empty()) {
                         let p = wp.resolve_path(s.trim());
-                        if let Err(e) = save_library(&p, &wp.ed_ref().doc.styles) {
+                        if let Err(e) = save_library_with(&p, &wp.ed_ref().doc.styles, &wp.ed_ref().doc) {
                             wp.flash(&format!("ERROR: {e}"));
                         }
                     }
@@ -583,10 +583,10 @@ impl StylesList {
             }
             _ => {
                 match default_library(wp) {
-                    Some(p) => match load_library(&p) {
+                    Some(p) => match load_library_with(&p) {
                         Ok(lib) => {
+                            merge_library(wp, lib, true);
                             let e = wp.ed();
-                            merge_styles(&mut e.doc, lib, true);
                             e.modified = true;
                             e.relayout();
                         }
@@ -601,20 +601,20 @@ impl StylesList {
 }
 
 fn retrieve(wp: &mut Wp, p: &std::path::Path, sel: usize) -> Next {
-    match load_library(p) {
+    match load_library_with(p) {
         Ok(lib) => {
-            let clash = lib.iter().any(|s| wp.ed_ref().doc.styles.iter().any(|x| x.name == s.name));
+            let clash = lib.styles.iter().any(|s| wp.ed_ref().doc.styles.iter().any(|x| x.name == s.name));
             if clash {
                 return Some(YesNo::new("Replace Existing Styles?", false, move |wp, yes| {
+                    merge_library(wp, lib, yes);
                     let e = wp.ed();
-                    merge_styles(&mut e.doc, lib, yes);
                     e.modified = true;
                     e.relayout();
                     Some(styles_list(sel))
                 }) as Box<dyn Screen>);
             }
+            merge_library(wp, lib, false);
             let e = wp.ed();
-            merge_styles(&mut e.doc, lib, false);
             e.modified = true;
             e.relayout();
         }
@@ -1207,7 +1207,7 @@ pub fn outline_menu() -> Box<dyn Screen> {
             if k == 2 {
                 e.delete_range(s, t, false);
             }
-            wp.block_buffer = Some(els);
+            crate::carry::keep_block(wp, els);
             wp.after_edit();
             crate::movepend::start(wp, crate::movepend::What::Block);
             None

@@ -329,6 +329,10 @@ pub fn lex(src: &str) -> Result<Vec<(Tok, u32)>, (u32, String)> {
                         i += 1;
                         break;
                     }
+                    Some(&HRT_IN_TEXT) => {
+                        line += 1;
+                        i += 1;
+                    }
                     Some(&x) => {
                         if x == '\n' {
                             line += 1;
@@ -353,6 +357,10 @@ pub fn lex(src: &str) -> Result<Vec<(Tok, u32)>, (u32, String)> {
                     Some('"') => {
                         i += 1;
                         break;
+                    }
+                    Some(&HRT_IN_TEXT) => {
+                        line += 1;
+                        i += 1;
                     }
                     Some(&x) => {
                         if x == '\n' {
@@ -1368,7 +1376,8 @@ pub fn compile(src: &str, loader: &dyn Fn(&str) -> Option<String>) -> Result<Pro
     };
     let mut c = Compiler { t, i: 0, p: Program::default(), errs: vec![], blocks: vec![], scope: 0, main_scope: 0, tmp: 0, used: vec![], loader, used_files: vec![] };
     c.p.parent.push(0);
-    c.p.source = src.lines().map(|l| l.to_string()).collect();
+    // (the lines as the lexer counts them: a hard return inside a text is one too)
+    c.p.source = src.split(['\n', HRT_IN_TEXT]).map(|l| l.trim_end_matches('\r').to_string()).collect();
     c.body();
     let line = c.t.last().map(|x| x.1).unwrap_or(1);
     c.emit(Ins::End, line);
@@ -1426,7 +1435,7 @@ fn rd16(d: &[u8], o: usize) -> usize {
 pub fn source_of(d: &[u8]) -> String {
     const FIX: [usize; 15] = [4, 5, 3, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 8, 8];
     let mut i = d.get(4..8).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize).unwrap_or(d.len());
-    let mut out = String::new();
+    let mut out = Src::default();
     while i < d.len() {
         let c = d[i];
         match c {
@@ -1457,14 +1466,52 @@ pub fn source_of(d: &[u8]) -> String {
             }
             0xF0..=0xFE => {
                 if c == 0xF0 && i + 2 < d.len() {
-                    out.push_str(&crate::wpchars::wp_to_string(d[i + 2], d[i + 1] as u16));
+                    crate::wpchars::wp_to_string(d[i + 2], d[i + 1] as u16).chars().for_each(|c| out.push(c));
                 }
                 i += FIX[(c - 0xF0) as usize];
             }
             0xFF => i += 1,
         }
     }
-    out
+    out.s
+}
+
+/// What `source_of` puts for a hard return inside a text: the lexer counts
+/// the line and leaves it out of the text.
+pub const HRT_IN_TEXT: char = '\u{1F}';
+
+/// The source text being taken out of a macro document: a hard return
+/// inside a text in quotation marks is not part of the text (6.2 plays
+/// `Type("a[HRt]b")` as "ab"; a long text wraps in the document).
+#[derive(Default)]
+struct Src {
+    s: String,
+    /// The closing mark of the text we are in.
+    quote: Option<char>,
+    comment: bool,
+}
+
+impl Src {
+    fn push(&mut self, c: char) {
+        match (self.quote, c) {
+            // (a mark the lexer drops, counting the line)
+            (Some(_), '\n') => {
+                self.s.push(HRT_IN_TEXT);
+                return;
+            }
+            (Some(q), _) if c == q || (q == '\u{201d}' && c == '\u{201c}') => self.quote = None,
+            (Some(_), _) => {}
+            (None, '\n') => self.comment = false,
+            (None, _) if self.comment => {}
+            // (after a number it is the inch mark: 0.3")
+            (None, '"') if self.s.ends_with(|c: char| c.is_ascii_digit() || c == '.') => {}
+            (None, '"') => self.quote = Some('"'),
+            (None, '\u{201c}' | '\u{201d}') => self.quote = Some('\u{201d}'),
+            (None, '/') if self.s.ends_with('/') => self.comment = true,
+            _ => {}
+        }
+        self.s.push(c);
+    }
 }
 
 pub fn kind_of(d: &[u8]) -> Kind {
@@ -1530,7 +1577,7 @@ pub fn els_source(els: &[crate::doc::El]) -> String {
         match e {
             El::Ch(c) => s.push(*c),
             El::Code(Code::HRt | Code::HPg) => s.push('\n'),
-            El::Code(Code::Tab | Code::Indent | Code::DblIndent | Code::Center | Code::FlushRight) => s.push('\t'),
+            El::Code(Code::Tab | Code::Indent | Code::DblIndent | Code::Center | Code::CenterDot | Code::FlushRight) => s.push('\t'),
             El::Code(Code::HardSpace) => s.push(' '),
             El::Code(Code::HardHyphen) => s.push('-'),
             _ => {}

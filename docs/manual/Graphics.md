@@ -12,7 +12,7 @@ Press **Alt-F9**:
 
 **7** Borders and **8** Box Styles come from WordPerfect 6. They are not shown when the WordPerfect 6 extras are hidden (see [Two Interfaces, One Program](Two-Interfaces-One-Program)).
 
-*6.2 interface: **Alt-F9** (or **Graphics** on the menu bar) shows **1** Graphics Boxes, **2** Graphics Lines, **3** Borders. **1** Graphics Boxes has **1** Create, **2** Edit, **3** Numbering, **4** Styles and **5** Options. Create and Edit open the box editor of 6.2 (see [The box editor of the 6.2 interface](#the-box-editor-of-the-62-interface)). A new box starts as a Figure Box; **Y** in the box editor makes it another kind.*
+*6.2 interface: **Alt-F9** (or **Graphics** on the menu bar) shows **1** Graphics Boxes, **2** Graphics Lines, **3** Borders. **1** Graphics Boxes has **1** Create, **2** Edit, **3** Numbering and **4** Styles, as in 6.2; **B** pressed once more (or **1**, **B**) opens the Graphics Boxes box, which also has **5** Options. The box is as wide as 6.2's, with **Retrieve Image... Shft+F10** under the numbers. Create and Edit open the box editor of 6.2 (see [The box editor of the 6.2 interface](#the-box-editor-of-the-62-interface)). A new box starts as a Figure Box; **Y** in the box editor makes it another kind.*
 
 | What | 5.1 interface | 6.2 interface |
 |---|---|---|
@@ -431,7 +431,7 @@ Starts the numbering of this box type at a new number from the cursor on. At the
 
 ## Box options
 
-**Alt-F9**, the box type, **4** Options. *6.2 interface: **Alt-F9**, **1** Graphics Boxes, **5** Options, then the box type (**1** Figure Box … **5** Equation Box).*
+**Alt-F9**, the box type, **4** Options. *6.2 interface: **Alt-F9**, **1** Graphics Boxes, **B**, **5** Options, then the box type (**1** Figure Box … **5** Equation Box). The box `Figure Box Options` (and so on) has the same nine items as a 6.2 box: **1** Border Style and the spaces **2** and **3** in groups of Left, Right, Top and Bottom (the number of **2** and **3** types Left at once, **Enter** goes on), lists for the numbering methods and the position of the caption, and **Up**/**Down** change the gray shading by 10. OK puts the code in. The real 6.2 has no such box (it sets this in the styles of the boxes), so its look is this program's own.*
 
 Sets the look of all boxes of this type from the cursor on. Code: **[Fig Opt]** (and similar).
 
@@ -447,11 +447,11 @@ Sets the look of all boxes of this type from the cursor on. Code: **[Fig Opt]** 
 | **8 Minimum Offset from Paragraph** | How far a paragraph-anchored box may move up when there is not enough room. |
 | **9 Gray Shading** | Background shading in per cent of black (0 = none). |
 
-The width and shading of the border styles themselves are set in **Shift-F8**, **4** Other, **8** Border Options. *6.2 interface: **Shift-F8**, **7** Other, **B** Border Options.*
+The width and shading of the border styles themselves are set in **Shift-F8**, **4** Other, **8** Border Options. *6.2 interface: **Shift-F8**, **7** Other, **O** Border Options.*
 
 ## Graphics lines (Alt-F9, 5)
 
-*6.2 interface: **Alt-F9**, **2** Graphics Lines; the four choices have the same numbers.*
+*6.2 interface: **Alt-F9**, **2** Graphics Lines shows **1** Create, **2** Edit and **3** Styles, as in 6.2 (also **L** once more, the Graphics Lines box). See [Graphics lines in the 6.2 interface](#graphics-lines-in-the-62-interface).*
 
 ```
 Create Line: 1 Horizontal; 2 Vertical; 3 Edit Line: Horizontal;
@@ -470,6 +470,29 @@ Choose **1** or **2** to create a line, or **3** or **4** to edit the nearest li
 
 Press **F7** to insert the line. Codes: **[HLine:…]**, **[VLine:…]**. With the extras shown, the line screen has four more lines, **6** to **9** (below).
 
+### Graphics lines in the 6.2 interface
+
+**Alt-F9**, **2** Graphics Lines, **1** Create opens one box, **Create Graphics Line**, as 6.2 has it:
+
+| Item | What it does |
+|---|---|
+| **1** Line Orientation | Horizontal or Vertical (a pop-up list). Changing it starts the line again with the values 6.2 gives a new line of that direction: horizontal Full, Baseline, 6.5" (the width between the margins); vertical Left, Full, 9" (the page down), Spacing 0.125". |
+| **2** Horizontal Position | Horizontal line: Set, Left, Right, Centered, Full. Vertical line: Set, Left, Right, Centered. Set opens the distance from the left edge of the page beside the list. |
+| **3** Vertical Position | Horizontal line: Set, Baseline. Vertical line: Set, Top, Bottom, Centered, Full. Set opens the distance from the top of the page. |
+| **4** Thickness | Auto (the thickness of the line style) or Set: the thickness beside the list (6.2 starts it at 0.013"). |
+| **5** Length | The length of the line; dim for a Full line, which is as long as the page allows. |
+| **6** Line Style... | The list **Line Styles**: Single Line, Double Line, Dashed Line, Dotted Line, Thick Line and the others, then the line styles of the document. With Thickness Auto the thickness follows the style. |
+| **7** Color | **U** Use Line Style Color, or **C** Choose Color..., which opens Color Selection; the colour is named beside it. |
+| **8** Spacing... | A horizontal line: the box **Horizontal Graphics Line Spacing**, **1** Space Above Line and **2** Space Below Line; the line takes that room above and below it. A vertical line: the box **Vertical Graphics Line Spacing**, one distance between the margin and the line, typed at once. |
+
+The items take their numbers and the highlighted letters; a pop-up list opens with its choice marked, the arrows move in it, Enter takes it, Esc leaves it. A field opens with its value selected: type and press Enter. **OK** or **F7** inserts the line, **Cancel** or **Esc** inserts nothing.
+
+**2** Edit opens **Select Graphics Line To Edit**: **1** Graphics Line Number (the number of a line in the document, counted from the top; it starts at the last line before the cursor), **2** Next Graphics Line or **3** Previous Graphics Line (from the cursor). **Edit Line** opens the box **Edit Graphics Line**, the same box with two more buttons: **Previous Home,PgUp** and **Next Home,PgDn** keep what you changed and go to the line before or after (if there is none, `ERROR: Graphics line not found`). A double click on a line opens Edit Graphics Line too.
+
+In the boxes a value that cannot be taken (a letter in a measure, a line number 0) gives its message and stays in its field, with Enter and with F7 alike; fix it, or Esc leaves the field. Tab into the number of Select Graphics Line To Edit marks Graphics Line Number. One change of a line in Edit Graphics Line (or on the 5.1 line screen) is one step of Undo. A box closed from outside (by a macro) changes nothing unless something was changed in it.
+
+**Limits:** 6.2's Between Columns for a vertical line is not in the box. A vertical line Centered stands halfway between the margins; Reveal Codes of the 6.2 interface calls it `[VLine:Centered,…]`, the 5.1 interface `Between Columns` (its name for the same place, where the 5.1 line screen puts it). A Centered vertical line of a 6.x file is read as centred and written back to a 6.x file as Centered (one placed with Centered in the 6.2 interface too); one placed with Between Columns in the 5.1 interface is written as Between Columns. Gray Shading of the 5.1 line screen is not in the box; a shading a line has is kept. A horizontal line keeps its space above and below in this program's files; the 6.x file writes the space of a vertical line from the margin as 6.2 does (a line whose spacing was never set as such, one whose spacing was set, also 0.125", with its distance), and the list of what was not kept names the others. A vertical line of a 6.x file whose spacing was never set stands 0.083" from the margin, as before (the real 6.2 draws it 0.125" away).
+
 ### Line styles and colours
 
 *From WordPerfect 6.*
@@ -477,7 +500,7 @@ Press **F7** to insert the line. Codes: **[HLine:…]**, **[VLine:…]**. With t
 | Interface | Keys |
 |---|---|
 | 5.1 | On the line screen: **6** Line Style, **7** Color, **8** Spacing, **9** Line Styles of the Document. Not there when the extras are hidden |
-| 6.2 | **Alt-F9**, **2** Graphics Lines, then on the line screen the same numbers **6** to **9**; also **Graphics**, **Line Styles** on the menu bar |
+| 6.2 | **Alt-F9**, **2** Graphics Lines, **1** Create (or **2** Edit), then on the line screen the same numbers **6** to **9**; also **Graphics**, **Line Styles** on the menu bar |
 
 A graphics line need not be a plain black bar. It can be double, dashed or dotted, it can have a colour, and you can make line styles of your own.
 
@@ -500,9 +523,11 @@ In Reveal Codes the style and colour stand at the end of the code: **[HLine:Full
 |---|---|
 | **1 Create** | A new line style: **1** Line Style Name, **2** Thickness, **3** Pattern from a list (Solid, Dashed, Dotted, Dash Dot, Dash Dot Dot, Long Dashes, Short Dashes), **4** Custom Pattern. For **4** type the lengths of line and gap in turn, for example `0.1 0.05`. |
 | **2 Edit** | Changes one of the document's line styles. Every line that uses it changes with it. |
-| **3 Delete** | Removes one. Lines that used it become single lines. |
+| **3 Delete** | Removes one, after the question `Delete: name?` (No is chosen as it opens). A line style that a line, a border or a border style of the document uses is not deleted: the status line says `ERROR: Style in use — it cannot be deleted`. The same holds for **Border Styles of the Document** on the Customize Border screen. |
 
 Press **Enter** to save the style. It belongs to the document and is saved with it. It appears at the end of every list of line styles, for graphics lines and for the sides of borders.
+
+**Copied, cut and retrieved.** What you copy or cut (the clipboard, Ctrl-F4 Move and Copy, the rows, columns and blocks of a table, a tabular column or rectangle) remembers the document it came from. Deleting a line style there renumbers only what came from that document; what came from another document is left alone. Pasted into another document, a line of your own style takes that document's line style of the same name and look, and becomes a single line where there is none: never another style. A file retrieved into a document (Retrieve, also from the Open box of 6.2 and by a macro, a subdocument of a master document, a merge, a sort from a file, an earlier version put back, the styles of a style library) brings the line styles and border styles its codes use: they are added under their names. If the document has a line style of that name with another look, the new one is added as `name 2` and the lines keep their look; retrieved again, it uses that `name 2` and adds no further copy. A border style of that name with another look is not taken over: the border keeps its look as a border of its own. The other way, Block Save, Append to a file and a sort into a file write the line and border styles their codes use into the file (appending to a file adds them to the ones it has). A master document condensed with Save writes each subdocument with its own line styles, as they were in its file. A style library saved by this version carries the line and border styles of its document (earlier versions read its styles as before).
 
 **In other programs and files:**
 
@@ -609,7 +634,7 @@ Paragraph Border
      C - Customize
 ```
 
-*6.2 interface: the box `Paragraph Border` (or `Page Border`) has **1** Border Style, **2** Fill Style, **3** Customize and **O** Border Off, as 6.2 numbers them. A grey fill is set in Fill Style (Shading).*
+*6.2 interface: the box `Create Paragraph Border` (`Edit Paragraph Border` when a border is already in force there; the same for Page and Column) works as in 6.2; see [The border boxes of the 6.2 interface](#the-border-boxes-of-the-62-interface) below.*
 
 **3** Columns on the Borders menu (both interfaces) frames text columns: see [Column borders](Tables-Columns-and-Math#column-borders).
 
@@ -628,6 +653,40 @@ Paragraph Border
 **Paragraph border.** The border starts with the paragraph the cursor is in. It goes on for every paragraph after it, until you choose **3** Border Off in a later paragraph. Paragraphs that follow each other stand in one box. With a Block on, the border ends after the block by itself. The box is a little wider than the text, and there is a little room above and below it. If the box does not fit on the page, it is closed at the bottom of the page and starts again at the top of the next page.
 
 **Page border.** The border starts on the page the cursor is on. It is printed on every page after it, until you choose **3** Border Off on a later page. The box goes around the whole text area, just outside the margins. Headers and footers are inside it.
+
+### The border boxes of the 6.2 interface
+
+**Alt-F9**, **3** Borders, then **1** Paragraph, **2** Page, **3** Column or **4** Styles (or **Graphics**, **Borders** on the menu bar). The boxes are those of WordPerfect 6.2, with its numbers and letters; **Tab** goes from OK to Cancel and then through the items, the mouse clicks an item, **F7** or OK takes a box and goes back to the box below it, **Esc** or Cancel leaves it as it was.
+
+| Box | What is in it |
+|---|---|
+| **Create Paragraph Border** (Page, Column) | **1** Border Style... (the list Border Styles; Enter or a double click chooses), **2** Fill Style... (the list Fill Styles), **3** Customize..., **O** Off (takes a border in force away from here on). OK puts the code in and goes back to the document. |
+| **Customize Paragraph Border** (Page, Column) | **1** Based on Border Style..., **2** Lines..., **3** Color..., **4** Spacing..., **5** Shadow..., **6** Corners..., **7** Fill...; under them a table of the four sides with their line, the room outside and inside. **Close** goes back. |
+| **Border Line Styles** | **1** Select All, **2** Left, **3** Right, **4** Top, **5** Bottom Line (the list Line Styles), **6** Separator Line. |
+| **Border Line Color** | **1** Use Line Style Color, **2** Choose One Color (the box Color Selection). |
+| **Border Spacing** | **1** Automatic Spacing; **2** and **3** Set All outside and inside; **4** Outside and **5** Inside Spacing: the number types Left at once, **Enter** goes on to Right, Top and Bottom. |
+| **Shadow** | **1** Shadow Type (None, Upper Left, Lower Left, Upper Right, Lower Right), **2** Shadow Color, **3** Shadow Width. |
+| **Border Corners** | **1** Square, **2** Rounded, **3** Corner Radius. |
+| **Fill Style and Color** | **1** Fill Style, **2** Foreground Color, **3** Background Color. |
+| **Border Styles** (**4** Styles, and **1** of the boxes above) | The styles of the document and the ones built in (marked •); `*` marks the style of the border being made. **1** Select, **2** Create (a name first, then the box Create Border Style), **3** Edit, **4** Delete (only a style of the document), **N** Name Search. Editing a built-in style keeps the change as a style of the document under the same name; the list then shows it once, as the document's. |
+| **Line Styles** | The line styles, with **1** Select, **2** Create (a name first, New Line Style Name), **3** Edit, **4** Delete of the line styles of the document. |
+
+**Names, Delete and Cancel, as in 6.2.** A name that a style of the document has already (capitals aside) is refused with `Style name already exists`; the name stays to be changed. **4** Delete asks `Delete: name?` (No is chosen as it opens). A style that a border uses, a line style that a line, a border or a border style uses, and the line style just made for a border are not deleted: Delete is dim there. When a line style is deleted, the ones after it keep their lines everywhere: in the text, notes, headers, boxes, tables, the Document Initial Codes, the border styles and the border being made, a block kept for Retrieve and the clipboard; this also holds from inside a note, and a style that the text below a note uses counts as used there. Made, changed or deleted styles stay when the box they were made from is cancelled; the document counts as changed. They are not steps of **Undo**: deleting a line style drops the earlier steps of Undo and Undelete, and a change of a border style that changed borders drops the steps of Undo; the status line then says `Undo history cleared`. A style made or changed that no code uses keeps them. In Reveal Codes a line style of the document shows by its name.
+
+**A border uses its style.** A border chosen from a style of the document uses that style by its name: when the style is edited, the borders that use it change with it, and no others (not a border of another style that looks the same, not a border that was changed after the style was chosen). Files of versions before 2.0.10 did not record the style of a border: such a border is taken to use the one style of the document it looks exactly like.
+
+**OK with nothing changed** leaves a border code exactly as it was and the document unchanged, also after looking through Customize and the lists. A box closed from outside (a click on the menu bar, Alt-F4) changes the document only when something was changed in it; a value being typed and not ended with Enter or Tab is not taken then, and a value that cannot be taken means nothing of that box is.
+
+**Where the codes go, as in 6.2:** a paragraph border at the start of the paragraph, a page border at the top of the page, a column border at the start of the paragraph (in the Columns box: with the column definition). A page that begins inside a table gets its page border as 6.2 does it: a **[Delay:n]** code holding it at the top of the page the table begins on (no code goes among the table's codes; the pages before keep their border). A page border held in a **[Delay]** (also one read from a 6.x file, or left when the table is gone) belongs to the page it waits for: Page Border shows it there, Off on that page takes it out, a change replaces it, and a Delay that holds other codes too keeps them; Reveal Codes shows **[Delay:n]**, and editing that code shows what it holds. Version 2.0.9 shows such a page border one page early (from the page the table begins on); this cannot be changed in a file that 6.2 and this version read alike. RTF and OpenDocument files have no Delay Codes: saving one says `not kept: page border in [Delay]`. In a footnote or endnote a page or column border code goes behind the note's number. Border Off where a border began takes the code away, and an Off after it that would then do nothing goes too.
+
+What cannot be done here is dim and takes no keys:
+
+- **Graphics Mode** in Customize.
+- **6** Separator Line of a paragraph border: this program draws no line between the paragraphs of one border.
+- **Corners** of a paragraph and of a column border, as in the real 6.2. Round corners for a paragraph: make a border style in **4** Styles, **2** Create (its Corners item is not dim) and choose it.
+- The libraries (Personal and Shared Library), **5** Copy, **6** Save, **7** Retrieve and **8** Options of the lists.
+
+A column border with lines both around the columns and between them draws the line between them as the line of the left side; another Separator Line says so.
 
 ### Fill styles
 
@@ -689,11 +748,11 @@ You can keep a border or a fill under a name and use it again anywhere in the do
 
 The name now stands at the end of the list of border styles (**1** Border Style, and **1** Based on Border Style) or of fill styles (**1** Fill Style). Choose it there like any other style. A border style of your own brings everything with it: lines, colours, spacing, corners, shadow and fill. The lists of the graphics box and table screens show the same styles.
 
-**To change a style,** choose it, change it, and save it under the same name again. Every paragraph, page and column border that was this style changes with it. Borders of tables and graphics boxes keep what they had: choose the style for them again.
+**To change a style,** choose it, change it, and save it under the same name again. Every paragraph, page and column border that was this style changes with it, wherever it is: in the text, in notes, headers and footers, in the Document Initial Codes, also when the style is changed from inside a note. Borders of tables and graphics boxes keep what they had: choose the style for them again. What a border looks like is kept in its code; the style's name is only a link: a border that comes back with another look than its style's (Undo, Undelete, a paste from another document, a file of an earlier round) keeps its look and is a border of its own. A document saved by version 2.0.9 or earlier: a border that looks exactly like one style of the document is taken to use it, as those versions treated it (also when that look is a plain one such as Double); when two styles look alike, neither (borders in notes and headers, which those versions did not change, are not taken).
 
-**To delete a style,** press **N**, **2** and choose it. Borders that used it stay as they are.
+**To delete a style,** press **N**, **2** and choose it. A border style that a border of the document uses is not deleted: `ERROR: Style in use — it cannot be deleted` stands on the bottom line until the next key (in 6.2, Graphics, Borders, Styles: **4** Delete is dim on it and the status line says the same). The question `Delete: name?` comes for one that is not in use.
 
-The styles belong to the document and are saved with it. In a WordPerfect 6 file (.wpd) a border style or a grey fill style that is in use keeps its name; styles that are not used, and what a .wpd file cannot hold (see below), are not saved there.
+The styles belong to the document and are saved with it. In a WordPerfect 6 file (.wpd) a border style keeps its name and the lines of each side and its shadow, also when no border uses it (as 6.2 keeps it); a grey fill style that is in use keeps its name. Fill, spacing and round corners of a border style no border uses are not saved there, and the program says so; a fill style that is not used is not saved.
 
 **On the screen.** The normal editing screen does not show borders. Look at them with View Document (**Shift-F7**, **6**; *6.2 interface: **Shift-F7**, **7***). Page Mode and Graphics Mode show them too. In Reveal Codes you see **[Para Border:Single;Fill 10%]**, **[Page Border:Double]** and **[Para Border:Off]**, **[Page Border:Off]**. A customized border names its parts: **[Para Border:L Single,R None,T Thick,B Thick;Fill Dots;Round;Shadow]**. Delete the code to remove the border.
 
@@ -710,10 +769,10 @@ The styles belong to the document and are saved with it. In a WordPerfect 6 file
 **Limits:**
 
 - Text in tables and in text columns gets no paragraph border. Text columns have a border of their own (**3** Columns, above).
-- The widths of the seven line styles of 5.1 are set in **Shift-F8**, **4**, **8** Border Options (*6.2 interface: **Shift-F8**, **7**, **B***).
+- The widths of the seven line styles of 5.1 are set in **Shift-F8**, **4**, **8** Border Options (*6.2 interface: **Shift-F8**, **7**, **O***).
 - Border styles and fill styles of your own belong to one document. There are no style libraries shared between documents.
 - Named border and fill styles made by the real WordPerfect 6.2 could not be tested: creating a style did not work on the test machine.
-- The Corners choice of the real WordPerfect 6.2 did not open on the test machine, so round corners were not compared with it.
+- The boxes of the 6.2 interface were compared with the real WordPerfect 6.2 cell for cell; the lists there hold more styles (Button lines and others) than this program has.
 
 ## Built-in pictures
 

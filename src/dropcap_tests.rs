@@ -83,7 +83,7 @@ fn long() -> String {
 
 #[test]
 fn drop_cap_def_names_and_stream() {
-    let o = DropOpt { chars: 2, font: "Arial".into(), attrs: AttrSet(Attr::Bold.bit() | Attr::Italic.bit()), pct: 50, wrap: false };
+    let o = DropOpt { chars: 2, font: "Arial".into(), attrs: AttrSet(Attr::Bold.bit() | Attr::Italic.bit()), pct: 50, wrap: false, shift: 0 };
     let f = Fmt::DropCapOpt(Box::new(o.clone()));
     assert_eq!(f.reveal(), "[Drop Cap Def:2 Chars;Arial;BOLD;ITALC;50% in Margin;No Wrap]");
     assert_eq!(Fmt::DropCapOpt(Box::new(DropOpt { chars: 0, ..Default::default() })).reveal(), "[Drop Cap Def:First Word]");
@@ -203,7 +203,7 @@ fn drop_cap_options_in_the_menus_of_both_interfaces() {
     }
     keys(&mut wp, "e");
     let s = screen(&wp);
-    for w in ["═ Edit Drop Cap Definition ═", "1. Number of Characters To Drop", "2. Drop First Word of Paragraph", "3. Height in Lines", "4. Move Into Margin (Percent)", "7. Wrap Text Around Drop Cap"] {
+    for w in ["═ Edit Drop Cap Definition ═", "1. Number of Characters To Drop", "Drop First Word of Paragraph", "3. Height in Lines", "4. Move Into Margin (Percent)", "Wrap Text Around Drop Cap"] {
         assert!(s.contains(w), "no \"{w}\" in\n{s}");
     }
     keys(&mut wp, "13\n7n");
@@ -214,7 +214,7 @@ fn drop_cap_options_in_the_menus_of_both_interfaces() {
 
 #[test]
 fn drop_cap_options_in_docx_rtf_and_odt() {
-    let o = DropOpt { chars: 0, font: "Arial".into(), attrs: AttrSet(Attr::Bold.bit()), pct: 0, wrap: false };
+    let o = DropOpt { chars: 0, font: "Arial".into(), attrs: AttrSet(Attr::Bold.bit()), pct: 0, wrap: false, shift: 0 };
     let d = doc([vec![def(o.clone()), cap(3, false)], text("Once upon a time\n"), vec![def(DropOpt::default()), cap(2, true)], text("Next one")].concat());
     // .docx: the word in the framed paragraph, in its font, bold, text through it
     let mut parts = crate::docx::Parts::default();

@@ -51,6 +51,9 @@ pub struct SubEdit {
     /// and leaving it neither changes nor marks the document.
     apart: bool,
     on_done: Option<Box<dyn FnOnce(&mut Wp, Vec<El>)>>,
+    /// The text as it was opened: a header or footer left unchanged can
+    /// always be left (`Func::Exit`), however high.
+    orig: Vec<El>,
 }
 
 /// The titles of the sub-editors that edit nothing of the document.
@@ -110,6 +113,15 @@ impl SubEdit {
     /// text of the sub-editor below in the others.
     pub fn saved_doc(&self) -> Option<&Document> {
         self.saved.as_ref().map(|s| &s.doc)
+    }
+
+    /// The editor kept aside (see `saved_doc`): the styles of the
+    /// document are changed in it too (`border62::chain_mut`).
+    pub(crate) fn saved_editor(&self) -> Option<&Editor> {
+        self.saved.as_ref()
+    }
+    pub(crate) fn saved_editor_mut(&mut self) -> Option<&mut Editor> {
+        self.saved.as_mut()
     }
 
     /// Does it edit something that is no part of the document (Setup's
@@ -266,6 +278,7 @@ pub(crate) fn share(from: &Document, to: &mut Document) {
     to.box_styles = from.box_styles.clone();
     to.opts = from.opts.clone();
     to.sup_words = from.sup_words.clone();
+    to.key = from.key.clone();
     // (`file_path` follows the editor's own name, `Editor::relayout`)
 }
 
@@ -279,6 +292,7 @@ fn open_at(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, note_label: Opt
     } else {
         share(&wp.ed_ref().doc, &mut d);
     }
+    let orig = els.clone();
     d.els = els;
     let note = note_label.is_some();
     d.note_label = note_label.unwrap_or_default();
@@ -288,7 +302,7 @@ fn open_at(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, note_label: Opt
     // (one Undelete for all: what was deleted in the text comes back here, and the other way)
     ed.undelete = wp.ed_ref().undelete.clone();
     let saved = std::mem::replace(&mut wp.docs[wp.cur], ed);
-    wp.push(Box::new(SubEdit { saved: Some(saved), title: title.to_string(), note, kind, apart, on_done: Some(Box::new(on_done)) }));
+    wp.push(Box::new(SubEdit { saved: Some(saved), title: title.to_string(), note, kind, apart, on_done: Some(Box::new(on_done)), orig }));
     wp.after_edit();
 }
 
@@ -349,6 +363,24 @@ impl Screen for SubEdit {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match i {
             Input::Func(Func::Exit) => {
+                // (a header or footer that leaves less than a line of text
+                // on the page: 5.1 says so and stays in its editor; on the
+                // paper and margins in force where it stands.  One that was
+                // not changed, as a file brought it, can always be left)
+                if self.kind == SubKind::HeadFoot && !self.title.starts_with("Watermark") && wp.ed_ref().doc.els != self.orig {
+                    let e = wp.ed_ref();
+                    let high = match self.saved.as_ref() {
+                        Some(s) => {
+                            let which = (0..crate::doc::HF_WATERMARK).find(|w| self.title.starts_with(crate::doc::hf_name(*w))).unwrap_or(0);
+                            crate::layout::hf_too_high_for(&s.doc, &e.doc.els, e.metrics(), s.cursor, which)
+                        }
+                        None => crate::layout::hf_too_high(&e.doc, &e.doc.els, e.metrics()),
+                    };
+                    if high {
+                        wp.flash("ERROR: Too much text");
+                        return Outcome::Keep;
+                    }
+                }
                 let mut sub = std::mem::replace(&mut wp.docs[wp.cur], self.saved.take().unwrap());
                 wp.ed().undelete = std::mem::take(&mut sub.undelete);
                 // (styles made or changed in it and the like are the
@@ -393,6 +425,10 @@ impl Screen for SubEdit {
             // Field, Save, Setup, Switch, Print and Merge Codes; 6.2 the same
             // but Style and Screen (both checked)
             Input::Func(Func::MergeSort | Func::EndField | Func::Save | Func::Setup | Func::Print | Func::MergeCodes) if self.kind == SubKind::Initial => Outcome::Keep,
+            // Print in a footnote, endnote, header, footer, a style's codes
+            // or a box's text: nothing, no message (measured on the real
+            // 5.1, and on 6.2 in a footnote and a header)
+            Input::Func(Func::Print) if !self.apart && wp.ed_ref().block_anchor.is_none() => Outcome::Keep,
             Input::Func(Func::Style | Func::Screen) if self.kind == SubKind::Initial && !crate::dlg::on() => Outcome::Keep,
             // In a style's codes 5.1 ignores Style (measured): no style
             // list there, which could change the style being edited
@@ -434,7 +470,9 @@ impl Screen for SubEdit {
         }
         let row = wp.status_row();
         let st = wp.theme.normal;
-        let label = format!("{}: Press Exit when done", self.title);
+        // (5.1 Initial Codes: two spaces after the colon, as measured)
+        let gap = if self.kind == SubKind::Initial && !crate::dlg::on() { "  " } else { " " };
+        let label = format!("{}:{gap}Press Exit when done", self.title);
         for c in 0..label.chars().count().min(g.cols / 2 + 10) {
             g.put(c, row, ' ', st);
         }

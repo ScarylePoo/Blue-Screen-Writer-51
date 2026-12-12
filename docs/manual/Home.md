@@ -49,7 +49,7 @@ Everything new is optional. You can ignore all of it and simply keep working as 
 | **Ctrl + =** / **Ctrl + Shift + minus** / **Ctrl + 0** | Larger / smaller / normal letters |
 | **Ctrl-F5**, **6** | Revisions: every saved version of the document |
 | **Ctrl-F3**, **4** | Page Mode: write on the page as it prints (the same keys bring the blue screen back) |
-| **Shift-F1**, **L** | Work Like: everything like WordPerfect 5.1, everything like 6.2, or your own mix |
+| **Shift-F1**, **L** (6.2 interface: **O**) | Work Like: everything like WordPerfect 5.1, everything like 6.2, or your own mix |
 | **Shift-F1**, **2**, **I** | Interface alone: 5.1 menus or 6.2 dialog boxes |
 
 ## Contents

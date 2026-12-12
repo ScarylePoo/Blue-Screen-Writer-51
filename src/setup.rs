@@ -113,7 +113,9 @@ pub fn setup_menu(wp: &mut Wp) {
     if crate::dlg::on() {
         items.insert(5.min(items.len()), item('6', "~Color Printing Palette...", |wp| vec![crate::palette::name_shown(&wp.settings.font.palette)], Edit::Sub(Rc::new(|_| crate::palette::list()))));
     }
-    items.push(item('L', "Work ~Like", |wp| vec![crate::compat::summary(&wp.settings).into()], Edit::Sub(Rc::new(|_| crate::compat::screen()))));
+    // (6.2: L is Location of Files, so Work Like has O there)
+    let (key, label) = if crate::dlg::on() { ('O', "W~ork Like") } else { ('L', "Work ~Like") };
+    items.push(item(key, label, |wp| vec![crate::compat::summary(&wp.settings).into()], Edit::Sub(Rc::new(|_| crate::compat::screen()))));
     wp.push(Form::new("Setup", items));
 }
 
@@ -806,7 +808,7 @@ pub(crate) fn locations() -> Box<dyn Screen> {
     // opens one here (Macros, Writing Tools, Style Files), what 6.2 has and
     // this program not is dim; Cancel puts every path back
     if crate::dlg::on() {
-        let mut items = pick(items, &[('1', '1', "~Backup Files:"), ('7', '7', "~Documents:"), ('T', 'T', "~Template Files..."), ('8', 'E', "S~ettings Folder (open it)")]);
+        let mut items = pick(items, &[('1', '1', "~Backup Files:"), ('7', '7', "~Documents:"), ('T', 'T', "~Template Files..."), ('8', 'S', "~Settings Folder (open it)")]);
         let path_of = |p: Option<&PathBuf>| p.map(|p| p.display().to_string()).unwrap_or_default();
         let off = |key: char, label: &'static str| item(key, label, |_| vec![], Edit::None);
         let sub_at = |at: usize, it: Item, items: &mut Vec<Item>| items.insert(at.min(items.len()), it);

@@ -148,7 +148,7 @@ impl<'a> Rtf<'a> {
                 El::Code(Code::Fmt(crate::fmt::Fmt::ParaRight(v))) => self.par.1 = *v,
                 El::Code(Code::Fmt(crate::fmt::Fmt::FirstIndent(v))) => self.par.2 = *v,
                 El::Code(Code::Fmt(crate::fmt::Fmt::ParaSpacing(v))) => self.par.3 = *v,
-                El::Code(Code::Center) => {
+                El::Code(Code::Center | Code::CenterDot) => {
                     just = Some(Justify::Center);
                     break;
                 }
@@ -311,7 +311,7 @@ impl<'a> Rtf<'a> {
                         let k = self.font_idx(&f.name);
                         self.out.push_str(&format!("\\f{k}\\fs{} ", f.size_cpt * size_pct(self.attrs) / 5000));
                     }
-                    Code::Just(_) | Code::LRMargin { .. } | Code::LineSpacing(_) | Code::TabSet(_) | Code::Center | Code::FlushRight => {}
+                    Code::Just(_) | Code::LRMargin { .. } | Code::LineSpacing(_) | Code::TabSet(_) | Code::Center | Code::CenterDot | Code::FlushRight => {}
                     // print colour: all text from here on (redlined text keeps its red)
                     Code::Fmt(crate::fmt::Fmt::Color(r, g, b)) => {
                         self.color = crate::pcolor::rgb(*r, *g, *b);
@@ -414,7 +414,9 @@ impl<'a> Rtf<'a> {
         let line = 240 * self.spacing as i64 / 100 * lines as i64;
         let f = self.font_idx(&if opt.font.is_empty() { self.font.name.clone() } else { opt.font.clone() });
         let (t, anchor) = if margin { (2, "\\phpg") } else { (1, "\\phmrg") };
-        let mut s = format!("\\pard\\plain\\keepn\\dropcapli{lines}\\dropcapt{t}\\pvpara{anchor}\\posxl\\wraparound\\nowidctlpar\\sl-{line}\\slmult0\\f{f}\\fs{}\\dn{lower}", big / 50);
+        // (Shift Text Right: the room between the frame and the text)
+        let dist = if opt.shift > 0 { format!("\\dfrmtxtx{}", (opt.shift as i64 * 1440 + crate::doc::WPU_PER_INCH as i64 / 2) / crate::doc::WPU_PER_INCH as i64) } else { String::new() };
+        let mut s = format!("\\pard\\plain\\keepn\\dropcapli{lines}\\dropcapt{t}\\pvpara{anchor}\\posxl\\wraparound{dist}\\nowidctlpar\\sl-{line}\\slmult0\\f{f}\\fs{}\\dn{lower}", big / 50);
         if self.color != 0 {
             s.push_str(&format!("\\cf{}", self.color_idx(self.color)));
         }
@@ -992,7 +994,7 @@ impl<'a> Html<'a> {
             while k < j {
                 match &els[k] {
                     El::Code(Code::Just(x)) => *just = *x,
-                    El::Code(Code::Center) => {
+                    El::Code(Code::Center | Code::CenterDot) => {
                         pj = Some(Justify::Center);
                         break;
                     }

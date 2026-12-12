@@ -203,7 +203,7 @@ fn read_recovery(p: &Path, out: &mut Vec<Recovered>) {
     let Ok(text) = std::fs::read_to_string(p) else { return };
     let Some((first, rest)) = text.split_once('\n') else { return };
     let path = first.strip_prefix("#PATH ").map(|s| s.trim()).filter(|s| !s.is_empty()).map(PathBuf::from);
-    let Some(doc) = crate::stream::read(rest) else { return };
+    let Some(doc) = crate::stream::read_raw(rest).map(|d| d.0) else { return };
     let when = std::fs::metadata(p).and_then(|m| m.modified()).unwrap_or(SystemTime::now());
     out.push(Recovered { file: p.to_path_buf(), path, doc, when });
 }
@@ -341,7 +341,7 @@ pub fn list(id: &str) -> Vec<Revision> {
         let when = e.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
         let words = std::fs::read_to_string(&p)
             .ok()
-            .and_then(|t| t.split_once('\n').and_then(|(_, r)| crate::stream::read(r)))
+            .and_then(|t| t.split_once('\n').and_then(|(_, r)| crate::stream::read_raw(r).map(|d| d.0)))
             .map(|d| d.plain_text(0, d.len()).split_whitespace().count())
             .unwrap_or(0);
         out.push(Revision { file: p, when, kind, words, preview: String::new() });
@@ -458,7 +458,7 @@ pub fn remove_unsaved_file(p: &Path) {
 pub fn load_revision(file: &Path) -> Option<Document> {
     let text = std::fs::read_to_string(file).ok()?;
     let (_, rest) = text.split_once('\n')?;
-    crate::stream::read(rest)
+    crate::stream::read_raw(rest).map(|d| d.0)
 }
 
 fn prune(id: &str, keep: usize) {
@@ -547,7 +547,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod safety_tests {
+pub(crate) mod safety_tests {
     use super::*;
     use crate::keys::Input;
     use crate::ui::Wp;
@@ -560,11 +560,11 @@ mod safety_tests {
     /// Tests that look at all recovery copies run one at a time.
     static RECOVERY_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    fn serial() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
         RECOVERY_TESTS.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn snapshot(doc: &Document, path: &str) -> String {
+    pub(crate) fn snapshot(doc: &Document, path: &str) -> String {
         format!("#PATH {path}\n{}", crate::stream::write(doc))
     }
 

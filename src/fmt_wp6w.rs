@@ -599,6 +599,9 @@ impl Writer {
                     (None, Some(d)) if pen.style >= lf::USER => d.name.clone(),
                     _ => format!("{} {}", lf::color_name(pen.color), lf::style_name(&self.line_defs, pen.style)),
                 };
+                if pen.style >= lf::USER && pen.color.is_none() && name.chars().count() > 40 {
+                    self.lose("names of line styles beyond 40 characters (cut)");
+                }
                 let mut name = words(&name.chars().take(40).collect::<String>());
                 name.truncate(name.len() - 2);
                 [vec![0, 0, name.len() as u8, 0], name].concat()
@@ -618,16 +621,31 @@ impl Writer {
     /// of each side (left, right, top, bottom) and the shadow.  (Room
     /// inside and outside and round corners are not written.)
     fn deco_pid(&mut self, d: &crate::linefill::Deco) -> u16 {
+        match self.deco_data(d) {
+            Some(o) => self.share(0x09, PT_BORDER_STYLE, o),
+            None => 0,
+        }
+    }
+
+    /// The data of the border style packet of `deco_pid` (None: no lines).
+    fn deco_data(&mut self, d: &crate::linefill::Deco) -> Option<Vec<u8>> {
         if d.sides.iter().all(|p| p.is_none()) {
-            return 0;
+            return None;
         }
         let mut o = vec![4, 0];
         for p in d.sides {
             let id = self.pen_pid(p);
             o.extend_from_slice(&id.to_le_bytes());
         }
-        // the name: the border style of the document it is, else what it is made of
-        let name = self.deco_defs.iter().find(|x| x.1 == *d).map_or_else(|| crate::linefill::deco_text_in(&self.line_defs, &crate::linefill::Deco { fill: Default::default(), ..*d }), |x| x.0.clone());
+        // the name: the border style of the document it uses, else what it
+        // is made of (a border that only looks like a style is not it)
+        // (a name made here ends with a blank, which no name of the user's
+        // own has: the reader knows it from a style named the same way)
+        let own = d.style.and_then(|n| self.deco_defs.iter().find(|x| x.0.eq_ignore_ascii_case(n))).map(|x| x.0.clone());
+        if own.as_ref().is_some_and(|n| n.chars().count() > 40) {
+            self.lose("names of border styles beyond 40 characters (cut)");
+        }
+        let name = own.unwrap_or_else(|| crate::linefill::deco_text_in(&self.line_defs, &crate::linefill::Deco { fill: Default::default(), style: None, ..*d }).chars().take(39).collect::<String>() + " ");
         let mut name = words(&name.chars().take(40).collect::<String>());
         name.truncate(name.len() - 2);
         let head = [vec![0, 0, name.len() as u8, 0], name].concat();
@@ -645,7 +663,56 @@ impl Writer {
         o.extend(head);
         o.extend_from_slice(&(def.len() as u16).to_le_bytes());
         o.extend(def);
-        self.share(0x09, PT_BORDER_STYLE, o)
+        Some(o)
+    }
+
+    /// The border styles of the document that no border uses: 6.2 keeps
+    /// them among the packets as well (a style packet nothing refers
+    /// to).  Of a style it keeps the lines of each side and the shadow;
+    /// what else a style holds, or a style without lines, is named among
+    /// what is not kept.
+    /// They are put in first, in the document's order (a file read back
+    /// lists them in that order), as packets no border uses yet
+    /// (`uses` 0); `unused_border_styles` settles the ones no border came
+    /// to use.  The pids put in.
+    fn border_styles_first(&mut self) -> Vec<(u16, crate::linefill::Deco)> {
+        let mut out = vec![];
+        for (n, d) in self.deco_defs.clone() {
+            let named = crate::linefill::Deco { style: Some(crate::linefill::style_ref(&n)), ..d };
+            let lost = self.lost.clone();
+            let Some(data) = self.deco_data(&named) else { continue };
+            // (said when a border uses it, or below when none does)
+            self.lost = lost;
+            if self.pk.iter().any(|p| p.ty == PT_BORDER_STYLE && p.data == data) {
+                continue;
+            }
+            let pid = self.add(0x09, PT_BORDER_STYLE, data);
+            if pid > 0 {
+                self.pk[pid as usize - 1].uses = 0;
+                out.push((pid, d));
+            }
+        }
+        out
+    }
+
+    fn unused_border_styles(&mut self, first: &[(u16, crate::linefill::Deco)]) {
+        for (n, d) in self.deco_defs.clone() {
+            if d.sides.iter().all(|p| p.is_none()) {
+                self.lose("border styles of the document without lines");
+            } else if n.chars().count() > 40 && first.iter().any(|(pid, x)| *x == d && self.pk[*pid as usize - 1].uses == 0) {
+                self.lose("names of border styles beyond 40 characters (cut)");
+            }
+        }
+        for (pid, d) in first {
+            let k = *pid as usize - 1;
+            if self.pk[k].uses > 0 {
+                continue;
+            }
+            self.pk[k].uses = 1;
+            if d.radius > 0 || d.inside != [0; 4] || d.outside != [0; 4] || !d.fill.is_none() {
+                self.lose("fills, round corners and spacing of border styles no border uses");
+            }
+        }
     }
 
     fn fill_pid(&mut self, pct: u8) -> u16 {
@@ -887,6 +954,7 @@ impl Writer {
             Code::DblIndent => e0(o, 0x38),
             Code::MarRel => e0(o, 0x00),
             Code::Center => e0(o, 0x40),
+            Code::CenterDot => e0(o, 0x42),
             Code::FlushRight => e0(o, 0x80),
             Code::FlushRightDot => e0(o, 0x82),
             Code::HardSpace => o.push(0x81),
@@ -1204,6 +1272,8 @@ impl Writer {
                 match l.halign {
                     0 => 1,
                     1 => 5,
+                    // (6.x's Centered as it came, else Between Columns)
+                    2 if l.centered => 9,
                     2 => 2,
                     _ => 0x0C,
                 },
@@ -1227,12 +1297,20 @@ impl Writer {
         nd.extend_from_slice(&le(if vk & 3 == 0 { l.y } else { st.top }));
         nd.extend_from_slice(&le(l.width.clamp(1, 2400)));
         nd.extend_from_slice(&le(length));
-        nd.extend_from_slice(&[if l.vertical { 0x96 } else { 0 }, 0, 0, 0]);
+        // (the spacing: of a vertical line its distance from the margin; as
+        // the real 6.2 writes it, 150 and 0 for a line whose spacing was
+        // never set, the distance twice for one that was)
+        let (vgap, vgap2) = match (l.vertical, l.space2) {
+            (true, Some(g)) => (g.clamp(0, 0xFFFF) as u16, g.clamp(0, 0xFFFF) as u16),
+            (true, None) => (150, 0),
+            _ => (0, 0),
+        };
+        nd.extend_from_slice(&[vgap as u8, (vgap >> 8) as u8, vgap2 as u8, (vgap2 >> 8) as u8]);
         // the colour: a byte (1 = the line's own), red, green, blue, percent
         let (own, (r, g, b)) = l.pen.color.map_or((0, (0, 0, 0)), |c| (1, c));
         nd.extend_from_slice(&[5, 0, own, r, g, b, l.gray.min(100)]);
         let line = if l.pen == crate::linefill::Pen::default() { self.line_pid(LineStyle::Single) } else { self.pen_pid(crate::linefill::Pen { color: None, ..l.pen }) };
-        if l.space > 0 {
+        if l.space > 0 || (!l.vertical && l.space2.is_some_and(|b| b != l.space)) {
             self.lose("the spacing of graphics lines");
         }
         let extra = self.share(0, PT_LINE_EXTRA, vec![0, 0]);
@@ -1528,8 +1606,7 @@ impl Writer {
                 nd[14] = 2;
                 // (a gray fill that is a fill style of the document keeps its name)
                 let named = self.fill_defs.iter().find(|x| x.1 == b.deco().fill && x.1 == crate::linefill::Fill::gray(b.fill)).map(|x| x.0.clone());
-                let whole = b.deco();
-                match b.deco.or_else(|| self.deco_defs.iter().any(|x| x.1 == whole).then(|| crate::linefill::intern(whole))) {
+                match b.deco {
                     None => [self.border_pid(b.line), match &named {
                         Some(n) => self.share(0x09, PT_FILL_STYLE, fill_style_named(b.fill, Some(n))),
                         None => self.fill_pid(b.fill),
@@ -1770,6 +1847,9 @@ impl Writer {
                 nd[3..5].copy_from_slice(&bits.to_le_bytes());
                 if !opt.font.is_empty() {
                     self.lose("the font of a drop cap");
+                }
+                if opt.shift != 0 {
+                    self.lose("the shift of the text beside a drop cap");
                 }
                 vg(o, 0xD3, 0x17, 0, &[0, 0, 0], &nd, &[]);
                 g(o, 0xE2, 5, &[0, 0, 0, 0]);
@@ -2437,9 +2517,11 @@ pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
     vg(&mut body, 0xDD, 0x0B, 3, &[], &[], &[0x57]);
     w.base = st.clone();
     w.text_base = body.len() as u32;
+    let first = w.border_styles_first();
     body.extend(w.stream(&doc.initial_codes, &mut st, 0));
     w.text_base = body.len() as u32;
     body.extend(w.stream(els, &mut st, 0));
+    w.unused_border_styles(&first);
 
     // header, index (its first entry is its own header), packets, text
     let count = w.pk.len() + 1;
@@ -2917,7 +2999,8 @@ mod tests {
         let (f, lost) = report(&d);
         assert_eq!(lost, ["cross-references (written as their text)", "date formats (written as Month Day, Year)"]);
         let b = read(&f).unwrap();
-        assert_eq!(b.els, [text("a-"), vec![c(Code::FlushRight)], text("b"), vec![c(Code::Fmt(Fmt::HardTab(TabKind::Decimal)))], text("12"), vec![c(Code::DateCode("3 1, 4".into()))]].concat());
+        // (the dot leader of a flush right comes back since 2.0.10)
+        assert_eq!(b.els, [text("a-"), vec![c(Code::FlushRightDot)], text("b"), vec![c(Code::Fmt(Fmt::HardTab(TabKind::Decimal)))], text("12"), vec![c(Code::DateCode("3 1, 4".into()))]].concat());
         // left out, and said so
         let mut d = doc(vec![
             El::Ch('x'),

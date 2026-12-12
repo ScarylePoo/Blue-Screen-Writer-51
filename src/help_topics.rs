@@ -114,6 +114,8 @@ pub fn resolve(wp: &Wp, k: KeyIn) -> Option<String> {
         Some(kb) => match kb.map.get(&k) {
             Some(crate::wpk::KeyAction::Input(i)) => Some(i.clone()),
             Some(crate::wpk::KeyAction::Macro { name, .. } | crate::wpk::KeyAction::Macro6 { name, .. }) => return Some(format!("Runs the macro {name} of the keyboard")),
+            // (pressed on the editing screen it only says so)
+            None if kb.notes.contains_key(&k) => return Some("No action: the keyboard gives it none".into()),
             None => kb.base(wp.alternate_keys, k),
         },
         None if wp.alternate_keys => crate::keys::alternate_map(k),

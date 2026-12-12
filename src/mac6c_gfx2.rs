@@ -504,12 +504,16 @@ pub const CMDS: &[(&str, H)] = &[
         doc_lib(a, 1)?;
         let Val::Str(name) = a.val(0) else { return err("The border styles built in cannot be deleted") };
         let Some(k) = wp.ed_ref().doc.deco_defs.iter().position(|x| x.0.eq_ignore_ascii_case(name.trim())) else { return err("Border style not found") };
-        doc_edit(wp, |doc| drop(doc.deco_defs.remove(k)))
+        // (as the Border Styles list: in every text of the document, the
+        // borders that use it keep their look)
+        let name = wp.ed_ref().doc.deco_defs[k].0.clone();
+        crate::border62::defs_event(wp, crate::linefill::DefEvent::DecoDeleted(name));
+        ok()
     }),
     // (the border styles of the document: save the border being made under a name, delete one)
     ("BorderStyleDlg", |wp, _| {
         let d = cur_border().unwrap_or(Deco::plain(crate::linefill::SINGLE, 0));
-        let s = crate::linefill_ui::named_screen("Border Styles of the Document", Rc::new(RefCell::new(d)), |d| d.deco_defs.iter().map(|x| x.0.clone()).collect(), crate::linefill::set_deco_def, |d, k| drop(d.deco_defs.remove(k)));
+        let s = crate::linefill_ui::border_named_screen("Border Styles of the Document", Rc::new(RefCell::new(d)));
         show(wp, s)
     }),
     ("BorderStyleEditDlg", |wp, _| {
@@ -625,7 +629,8 @@ pub const CMDS: &[(&str, H)] = &[
         ok()
     }),
     // ---- drop cap (its font is one of the options of the drop cap's definition)
-    ("DropCapFontDlg", |wp, _| show(wp, crate::extras::drop_cap_form())),
+    // (6.2: the box Drop Cap Font of 6.2, OK there sets the drop cap)
+    ("DropCapFontDlg", |wp, _| show(wp, if crate::dlg::on() { crate::dropcap62::font_box_alone(wp) } else { crate::extras::drop_cap_form() })),
     // ---- counters
     ("CounterCreate", |wp, a| {
         let Val::Str(_) = a.val(0) else { return err("There is a system counter of this kind already") };

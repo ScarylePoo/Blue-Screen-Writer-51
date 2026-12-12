@@ -925,6 +925,8 @@ impl Parser<'_> {
                 let kind = f >> 6;
                 let e = match kind {
                     2 => Code::MarRel,
+                    // (0x10: with dot leader, Center pressed twice)
+                    3 if f & 0x20 != 0 && f & 0x10 != 0 => Code::CenterDot,
                     3 if f & 0x20 != 0 || f & 0x08 == 0 => Code::Center,
                     1 if f & 0x20 != 0 && f & 0x10 != 0 => Code::FlushRightDot,
                     1 if f & 0x20 != 0 => Code::FlushRight,

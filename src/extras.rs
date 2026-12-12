@@ -176,6 +176,8 @@ pub fn drop_cap_of(els: &[El], idx: usize) -> Option<(usize, u8, bool)> {
 /// The code goes right before the paragraph's first letter; in an empty
 /// paragraph the next letter typed gets it.
 pub fn set_drop_cap(e: &mut Editor, cap: Option<(u8, bool)>) {
+    // (not among the codes that start a table)
+    e.cursor = crate::editor::insertion_place(&e.doc.els, e.cursor.min(e.doc.els.len()));
     let old = drop_cap_of(&e.doc.els, e.cursor);
     if old.map(|o| (o.1, o.2)) == cap {
         return;
@@ -281,6 +283,10 @@ fn drop_change(wp: &mut Wp, f: impl FnOnce(&mut u8, &mut bool, &mut DropOpt)) {
 /// Drop Cap, Edit: the options of 6.x that this program has.  Every
 /// choice changes the drop cap of the paragraph at once.
 pub fn drop_cap_form() -> Box<dyn Screen> {
+    // (6.2: the box Edit Drop Cap Definition, dropcap62.rs)
+    if dlg::on() {
+        return crate::ibox62::later(crate::dropcap62::edit_box);
+    }
     use crate::menus::{Edit, Form, Item};
     use std::rc::Rc;
     fn it(key: char, label: &'static str, value: impl Fn(&Wp) -> String + 'static, edit: Edit) -> Item {
@@ -371,6 +377,10 @@ pub fn drop_cap(wp: &mut Wp) {
 }
 
 pub fn drop_cap_screen(wp: &Wp) -> Box<dyn Screen> {
+    // (6.2: the box Drop Cap with its pictures, dropcap62.rs)
+    if dlg::on() {
+        return crate::dropcap62::drop_cap_box(wp);
+    }
     let e = wp.ed_ref();
     let cur = drop_cap_of(&e.doc.els, e.cursor);
     let lines = cur.map(|c| c.1).unwrap_or(3);
@@ -546,7 +556,11 @@ fn quick_paras(ed: &mut Editor, s: usize, e: usize, p: &QuickPara) -> isize {
             if after.spacing != p.spacing {
                 back.push(El::Code(Code::LineSpacing(after.spacing)));
             }
-            els.splice(pe + 1..pe + 1, back);
+            // (behind its [HRt]; a paragraph that ends where a table or a
+            // cell starts: in front of that code, never among the codes
+            // that start a table)
+            let at = if matches!(els[pe], El::Code(Code::HRt | Code::HPg)) { pe + 1 } else { pe };
+            els.splice(at..at, back);
         }
         // paired styles that begin at the paragraph start and end in it go
         let mut k = ps;
@@ -589,6 +603,12 @@ fn quick_paras(ed: &mut Editor, s: usize, e: usize, p: &QuickPara) -> isize {
 /// Apply the copied format to `s..e` as one undo step.
 pub fn quick_apply(ed: &mut Editor, s: usize, e: usize, q: &QuickFmt) {
     let (s, e) = (s.min(ed.doc.els.len()), e.min(ed.doc.els.len()));
+    // (an end among the codes that start a table: in front of them, a
+    // start there into the first cell; both there: where typing goes)
+    let (s, e) = crate::editor::insertion_range(&ed.doc.els, s, e.max(s)).unwrap_or_else(|| {
+        let p = crate::editor::insertion_place(&ed.doc.els, s);
+        (p, p)
+    });
     ed.snapshot();
     let mut end = quick_chars(ed, s, e.max(s), q);
     if let Some(p) = &q.para {
@@ -1188,19 +1208,19 @@ mod tests {
         assert_eq!(wp.ed_ref().doc.els[0], code(Code::AttrOn(Attr::Hidden)));
         assert_eq!(wp.ed_ref().doc.els[4], code(Code::AttrOff(Attr::Hidden)));
 
-        // 6.x: Ctrl-F8 (Font box), H Hidden Text: check boxes 1 and 2, OK
+        // 6.x: Font, Hidden Text (the menu bar; as in 6.2 not in the Font box): check boxes 1 and 2, OK
         let mut wp = wp_with(Document::from_text("a"));
         crate::dlg::set(true);
         wp.ed().cursor = 1;
-        wp.input(Input::Func(Func::Font));
-        keys(&mut wp, "h12");
+        hidden_text(&mut wp);
+        keys(&mut wp, "12");
         wp.input(Input::Func(Func::Enter));
         assert!(!wp.has_screens());
         assert!(wp.ed_ref().doc.attrs_at(wp.ed_ref().cursor).has(Attr::Hidden));
         assert!(wp.ed_ref().doc.opts.hide_hidden);
         // Cancel changes nothing
-        wp.input(Input::Func(Func::Font));
-        keys(&mut wp, "h2");
+        hidden_text(&mut wp);
+        keys(&mut wp, "2");
         wp.input(Input::Func(Func::Cancel));
         assert!(wp.ed_ref().doc.opts.hide_hidden);
         // the menu bar's Font menu has both entries
@@ -1310,11 +1330,11 @@ mod tests {
         keys(&mut wp, "634");
         assert_eq!(drop_cap_of(&wp.ed_ref().doc.els, 20), None);
         assert_eq!(wp.ed_ref().doc.plain_text(0, 99), "First paragraph.\nSecond one.");
-        // 6.x: Ctrl-F8 (Font box), P Drop Cap, 2 In Margin
+        // 6.x: Font, Drop Cap (the menu bar; as in 6.2 not in the Font box), 2 In Margin
         crate::dlg::set(true);
         wp.ed().cursor = 3;
-        wp.input(Input::Func(Func::Font));
-        keys(&mut wp, "p2");
+        drop_cap(&mut wp);
+        keys(&mut wp, "2");
         assert!(!wp.has_screens());
         assert_eq!(wp.ed_ref().doc.els[0], code(Code::Fmt(Fmt::DropCap { lines: 3, margin: true })));
         // an empty paragraph: the letter typed next gets it

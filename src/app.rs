@@ -113,6 +113,33 @@ pub fn convert(ev: &KeyEvent, mods: ModifiersState) -> Option<KeyIn> {
     Some(KeyIn { k, m })
 }
 
+/// The zoom keys of the window (Ctrl+= or Ctrl++, whichever the keyboard
+/// gives, Ctrl+Shift+minus, Ctrl+0): 1 in, -1 out, 0 back.  Print Preview
+/// zooms its pages with them, elsewhere the letters grow or shrink.
+pub(crate) fn zoom_delta(ki: &KeyIn) -> Option<i32> {
+    if !ki.m.ctrl || ki.m.alt {
+        return None;
+    }
+    match ki.k {
+        K::Char('=') | K::Char('+') => Some(1),
+        K::Char('0') => Some(0),
+        // Ctrl+Shift+minus (plain Ctrl+minus is the soft hyphen)
+        K::Char('_') => Some(-1),
+        K::Char('-') if ki.m.shift => Some(-1),
+        _ => None,
+    }
+}
+
+/// Ctrl with the grey + or - of the number pad: a zoom step where the
+/// screen zooms itself (Print Preview).
+pub(crate) fn pad_zoom_delta(ki: &KeyIn) -> Option<i32> {
+    match ki.k {
+        K::PadPlus if ki.m.ctrl && !ki.m.alt => Some(1),
+        K::PadMinus if ki.m.ctrl && !ki.m.alt => Some(-1),
+        _ => None,
+    }
+}
+
 impl App {
     fn redraw(&mut self) {
         let Some(size) = self.window.as_ref().map(|w| w.inner_size()) else { return };
@@ -457,22 +484,18 @@ impl ApplicationHandler for App {
                 if event.state == ElementState::Pressed {
                     if let Some(ki) = convert(&event, self.mods) {
                         // zoom keys (not used by the classic keyboard)
-                        if ki.m.ctrl && !ki.m.alt {
-                            match ki.k {
-                                K::Char('=') | K::Char('+') => {
-                                    self.zoom(1);
-                                    return;
+                        if let Some(d) = zoom_delta(&ki) {
+                            self.zoom(d);
+                            return;
+                        }
+                        // Ctrl with the grey + and - of the number pad: Print
+                        // Preview zooms; elsewhere they keep their meaning
+                        if let Some(d) = pad_zoom_delta(&ki) {
+                            if self.wp.screen_zoom(d) {
+                                if let Some(w) = &self.window {
+                                    w.request_redraw();
                                 }
-                                K::Char('0') => {
-                                    self.zoom(0);
-                                    return;
-                                }
-                                // Ctrl+Shift+minus (plain Ctrl+minus is the soft hyphen)
-                                K::Char('_') | K::Char('-') if ki.m.shift || ki.k == K::Char('_') => {
-                                    self.zoom(-1);
-                                    return;
-                                }
-                                _ => {}
+                                return;
                             }
                         }
                         if ki.k == K::F(4) && ki.m.alt {

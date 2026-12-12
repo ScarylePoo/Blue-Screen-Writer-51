@@ -416,7 +416,7 @@ pub const CMDS: &[(&str, H)] = &[
         None => err(BAD),
     }),
     ("DotLeader", |wp, a| {
-        let (ch, spaces) = fx(wp).dot_leader.unwrap_or(('.', 0));
+        let (ch, spaces) = fx(wp).dot_leader.unwrap_or(crate::layout::DOTS);
         let ch = if a.has(0) { a.s(0).chars().next().unwrap_or(ch) } else { ch };
         let spaces = if a.has(1) { a.int(1).clamp(0, 20) as u8 } else { spaces };
         fmt(wp, Fmt::DotLeader { ch, spaces })

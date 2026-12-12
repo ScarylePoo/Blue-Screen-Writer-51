@@ -132,7 +132,8 @@ fn insert(wp: &mut Wp, r: u8, g: u8, b: u8) {
     wp.after_edit();
 }
 
-fn current(wp: &Wp) -> (u8, u8, u8) {
+/// The print colour in force at the cursor (red, green, blue in percent).
+pub(crate) fn current(wp: &Wp) -> (u8, u8, u8) {
     let e = wp.ed_ref();
     let mut cur = (0, 0, 0);
     for el in e.doc.initial_codes.iter().chain(e.doc.els[..e.cursor.min(e.doc.els.len())].iter()) {
@@ -225,16 +226,19 @@ mod tests {
         assert_eq!(crate::stream::str_to_code(&crate::stream::code_to_str(&c)), Some(c));
     }
 
+    /// (The 6.2 interface: Color... of the Font box is the box Color
+    /// Selection, tested in dlg_font.rs.)
     #[test]
     fn the_menu_makes_the_code() {
-        for boxes in [false, true] {
+        {
+            let boxes = false;
             let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
             crate::dlg::set(boxes);
             let mut wp = Wp::new(80, 25);
             keys(&mut wp, "ab");
-            // Ctrl-F8, 5 Print Color (6.x: Color..., L in the Font box), 3 Red
+            // Ctrl-F8, 5 Print Color (6.x: Color..., C in the Font box), 3 Red
             wp.input(Input::Func(Func::Font));
-            keys(&mut wp, if boxes { "l" } else { "5" });
+            keys(&mut wp, if boxes { "c" } else { "5" });
             let mut g = crate::grid::Grid::new(80, 25, wp.theme.normal);
             wp.draw(&mut g);
             let s: String = (0..25).flat_map(|r| (0..80).map(move |c| (c, r))).map(|(c, r)| g.get(c, r).unwrap().ch).collect();
@@ -244,12 +248,12 @@ mod tests {
             assert_eq!(wp.ed_ref().doc.els[2], code(67, 0, 0));
             // a second colour at the same place takes the first one's place
             wp.input(Input::Func(Func::Font));
-            keys(&mut wp, if boxes { "la" } else { "5a" });
+            keys(&mut wp, if boxes { "ca" } else { "5a" });
             assert_eq!(wp.ed_ref().doc.els[2..], [code(50, 50, 50)]);
             // O Other: 10 %, 20 %, 30 %
             keys(&mut wp, "c");
             wp.input(Input::Func(Func::Font));
-            keys(&mut wp, if boxes { "lo10" } else { "5o10" });
+            keys(&mut wp, if boxes { "co10" } else { "5o10" });
             wp.input(Input::Func(Func::Enter));
             keys(&mut wp, "20");
             wp.input(Input::Func(Func::Enter));
