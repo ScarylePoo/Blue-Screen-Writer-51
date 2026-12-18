@@ -200,6 +200,16 @@ pub fn replace(wp: &mut Wp) {
             Some(Prompt::new("Replace with:", "", move |wp, r| {
                 wp.last_replace = crate::search62::parse_rep(wp, &r?)?;
                 crate::search62::begin(true);
+                if wp.ed_ref().block_anchor.is_some() {
+                    // (with Block on the block only, its text: the notes and
+                    // the texts in codes are not entered, measured on the real 5.1)
+                    if !confirm {
+                        crate::search62::replace_all(wp, true);
+                    } else if crate::search62::start_confirm(wp, true) {
+                        return Some(crate::ui::replace_confirm());
+                    }
+                    return None;
+                }
                 replace_run(wp, confirm, true);
                 None
             })

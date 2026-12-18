@@ -51,7 +51,7 @@ const EXTRA_ITEMS: [(&str, &str); 14] = [
     ("Format: Line", "BP"),
     ("Format: Page", "WEBVLDGT"),
     ("Setup: Environment", "LROGD"),
-    ("Setup: Display", "UBNVOHWTMA"),
+    ("Setup: Display", "UBNVOHWPGA"),
     ("Setup: Location of Files", "TG"),
     ("Format: Other", "ETRNF"),
 ];

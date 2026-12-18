@@ -7,7 +7,7 @@ The short version:
 - There is **one program** and **one kind of document**. Nothing you choose on this page changes what is in your files.
 - The program has **the features of both** versions, all the time. You do not choose between 5.1 and 6.2 features.
 - There are **two interfaces**: two ways of showing the same menus. That is a matter of looks and of menu numbers.
-- There are **nine true differences**: places where 5.1 and 6.2 do the same thing in two ways, so that the program must take one. **Work Like** is where you choose, row by row or all at once.
+- There are **ten true differences**: places where 5.1 and 6.2 do the same thing in two ways, so that the program must take one. **Work Like** is where you choose, row by row or all at once.
 - If you want the program to be exactly 5.1, or exactly 6.2, a few keys do that. They are in [Choosing your setup](#choosing-your-setup).
 
 ## What is underneath
@@ -27,9 +27,9 @@ The short version:
  │   always on, 6.2 numbers      │──┘        │   all of 5.1, nearly all of  │
  └───────────────────────────────┘           │   6.2, and the program's own │
                                              ├──────────────────────────────┤
-  How nine things behave                     │ ONE SET OF FUNCTION KEYS     │
+  How ten things behave                      │ ONE SET OF FUNCTION KEYS     │
  ┌───────────────────────────────┐           │   Shift-F8 is Format, F7 is  │
- │ Work Like (Shift-F1, L; 6.2:O)│           │   Exit, in every setup       │
+ │ Work Like (Shift-F1, O)       │           │   Exit, in every setup       │
  │   each row: the 5.1 way or    │──────────►├──────────────────────────────┤
  │   the 6.2 way                 │           │ ONE SETTINGS FILE, the same  │
  │   two presets set all rows    │           │   files on disk, one macros  │
@@ -120,7 +120,7 @@ The old 5.1 features are in those boxes too, in their 6.2 places. Margins are an
 
 Most of what separates 5.1 from 6.2 is covered by the two points above: features, and where they are in the menus. A small rest is different in kind. There, both versions do *the same thing*, but in two ways that cannot both hold at once. One key cannot be both Compose and Paste.
 
-**Shift-F1**, **L** Work Like lists these, one row each (6.2 interface: **Shift-F1**, **O**; L is Location of Files there, as in 6.2).
+**Shift-F1**, **O** Work Like lists these, one row each (in both interfaces; **L** is Location of Files, as in 5.1 and 6.2).
 
 | Row | The 5.1 way | The 6.2 way |
 |---|---|---|
@@ -133,6 +133,7 @@ Most of what separates 5.1 from 6.2 is covered by the two points above: features
 | **R** Right Mouse Button | The menu bar | The QuickMenu |
 | **A** Auto Code Placement | A format code goes where the cursor is | It goes to the start of the paragraph or page |
 | **N** New Documents Start with | Full justification | Left justification |
+| **H** Headers and Footers Start with | The margins, font and tab settings in force where the header code stands | The document's Initial Codes only |
 
 Three things to know about the rows:
 
@@ -140,7 +141,7 @@ Three things to know about the rows:
 - **Two presets set all rows at once:** **1** Everything like WordPerfect 5.1 (how the program starts) and **2** Everything like WordPerfect 6.2. Each asks `No (Yes)`.
 - **No row takes a feature away.** With "Macros Recorded as" set to 5.1 keystrokes, macros of WordPerfect 6 still play. With "Merge Codes Written as" set to 5.1, merge files of 6.x still work.
 
-[Setup](Setup#l-work-like) describes exactly what each side of each row does.
+[Setup](Setup#o-work-like) describes exactly what each side of each row does.
 
 ## What is neither 5.1 nor 6.2
 
@@ -166,7 +167,7 @@ Three settings decide how the program presents itself:
 
 | Setting | Keys | Choices | In `settings.txt` |
 |---|---|---|---|
-| **Work Like** | **Shift-F1**, **L** (6.2 interface: **O**) | The nine rows and the two presets | `interface`, `formula_order`, and a `like_…=62` line per row |
+| **Work Like** | **Shift-F1**, **O** | The ten rows and the two presets | `interface`, `formula_order`, and a `like_…=62` line per row |
 | **Interface** (the first row of Work Like, also in Display) | **Shift-F1**, **2**, **I** | **1** 5.1 menus; **2** 6.2 dialog boxes | `interface=51` or `interface=62` |
 | **WordPerfect 6 Extras** | **Shift-F1**, **2**, **X** | **1** Shown (the standard); **2** Hidden | `show_extras=yes` or `show_extras=no` |
 
@@ -174,14 +175,14 @@ The **view** is separate from all three: Text Mode, Page Mode or Graphics Mode (
 
 | You want | Keys |
 |---|---|
-| **Exactly 5.1.** The menus as you have known them, nothing added, every behaviour as in 5.1. | **Shift-F1**, **L**, **1**, **Y** (only needed if you changed a row). Then **Shift-F1**, **2**, **X**, **2** Hidden. View: Text Mode. No bars. |
-| **5.1 with everything.** The 5.1 menus and behaviour, with the features from WordPerfect 6 at hand on their letters. This is how the program starts. | Nothing to do. To come back to it: **Shift-F1**, **L**, **1**, **Y**, and **Shift-F1**, **2**, **X**, **1** Shown. |
-| **Exactly like 6.2.** Dialog boxes, the 6.2 menu bar and numbers, its Ctrl-letter keys, its macro recording, its way of writing merge codes, its formula order and results, its QuickMenu, its placing of format codes, left justification for new documents. | **Shift-F1**, **L**, **2**, **Y** (in the 6.2 interface **O** for **L**). |
+| **Exactly 5.1.** The menus as you have known them, nothing added, every behaviour as in 5.1. | **Shift-F1**, **O**, **1**, **Y** (only needed if you changed a row). Then **Shift-F1**, **2**, **X**, **2** Hidden. View: Text Mode. No bars. |
+| **5.1 with everything.** The 5.1 menus and behaviour, with the features from WordPerfect 6 at hand on their letters. This is how the program starts. | Nothing to do. To come back to it: **Shift-F1**, **O**, **1**, **Y**, and **Shift-F1**, **2**, **X**, **1** Shown. |
+| **Exactly like 6.2.** Dialog boxes, the 6.2 menu bar and numbers, its Ctrl-letter keys, its macro recording, its way of writing merge codes, its formula order and results, its QuickMenu, its placing of format codes, left justification for new documents. | **Shift-F1**, **O**, **2**, **Y**. |
 | **Only the look of 6.2.** The dialog boxes, everything else as 5.1. | **Shift-F1**, **2**, **I**, **2**. |
-| **A mix.** For example the 5.1 menus, but Ctrl-B for bold and Ctrl-C, Ctrl-V for copy and paste. | **Shift-F1**, **L** (6.2 interface: **O**), then the letter of each row you want changed and **1** or **2**. The Setup menu then shows *Work Like: Custom*. |
+| **A mix.** For example the 5.1 menus, but Ctrl-B for bold and Ctrl-C, Ctrl-V for copy and paste. | **Shift-F1**, **O**, then the letter of each row you want changed and **1** or **2**. The Setup menu then shows *Work Like: Custom*. |
 | **Any of these, on the page instead of the blue screen.** | Add Page Mode (**Ctrl-F3**, **4**) or Graphics Mode. In the 6.2 interface also the **View** menu. |
 
-To go back from anything: **Shift-F1** is Setup in every setup, and Work Like is **L** in the 5.1 interface and **O** in the 6.2 interface. **1**, **Y** there brings back the program as it first started.
+To go back from anything: **Shift-F1** is Setup in every setup, and Work Like is **O** in both interfaces. **1**, **Y** there brings back the program as it first started.
 
 ### Two icons: one for 5.1, one for 6.2
 
@@ -210,7 +211,7 @@ Documents you open by double click go to the copy that is registered with your s
 
 ### What "Hidden" does, exactly
 
-With the extras hidden, the 5.1 menus show only what WordPerfect 5.1 showed, and the hidden letters and numbers do nothing. Three things stay on the screen so that you can find your way back: **L** Work Like in Setup (**O** in the 6.2 interface), and **I** Interface and **X** itself in Setup, Display.
+With the extras hidden, the 5.1 menus show only what WordPerfect 5.1 showed, and the hidden letters and numbers do nothing. Three things stay on the screen so that you can find your way back: **O** Work Like in Setup, and **I** Interface and **X** itself in Setup, Display.
 
 Hidden means not drawn and not answering:
 
@@ -259,6 +260,6 @@ A keystroke macro that presses **menu numbers** was recorded for the interface t
 - Keystroke macros that use the **letters** of the choices work in both where the letter is the same: *Shift-F8, P* is Page in both.
 - Your old WordPerfect 5.1 macros (`.WPM`) press 5.1 numbers. Run them in the 5.1 interface, or convert them to command macros (see [WordPerfect 6 Macros](WordPerfect-6-Macros#converting-a-keystroke-macro)).
 - A keystroke macro that presses a **Ctrl-letter key** depends on the row *Ctrl-Letter Keys* in the same way.
-- If you share macros with others, record them as commands: **Shift-F1**, **L**, **M**, **2** (6.2 interface: **O** for **L**).
+- If you share macros with others, record them as commands: **Shift-F1**, **O**, **M**, **2**.
 
 Which kind **Ctrl-F10** records is the row *Macros Recorded as*. **Alt-F10** plays both kinds in every setup. See [Macros and Keyboard Layouts](Macros-and-Keyboard-Layouts) and [WordPerfect 6 Macros](WordPerfect-6-Macros).

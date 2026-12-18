@@ -307,6 +307,66 @@ struct W<'a> {
     /// footnote / endnote options of the whole document and the number
     /// of the first note
     nopt: [(NoteOpts, u32); 2],
+    /// paragraph numbers: the list styles written so far, the definition
+    /// in force (None: the one the document starts with), the list style
+    /// made from it with what follows the number on each level (true: a
+    /// tab), and whether a list of that style stands in the text already
+    lists: String,
+    nlist: usize,
+    list_def: Option<ParNumDef>,
+    list_cur: Option<[bool; 8]>,
+    list_begun: bool,
+}
+
+/// A list style for a paragraph number definition: its eight levels, the
+/// number of level n at (n - 1) half inches; `tab[n]`: the text behind a
+/// tab at the next half inch, otherwise right behind the number.
+fn list_style_xml(name: &str, d: &ParNumDef, tab: &[bool; 8]) -> String {
+    let mut x = format!("<text:list-style style:name=\"{name}\">");
+    for (k, l) in d.levels.iter().enumerate().take(8) {
+        let pos = if tab[k] {
+            format!("text:label-followed-by=\"listtab\" text:list-tab-stop-position=\"{0}\" fo:text-indent=\"{1}\" fo:margin-left=\"{0}\"", inch((k as i32 + 1) * 600), inch(-600))
+        } else {
+            format!("text:label-followed-by=\"nothing\" fo:text-indent=\"0in\" fo:margin-left=\"{}\"", inch(k as i32 * 600))
+        };
+        let props = format!("<style:list-level-properties text:list-level-position-and-space-mode=\"label-alignment\"><style:list-level-label-alignment {pos}/></style:list-level-properties>");
+        match crate::styles::level_parts(l, k + 1) {
+            Some((before, after, shown)) => {
+                let f = match l.fmt {
+                    NumFmt::LowerLetter => "a",
+                    NumFmt::UpperLetter => "A",
+                    NumFmt::LowerRoman => "i",
+                    NumFmt::UpperRoman => "I",
+                    _ => "1",
+                };
+                x.push_str(&format!("<text:list-level-style-number text:level=\"{}\" style:num-format=\"{f}\"", k + 1));
+                if matches!(l.fmt, NumFmt::LowerLetter | NumFmt::UpperLetter) {
+                    // (behind z: aa, bb, cc as we count, not aa, ab, ac)
+                    x.push_str(" style:num-letter-sync=\"true\"");
+                }
+                if !before.is_empty() {
+                    x.push_str(&format!(" style:num-prefix=\"{}\"", esc(&before)));
+                }
+                if !after.is_empty() {
+                    x.push_str(&format!(" style:num-suffix=\"{}\"", esc(&after)));
+                }
+                if shown > 1 {
+                    x.push_str(&format!(" text:display-levels=\"{shown}\""));
+                }
+                if l.start > 1 {
+                    x.push_str(&format!(" text:start-value=\"{}\"", l.start));
+                }
+                x.push_str(&format!(">{props}</text:list-level-style-number>"));
+            }
+            None => {
+                // a bullet (a pattern that is no number: its first character)
+                let b = l.text.chars().find(|c| !c.is_whitespace() && *c != '%').unwrap_or('\u{2022}');
+                x.push_str(&format!("<text:list-level-style-bullet text:level=\"{}\" text:bullet-char=\"{}\">{props}</text:list-level-style-bullet>", k + 1, esc_char(b)));
+            }
+        }
+    }
+    x.push_str("</text:list-style>");
+    x
 }
 
 /// The page border of the document: its first `[Page Border]` code that
@@ -556,6 +616,55 @@ impl<'a> W<'a> {
             }
             let ends_at_table = j < n && matches!(els[j], El::Code(Code::TblDef { .. }));
             let p = &els[i..j];
+            // a paragraph number ([Par Num:n] before the text; main text
+            // only): the paragraph is an item of a list, without the tabs
+            // before its number and the one behind it
+            let mut num: Option<(u8, bool)> = None;
+            let mut numbered: Vec<El> = vec![];
+            if !hdr {
+                for (q, e) in p.iter().enumerate() {
+                    match e {
+                        El::Code(Code::ParNumDef(d)) if num.is_none() => {
+                            self.list_def = Some(d.clone());
+                            self.list_cur = None;
+                        }
+                        El::Code(Code::ParNum(Some(l))) if num.is_none() && !p[..q].iter().any(|e| matches!(e, El::Ch(_))) => {
+                            let l = (*l).clamp(1, 8);
+                            if self.list_cur.is_none() {
+                                // what follows the number of each level, up to the next definition
+                                let mut tab = [None; 8];
+                                let mut q2 = i + q;
+                                while q2 < n && !matches!(els[q2], El::Code(Code::ParNumDef(_))) {
+                                    if let El::Code(Code::ParNum(Some(l2))) = els[q2] {
+                                        let t = &mut tab[(l2.clamp(1, 8) - 1) as usize];
+                                        *t = t.or(Some(matches!(els.get(q2 + 1), Some(El::Code(Code::Tab | Code::Indent | Code::DblIndent)))));
+                                    }
+                                    q2 += 1;
+                                }
+                                let tab = tab.map(|t| t.unwrap_or(true));
+                                self.nlist += 1;
+                                let def = self.list_def.clone().unwrap_or_else(crate::styles::default_def);
+                                self.lists.push_str(&list_style_xml(&format!("L{}", self.nlist), &def, &tab));
+                                self.list_cur = Some(tab);
+                                self.list_begun = false;
+                            }
+                            let tab = self.list_cur.is_some_and(|t| t[(l - 1) as usize]);
+                            num = Some((l, tab));
+                            let lead = p[..q].iter().filter(|e| !matches!(e, El::Code(Code::Tab | Code::Indent | Code::DblIndent | Code::MarRel))).cloned();
+                            let mut rest = q + 1;
+                            if tab {
+                                rest += 1;
+                                while matches!(p.get(rest), Some(El::Code(Code::MarRel))) {
+                                    rest += 1;
+                                }
+                            }
+                            numbered = lead.chain(p[rest.min(p.len())..].iter().cloned()).collect();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let p = if num.is_some() { &numbered[..] } else { p };
             // leading format codes → paragraph properties
             let mut para_just = None;
             let mut k = 0;
@@ -621,6 +730,10 @@ impl<'a> W<'a> {
                 inch(first),
                 if below > 0 { inch(below) } else { "0in".to_string() }
             );
+            if num.is_some() && ml == 0 && first == 0 {
+                // (the list says where the number and the text stand)
+                pp = pp.replace(" fo:margin-left=\"0.0000in\"", "").replace(" fo:text-indent=\"0.0000in\"", "");
+            }
             if para_just.unwrap_or(st.pf.just) == Justify::FullAll {
                 pp.push_str(" fo:text-align-last=\"justify\"");
             }
@@ -722,7 +835,21 @@ impl<'a> W<'a> {
             if let Some(id) = st.ins.take() {
                 out.raw(&format!("<text:change-end text:change-id=\"{id}\"/>"));
             }
-            x.push_str(&format!("<text:p text:style-name=\"{pname}\">{}</text:p>", out.finish()));
+            let para = format!("<text:p text:style-name=\"{pname}\">{}</text:p>", out.finish());
+            match num {
+                Some((l, _)) => {
+                    // a list of its own for every numbered paragraph, going
+                    // on with the one before it; the levels above as items
+                    // without a paragraph
+                    let id = format!("list{}", self.nlist);
+                    let goes_on = if std::mem::replace(&mut self.list_begun, true) { format!(" text:continue-list=\"{id}\" text:continue-numbering=\"true\"") } else { format!(" xml:id=\"{id}\"") };
+                    x.push_str(&format!("<text:list text:style-name=\"L{}\"{goes_on}><text:list-item>", self.nlist));
+                    x.push_str(&"<text:list><text:list-item>".repeat(l as usize - 1));
+                    x.push_str(&para);
+                    x.push_str(&"</text:list-item></text:list>".repeat(l as usize));
+                }
+                None => x.push_str(&para),
+            }
             brk = j < n && matches!(els[j], El::Code(Code::HPg));
             if j >= n {
                 break;
@@ -853,6 +980,11 @@ fn build(doc: &Document) -> Pieces {
     let doc = counted.as_ref().unwrap_or(doc);
     let baked = crate::tables::tblx::for_export(doc);
     let doc = &*baked;
+    // paragraph numbers become lists: the styles that bring them as their
+    // codes, every number a code with its level
+    let has_num = |v: &[El]| v.iter().any(|e| matches!(e, El::Code(Code::ParNum(_))));
+    let numbered = (has_num(&doc.els) || doc.styles.iter().any(|s| has_num(&s.on))).then(|| crate::styles::numbered_flat(doc)).flatten();
+    let doc = numbered.as_ref().unwrap_or(doc);
     let init = &doc.init;
     let mut pf0 = ParaFmt { just: init.justify, left: init.left, right: init.right, spacing: init.line_spacing, tabs: init.tabs.clone(), par: (0, 0, 0, 100) };
     let mut base = init.font.clone();
@@ -876,6 +1008,11 @@ fn build(doc: &Document) -> Pieces {
         hf: vec![],
         color: 0,
         nopt: [crate::notes::document_wide(doc, false), crate::notes::document_wide(doc, true)],
+        lists: String::new(),
+        nlist: 0,
+        list_def: doc.initial_codes.iter().rev().find_map(|e| if let El::Code(Code::ParNumDef(d)) = e { Some(d.clone()) } else { None }),
+        list_cur: None,
+        list_begun: false,
     };
     for e in &doc.initial_codes {
         if let El::Code(Code::Fmt(Fmt::Color(r, g, b))) = e {
@@ -1008,7 +1145,7 @@ fn build(doc: &Document) -> Pieces {
     if !creator.is_empty() {
         meta.push_str(&format!("<dc:creator>{}</dc:creator>", esc(creator)));
     }
-    Pieces { font_decls, common, auto_styles, master, auto_content: w.reg.xml, text, meta }
+    Pieces { font_decls, common, auto_styles, master, auto_content: w.reg.xml + &w.lists, text, meta }
 }
 
 const XML_HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
@@ -1441,6 +1578,36 @@ struct ListLevel {
     bullet: String,
     prefix: String,
     suffix: String,
+    /// how the number is written (`1`, `a`, `A`, `i`, `I`), the first
+    /// number, how many levels show (`1.2.3`)
+    fmt: NumFmt,
+    start: u32,
+    display: usize,
+    /// the text stands behind a tab (not right behind the number or a blank)
+    tab: bool,
+}
+
+/// `text:label-followed-by` of a list level: a tab unless it says otherwise.
+fn label_tab(l: &Node) -> bool {
+    !matches!(l.path(&["style:list-level-properties", "style:list-level-label-alignment"]).and_then(|a| a.attr("text:label-followed-by")), Some("nothing" | "space"))
+}
+
+/// The paragraph number definition a list style makes: its levels 1 to 8
+/// (a level it leaves out, or one without a number, as the paragraph
+/// numbers of the program).
+fn list_def(levels: &[ListLevel]) -> ParNumDef {
+    let mut d = crate::styles::preset(0);
+    for l in levels.iter().filter(|l| (1..=8).contains(&l.level)) {
+        let k = l.level;
+        d.levels[k - 1] = if l.number {
+            // (the levels above that show with it, a full stop between them as LibreOffice writes them)
+            let shown: Vec<String> = (k + 1 - l.display.clamp(1, k)..=k).map(|m| format!("%{m}")).collect();
+            NumLevel { fmt: l.fmt, text: format!("{}{}{}", l.prefix, shown.join("."), l.suffix), start: l.start.max(1) }
+        } else {
+            NumLevel { fmt: NumFmt::Bullet, text: l.bullet.clone(), start: 1 }
+        };
+    }
+    d
 }
 
 #[derive(Default)]
@@ -1504,11 +1671,21 @@ fn list_levels(n: &Node) -> Vec<ListLevel> {
                 bullet: String::new(),
                 prefix: l.attr("style:num-prefix").unwrap_or("").to_string(),
                 suffix: l.attr("style:num-suffix").unwrap_or("").to_string(),
+                fmt: match l.attr("style:num-format").unwrap_or("1") {
+                    "a" => NumFmt::LowerLetter,
+                    "A" => NumFmt::UpperLetter,
+                    "i" => NumFmt::LowerRoman,
+                    "I" => NumFmt::UpperRoman,
+                    _ => NumFmt::Decimal,
+                },
+                start: l.attr("text:start-value").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).clamp(1, 100_000),
+                display: l.attr("text:display-levels").and_then(|v| v.parse().ok()).unwrap_or(1),
+                tab: label_tab(l),
             }),
             "text:list-level-style-bullet" | "text:list-level-style-image" => {
                 let b = l.attr("text:bullet-char").and_then(|b| b.chars().next()).unwrap_or('•');
                 let b = if ('\u{e000}'..='\u{f8ff}').contains(&b) || b.is_control() { '•' } else { b };
-                v.push(ListLevel { level, number: false, bullet: b.to_string(), prefix: String::new(), suffix: String::new() })
+                v.push(ListLevel { level, number: false, bullet: b.to_string(), prefix: String::new(), suffix: String::new(), fmt: NumFmt::Bullet, start: 1, display: 1, tab: label_tab(l) })
             }
             _ => {}
         }
@@ -1821,6 +1998,29 @@ struct Rd<'a> {
     ins_open: bool,
     in_del: bool,
     prefix: Option<String>,
+    /// the number of the next paragraph as codes: a definition to put
+    /// before it (a list begins, an item sets its number), its level (from 0)
+    num: Option<(usize, bool)>,
+    num_def: Option<ParNumDef>,
+    /// the list style whose definition stands in the text, and the last
+    /// number of each of its levels
+    list_cur: Option<String>,
+    list_cnt: [u32; 8],
+    /// a second definition due behind `num_def` (a list taken up again:
+    /// its levels go on from the numbers the first one sets)
+    num_def2: Option<ParNumDef>,
+    /// `num_def` is the definition of a list that begins (no number yet)
+    num_fresh: bool,
+    /// the style the list before this one names itself (it may go on with
+    /// a list of another style: `list_cur` is that one's)
+    list_prev: Option<String>,
+    /// the lists so far by `xml:id`: the list each one continues (itself
+    /// when it starts one), and for such a first list its style and the
+    /// last number of each level; the first list of the one in force
+    list_ids: std::collections::HashMap<String, String>,
+    list_at: std::collections::HashMap<String, (Option<String>, [u32; 8])>,
+    list_root: String,
+    list_n: usize,
     in_table: usize,
     /// print colour of the text so far (`[Color]`)
     color: u32,
@@ -1995,6 +2195,17 @@ impl<'a> Rd<'a> {
             ins_open: false,
             in_del: false,
             prefix: None,
+            num: None,
+            num_def: None,
+            list_cur: None,
+            list_cnt: [0; 8],
+            num_fresh: false,
+            list_prev: None,
+            num_def2: None,
+            list_ids: Default::default(),
+            list_at: Default::default(),
+            list_root: String::new(),
+            list_n: 0,
             in_table: 0,
             color: 0,
             in_link: 0,
@@ -2079,6 +2290,61 @@ impl<'a> Rd<'a> {
     fn list(&mut self, n: &Node, inherited: Option<&str>, level: usize) {
         let style = n.attr("text:style-name").or(inherited).map(String::from);
         let info = style.as_deref().and_then(|s| self.s.lists.get(s)).and_then(|v| v.iter().find(|l| l.level == level + 1)).cloned();
+        // in the main text the numbers are paragraph numbers ([Par Num Def],
+        // [Par Num:Auto] behind a tab for each level); in a note, a header
+        // or a footer they are the text they show
+        let codes = !self.hdr && !self.nested && level < 8 && style.as_deref().is_some_and(|s| self.s.lists.contains_key(s));
+        if codes && level == 0 {
+            // a list starts its numbers again, unless it goes on with the one before it
+            // (`text:continue-list`: with the list of that id, whatever
+            // stands between; `text:continue-numbering`: with the list
+            // before it when that has the same style)
+            self.list_n += 1;
+            let from = n.attr("text:continue-list").and_then(|id| self.list_ids.get(id)).cloned();
+            let root = match &from {
+                Some(r) => r.clone(),
+                None if n.attr("text:continue-numbering") == Some("true") && (self.list_cur == style || self.list_prev == style) && !self.list_root.is_empty() => self.list_root.clone(),
+                None => format!("#{}", self.list_n),
+            };
+            self.list_prev = style.clone();
+            if let Some(id) = n.attr("xml:id") {
+                self.list_ids.insert(id.to_string(), root.clone());
+            }
+            if root != self.list_root {
+                if !self.list_root.is_empty() {
+                    self.list_at.insert(self.list_root.clone(), (self.list_cur.clone(), self.list_cnt));
+                }
+                self.num_def2 = None;
+                match self.list_at.get(&root).cloned() {
+                    Some((st, cnt)) => {
+                        // taken up again behind another list: a definition
+                        // that sets the numbers, and behind it one whose
+                        // levels go on from there (so that a level starts
+                        // at 1 again when the one above it counts)
+                        let own = st.as_deref().and_then(|s| self.s.lists.get(s)).map(|v| list_def(v)).unwrap_or_else(|| crate::styles::preset(0));
+                        let (mut a, mut b) = (own.clone(), own.clone());
+                        for k in 0..8 {
+                            a.levels[k].start = cnt[k] + 1;
+                            b.levels[k].start = if own.levels[k].start <= 1 { crate::styles::GO_ON } else { cnt[k] + 1 };
+                        }
+                        if (1..8).any(|k| cnt[k] + 1 != own.levels[k].start.max(1) && own.levels[k].start <= 1) {
+                            self.num_def2 = Some(b);
+                        }
+                        self.num_def = Some(a);
+                        self.num_fresh = false;
+                        self.list_cur = st;
+                        self.list_cnt = cnt;
+                    }
+                    None => {
+                        self.num_def = style.as_deref().and_then(|s| self.s.lists.get(s)).map(|v| list_def(v));
+                        self.num_fresh = true;
+                        self.list_cur = style.clone();
+                        self.list_cnt = [0; 8];
+                    }
+                }
+                self.list_root = root;
+            }
+        }
         let mut counter = 0;
         for item in n.nodes() {
             let header = match item.name.as_str() {
@@ -2092,7 +2358,42 @@ impl<'a> Rd<'a> {
                     counter = sv.min(100_000);
                 }
             }
-            self.prefix = if header {
+            self.num = None;
+            if codes && !header && info.as_ref().is_some_and(|l| l.number || !l.bullet.is_empty()) {
+                // an item with a number of its own: the definition again,
+                // starting there (the other levels go on where they are)
+                if let Some(sv) = item.attr("text:start-value").and_then(|v| v.parse::<u32>().ok()).filter(|sv| *sv != self.list_cnt[level] + 1 || self.num_def.is_some()) {
+                    // (a list that begins here keeps the starts of the levels above)
+                    let fresh = self.num_def.is_some();
+                    let mut def = self.num_def.take().or_else(|| self.list_cur.as_deref().and_then(|s| self.s.lists.get(s)).map(|v| list_def(v))).unwrap_or_else(|| crate::styles::preset(0));
+                    let sv = sv.clamp(1, 100_000);
+                    let own = def.levels[level].start;
+                    for (k, l) in def.levels.iter_mut().enumerate() {
+                        l.start = if k == level { sv } else if k < level && !fresh { crate::styles::GO_ON } else { l.start };
+                    }
+                    // (below the first level: the level starts at 1 again
+                    // when the one above it counts, so a second definition
+                    // lets it go on from the number set)
+                    self.num_def2 = (level > 0 && own <= 1 && sv != 1).then(|| {
+                        let mut b = def.clone();
+                        for l in b.levels[..=level].iter_mut() {
+                            if l.start <= 1 {
+                                l.start = crate::styles::GO_ON;
+                            }
+                        }
+                        b.levels[level].start = crate::styles::GO_ON;
+                        b
+                    });
+                    self.list_cnt[level] = sv - 1;
+                    self.num_def = Some(def);
+                }
+                self.list_cnt[level] += 1;
+                for c in self.list_cnt.iter_mut().skip(level + 1) {
+                    *c = 0;
+                }
+                self.num = Some((level, info.as_ref().is_none_or(|l| l.tab)));
+            }
+            self.prefix = if header || self.num.is_some() {
                 None
             } else {
                 match &info {
@@ -2110,6 +2411,7 @@ impl<'a> Rd<'a> {
                 }
             }
             self.prefix = None;
+            self.num = None;
         }
     }
 
@@ -2184,6 +2486,33 @@ impl<'a> Rd<'a> {
             for c in p.chars() {
                 self.put(El::Ch(c));
             }
+        }
+        if let Some((level, tab)) = self.num.take() {
+            if let Some(mut def) = self.num_def.take() {
+                if std::mem::take(&mut self.num_fresh) {
+                    // (the first number of a list below its first level:
+                    // a level above it shows the number it starts with,
+                    // as if it had an item; with us a level shows its
+                    // last number; a level of bullets has no number)
+                    for l in def.levels.iter_mut().take(level) {
+                        if !matches!(l.fmt, NumFmt::Bullet) && l.start < crate::styles::GO_ON - 1 {
+                            l.start += 1;
+                        }
+                    }
+                }
+                self.els.push(El::Code(Code::ParNumDef(def)));
+                if let Some(def) = self.num_def2.take() {
+                    self.els.push(El::Code(Code::ParNumDef(def)));
+                }
+            }
+            for _ in 0..level {
+                self.els.push(El::Code(Code::Tab));
+            }
+            self.put(El::Code(Code::ParNum(None)));
+            if tab {
+                self.els.push(El::Code(Code::Indent));
+            }
+            self.last_space = true;
         }
         if pp.drop >= 2 {
             if (pp.drop_len, pp.drop_shift) != (self.drop_len, self.drop_shift) {
@@ -3234,7 +3563,10 @@ mod tests {
         }
         assert!(!d.els.iter().any(|e| matches!(e, El::Code(Code::HeadFoot { which: 2, .. }))));
         let t = text(&d);
-        assert!(t.starts_with("Fett nicht fett  ende\nÜberschrift\nzweite\n1. eins\n2. zwei\u{c}Arial\n"), "{t:?}");
+        // (the list: paragraph numbers, [Par Num:Auto] behind its definition, an indent behind each)
+        assert!(t.starts_with("Fett nicht fett  ende\nÜberschrift\nzweite\n\teins\n\tzwei\u{c}Arial\n"), "{t:?}");
+        let list: Vec<&El> = d.els.iter().filter(|e| matches!(e, El::Code(Code::ParNumDef(_) | Code::ParNum(_)))).collect();
+        assert!(matches!(list[..], [El::Code(Code::ParNumDef(def)), El::Code(Code::ParNum(None)), El::Code(Code::ParNum(None))] if def.levels[0].text == "%1." && def.levels[0].fmt == NumFmt::Decimal), "{list:?}");
         // inherited bold (Wichtig → P1), switched off by span T1 which underlines
         assert_eq!(attr_text(&d.els, Attr::Bold), "Fett   ende");
         assert_eq!(attr_text(&d.els, Attr::Underline), "nicht fett");

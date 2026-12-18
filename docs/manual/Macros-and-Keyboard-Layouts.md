@@ -30,6 +30,8 @@ If the file cannot be found: `ERROR: File not found -- NAME.WPM`.
 
 Macros named `ALTA.WPM` to `ALTZ.WPM` run directly with **Alt** and that letter. For example, **Alt-S** runs `ALTS.WPM`.
 
+In the 5.1 interface an Alt-letter pressed while a menu is open plays its macro there, as in 5.1: the keys of the macro go to the menu (a key that is no choice of the menu leaves it, as when you press it yourself). If there is no such macro, `ERROR: File not found -- ALTZ.WPM` appears and the menu stays.
+
 ### Stopping a macro
 
 Press **Esc** (Cancel) while a macro runs. (A macro can switch this off with its own commands, as in 5.1.)
@@ -41,6 +43,8 @@ Press **Esc** (Cancel) while a macro runs. (A macro can switch this off with its
 3. At `Description:` type a short description (optional) and press **Enter**.
 4. *Macro Def* blinks on the status line. Everything you type and every key you press is now recorded — and also carried out, so you see what happens.
 5. Press **Ctrl-F10** again to finish recording.
+
+In the 5.1 interface Ctrl-F10 also ends the recording while a menu is open; the menu stays open, and the key that leaves it is not part of the macro. Played back, the macro opens the menu and leaves it open, as in 5.1.
 
 If a macro with that name already exists, you are asked:
 
@@ -115,7 +119,7 @@ What to do:
 - **Or use the letters.** A choice can also be made with its highlighted letter, as in WordPerfect 5.1 (**P** for Page, **C** for Center Page). These letters are the same in both interfaces: **Shift-F8**, **P**, **C**, **Y** centres the page in both. A macro recorded with letters plays in both interfaces.
 - Some choices are *listed* under a letter instead of a number: the extras from WordPerfect 6 and the program's own additions (for example **T** Typing Aids in Setup, Environment). A few of these have another letter in the 6.2 interface (Typing Aids is **Q** there). Look them up in [The 6.2 Interface](The-6.2-Interface).
 - Function keys (**F6** Bold, **Alt-F4** Block, **Shift-F7** Print and so on) and typed text are the same in both interfaces.
-- **Ctrl-letter keys** do not depend on the interface but on the Work Like row **C** Ctrl-Letter Keys (**Shift-F1**, **L**, **C**; 6.2 interface: **Shift-F1**, **O**, **C**; see [Setup](Setup#l-work-like)). A macro that presses, say, **Ctrl-B** does what that key does under the current setting.
+- **Ctrl-letter keys** do not depend on the interface but on the Work Like row **C** Ctrl-Letter Keys (**Shift-F1**, **O**, **C**; 6.2 interface: **Shift-F1**, **O**, **C**; see [Setup](Setup#o-work-like)). A macro that presses, say, **Ctrl-B** does what that key does under the current setting.
 - **Or convert it.** A keystroke macro can be turned into a command macro, which does the same in both interfaces: **Ctrl-F10**, the name, **4** Convert to commands (see [WordPerfect 6 Macros](WordPerfect-6-Macros#converting-a-keystroke-macro)). There is no need to convert a macro you play only in the 5.1 interface.
 
 ## Keyboard layouts (Shift-F1, 5)
@@ -132,7 +136,7 @@ Press **Shift-F1** (Setup), **5** (Keyboard Layout). You see the list of `.WPK` 
 | Choice (5.1 interface) | 6.2 interface | What it does |
 |---|---|---|
 | **1 Select** (or Enter, or a double-click) | **1** Select | Uses the highlighted keyboard from now on; the message line names it. A file that cannot be used is named with the reason, and the list stays. |
-| **2 Delete** | **4** Delete | Deletes the keyboard file (after asking). |
+| **2 Delete** (or the **Delete** key) | **4** Delete | Deletes the keyboard file (after asking). |
 | **3 Rename** | **6** Rename | Gives the keyboard file a new name. |
 | **4 Create** | **2** Create | Makes a new, empty keyboard file. Type its name; the Edit screen opens. |
 | **5 Copy** | **5** Copy | Copies the highlighted keyboard to a new name. |
@@ -142,6 +146,8 @@ Press **Shift-F1** (Setup), **5** (Keyboard Layout). You see the list of `.WPK` 
 | **A Alternate (built in)** | **A** | Uses the built-in Alternate keyboard (F1 Help, Esc Cancel, F3 Repeat), with no keyboard file. This is the standard. |
 | **N Name search** | **N** | Type the start of a keyboard name. |
 
+In the 5.1 interface **Home**, **Home**, **Up** / **Down** goes to the first / last keyboard and **Home**, **Up** / **Down** to the first / last one on the screen, as in 5.1.
+
 The current choice is shown in the Setup menu next to "Keyboard Layout" (for example *ALTRNAT (built in)*, *Original*, or the file name). It is kept for next time.
 
 When a keyboard file is selected, it decides all keys; the setting "Alternate Keyboard" in Setup, Environment then has no effect.
@@ -150,7 +156,7 @@ When a keyboard file is selected, it decides all keys; the setting "Alternate Ke
 
 ### Keyboard: Edit
 
-*6.2 interface: the box is called **Edit Keyboard** (**Shift-F1**, **4**, **3** Edit).*
+*6.2 interface: the box is called **Edit Keyboard** (**Shift-F1**, **4**, **3** Edit); it is laid out as in 6.2, its keys are edited in the boxes Create Key and Edit Key (Text, Command or Macro), see [The 6.2 Interface](The-6.2-Interface).*
 
 Shows a list of the keys this keyboard changes, with **Key**, **Action** and **Description**:
 
@@ -160,16 +166,16 @@ Shows a list of the keys this keyboard changes, with **Key**, **Action** and **D
 
 | Choice (5.1 interface) | 6.2 interface | What it does |
 |---|---|---|
-| **1 Action** (or Enter) | **2** or **E** Edit (or Enter) | Edits what the highlighted key does, in the macro editor. A key can do anything a macro can. |
-| **2 Dscrptn** | **P** Description | Changes the description. |
-| **3 Original** | **3** or **D** Delete Mapping | Returns the highlighted key to its normal function. |
+| **1 Action** (or Enter) | **2** or **E** Edit (or Enter) | Edits what the highlighted key does, in the macro editor (6.2: the box Edit Key: a text, a command or a macro). A key can do anything a macro can. |
+| **2 Dscrptn** | Edit Key, **2** Description | Changes the description. |
+| **3 Original** | **3** or **D** Delete Mapping | Returns the highlighted key to its normal function (6.2 asks first). |
 | **4 Create** | **1** or **C** Create | Press the key you want to change, then define its action. A key the keyboard file has no place for (Shift with an arrow key, Home, End, PgUp or PgDn: the PC gives it the code of the key alone) is refused with a message. Shift with these keys selects text with every keyboard (Windows-style), so you do not need to define it. |
 | **5 Move** | **M** Move | Moves the highlighted definition to another key (press the new key). |
-| **6 Save** | **S** Save as Macro | Saves the highlighted key's action as a macro file. |
-| **7 Retrieve** | **R** Retrieve Macro | Press a key, then type a macro name: the macro becomes that key's action. |
+| **6 Save** | Edit Key, **5** Macro, **3** Save Macro | Saves the key's action as a macro file. If a macro of that name exists, you are asked `Replace NAME.WPM? No (Yes)` first (6.2 interface: in a box); No keeps the old file. |
+| **7 Retrieve** | Edit Key, **5** Macro, **2** Retrieve Macro | Type a macro name: the macro becomes the key's action. |
 | — | **N** Key Name Search | Press a key: the bar goes to it in the list. |
 
-**F7** saves the keyboard. **Esc** asks `Save changes to the keyboard?` if you changed something.
+**F7** saves the keyboard. **Esc** asks `Save changes to the keyboard?` (6.2 interface: `Cancel changes?`) if you changed something.
 
 ### Keyboard: Map
 

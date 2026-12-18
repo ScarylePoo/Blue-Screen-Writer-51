@@ -113,8 +113,8 @@ pub fn setup_menu(wp: &mut Wp) {
     if crate::dlg::on() {
         items.insert(5.min(items.len()), item('6', "~Color Printing Palette...", |wp| vec![crate::palette::name_shown(&wp.settings.font.palette)], Edit::Sub(Rc::new(|_| crate::palette::list()))));
     }
-    // (6.2: L is Location of Files, so Work Like has O there)
-    let (key, label) = if crate::dlg::on() { ('O', "W~ork Like") } else { ('L', "Work ~Like") };
+    // (L is Location of Files, as in 5.1 and 6.2, so Work Like has O)
+    let (key, label) = ('O', "W~ork Like");
     items.push(item(key, label, |wp| vec![crate::compat::summary(&wp.settings).into()], Edit::Sub(Rc::new(|_| crate::compat::screen()))));
     wp.push(Form::new("Setup", items));
 }
@@ -165,7 +165,7 @@ pub(crate) fn display() -> Box<dyn Screen> {
         // (the pages of Page and Graphics Mode have no colours to set: dim)
         let graphics = item('1', "~Graphics Mode Screen Type/Colors...", |_| vec![], Edit::None);
         let mut items = vec![graphics, sub('2', "~Text Mode Screen Type/Colors...", text_mode62), sub('3', "~Screen Setup...", screen_setup62)];
-        items.extend(pick(display_items(), &[('5', '4', "~Zoom (Screen Size)"), ('I', '5', ""), ('A', '6', ""), ('M', '7', "")]));
+        items.extend(pick(display_items(), &[('5', '4', "~Zoom (Screen Size)"), ('I', '5', ""), ('A', '6', ""), ('G', '7', "Window ~Margin")]));
         return Form::new("Display", items);
     }
     Form::new("Setup: Display", in_order(display_items()))
@@ -416,7 +416,8 @@ fn display_items() -> Vec<Item> {
         // from 6.x (View menu): a tab ruler on top, a scroll bar at the right
         item('U', "R~uler on Top", |wp| vec![(if wp.settings.ruler { "Yes" } else { "No" }).into()], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.ruler = y)))),
         item('B', "~Button Bar", |wp| vec![(if wp.settings.button_bar { "Yes" } else { "No" }).into()], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.button_bar = y)))),
-        item('T', "Bu~tton Bar Setup", |wp| vec![crate::bbar::name_shown(wp)], Edit::Sub(Rc::new(|_| crate::bbar::setup_menu51()))),
+        // (T is 3 Text Screen Type, as in 5.1)
+        item('P', "Button Bar Setu~p", |wp| vec![crate::bbar::name_shown(wp)], Edit::Sub(Rc::new(|_| crate::bbar::setup_menu51()))),
         item('N', "Ribbo~n", |wp| vec![(if wp.settings.ribbon { "Yes" } else { "No" }).into()], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.ribbon = y)))),
         item('V', "~Vertical Scroll Bar", |wp| vec![(if wp.settings.scroll_bar { "Yes" } else { "No" }).into()], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.scroll_bar = y)))),
         item('H', "~Horizontal Scroll Bar", |wp| vec![yn(wp.settings.hscroll_bar)], Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.hscroll_bar = y)))),
@@ -491,7 +492,7 @@ fn display_items() -> Vec<Item> {
         ),
         item(
             '6',
-            "~Reveal Codes Window Size",
+            "R~eveal Codes Window Size",
             |wp| vec![wp.settings.reveal_rows.to_string()],
             Edit::Fields(Rc::new(|wp, v| {
                 if let Ok(n) = v[0].trim().parse::<usize>() {
@@ -511,14 +512,15 @@ fn display_items() -> Vec<Item> {
         ),
         item(
             '8',
-            "C~omments Display",
+            "Comments Displa~y",
             |wp| vec![yn(wp.settings.comments_display)],
             Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.comments_display = y))),
         ),
         // not in 5.1 or 6.2: room between the text and the window's edge
+        // (M is 4 Menu Options, as in 5.1)
         item(
-            'M',
-            "Window ~Margin",
+            'G',
+            "Window Mar~gin",
             |wp| vec![margin_name(wp.settings.window_margin)],
             Edit::Choice(MARGINS.iter().map(|m| m.0).collect(), Rc::new(|wp, k| set(wp, |s| s.window_margin = MARGINS[k].1))),
         ),
@@ -715,10 +717,7 @@ fn backup_items() -> Vec<Item> {
             '3',
             "Backup ~Directory",
             |wp| vec![wp.settings.backup_dir().display().to_string()],
-            Edit::Fields(Rc::new(|wp, v| {
-                let p = PathBuf::from(v[0].trim());
-                set(wp, |s| s.backup_dir = if v[0].trim().is_empty() { None } else { Some(p) });
-            })),
+            Edit::Fields(Rc::new(|wp, v| set_dir(wp, &v[0], |wp, p| set(wp, |s| s.backup_dir = p)))),
         ),
     ]
 }
@@ -802,6 +801,56 @@ pub fn edit_initial_codes(wp: &mut Wp) {
     });
 }
 
+/// A folder as typed in Location of Files (None: nothing typed): the
+/// quotes and spaces around it go, `~` at its start is the home folder,
+/// a relative one is taken from the current directory, `..` is resolved
+/// and a separator at its end goes.  The same on every system.
+pub(crate) fn typed_dir(wp: &Wp, typed: &str) -> Option<PathBuf> {
+    let t = typed.trim().trim_matches('"').trim();
+    if t.is_empty() {
+        return None;
+    }
+    let home = || {
+        #[cfg(windows)]
+        let h = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+        #[cfg(not(windows))]
+        let h = std::env::var_os("HOME");
+        h.map(PathBuf::from)
+    };
+    let p = match (t.strip_prefix('~'), home()) {
+        (Some(rest), Some(h)) if rest.is_empty() || rest.starts_with(['/', '\\']) => h.join(rest.trim_start_matches(['/', '\\'])),
+        _ => wp.resolve_path(t),
+    };
+    Some(crate::filelist::normalize(&p))
+}
+
+/// A folder typed in Location of Files goes to `put` (None: the field
+/// was emptied).  One that is not there: 6.2 asks "Create Directory …?"
+/// and makes it; 5.1 says so and keeps what was set.
+fn set_dir(wp: &mut Wp, typed: &str, put: impl FnOnce(&mut Wp, Option<PathBuf>) + 'static) {
+    let Some(p) = typed_dir(wp, typed) else {
+        put(wp, None);
+        return;
+    };
+    if p.is_dir() {
+        put(wp, Some(p));
+        return;
+    }
+    if !crate::dlg::on() {
+        wp.flash(&format!("ERROR: Directory not found — {}", p.display()));
+        return;
+    }
+    wp.push(crate::screens::YesNo::new(&format!("Create Directory {}?", p.display()), false, move |wp, y| {
+        if y {
+            match std::fs::create_dir_all(&p) {
+                Ok(()) => put(wp, Some(p)),
+                Err(e) => wp.flash(&format!("ERROR: Directory already exists or access denied -- {e}")),
+            }
+        }
+        None
+    }));
+}
+
 pub(crate) fn locations() -> Box<dyn Screen> {
     let items = locations_items();
     // 6.x: the numbers and labels of 6.2's box; what opens a box there
@@ -832,17 +881,7 @@ fn locations_items() -> Vec<Item> {
             key,
             label,
             move |wp| vec![get(wp)],
-            Edit::Fields(Rc::new(move |wp, v| {
-                let t = v[0].trim().to_string();
-                let p = if t.is_empty() { None } else { Some(PathBuf::from(t)) };
-                if let Some(d) = &p {
-                    if !d.is_dir() {
-                        wp.flash(&format!("ERROR: Directory not found — {}", d.display()));
-                        return;
-                    }
-                }
-                set(wp, |s| put(s, p));
-            })),
+            Edit::Fields(Rc::new(move |wp, v| set_dir(wp, &v[0], move |wp, p| set(wp, |s| put(s, p))))),
         )
     };
     vec![
@@ -872,23 +911,17 @@ fn locations_items() -> Vec<Item> {
                 .collect()
             },
             Edit::Fields(Rc::new(|wp, v| {
-                let dir = v[0].trim();
-                let dir = if dir.is_empty() { None } else { Some(PathBuf::from(dir)) };
-                if let Some(d) = &dir {
-                    if !d.is_dir() {
-                        wp.flash(&format!("ERROR: Directory not found — {}", d.display()));
-                        return;
-                    }
-                }
-                let lib = v.get(1).map(|s| s.trim().to_string()).unwrap_or_default();
+                let lib = v.get(1).map(|s| s.trim().trim_matches('"').trim().to_string()).unwrap_or_default();
                 let lib = if lib.is_empty() { None } else { Some(PathBuf::from(lib)) };
-                let shared = v.get(2).map(|s| s.trim().to_string());
-                set(wp, |s| {
-                    s.style_dir = dir;
-                    s.style_library = lib;
-                    if let Some(sh) = shared {
-                        s.style_library_shared = if sh.is_empty() { None } else { Some(PathBuf::from(sh)) };
-                    }
+                let shared = v.get(2).map(|s| s.trim().trim_matches('"').trim().to_string());
+                set_dir(wp, &v[0], move |wp, dir| {
+                    set(wp, |s| {
+                        s.style_dir = dir;
+                        s.style_library = lib;
+                        if let Some(sh) = shared {
+                            s.style_library_shared = if sh.is_empty() { None } else { Some(PathBuf::from(sh)) };
+                        }
+                    })
                 });
             })),
         )),
@@ -914,8 +947,7 @@ fn locations_items() -> Vec<Item> {
                     vec![g.dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default(), g.port.to_string()]
                 },
                 Edit::Fields(Rc::new(|wp, v| {
-                    let dir = v[0].trim();
-                    let dir = if dir.is_empty() { None } else { Some(PathBuf::from(dir)) };
+                    let dir = typed_dir(wp, &v[0]);
                     if let Some(d) = &dir {
                         if crate::grammar::find_jar(d).is_none() {
                             wp.flash(&format!("ERROR: languagetool-server.jar not found in {}", d.display()));
@@ -963,16 +995,13 @@ fn macro_paths() -> Box<dyn Screen> {
     let at = |k: usize| move |wp: &Wp| vec![wp.settings.macro_dirs.get(k).map(|p| p.display().to_string()).unwrap_or_default()];
     let put = |k: usize| {
         Edit::Fields(Rc::new(move |wp: &mut Wp, v: Vec<String>| {
-            let t = v[0].trim().to_string();
-            if !t.is_empty() && !PathBuf::from(&t).is_dir() {
-                wp.flash(&format!("ERROR: Directory not found — {t}"));
-                return;
-            }
-            set(wp, |s| {
-                let mut d: Vec<Option<PathBuf>> = (0..2).map(|j| s.macro_dirs.get(j).cloned()).collect();
-                d[k] = if t.is_empty() { None } else { Some(PathBuf::from(&t)) };
-                let rest: Vec<PathBuf> = s.macro_dirs.iter().skip(2).cloned().collect();
-                s.macro_dirs = d.into_iter().flatten().chain(rest).collect();
+            set_dir(wp, &v[0], move |wp, p| {
+                set(wp, |s| {
+                    let mut d: Vec<Option<PathBuf>> = (0..2).map(|j| s.macro_dirs.get(j).cloned()).collect();
+                    d[k] = p;
+                    let rest: Vec<PathBuf> = s.macro_dirs.iter().skip(2).cloned().collect();
+                    s.macro_dirs = d.into_iter().flatten().chain(rest).collect();
+                })
             })
         }))
     };

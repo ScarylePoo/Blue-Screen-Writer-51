@@ -1347,7 +1347,7 @@ fn border_side(p: &mut Page, x: i32, y: i32, len: i32, style: u8, horizontal: bo
 fn margins_at(doc: &Document, idx: usize) -> (i32, i32, i32, i32) {
     let i = &doc.init;
     let (mut l, mut r, mut t, mut b) = (i.left, i.right, i.top, i.bottom);
-    for e in doc.initial_codes.iter().chain(doc.els[..idx.min(doc.els.len())].iter()) {
+    for e in doc.initial_codes.iter().chain(&doc.nest_start).chain(doc.els[..idx.min(doc.els.len())].iter()) {
         match e {
             El::Code(Code::LRMargin { left, right }) => {
                 l = *left;

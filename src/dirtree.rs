@@ -259,6 +259,8 @@ impl Screen for Tree {
                 crate::filelist::print_text(wp, &t, "Directory Tree", false);
             }
             Input::Func(Func::Cancel | Func::Esc | Func::Exit) => return self.finish(wp, Pick::Cancel),
+            // (5.1: Space goes back to the list, as in the menus of 5.1)
+            Input::Char(' ') if !dlg::on() => return self.finish(wp, Pick::Cancel),
             _ => {}
         }
         Outcome::Keep

@@ -255,7 +255,7 @@ pub fn open_styles(wp: &mut Wp) {
     }
     view(|v| *v = View::default());
     reload(wp);
-    wp.push(Box::new(StylesList { sel: 0, search: None, focus: crate::dlg::Focus::new(0) }));
+    wp.push(Box::new(StylesList { sel: 0, top: 0, homes: Default::default(), search: None, focus: crate::dlg::Focus::new(0) }));
 }
 
 // ------------------------------------------------- the list's source
@@ -422,6 +422,10 @@ pub(crate) fn initial_codes_for_tests(wp: &mut Wp) -> Outcome {
 
 struct StylesList {
     sel: usize,
+    /// The first row shown (kept so that the cursor stays in sight).
+    top: usize,
+    /// 5.1: Home pressed (Home,Up, Home,Home,Down)
+    homes: crate::homenav::HomeKeys,
     search: Option<String>,
     /// 6.x: the focus, 0 the list, 1 Close (as in 6.2 Tab goes between them)
     focus: crate::dlg::Focus,
@@ -438,7 +442,7 @@ const FROM: usize = 12;
 const NEXT_SRC: usize = 15;
 
 fn styles_list(sel: usize) -> Box<dyn Screen> {
-    Box::new(StylesList { sel, search: None, focus: crate::dlg::Focus::new(0) })
+    Box::new(StylesList { sel, top: 0, homes: Default::default(), search: None, focus: crate::dlg::Focus::new(0) })
 }
 
 fn library_prompt(wp: &Wp) -> String {
@@ -525,11 +529,15 @@ impl StylesList {
                         Some(styles_list(sel))
                     }));
                 }
-                let m = MenuLine::new(&["~Leaving Codes", "~Including Codes", "~Definition Only"], move |wp, k| {
+                let mut m = MenuLine::new(&["~Leaving Codes", "~Including Codes", "~Definition Only"], move |wp, k| {
                     delete_style(wp, &name, k);
                     Some(styles_list(sel.saturating_sub(1)))
                 })
                 .prefix("Delete Styles: ");
+                // (5.1: leaving the line goes back to the list, measured)
+                if !crate::dlg::on() {
+                    m.on_cancel = Some(Box::new(move |_| Some(styles_list(sel))));
+                }
                 Outcome::Replace(m)
             }
             5 => {
@@ -699,9 +707,53 @@ impl Screen for StylesList {
                 _ => {}
             }
         }
+        // (5.1) Home,Up / Home,Down: the first / last style on the screen
+        // or a screen further; Home,Home,Up / Down: the first / last style
+        let vis = list_rows(wp.rows);
+        if !crate::dlg::on() {
+            match self.homes.key(i) {
+                crate::homenav::Step::Wait => return Outcome::Keep,
+                crate::homenav::Step::Go(nav) => {
+                    let top = shown_top(self.top, self.sel, vis);
+                    (self.sel, self.top) = crate::homenav::apply1(nav, self.sel, top, n, vis);
+                    return Outcome::Keep;
+                }
+                crate::homenav::Step::Pass => {}
+            }
+        }
+        let out = self.input_keys(wp, i, n);
+        self.top = shown_top(self.top, self.sel, vis);
+        out
+    }
+
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        self.sel = n;
+        self.focus = crate::dlg::Focus::new(0);
+        if double { self.act(wp, 0) } else { Outcome::Keep }
+    }
+
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        self.draw_list(wp, g)
+    }
+}
+
+/// The rows of the 5.1 Styles list on a screen of `rows` lines.
+fn list_rows(rows: usize) -> usize {
+    rows.saturating_sub(5).max(1)
+}
+
+/// The first row shown: `top` moved as little as needed for `sel` to be in sight.
+fn shown_top(top: usize, sel: usize, vis: usize) -> usize {
+    crate::homenav::in_sight(top, sel, vis)
+}
+
+impl StylesList {
+    fn input_keys(&mut self, wp: &mut Wp, i: &Input, n: usize) -> Outcome {
         match i {
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),
             Input::Func(Func::Down) => self.sel = (self.sel + 1).min(n.saturating_sub(1)),
+            // (5.1: the Delete key is choice 5 Delete, measured on the real 5.1)
+            Input::Func(Func::Del) if !crate::dlg::on() => return self.act(wp, 4),
             Input::Func(Func::PgUp | Func::ScreenUp) => self.sel = self.sel.saturating_sub(15),
             Input::Func(Func::PgDn | Func::ScreenDown) => self.sel = (self.sel + 15).min(n.saturating_sub(1)),
             Input::Func(Func::Enter) => return self.act(wp, 0),
@@ -732,13 +784,7 @@ impl Screen for StylesList {
         Outcome::Keep
     }
 
-    fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
-        self.sel = n;
-        self.focus = crate::dlg::Focus::new(0);
-        if double { self.act(wp, 0) } else { Outcome::Keep }
-    }
-
-    fn draw(&self, wp: &Wp, g: &mut Grid) {
+    fn draw_list(&self, wp: &Wp, g: &mut Grid) {
         if crate::dlg::on() && g.rows >= 14 {
             return self.draw62(wp, g);
         }
@@ -758,8 +804,8 @@ impl Screen for StylesList {
         g.text(0, 2, "  Name         Type     Description", st);
         let list = rows(wp);
         let marked = view(|v| v.marked.clone());
-        let rows = g.rows.saturating_sub(5).max(1);
-        let top = if self.sel >= rows { self.sel + 1 - rows } else { 0 };
+        let rows = list_rows(g.rows);
+        let top = shown_top(self.top, self.sel, rows);
         for (r, (k, l)) in list.iter().enumerate().skip(top).take(rows).enumerate() {
             let (row, s) = (3 + r, &l.style);
             let star = if marked.contains(&s.name) { "* " } else { "  " };
@@ -1051,6 +1097,8 @@ impl Screen for StyleEdit {
             },
             Input::Char(c) => c.to_ascii_lowercase(),
             Input::Func(Func::Exit | Func::Cancel | Func::Enter | Func::Esc) => '0',
+            // (5.1: any other key goes back as Space, measured: Alt-F8, Ctrl-F4)
+            _ if crate::screens::leaves_51(i) => ' ',
             _ => return Outcome::Keep,
         };
         let paired = self.style(wp).is_some_and(|s| s.kind != StyleKind::Open);
@@ -1122,6 +1170,8 @@ impl Screen for StyleEdit {
             'b' if !crate::dlg::hidden("Styles: Edit", 'B') => return self.based_on(wp),
             'o' if crate::dlg::on() => self.show_off = !self.show_off,
             '0' | ' ' => return self.close(wp),
+            // (5.1: a key that is no choice goes back as Space, measured)
+            _ if crate::screens::leaves_51(i) => return self.close(wp),
             _ => {}
         }
         Outcome::Keep
@@ -1184,6 +1234,11 @@ impl Screen for StyleEdit {
 // =================================================== Shift-F5 Outline
 
 pub fn outline_menu() -> Box<dyn Screen> {
+    outline_menu_line()
+}
+
+/// The Outline menu line (Shift-F5, 4).
+pub fn outline_menu_line() -> Box<MenuLine> {
     // 6.x and the 5.1 extras: 6 the list of outline styles
     let items: &[&str] = if crate::dlg::extras() {
         &["~On", "O~ff", "~Move Family", "~Copy Family", "~Delete Family", "Outline ~Style..."]
@@ -1244,12 +1299,22 @@ pub fn para_num_prompt() -> Box<dyn Screen> {
         wp.after_edit();
         None
     })
+    // (5.1: Space as Enter, measured: it puts in [Par Num:Auto])
+    .enter_on(Input::Char(' '))
 }
 
 pub fn define_screen(wp: &Wp) -> Box<dyn Screen> {
     let e = wp.ed_ref();
     let d = def_at(&e.doc, e.cursor);
-    Box::new(Define { orig: d.clone(), def: d, editing: None, ask: None, style: None })
+    Box::new(Define { orig: d.clone(), def: d, editing: None, ask: None, style: None, back: false })
+}
+
+/// Shift-F5, 6 in the 5.1 interface: leaving it goes back to the Shift-F5
+/// menu, as in 5.1 (measured: Space, 0, F7, Shift-F5, any other key).
+pub fn define_screen_51(wp: &Wp) -> Box<dyn Screen> {
+    let e = wp.ed_ref();
+    let d = def_at(&e.doc, e.cursor);
+    Box::new(Define { orig: d.clone(), def: d, editing: None, ask: None, style: None, back: !crate::dlg::on() })
 }
 
 struct Define {
@@ -1262,6 +1327,8 @@ struct Define {
     editing: Option<(u8, String)>,
     /// waiting for Y/N for item 7 or 8
     ask: Option<u8>,
+    /// Opened from the Shift-F5 menu of 5.1: leaving goes back to it.
+    back: bool,
 }
 
 const LVL_COL: usize = 33;
@@ -1348,6 +1415,16 @@ impl Screen for Define {
             }
             return Outcome::Keep;
         }
+        // (the letters marked on the screen choose as the numbers do: they
+        // are no keys that leave)
+        let by_letter = match i {
+            Input::Char(c) if !crate::dlg::on() => "spolbuean".find(c.to_ascii_lowercase()).map(|k| Input::Char(char::from(b'1' + k as u8))),
+            _ => None,
+        };
+        let i = by_letter.as_ref().unwrap_or(i);
+        // 5.1: a key that is no choice leaves as Space does
+        let space = Input::Char(' ');
+        let i = if self.style.is_none() && !matches!(i, Input::Char('0'..='9') | Input::Func(Func::Cancel | Func::Esc)) && crate::screens::leaves_51(i) { &space } else { i };
         match i {
             Input::Char(c @ '2'..='5') => {
                 let p = preset(*c as usize - '2' as usize);
@@ -1374,9 +1451,13 @@ impl Screen for Define {
                     wp.ed().insert_format(Code::ParNumDef(self.def.clone()));
                     wp.after_edit();
                 }
+                if self.back {
+                    return Outcome::Replace(crate::menus::date_menu_line());
+                }
                 return Outcome::CloseAll;
             }
             Input::Func(Func::Cancel | Func::Esc) if self.style.is_some() => return Outcome::Replace(outline_list(wp)),
+            Input::Func(Func::Cancel | Func::Esc) if self.back => return Outcome::Replace(crate::menus::date_menu_line()),
             Input::Func(Func::Cancel | Func::Esc) => return Outcome::Close,
             _ => {}
         }
@@ -1492,7 +1573,7 @@ fn define_style(wp: &mut Wp, name: &str, def: ParNumDef) -> Box<dyn Screen> {
         sys::sort(&mut e.doc.styles);
         e.modified = true;
     }
-    Box::new(Define { orig: def.clone(), def, editing: None, ask: None, style: Some(name.into()) })
+    Box::new(Define { orig: def.clone(), def, editing: None, ask: None, style: Some(name.into()), back: false })
 }
 
 struct OutlineList {

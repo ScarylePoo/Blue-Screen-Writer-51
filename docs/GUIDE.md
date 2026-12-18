@@ -316,7 +316,7 @@ Three things work without a menu and are therefore always there: **Shift with an
 - More than a hundred **functions** in formulas (SUM, AVE, IF, PMT, DATE, LOOKUP …), **names** for cells, references to other tables, **Fill** (in Table Edit: 5 Math, then 7, 8, 9), and **floating cells** in ordinary text (Alt-F7, 3, 5).
 - **Number types** (currency, percent, dates), locked cells, vertical alignment, attributes of cells and columns, row height (in Table Edit: 2 Format).
 - Widening a column with Ctrl-Right takes the room from the columns to its right, as in WordPerfect.
-- Formulas are still worked out from left to right, as in 5.1. Shift-F1, L, F changes that to "multiplication first", as in WordPerfect 6 and in spreadsheets.
+- Formulas are still worked out from left to right, as in 5.1. Shift-F1, O, F changes that to "multiplication first", as in WordPerfect 6 and in spreadsheets.
 
 **Files**
 
@@ -342,7 +342,7 @@ Three things work without a menu and are therefore always there: **Shift with an
 
 **The 6.2 interface** (Shift-F1, 2, I, 2): the menus appear as dialog boxes over the document, laid out and numbered as in WordPerfect 6.2, with its menu bar always on top. This is for people who learned 6.2. The 5.1 menus stay the standard; Shift-F1, 2, I, 1 brings them back. Macros that press menu numbers belong to the interface they were recorded in: your 5.1 macros need the 5.1 menus.
 
-**Work Like** (Shift-F1, L): WordPerfect 5.1 and 6.2 do nine things in two different ways, for example what Ctrl-B means, how a macro is recorded, and whether 1+2*2 is 6 or 5. This screen has one line for each. The program starts with every line set the 5.1 way, so you need not go there. If something ever behaves like 6.2 and you want 5.1 back: Shift-F1, L, 1, Y.
+**Work Like** (Shift-F1, O): WordPerfect 5.1 and 6.2 do ten things in two different ways, for example what Ctrl-B means, how a macro is recorded, whether 1+2*2 is 6 or 5, and whether a header takes the margins in front of it. This screen has one line for each. The program starts with every line set the 5.1 way, so you need not go there. If something ever behaves like 6.2 and you want 5.1 back: Shift-F1, O, 1, Y.
 
 Each of these is described in the manual. Start with the pages *What Is New in Version 2* and *Two Interfaces, One Program*.
 
@@ -369,4 +369,4 @@ Each of these is described in the manual. Start with the pages *What Is New in V
 - **Ctrl-F3, 4**: Page Mode and back
 - **Shift-F1, 2, X**: show or hide the extras from WordPerfect 6
 - **Shift-F1, 2, I**: 5.1 menus or 6.2 dialog boxes
-- **Shift-F1, L**: Work Like (L, 1, Y: everything like WordPerfect 5.1)
+- **Shift-F1, O**: Work Like (O, 1, Y: everything like WordPerfect 5.1)

@@ -43,7 +43,7 @@ What you see and what you can do:
 | Interface | Keys |
 |---|---|
 | 5.1 | **Ctrl-F3**, **5** Zoom |
-| 6.2 | **Ctrl-F3**, **7** Zoom |
+| 6.2 | **Ctrl-F3**, **7** Zoom (Percentage or Page Width) |
 | Both | **Ctrl + =** larger, **Ctrl + Shift + minus** smaller, **Ctrl + 0** back to the page width, **Ctrl + mouse wheel** |
 
 Zoom asks `Zoom in percent (0 = page width):`. 100 is the true size; 0, the standard, fits the page to the width of the window. The keys go from step to step (50, 75, 100, 125, 150, 200, 300, 400 %). If the page is wider than the window, the view also follows the cursor sideways. One zoom setting serves both modes. In Text Mode the same keys make the letters of the text screen larger or smaller (see [The Screen and Keyboard](The-Screen-and-Keyboard#large-clear-letters-and-zoom)); **View**, **Zoom** of the 6.2 interface also sets that size of the text screen, not the zoom of the page.
@@ -84,7 +84,20 @@ In the 5.1 interface the Screen menu (**Ctrl-F3**) changes with the view you are
 | Page Mode | `1 Window; 2 Line Draw; 3 Rewrite; 4 Text Mode; 5 Zoom; 6 Graphics Mode` |
 | Graphics Mode | `1 Window; 2 Line Draw; 3 Rewrite; 4 Text Mode; 5 Zoom; 6 Page Mode` |
 
-In the 6.2 interface the Screen box has fixed numbers, as in WordPerfect 6.2: **1** Window, **2** Text Mode, **3** Graphics Mode, **4** Page Mode, **5** Line Draw, **7** Zoom, **R** Rewrite. The box leaves out the view you are in, and Zoom when you are in Text Mode. The **View** menu lists the three views and puts a check mark at the one in use.
+In the 6.2 interface **Ctrl-F3** opens the Screen box of WordPerfect 6.2, laid out as there:
+
+| Item | What it does |
+|---|---|
+| **1** Window... (Move, Size, Switch, etc.) | The box Window takes the place of the Screen box (Esc there closes both, as in 6.2) |
+| Display Mode: **2** Text, **3** Graphics, **4** Page | Radio buttons, the mode in use marked `(■)`; a number (or T, G, P) switches to that mode and closes the box |
+| **7** Zoom | A frame of radio buttons: Percentage (with ▲▼), Margin Width, Page Width, Full Page. Dim in Text Mode, as in 6.2. In Page and Graphics Mode the arrows choose, Enter on Percentage lets you type it, Enter on Page Width sets it. Margin Width and Full Page are dim: this program does not have them |
+| **5** Line Draw... | Line Draw, in the place of the box |
+| **6** Reveal Codes Window Percentage | Type 5 to 95 (▲▼: one more or less), Enter |
+| **Setup... Shft+F1** | Screen Setup over the box; its OK (F7) comes back with the focus on OK |
+| **Rewrite** (**R**) | Redraws the screen and closes the box. The focus starts here, as in 6.2 |
+| **OK**, **Cancel** | Cancel (Esc) takes back the percentages changed in the box |
+
+**Tab** goes Rewrite, OK, Cancel, Window, Text, Graphics, Page, Line Draw, the percentage, Setup, as in 6.2. The **View** menu lists the three views as well and puts a check mark at the one in use.
 
 The view is remembered for the next start (`screen_view=text`, `page` or `graphics` in `settings.txt`).
 
@@ -120,9 +133,9 @@ You can make bars of your own, with the buttons you want, and choose which bar i
 | What | 5.1 interface | 6.2 interface |
 |---|---|---|
 | Show or hide the bar | **Shift-F1**, **2**, **B**; menu bar, File, Setup, Button Bar, Show/Hide | **View**, **Button Bar** |
-| Edit the bar in use | **Shift-F1**, **2**, **T** Button Bar Setup, **1** Edit; menu bar, File, Setup, Button Bar, Edit | **View**, **Button Bar Setup**, **Edit** |
-| Choose, make, delete or rename a bar | **Shift-F1**, **2**, **T**, **2** Select | **View**, **Button Bar Setup**, **Select**; **Shift-F1**, **2**, **S**, **1**, **8** |
-| Where the bar stands | **Shift-F1**, **2**, **T**, **3** Options | **View**, **Button Bar Setup**, **Options**; **Shift-F1**, **2**, **S**, **1**, **9** |
+| Edit the bar in use | **Shift-F1**, **2**, **P** Button Bar Setup, **1** Edit; menu bar, File, Setup, Button Bar, Edit | **View**, **Button Bar Setup**, **Edit** |
+| Choose, make, delete or rename a bar | **Shift-F1**, **2**, **P**, **2** Select | **View**, **Button Bar Setup**, **Select**; **Shift-F1**, **2**, **S**, **1**, **8** |
+| Where the bar stands | **Shift-F1**, **2**, **P**, **3** Options | **View**, **Button Bar Setup**, **Options**; **Shift-F1**, **2**, **S**, **1**, **9** |
 
 **Select Button Bar** lists the bars; `*` marks the one in use. **1** Select shows the bar under the highlight. **2** Create asks for a name and opens the new, empty bar for editing. **3** Edit opens the bar under the highlight. **4** Delete and **5** Rename work on your own bars only. **N** Name Search finds a bar by its first letters.
 
@@ -192,7 +205,9 @@ The cursor does not move. The next key you press brings the view back to the cur
 
 In the 6.2 interface the menu bar is on the top row unless you switch Pull-Down Menus off. When it is off, **Alt-=** or the right mouse button still opens it, and **View**, **Pull-Down Menus** puts it back.
 
-With the Alt key choice on, press Alt and let it go without another key: the menu bar opens. Alt with a function key or a letter works as before. The choice is one setting for both interfaces (`alt_menu` in `settings.txt`).
+With the Alt key choice on, press Alt and let it go without another key: the menu bar opens; press Alt alone again and it closes. Alt with a function key or a letter (Alt-F4 Block, Alt-letter macros), Alt with the number pad, AltGr, and Alt-Tab to another window never open it. The choice is one setting for both interfaces (`alt_menu` in `settings.txt`); as in 5.1 it is off until you set it.
+
+**Alt-=** opens the menu bar too. The program reads it by the place of the key, as DOS did: on a keyboard where **=** needs Shift (Spanish: Shift-0) or lies elsewhere, Alt with the key that is to the left of Backspace (the key that has **=** on an American keyboard; **¡** on a Spanish one) opens the bar.
 
 ## Framed windows, Tile and Cascade
 

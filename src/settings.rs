@@ -365,6 +365,8 @@ impl Settings {
         let mut s = Settings::default();
         s.macro_dirs.clear();
         let mut ret2: Option<String> = None;
+        // (the "Work Like" rows the file has an entry for)
+        let mut like_seen: Vec<String> = vec![];
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             // (the return address keeps blanks at its start)
@@ -402,6 +404,7 @@ impl Settings {
                 "merge_display" => s.merge_display = v.parse().unwrap_or(0).min(2),
                 "file_manager" => s.file_manager = v.to_string(),
                 k if k.starts_with("like_") => {
+                    like_seen.push(k[5..].to_string());
                     if v == "62" {
                         s.like62.insert(k[5..].to_string());
                     }
@@ -463,11 +466,16 @@ impl Settings {
                 s.envelope_return = v2;
             }
         }
+        crate::compat::rows_added(&mut s, &like_seen);
         crate::schemes::load_active(&mut s);
         s
     }
 
     pub fn save(&self) -> std::io::Result<()> {
+        // (a run without a window changes no settings: `batch`)
+        if crate::batch::silent() {
+            return Ok(());
+        }
         std::fs::create_dir_all(config_dir())?;
         std::fs::write(Self::path(), self.text())
     }
@@ -517,7 +525,12 @@ impl Settings {
         if self.merge_display != 0 {
             t.push_str(&format!("merge_display={}\n", self.merge_display));
         }
-        for id in &like62 {
+        // (every row with its way: a row without an entry is one the
+        // program that wrote the file did not know, `compat::rows_added`)
+        for id in crate::compat::TOGGLES.iter().map(|t| t.id).filter(|id| !matches!(*id, "interface" | "formula")) {
+            t.push_str(&format!("like_{id}={}\n", if like62.contains(id) { "62" } else { "51" }));
+        }
+        for id in like62.iter().filter(|id| !crate::compat::TOGGLES.iter().any(|t| t.id == id.as_str())) {
             t.push_str(&format!("like_{id}=62\n"));
         }
         t.push_str(&format!("filename_on_status={}\n", yes(self.filename_on_status)));

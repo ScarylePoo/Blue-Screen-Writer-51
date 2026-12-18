@@ -13,7 +13,8 @@
 use crate::dlg;
 use crate::grid::Grid;
 use crate::keys::{Func, Input};
-use crate::search62::{self as s62, Field, Opts, Pick, Picked};
+use crate::search62::{self as s62, Field, Opts};
+use crate::srchval62::{CodeList, ListOut, ValOut, ValueBox};
 use crate::ui::{HitAction, Outcome, Screen, Wp, els_to_prompt};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -42,7 +43,9 @@ pub struct SearchBox {
     seen: bool,
     /// where Up and Down stand in the earlier texts
     hist: usize,
-    pick: Option<Pick>,
+    /// the list Codes or Specific Codes over the box, and the box that
+    /// asks the value of a specific code (the list hidden meanwhile)
+    over: Option<(CodeList, Option<ValueBox>)>,
 }
 
 /// Open the box: Search, or Search and Replace.
@@ -52,7 +55,7 @@ pub fn open(wp: &mut Wp, replace: bool, backward: bool, extended: bool) {
     o.extended |= extended;
     let limit = if o.limit > 0 { o.limit.to_string() } else { String::new() };
     let f = [Field::new(&els_to_prompt(&wp.last_search), true), Field::new(&els_to_prompt(&wp.last_replace), true)];
-    wp.push(Box::new(SearchBox { replace, f, limit: Field::new(&limit, true), o, focus: Focus::Search, target: 0, seen: false, hist: 0, pick: None }));
+    wp.push(Box::new(SearchBox { replace, f, limit: Field::new(&limit, true), o, focus: Focus::Search, target: 0, seen: false, hist: 0, over: None }));
 }
 
 impl SearchBox {
@@ -129,7 +132,7 @@ impl SearchBox {
                     self.to(Focus::Buttons);
                 }
             }
-            ('p', _) => self.pick = Some(Pick::new(true, self.replace)),
+            ('p', _) => self.over = Some((CodeList::new(true, self.replace), None)),
             ('e', _) => return self.go(wp),
             _ => {}
         }
@@ -170,10 +173,12 @@ impl SearchBox {
         s62::remember(1, &with);
         wp.last_replace = rep;
         s62::begin(fwd);
-        if o.extended {
+        // (with Block on the block only, its text: the notes and the
+        // texts in codes are not entered, as in the real 5.1)
+        if o.extended && wp.ed_ref().block_anchor.is_none() {
             crate::extsearch::replace_run(wp, o.confirm, fwd);
         } else if o.confirm {
-            if wp.do_search(fwd) {
+            if s62::start_confirm(wp, fwd) {
                 return Outcome::Replace(crate::ui::replace_confirm());
             }
             return Outcome::Close;
@@ -186,20 +191,47 @@ impl SearchBox {
         Outcome::Close
     }
 
-    fn picked(&mut self, r: Picked) {
+    /// What the list did.
+    fn listed(&mut self, wp: &mut Wp, r: ListOut) {
         match r {
-            Picked::Keep => {}
-            Picked::Cancel => self.pick = None,
-            Picked::Insert(s, None) => {
+            ListOut::Keep => {}
+            ListOut::Close => self.over = None,
+            ListOut::Insert(s) => {
                 self.f[self.target].insert(&s);
-                self.pick = None;
+                self.over = None;
+            }
+            ListOut::Add(s) => self.f[self.target].insert(&s),
+            ListOut::Value(k) => {
+                let v = ValueBox::new(wp, k, self.replace);
+                if let Some(o) = &mut self.over {
+                    o.1 = Some(v);
+                }
+            }
+        }
+    }
+
+    /// What the box of the value did: OK puts the code into Search For
+    /// (and Replace With), the focus on Search F2 (as 6.2).
+    fn valued(&mut self, r: ValOut) {
+        match r {
+            ValOut::Keep => {}
+            ValOut::Back => {
+                if let Some(o) = &mut self.over {
+                    o.1 = None;
+                }
+            }
+            ValOut::Done(a, None) => {
+                self.f[self.target].insert(&a);
+                self.over = None;
+                self.to(Focus::Buttons);
             }
             // (a code and the value to give it: the two fields say just that)
-            Picked::Insert(s, Some(r)) => {
-                self.f[0].set(&s);
-                self.f[1].set(&r);
+            ValOut::Done(a, Some(b)) => {
+                self.f[0].set(&a);
+                self.f[1].set(&b);
                 self.seen = true;
-                self.pick = None;
+                self.over = None;
+                self.to(Focus::Buttons);
             }
         }
     }
@@ -207,9 +239,17 @@ impl SearchBox {
 
 impl Screen for SearchBox {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        if let Some(p) = &mut self.pick {
-            let r = p.input(i);
-            self.picked(r);
+        if let Some((list, value)) = &mut self.over {
+            match value {
+                Some(v) => {
+                    let r = v.input(wp, i);
+                    self.valued(r);
+                }
+                None => {
+                    let r = list.input(i);
+                    self.listed(wp, r);
+                }
+            }
             return Outcome::Keep;
         }
         match i {
@@ -227,11 +267,11 @@ impl Screen for SearchBox {
                 return self.go(wp);
             }
             Input::Func(Func::List) => {
-                self.pick = Some(Pick::new(false, false));
+                self.over = Some((CodeList::new(false, false), None));
                 return Outcome::Keep;
             }
             Input::Func(Func::DateOutline) => {
-                self.pick = Some(Pick::new(true, self.replace));
+                self.over = Some((CodeList::new(true, self.replace), None));
                 return Outcome::Keep;
             }
             Input::Func(Func::AltLetter(c)) => return self.letter(wp, *c),
@@ -253,7 +293,7 @@ impl Screen for SearchBox {
                         }
                     }
                     // (Space on a button presses it, as Enter)
-                    (Input::Func(Func::Enter) | Input::Char(' '), Focus::Specific) => self.pick = Some(Pick::new(true, self.replace)),
+                    (Input::Func(Func::Enter) | Input::Char(' '), Focus::Specific) => self.over = Some((CodeList::new(true, self.replace), None)),
                     (Input::Func(Func::Enter) | Input::Char(' '), Focus::Cancel) => return Outcome::Close,
                     (Input::Func(Func::Enter) | Input::Char(' '), _) => return self.go(wp),
                     (Input::Char(c), _) => return self.letter(wp, *c),
@@ -302,16 +342,24 @@ impl Screen for SearchBox {
         true
     }
 
-    fn mouse_select(&mut self, _wp: &mut Wp, n: usize, double: bool) -> Outcome {
-        if let Some(p) = &mut self.pick {
-            let r = p.select(n, double);
-            self.picked(r);
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        match &mut self.over {
+            Some((_, Some(v))) => {
+                let r = v.select(wp, n);
+                self.valued(r);
+            }
+            Some((list, None)) => {
+                let r = list.select(n, double);
+                self.listed(wp, r);
+            }
+            None => {}
         }
         Outcome::Keep
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
-        let under = if self.pick.is_some() { g.cells.clone() } else { Vec::new() };
+        let under = if self.over.is_some() { g.cells.clone() } else { Vec::new() };
+        let hits = wp.hits.borrow().len();
         let (w, h) = (78.min(g.cols), if self.replace { 12 } else { 10 });
         let (x, y) = ((g.cols - w) / 2, g.rows.saturating_sub(h + 1));
         dlg::frame(g, x, y, w, h, if self.replace { "Search and Replace" } else { "Search" });
@@ -391,10 +439,16 @@ impl Screen for SearchBox {
             _ => ax + 1,
         };
         g.cursor = cursor.or(Some((bx, by)));
-        // (the list of codes over the box: the box inactive under it)
-        if let Some(p) = &self.pick {
+        // (the list of codes over the box, or the box of a value in its
+        // place: the box inactive under it, as 6.2)
+        if let Some((list, value)) = &self.over {
             dlg::make_inactive(g, &under);
-            p.draw(wp, g);
+            // (the grey box takes no clicks)
+            wp.hits.borrow_mut().truncate(hits);
+            match value {
+                Some(v) => v.draw(wp, g),
+                None => list.draw(wp, g),
+            }
         }
     }
 }

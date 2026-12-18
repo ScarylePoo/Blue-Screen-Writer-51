@@ -282,6 +282,20 @@ impl Screen for FilePrompt {
             if matches!(i, Input::Func(Func::List)) {
                 return Outcome::Replace(crate::filelist::dir_prompt(&self.spec(wp)));
             }
+            // Space before anything is typed (measured in 5.1): at an empty
+            // name it leaves (as Cancel); on "(Screen)" of Sort it takes it
+            // (as Enter); and Ctrl-F9 there takes "(Screen)" away
+            let screen = self.inner.first_key && self.inner.text.iter().collect::<String>() == "(Screen)";
+            match i {
+                Input::Char(' ') if self.inner.text.is_empty() => return self.inner.input(wp, &Input::Func(Func::Cancel)),
+                Input::Char(' ') if screen => return self.inner.input(wp, &Input::Func(Func::Enter)),
+                Input::Func(Func::MergeSort) if screen => {
+                    self.inner.text.clear();
+                    self.inner.pos = 0;
+                    return Outcome::Keep;
+                }
+                _ => {}
+            }
             // the macro prompts: Up and Down put the names given before into the prompt
             if n > 0 && self.kind.starts_with("macro_") {
                 match i {

@@ -670,7 +670,7 @@ Cells are calculated in the order in which they need each other, wherever they s
 
 | Interface | Keys |
 |---|---|
-| 5.1 | **Shift-F1**, **L** Work Like, **F** Formula Order; or **Shift-F1**, **3** Environment, **O** Formula Order in Tables |
+| 5.1 | **Shift-F1**, **O** Work Like, **F** Formula Order; or **Shift-F1**, **3** Environment, **O** Formula Order in Tables |
 | 6.2 | the same keys |
 
 Decides how a formula with several operators is calculated. WordPerfect 5.1 worked strictly from left to right; WordPerfect 6 and spreadsheets do powers first, then multiplication and division, then addition and subtraction.
@@ -682,7 +682,7 @@ Decides how a formula with several operators is calculated. WordPerfect 5.1 work
 
 A second Work Like row, **D** Formula Results Displayed as, decides how the plain results look: **5.1 two decimals (5.00)**, the standard, or **6.2 as they are (5)**. For example, with both rows set the 6.2 way, `A1+A2*2` with 5 in A1 and 7 in A2 shows `19`; with both set the 5.1 way it shows `24.00`.
 
-Both settings belong to the program and hold for every document; they count the next time a table is calculated. Parentheses work the same with both orders, so `A1+(B1*2)` is safe whatever the setting. Both rows are described in full under [Setup](Setup#l-work-like).
+Both settings belong to the program and hold for every document; they count the next time a table is calculated. Parentheses work the same with both orders, so `A1+(B1*2)` is safe whatever the setting. Both rows are described in full under [Setup](Setup#o-work-like).
 
 **In other programs and files:** a formula read from a WordPerfect 6 file, or saved to one, gets parentheses wherever the two orders differ, so it gives the same result here and there.
 

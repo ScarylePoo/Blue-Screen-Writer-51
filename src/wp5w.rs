@@ -11,12 +11,12 @@
 //! rows), a plausible one is written.
 //!
 //! What a 5.1 file cannot hold is left out and counted (see `report`):
-//!   written as something else — styles and paragraph numbers (as the codes
-//!     and text they stand for), tracked changes (redline / strikeout),
+//!   written as something else — styles (as the codes they stand for;
+//!     paragraph numbers and their definitions stay codes), tracked changes (redline / strikeout),
 //!     characters outside the WP character sets (base letter or `?`);
 //!   left out, text kept — hyperlinks, bookmarks, spreadsheet links, table
 //!     formulas (the result stays);
-//!   left out — border options, math and paragraph number definitions, the
+//!   left out — border options, math definitions, the
 //!     numbering method and caption position of box options, images that
 //!     are not WPG (the box stays, with the file name), codes of other
 //!     formats kept as `Code::Unknown`.
@@ -319,6 +319,8 @@ struct Writer {
     boxes: [i32; 5],
     /// The format a text field (header, note, box) starts with.
     base: St,
+    /// The paragraph numbers as they count (for the number a code shows).
+    num: crate::styles::Numberer,
 }
 
 impl Writer {
@@ -639,8 +641,34 @@ impl Writer {
             // styles and paragraph numbers were replaced by what they stand
             // for (`styles::flat_document`); these are leftovers in text fields
             Code::StyleOn(_) | Code::StyleOff(_) | Code::OpenStyle(_) => self.lose("styles (written as their codes)"),
-            Code::ParNum(_) => self.lose("paragraph numbers (written as text)"),
-            Code::ParNumDef(_) => self.lose("paragraph number definitions"),
+            // a paragraph number (D8/1): the level (0x80: fixed; without
+            // it the level its tab position gives), the last number of
+            // every level less one, and the number as it shows
+            Code::ParNum(l) => {
+                let level = l.unwrap_or((st.line_tabs as u8).saturating_add(1)).clamp(1, 8);
+                let text = self.num.next(level);
+                let auto = l.is_none() || st.line_tabs + 1 == level as usize;
+                let mut p = Pay::new(21).b(4, (level - 1) | if auto { 0 } else { 0x80 });
+                for (k, n) in self.num.counters().iter().enumerate() {
+                    p = p.w(5 + 2 * k, n.saturating_sub(1).min(0xFFFE) as i32);
+                }
+                p.tail(&wps(&text)).put(o, 0xD8, 1);
+            }
+            // a paragraph number definition (D2/2): the eight levels as
+            // what stands before the number, how it is written, what
+            // behind it (a bullet: 0, its character, its character set);
+            // the number before the first one of each level (0xFFFF: the
+            // numbers go on); the levels attached to the one before
+            Code::ParNumDef(d) => {
+                self.num.set_def(d);
+                // (the values before the change: the outline of 5.1)
+                let mut p = Pay::new(140).s(4, b" I. A. 1. a.(1)(a) i) a)", 24);
+                let (fields, attach) = def_fields(d);
+                for (k, l) in d.levels.iter().enumerate().take(8) {
+                    p = p.s(44 + 3 * k, &fields[k], 3).w(68 + 2 * k, if l.start == crate::styles::GO_ON { 0xFFFF } else { (l.start.max(1) - 1).min(0xFFFE) as i32 });
+                }
+                p.b(104, attach).b(105, !d.enter_inserts as u8).put(o, 0xD2, 2);
+            }
             Code::MathDef(_) => self.lose("math definitions"),
             Code::BoxOpt(b) => {
                 // the new values at +66: flags (numbers, as 5.1 has them
@@ -839,7 +867,8 @@ impl Writer {
                     // and a NUL; what is longer is cut at a code)
                     for (at, style) in [(base + 18, &x.text_style), (base + 38, &x.note_style)] {
                         let mut v: Vec<u8> = Vec::new();
-                        for (j, part) in style.split("[Note Num]").enumerate() {
+                        // (the valueless codes of the Shift-F8 menus have no place in these bytes)
+                        for (j, part) in crate::stylecodes::strip(style).split("[Note Num]").enumerate() {
                             if j > 0 {
                                 v.push(0x8D);
                             }
@@ -1348,6 +1377,126 @@ fn prefix(packets: &[(u16, Vec<u8>)]) -> Vec<u8> {
 
 // ------------------------------------------------------------------ entry
 
+/// What a 5.1 file holds of the levels of a paragraph number definition:
+/// for each what stands before the number, how it is written and what
+/// stands behind it (one character each; a bullet: 0, its character, its
+/// character set), and the levels attached to the one before.
+fn def_fields(d: &ParNumDef) -> ([[u8; 3]; 8], u8) {
+    let mut fields = [[b' '; 3]; 8];
+    let mut attach = 0u8;
+    for (k, l) in d.levels.iter().enumerate().take(8) {
+        let shown: Vec<char> = crate::styles::level_display(l, k + 1).chars().collect();
+        let ascii = |c: Option<&char>| c.filter(|c| (' '..='~').contains(*c)).map_or(b' ', |c| *c as u8);
+        fields[k] = if l.fmt == NumFmt::Bullet {
+            match shown.first().and_then(|c| unicode_to_wp(*c)) {
+                Some((set, ch)) => [0, ch as u8, set],
+                None => [0, 0, 4],
+            }
+        } else {
+            // (the number is the first character that says how it is written)
+            let at = shown.iter().position(|c| *c == l.fmt.ch()).unwrap_or(0);
+            [ascii(at.checked_sub(1).and_then(|a| shown.get(a))), l.fmt.ch() as u8, ascii(shown.get(at + 1))]
+        };
+        if k > 0 && l.fmt != NumFmt::Bullet && crate::styles::level_attached(l, k + 1) {
+            attach |= 1 << k;
+        }
+    }
+    (fields, attach)
+}
+
+/// Can a 5.1 file hold the levels of this definition, so that the numbers
+/// show the same characters when it is read again?  (Not: more than one
+/// character before or behind a number, something before the number of
+/// an attached level, a bullet 5.1 has no character for; such patterns
+/// come with lists from Word and OpenDocument files.)
+pub(crate) fn holds_def(d: &ParNumDef) -> bool {
+    let (fields, attach) = def_fields(d);
+    let mut back: Vec<NumLevel> = vec![];
+    for (k, l) in d.levels.iter().enumerate().take(8) {
+        let [a, s, z] = fields[k];
+        let lv = if l.fmt == NumFmt::Bullet {
+            if s == 0 {
+                return false;
+            }
+            l.clone()
+        } else {
+            let punct = |b: u8| if (0x20..0x7F).contains(&b) { (b as char).to_string() } else { String::new() };
+            crate::styles::level_from_display(&format!("{}{}{}", punct(a), s as char, punct(z)), k + 1, attach & (1 << k) != 0, back.last(), l.start)
+        };
+        if lv.fmt != l.fmt || lv.text != l.text {
+            return false;
+        }
+        back.push(lv);
+    }
+    true
+}
+
+const NUMBERS_AS_TEXT: &str = "paragraph numbers of a list 5.1 cannot hold (written as text)";
+
+/// The numbers of the lists whose definition a 5.1 file cannot hold
+/// (`holds_def`) as the text they show; the definition stays, as near as
+/// 5.1 has it.  A definition behind such a list that goes on counting
+/// first says where: the file's own numbers have not counted the text.
+/// With how many such lists; None: there is none.
+fn numbers_51(doc: &Document, els: &[El]) -> Option<(Vec<El>, usize)> {
+    let no = |e: &El| matches!(e, El::Code(Code::ParNumDef(d)) if !holds_def(d));
+    // (a note, a header or a footer counts for itself, from the definition
+    // of Initial Codes: its numbers are text when that one, or one of its
+    // own, cannot be held)
+    let init_no = doc.initial_codes.iter().rev().find(|e| matches!(e, El::Code(Code::ParNumDef(_)))).is_some_and(no);
+    let nested_no = |e: &El| matches!(e, El::Code(Code::Note { els, .. } | Code::HeadFoot { els, .. }) if els.iter().any(|x| matches!(x, El::Code(Code::ParNum(_)))) && (init_no || els.iter().any(no)));
+    if !els.iter().chain(&doc.initial_codes).any(|e| no(e) || nested_no(e)) {
+        return None;
+    }
+    let mut num = crate::styles::Numberer::default();
+    let (mut as_text, mut uncounted, mut lists) = (false, false, 0);
+    for e in &doc.initial_codes {
+        if let El::Code(Code::ParNumDef(d)) = e {
+            num.set_def(d);
+            as_text = !holds_def(d);
+        }
+    }
+    let mut used = false;
+    let mut out = Vec::with_capacity(els.len() + 16);
+    for (k, e) in els.iter().enumerate() {
+        match e {
+            El::Code(Code::ParNumDef(d)) => {
+                if uncounted && d.levels.iter().any(|l| l.start == crate::styles::GO_ON) {
+                    let at = num.counters();
+                    let mut first = d.clone();
+                    for (k, l) in first.levels.iter_mut().enumerate().take(8) {
+                        if l.start == crate::styles::GO_ON {
+                            l.start = at[k] + 1;
+                        }
+                    }
+                    out.push(El::Code(Code::ParNumDef(first)));
+                }
+                num.set_def(d);
+                (as_text, uncounted, used) = (!holds_def(d), false, false);
+                out.push(e.clone());
+            }
+            El::Code(Code::ParNum(l)) => {
+                let text = num.next(l.unwrap_or_else(|| crate::styles::auto_level(els, k)));
+                if as_text {
+                    out.extend(text.chars().map(El::Ch));
+                    uncounted = true;
+                    if !std::mem::replace(&mut used, true) {
+                        lists += 1;
+                    }
+                } else {
+                    out.push(e.clone());
+                }
+            }
+            El::Code(c) if nested_no(e) => {
+                lists += 1;
+                out.push(crate::styles::nested_as_text(doc, c).map_or_else(|| e.clone(), El::Code));
+            }
+            _ => out.push(e.clone()),
+        }
+    }
+    (lists > 0).then_some((out, lists))
+}
+
 /// The document as a WordPerfect 5.1 file.
 pub fn write(doc: &Document) -> Vec<u8> {
     report(doc).0
@@ -1356,9 +1505,12 @@ pub fn write(doc: &Document) -> Vec<u8> {
 /// The file, and what could not be written into it (`hyperlinks (the
 /// text is kept) ×3` …).
 pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
-    // styles and paragraph numbers as the codes and text they stand for
-    let flat = crate::styles::flat_document(doc);
+    // styles as the codes they stand for; paragraph numbers stay codes
+    let flat = crate::styles::numbered_flat_as(doc, false);
     let els = flat.as_ref().map_or(&doc.els, |d| &d.els);
+    // (the numbers of a list whose pattern 5.1 cannot hold: as text)
+    let as_text = numbers_51(doc, els);
+    let els = as_text.as_ref().map_or(els, |x| &x.0);
     // (attributes of table cells and columns: around the text of the cells,
     // from where `table` takes them into the cell codes)
     let baked = crate::tables::tblx::baked(els);
@@ -1367,12 +1519,20 @@ pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
     let counter_losses = crate::counters::losses(els);
     let counted = (!counter_losses.is_empty()).then(|| crate::counters::flatten(doc, els).0);
     let els = counted.as_ref().unwrap_or(els);
-    let mut w = Writer { fonts: vec![doc.init.font.clone()], images: vec![], lost: BTreeMap::new(), notes: [0; 2], note_opt: [crate::notes::NoteOpts::new(false), crate::notes::NoteOpts::new(true)], tables: 0, boxes: [0; 5], base: St::wp_default() };
+    let mut w = Writer { fonts: vec![doc.init.font.clone()], images: vec![], lost: BTreeMap::new(), notes: [0; 2], note_opt: [crate::notes::NoteOpts::new(false), crate::notes::NoteOpts::new(true)], tables: 0, boxes: [0; 5], base: St::wp_default(), num: crate::styles::Numberer::default() };
     for l in counter_losses {
         w.lose(l);
     }
-    if flat.is_some() {
-        w.lose("styles and paragraph numbers (written as their codes and text)");
+    for _ in 0..as_text.as_ref().map_or(0, |x| x.1) {
+        w.lose(NUMBERS_AS_TEXT);
+    }
+    if doc.els.iter().any(|e| matches!(e, El::Code(Code::StyleOn(_) | Code::StyleOff(_) | Code::OpenStyle(_)))) {
+        w.lose("styles (written as their codes)");
+    }
+    for e in &doc.initial_codes {
+        if let El::Code(Code::ParNumDef(d)) = e {
+            w.num.set_def(d);
+        }
     }
     // settings of the document the file has no place for
     let o = &doc.opts;

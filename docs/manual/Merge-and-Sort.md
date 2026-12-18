@@ -7,7 +7,7 @@ The program has **one merge with two faces**:
 - **the 5.1 way**: a *primary file* and a *secondary file*, codes written `{FIELD}Name~`, two questions on the status line;
 - **the 6.x way**: a *form file* and a *data file* (text or a table), codes written `FIELD(Name)`, the Run Merge box with its options.
 
-Both are the same codes in the file and run in the same engine. A form may even hold both ways of writing. How the codes are *shown and typed* is set by the Work Like row **G** *Merge Codes Written as* (**Shift-F1**, **L**, **G**, in the 6.2 interface **Shift-F1**, **O**, **G**: **1** `5.1 {FIELD}1`, **2** `6.2 FIELD(1)`; see [Setup](Setup#l-work-like)). This row is independent of the interface: in the 6.2 interface the codes are still written `{FIELD}Name~` until you set row G to 6.2. The data can also come from an **Excel (.xlsx)** or **CSV** file.
+Both are the same codes in the file and run in the same engine. A form may even hold both ways of writing. How the codes are *shown and typed* is set by the Work Like row **G** *Merge Codes Written as* (**Shift-F1**, **O**, **G** in both interfaces: **1** `5.1 {FIELD}1`, **2** `6.2 FIELD(1)`; see [Setup](Setup#o-work-like)). This row is independent of the interface: in the 6.2 interface the codes are still written `{FIELD}Name~` until you set row G to 6.2. The data can also come from an **Excel (.xlsx)** or **CSV** file.
 
 The keys on this page are those of the 5.1 interface. Where the 6.2 interface differs, its keys are given as *6.2 interface: …*; the complete list is in [The 6.2 Interface](The-6.2-Interface).
 

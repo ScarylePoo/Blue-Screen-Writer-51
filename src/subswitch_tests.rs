@@ -723,7 +723,10 @@ fn home_is_over_after_a_key_a_screen_takes() {
         assert!(wp.in_sub_editor() && letters(&wp.ed_ref().doc.els).ends_with('2'), "{boxes}");
         f(&mut wp, F::Home);
         f(&mut wp, F::Footnote);
-        keys(&mut wp, "1");
+        // (5.1: Ctrl-F7 in a note puts the number in at once; 6.x asks first)
+        if boxes {
+            keys(&mut wp, "1");
+        }
         keys(&mut wp, "3");
         assert_eq!(wp.cur, 0, "{boxes}");
         assert!(wp.in_sub_editor() && letters(&wp.ed_ref().doc.els).ends_with('3'), "{boxes}: {}", screen(&wp));

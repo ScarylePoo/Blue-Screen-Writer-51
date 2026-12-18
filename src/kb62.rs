@@ -1,11 +1,16 @@
 //! The Keyboard Layout list of the 6.x interface: the keyboards in a box,
 //! the choices beside it as 6.2 numbers them (1 Select, 2 Create, 3 Edit,
 //! 4 Delete, 5 Copy, 6 Rename, 7 Map, N Name Search), and the boxes Edit
-//! Keyboard and Keyboard Map behind 3 and 7 (1 Create, 2 Edit, 3 Delete
-//! Mapping, N Key Name Search; letters for what 5.1 has besides).
+//! Keyboard and Keyboard Map behind 3 and 7.  Edit Keyboard as 6.2 has it
+//! (1 Create, 2 Edit, 3 Delete Mapping, N Key Name Search; M Move is this
+//! program's own), over the whole screen; its keys are edited in the boxes
+//! of `kbkey62` (Create Key, Edit Key, Keyboard Commands, Name Search).
 
 use super::*;
 use crate::dlg;
+
+#[path = "kbkey62.rs"]
+mod kbkey62;
 
 /// The choices: key, label, the key of 5.1 that does it.
 const CHOICES: [(char, &str, char); 10] = [
@@ -24,17 +29,19 @@ const CHOICES: [(char, &str, char); 10] = [
 /// Key Name Search: no key of 5.1 does it.
 pub(super) const KEY_SEARCH: char = '\u{e}';
 
-/// Edit Keyboard: key, label, the key of 5.1 that does it.
-const EDIT: [(char, &str, char); 8] = [
-    ('1', "~Create...", '4'),
-    ('2', "~Edit...", '1'),
+/// Edit Keyboard: key, label, its place (column, line) in the box; M Move
+/// is this program's own, in a column of its own beside those of 6.2.
+const EDIT: [(char, &str, char); 5] = [
+    ('1', "~Create...", '1'),
+    ('2', "~Edit...", '2'),
     ('3', "~Delete Mapping", '3'),
-    ('P', "Descri~ption...", '2'),
-    ('M', "~Move...", '5'),
-    ('S', "~Save as Macro...", '6'),
-    ('R', "~Retrieve Macro...", '7'),
     ('N', "Key ~Name Search", KEY_SEARCH),
+    ('M', "~Move...", 'M'),
 ];
+
+/// Where the choices of Edit Keyboard stand: column from the box's left
+/// edge, line below the list.
+const EDIT_AT: [(usize, usize); 5] = [(4, 0), (4, 1), (25, 0), (25, 1), (47, 0)];
 
 /// Keyboard Map: Create and Edit both open the action of the key.
 const MAP: [(char, &str, char); 7] = [
@@ -59,10 +66,6 @@ fn translate(table: &[(char, &str, char)], i: &Input) -> Option<Input> {
 /// A key in the 6.x interface: the key of 5.1 that does the same (`None`: no choice).
 pub(super) fn key(i: &Input) -> Option<Input> {
     translate(&CHOICES, i)
-}
-
-pub(super) fn edit_key(i: &Input) -> Option<Input> {
-    translate(&EDIT, i)
 }
 
 pub(super) fn map_key62(i: &Input) -> Option<Input> {
@@ -133,47 +136,157 @@ pub(super) fn first_button(w: Which) -> usize {
 }
 
 impl KbEdit {
+    /// A key in Edit Keyboard of the 6.2 interface.
+    pub(super) fn input62(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        let st = self.st.clone();
+        let (n, idx) = (st.borrow().defs.len(), st.borrow().sel);
+        // Tab and the arrows move the focus, Enter or Space acts on it
+        let off = if idx >= n { "23M" } else { "" };
+        match focus_key(&mut self.focus62, Which::Edit, off, i) {
+            Step::Moved => return Outcome::Keep,
+            Step::Act(k) => return self.input62(wp, &k),
+            Step::Pass => {}
+        }
+        let choice = match i {
+            Input::Char(c) => {
+                let lc = c.to_ascii_lowercase();
+                match EDIT.iter().find(|(k, l, _)| k.to_ascii_lowercase() == lc || dlg::mnemonic(l) == Some(lc)) {
+                    Some(e) => Some(e.2),
+                    None => return Outcome::Keep,
+                }
+            }
+            // (Enter on the list: Edit, the choice marked with →)
+            Input::Func(Func::Enter) => Some('2'),
+            _ => None,
+        };
+        let has = idx < n;
+        match (choice, i) {
+            (Some('1'), _) => return Outcome::Push(kbkey62::EditKey::create(&st)),
+            (Some('2'), _) if has => return Outcome::Push(kbkey62::EditKey::edit(&st, idx)),
+            (Some('3'), _) if has => {
+                let q = format!("Delete mapping for {}", kbkey62::label62(&st.borrow().defs[idx].key));
+                return Outcome::Push(YesNo::new(&q, false, move |_wp, yes| {
+                    if yes {
+                        let mut b = st.borrow_mut();
+                        if idx < b.defs.len() {
+                            b.defs.remove(idx);
+                            b.sel = b.sel.min(b.defs.len().saturating_sub(1));
+                            b.modified = true;
+                        }
+                    }
+                    None
+                }));
+            }
+            (Some(KEY_SEARCH), _) => {
+                return Outcome::Push(kbkey62::key_box("Name Search", move |wp, key| {
+                    let mut b = st.borrow_mut();
+                    match b.defs.iter().position(|d| d.key == key) {
+                        Some(k) => b.sel = k,
+                        None => wp.flash(&format!("{} is not in this keyboard (it has its original action)", kbkey62::label62(&key))),
+                    }
+                    None
+                }));
+            }
+            // Move (this program's own): the mapping goes to the key pressed
+            (Some('M'), _) if has => {
+                return Outcome::Push(kbkey62::key_box("Move", move |wp, key| {
+                    let mut b = st.borrow_mut();
+                    if !crate::wpk::storable(&key, b.v6) {
+                        wp.flash(&crate::wpk::not_storable(&key));
+                        return None;
+                    }
+                    if b.defs.iter().any(|d| d.key == key) {
+                        wp.flash(&format!("ERROR: {} is already in the keyboard -- delete its mapping first", kbkey62::label62(&key)));
+                        return None;
+                    }
+                    if let Some(d) = b.defs.get_mut(idx) {
+                        d.key = key;
+                        b.modified = true;
+                    }
+                    None
+                }));
+            }
+            (_, Input::Func(Func::Down)) => st.borrow_mut().sel = (idx + 1).min(n.saturating_sub(1)),
+            (_, Input::Func(Func::Up)) => st.borrow_mut().sel = idx.saturating_sub(1),
+            (_, Input::Func(Func::PgDn | Func::ScreenDown)) => st.borrow_mut().sel = (idx + 10).min(n.saturating_sub(1)),
+            (_, Input::Func(Func::PgUp | Func::ScreenUp)) => st.borrow_mut().sel = idx.saturating_sub(10),
+            (_, Input::Func(Func::Home)) => st.borrow_mut().sel = 0,
+            (_, Input::Func(Func::End)) => st.borrow_mut().sel = n.saturating_sub(1),
+            (_, Input::Func(Func::Exit)) => return if save(wp, &st) { Outcome::Close } else { Outcome::Keep },
+            (_, Input::Func(Func::Cancel | Func::Esc)) => {
+                if st.borrow().modified {
+                    // (6.2 asks, No first)
+                    return Outcome::Push(YesNo::new("Cancel changes?", false, move |wp, yes| {
+                        if yes {
+                            wp.screens.pop();
+                        }
+                        None
+                    }));
+                }
+                return Outcome::Close;
+            }
+            _ => {}
+        }
+        Outcome::Keep
+    }
+
     pub(super) fn draw62(&self, wp: &Wp, g: &mut Grid) {
         let s = self.st.borrow();
-        let (w, h) = (76.min(g.cols), 20.min(g.rows.saturating_sub(2)));
+        // (as 6.2: the box takes the whole screen between the menu bar and
+        // the status line; the boxes it was opened from are not seen)
+        let (w, h) = (80.min(g.cols), 23.min(g.rows.saturating_sub(2)));
         let (x, y) = dlg::place(g, w, h);
         dlg::frame(g, x, y, w, h, "Edit Keyboard");
-        g.text(x + 3, y + 1, &format!("Name:  {}", name_of(&s.path)), dlg::BOX);
-        let (lx, lw, vis) = (x + 2, w - 27, h - 6);
-        dlg::inner(g, lx, y + 2, lw, vis + 2, "");
-        for (cx, t) in [(2, "Key"), (15, "Action"), (32, "Description")] {
-            g.text(lx + cx, y + 2, t, dlg::BOX);
+        g.text(x + 4, y + 2, &format!("Name:  {}", name_of(&s.path)), dlg::BOX);
+        let (lx, lw, vis) = (x + 2, w.saturating_sub(4), h.saturating_sub(12).max(1));
+        if lw < 50 {
+            return;
+        }
+        dlg::inner(g, lx, y + 4, lw, vis + 2, "");
+        for (cx, t) in [(2, "Key"), (16, "Action"), (44, "Description")] {
+            g.text(lx + cx, y + 4, t, dlg::BOX);
+        }
+        let bar = lx + lw - 2;
+        g.put(bar - 1, y + 4, '┬', dlg::BOX);
+        g.put(bar - 1, y + 5 + vis, '┴', dlg::BOX);
+        for r in 0..vis {
+            g.put(bar - 1, y + 5 + r, '│', dlg::BOX);
         }
         let start = s.sel.saturating_sub(vis.saturating_sub(1));
         for (k, d) in s.defs.iter().enumerate().skip(start).take(vis) {
-            let row = y + 3 + k - start;
+            let row = y + 5 + k - start;
             let st = if k == s.sel { dlg::SEL } else { dlg::BOX };
-            g.fill_row(row, lx + 1, lx + lw - 1, ' ', st);
-            g.text(lx + 2, row, &key_label(&d.key).chars().take(12).collect::<String>(), st);
-            g.text(lx + 15, row, &action_text(d).chars().take(16).collect::<String>(), st);
-            g.text(lx + 32, row, &d.desc.chars().take(lw.saturating_sub(34)).collect::<String>(), st);
-            wp.hit(row, lx + 1, lx + lw - 1, HitAction::Select(k));
+            g.fill_row(row, lx + 1, bar - 1, ' ', st);
+            let dr = kbkey62::Draft::of(d, s.v6);
+            g.text(lx + 1, row, &kbkey62::label62(&d.key).chars().take(14).collect::<String>(), st);
+            g.text(lx + 16, row, &dr.column(s.v6).chars().take(27).collect::<String>(), st);
+            g.text(lx + 44, row, &d.desc.chars().take(bar.saturating_sub(lx + 46)).collect::<String>(), st);
+            wp.hit(row, lx + 1, bar - 1, HitAction::Select(k));
         }
-        if s.defs.is_empty() {
-            g.text(lx + 2, y + 3, "No keys yet: 1 Create", dlg::BOX);
-        }
-        // no key on the bar: only Create, Retrieve and the search
+        kbkey62::scrollbar(g, bar, y + 5, vis, start, s.defs.len());
+        // no key in the list: only Create and the search
         let none = s.sel >= s.defs.len();
         let f = self.focus62;
-        for (r, (key, label, _)) in EDIT.iter().enumerate() {
-            if none && "23PMS".contains(*key) {
-                dlg::choice_off(g, lx + lw + 2, y + 3 + r, *key, label);
+        let cy = y + 7 + vis;
+        for (r, ((key, label, _), (cx, line))) in EDIT.iter().zip(EDIT_AT).enumerate() {
+            if none && "23M".contains(*key) {
+                dlg::choice_off(g, x + cx, cy + line, *key, label);
+                if *key == '2' {
+                    g.put(x + cx + 2, cy + line, '→', dlg::dim());
+                }
             } else {
-                dlg::choice_focus(wp, g, lx + lw + 2, y + 3 + r, *key, label, false, f.is(1 + r));
+                dlg::choice_focus(wp, g, x + cx, cy + line, *key, label, *key == '2', f.is(1 + r));
             }
         }
         let ok = first_button(Which::Edit);
         let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, f.is(ok), f.is(ok + 1), Input::Func(Func::Exit)) + 8;
         g.cursor = Some(match f.at {
-            0 => (lx + 2, y + 3 + s.sel.min(s.defs.len().saturating_sub(1)) - start.min(s.sel)),
-            k if k < ok => (lx + lw + 5, y + 2 + k),
+            0 => (lx + 1, y + 5 + s.sel.min(s.defs.len().saturating_sub(1)) - start.min(s.sel)),
+            k if k < ok => (x + EDIT_AT[k - 1].0 + 3, cy + EDIT_AT[k - 1].1),
             k => (if k == ok { x + w - 19 } else { b + 3 }, y + h - 2),
         });
+        #[cfg(test)]
+        dlg::note_answers("Edit Keyboard", EDIT.iter().map(|(k, l, _)| dlg::answer(*k, l)).collect(), vec!['1', '2', 'N', 'M']);
     }
 }
 
@@ -461,10 +574,12 @@ mod tests {
         assert_eq!(bg(&wp, " Cancel "), sel, "{}", screen(&wp));
         wp.input(Input::Func(Func::MarRel));
         assert_eq!(bg(&wp, " OK "), sel);
-        // Save as Macro: a file prompt box
+        // Retrieve Macro (in Edit Key, under 5 Macro): a file prompt box
         let (mut wp2, _) = boxed(false);
-        key(&mut wp2, 's');
-        assert!(screen(&wp2).contains("═ Save as Macro ═") && screen(&wp2).contains("File List... F5"), "{}", screen(&wp2));
+        for c in "252".chars() {
+            key(&mut wp2, c);
+        }
+        assert!(screen(&wp2).contains("═ Retrieve Macro ═") && screen(&wp2).contains("File List... F5"), "{}", screen(&wp2));
         wp.input(Input::Func(Func::Enter));
         assert!(!wp.has_screens());
         // Keyboard Map: the arrows move on the map, Tab goes to the choices
@@ -507,35 +622,40 @@ mod tests {
     fn the_edit_keyboard_box_of_6_2() {
         let (mut wp, p) = boxed(false);
         let s = screen(&wp);
-        for w in ["═ Edit Keyboard ═", "Name:  X", "Key", "Action", "Description", "Alt-Q", "greeting", "1. Create...", "2. Edit...", "3. Delete Mapping", "P. Description...", "M. Move...", "S. Save as Macro...", "R. Retrieve Macro...", "N. Key Name Search", " OK ", " Cancel "] {
+        for w in ["═ Edit Keyboard ═", "Name:  X", "Key", "Action", "Description", "Alt+Q", "greeting", "1. Create...", "2.→Edit...", "3. Delete Mapping", "N. Key Name Search", "M. Move...", " OK ", " Cancel "] {
             assert!(s.contains(w), "no \"{w}\" in\n{s}");
         }
+        // Description, Save and Retrieve Macro are in Edit Key (as in 6.2)
+        assert!(!s.contains("Description...") && !s.contains("Save as Macro") && !s.contains("Retrieve Macro"), "{s}");
         // each number does what it names
-        for (k, want) in [('1', "Key:"), ('2', "Key: Action"), ('p', "Description"), ('m', "Key:"), ('s', "Define macro"), ('r', "Key:"), ('n', "Key:"), ('c', "Key:"), ('e', "Key: Action")] {
+        for (k, want) in [('1', "═ Create Key ═"), ('2', "═ Edit Key ═"), ('3', "Delete mapping for Alt+Q"), ('m', "═ Move ═"), ('n', "═ Name Search ═"), ('c', "═ Create Key ═"), ('e', "═ Edit Key ═"), ('d', "Delete mapping for")] {
             let (mut wp, _) = boxed(false);
             key(&mut wp, k);
             assert!(screen(&wp).contains(want), "{k}: no \"{want}\" in\n{}", screen(&wp));
         }
-        assert!(["2. Edit...", "3. Delete Mapping", "P. Description...", "M. Move...", "S. Save as Macro..."].iter().all(|l| marked(&wp, l)));
-        // 4 to 7 are no choices of 6.2; 3 deletes the mapping of the bar; OK writes the file
+        assert!(["Edit...", "Delete Mapping", "Move..."].iter().all(|l| marked(&wp, l)));
+        // 4 to 7 are no choices of 6.2; 3 deletes the mapping of the bar (asked); OK writes the file
         for k in "4567".chars() {
             key(&mut wp, k);
         }
-        assert!(screen(&wp).contains("═ Edit Keyboard ═") && screen(&wp).contains("Alt-Q"), "{}", screen(&wp));
+        assert!(screen(&wp).contains("═ Edit Keyboard ═") && screen(&wp).contains("Alt+Q"), "{}", screen(&wp));
         key(&mut wp, '3');
-        assert!(!screen(&wp).contains("Alt-Q") && screen(&wp).contains("Alt-W"), "{}", screen(&wp));
-        // with no key left only Create, Retrieve and the search are available
+        key(&mut wp, 'y');
+        assert!(!screen(&wp).contains("Alt+Q") && screen(&wp).contains("Alt+W"), "{}", screen(&wp));
+        // with no key left only Create and the search are available
         let (mut wp1, _) = boxed(false);
-        key(&mut wp1, '3');
-        key(&mut wp1, '3');
-        assert!(screen(&wp1).contains("No keys yet"), "{}", screen(&wp1));
-        for (w, on) in [("1. Create...", true), ("2. Edit...", false), ("3. Delete Mapping", false), ("P. Description...", false), ("M. Move...", false), ("S. Save as Macro...", false), ("R. Retrieve Macro...", true), ("N. Key Name Search", true)] {
+        for _ in 0..2 {
+            key(&mut wp1, '3');
+            key(&mut wp1, 'y');
+        }
+        for (w, on) in [("Create...", true), ("Edit...", false), ("Delete Mapping", false), ("Move...", false), ("Key Name Search", true)] {
             assert_eq!(marked(&wp1, w), on, "{w}");
         }
         // the mouse: a key of the list, a choice, OK
         let (mut wp, p2) = boxed(false);
         click(&mut wp, "greeting");
         click(&mut wp, "3. Delete Mapping");
+        key(&mut wp, 'y');
         click(&mut wp, " OK ");
         assert!(!wp.has_screens());
         let left = crate::wpk::read_defs(&std::fs::read(&p2).unwrap()).unwrap();

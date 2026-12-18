@@ -291,6 +291,12 @@ fn append_to(wp: &mut Wp, a: &Args, delete: bool) -> R {
 }
 
 fn exit_program(wp: &mut Wp) -> R {
+    // (a silent run, /silent: the macro ends here, asking nothing; the run
+    // saves the document as it is with /saveto…)
+    if crate::batch::playing() {
+        wp.quit = true;
+        return ok();
+    }
     // (never in a test or a headless run: the run goes on)
     if headless() {
         return ok();
@@ -457,7 +463,9 @@ fn replace(wp: &mut Wp, forward: bool) -> R {
         if !forward {
             return err("Replace backward with confirmation is not available");
         }
-        if needle.is_empty() || !wp.do_search(true) {
+        // (with Block on in the block only, as the replace of the keys)
+        crate::search62::begin(true);
+        if needle.is_empty() || !crate::search62::start_confirm(wp, true) {
             wp.message = None;
             return Err(Stop::NotFound);
         }

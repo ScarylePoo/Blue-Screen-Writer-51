@@ -128,7 +128,7 @@ Codes take effect from where they are. Some practical rules, as in 5.1:
 - Line formats (margins, spacing, justification, tabs) should be at the start of a paragraph.
 - Page formats (top/bottom margins, paper size, headers) should be at the top of the page.
 
-With row **A** Auto Code Placement of [Work Like](Setup#l-work-like) set to 6.2, the program does this for you: it moves a new paragraph code to the start of the paragraph and a new page code to the top of the page, and replaces a code of the same kind that already stands there.
+With row **A** Auto Code Placement of [Work Like](Setup#o-work-like) set to 6.2, the program does this for you: it moves a new paragraph code to the start of the paragraph and a new page code to the top of the page, and replaces a code of the same kind that already stands there.
 
 ## Codes reference
 
@@ -354,7 +354,7 @@ Each group gives the keys of both interfaces in its heading line.
 | [Bookmark:name] | Bookmark |
 | [Bookmark:QuickMark] | The QuickMark *(6)* (**Ctrl-Q**) |
 | [Link:file.xlsx;A1:C5] … [Link End] | Spreadsheet link: the file and the range |
-| [Mrg:FIELD] and other [Mrg:…] codes | Merge commands. Reveal Codes always shows them as [Mrg:FIELD]name~. The edit screen shows them as `{FIELD}name~`, or as `FIELD(name)` when row **G** of [Work Like](Setup#l-work-like) is set to 6.2 |
+| [Mrg:FIELD] and other [Mrg:…] codes | Merge commands. Reveal Codes always shows them as [Mrg:FIELD]name~. The edit screen shows them as `{FIELD}name~`, or as `FIELD(name)` when row **G** of [Work Like](Setup#o-work-like) is set to 6.2 |
 
 ### Codes the program does not know
 

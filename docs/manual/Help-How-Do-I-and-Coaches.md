@@ -71,7 +71,7 @@ A list of 67 everyday tasks, from "Open a document" to "Type a character that is
 
 1. Open the list.
 2. Move with the arrow keys, or type the first letter of a task.
-3. Press **Enter**. The program presses the keys for you and opens the right menu. The status line repeats the keys (`The keys for this: Shift-F1, L`), so that you know them next time.
+3. Press **Enter**. The program presses the keys for you and opens the right menu. The status line repeats the keys (`The keys for this: Shift-F1, O`), so that you know them next time.
 4. **Esc** (Cancel) leaves the list without doing anything.
 
 The keys shown and pressed are those of the interface you use: the 5.1 menus or the 6.2 dialog boxes.

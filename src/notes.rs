@@ -100,7 +100,8 @@ impl NoteOpts {
 
 /// A number style with the number filled in, as elements.
 pub fn styled(style: &str, label: &str) -> Vec<El> {
-    crate::ui::prompt_to_els(&style.replace(NUM, label))
+    // (the codes of the Shift-F8 menus hold no values and change nothing)
+    crate::ui::prompt_to_els(&crate::stylecodes::strip(style).replace(NUM, label))
 }
 
 // ======================================================= number in a note
@@ -159,6 +160,7 @@ pub fn with_number(o: &NoteOpts, label: &str, els: &[El]) -> Vec<El> {
 /// A number style as elements, `[Note Num]` as the code.
 pub fn style_els(style: &str) -> Vec<El> {
     let mut v = vec![];
+    let style = crate::stylecodes::strip(style);
     for (j, part) in style.split(NUM).enumerate() {
         if j > 0 {
             v.push(num_code());
@@ -236,6 +238,8 @@ pub fn from_file(els: &mut Vec<El>, space: bool) {
 /// The text of a footnote as it prints: line spacing, the number in its
 /// style, the note.
 pub fn foot_block(o: &NoteOpts, n: u32, els: &[El]) -> Vec<El> {
+    // (a line spacing in the Initial Codes does not reach the note:
+    // `layout::Starts::codes`)
     let mut v = vec![];
     if o.within != 100 {
         v.push(El::Code(Code::LineSpacing(o.within)));
@@ -453,9 +457,26 @@ pub fn print_document(doc: &Document, layout: &Layout, place: bool) -> Option<Do
             _ => {}
         }
     }
+    // (endnotes print with the margins, font and justification of the
+    // Initial Codes, whatever the text before them has, as 5.1 prints
+    // them: measured, N1en1 and N1en2; what the text had comes back
+    // behind them)
+    let start: [Option<El>; 3] = {
+        let first = |f: fn(&El) -> bool, own: El| crate::layout::nest_initial(doc).into_iter().rev().find(|e| f(e)).unwrap_or(own);
+        [
+            Some(first(|e| matches!(e, El::Code(Code::LRMargin { .. })), El::Code(Code::LRMargin { left: doc.init.left, right: doc.init.right }))),
+            Some(first(|e| matches!(e, El::Code(Code::Font(_))), El::Code(Code::Font(doc.init.font.clone())))),
+            Some(first(|e| matches!(e, El::Code(Code::Just(_))), El::Code(Code::Just(doc.init.justify)))),
+        ]
+    };
+    let mut cur: [Option<El>; 3] = start.clone();
     let mut pending: Vec<usize> = vec![];
-    let emit = |out: &mut Vec<El>, pending: &mut Vec<usize>, spacing: u32, height: Option<i32>| {
+    let emit = |out: &mut Vec<El>, pending: &mut Vec<usize>, spacing: u32, height: Option<i32>, cur: &[Option<El>; 3]| {
         let last = pending.len().saturating_sub(1);
+        let back = !pending.is_empty();
+        if back {
+            out.extend(start.iter().zip(cur).filter(|(s, c)| s != c).filter_map(|(s, _)| s.clone()));
+        }
         for (k, i) in pending.drain(..).enumerate() {
             let Some(El::Code(Code::Note { els, .. })) = doc.els.get(i) else { continue };
             let o = ctx.end(i);
@@ -479,18 +500,24 @@ pub fn print_document(doc: &Document, layout: &Layout, place: bool) -> Option<Do
                 out.push(El::Code(Code::HRt));
             }
         }
+        if back {
+            out.extend(start.iter().zip(cur).filter(|(s, c)| s != c).filter_map(|(_, c)| c.clone()));
+        }
     };
     for (i, e) in doc.els.iter().enumerate() {
         match e {
             El::Code(Code::Note { kind: NoteKind::End, .. }) => pending.push(i),
             El::Code(Code::LineSpacing(s)) => spacing = *s,
             El::Code(Code::Fmt(Fmt::LnHeight(h))) => height = *h,
+            El::Code(Code::LRMargin { .. }) => cur[0] = Some(e.clone()),
+            El::Code(Code::Font(_)) => cur[1] = Some(e.clone()),
+            El::Code(Code::Just(_)) => cur[2] = Some(e.clone()),
             El::Code(Code::Fmt(Fmt::EndPlace)) if place && !pending.is_empty() => {
                 if !matches!(out.last(), None | Some(El::Code(Code::HRt | Code::HPg))) {
                     out.push(El::Code(Code::HRt));
                 }
                 out.push(e.clone());
-                emit(&mut out, &mut pending, spacing, height);
+                emit(&mut out, &mut pending, spacing, height, &cur);
                 continue;
             }
             _ => {}
@@ -502,7 +529,7 @@ pub fn print_document(doc: &Document, layout: &Layout, place: bool) -> Option<Do
             out.push(El::Code(Code::HRt));
         }
         out.push(El::Code(Code::HRt));
-        emit(&mut out, &mut pending, spacing, height);
+        emit(&mut out, &mut pending, spacing, height, &cur);
     }
     d.els = out;
     Some(d)
@@ -695,7 +722,7 @@ fn style_to_prompt(style: &str) -> String {
     for (c, name, _) in STYLE_CODES {
         t = t.replace(name, &c.to_string());
     }
-    crate::ovrstk::parse(&t)
+    crate::ovrstk::parse(&crate::stylecodes::parse(&t))
 }
 
 /// … and back.
@@ -704,7 +731,7 @@ fn prompt_to_style(s: &str) -> String {
     for (c, name, _) in STYLE_CODES {
         t = t.replace(*c, name);
     }
-    t
+    crate::stylecodes::reveal(&t)
 }
 
 /// 3 and 4, the styles for the number: text and codes, edited as in the
@@ -753,6 +780,8 @@ pub fn placement() -> Box<dyn Screen> {
         wp.after_edit();
         None
     })
+    // (5.1: Space answers as the default, measured)
+    .space_answers()
 }
 
 // ================================================================= Word
@@ -1468,8 +1497,12 @@ mod tests {
             wp.input(Input::Func(Func::Enter));
             assert_eq!(wp.ed_ref().cursor, 0, "{boxes}");
             assert_eq!(screen(&wp)[boxes as usize].trim(), "first", "{boxes}");
+            // (5.1: Ctrl-F7 in a note puts the number in at once, as 5.1 does;
+            // 6.x asks Footnote or Endnote)
             wp.input(Input::Func(Func::Footnote));
-            keys(&mut wp, "1");
+            if boxes {
+                keys(&mut wp, "1");
+            }
             assert_eq!(screen(&wp)[boxes as usize].trim(), "1     first", "{boxes}");
             wp.input(Input::Func(Func::Exit));
             assert!(!wp.has_screens(), "{boxes}");

@@ -46,7 +46,7 @@ pub fn run_prompt(wp: &mut Wp) {
             return None;
         }
         remember(wp, false, &s);
-        run_named(wp, &s);
+        run_typed(wp, &s);
         None
     });
     let dir = wp.macro_dirs.iter().find(|d| d.is_dir()).cloned();
@@ -67,6 +67,31 @@ fn remember(wp: &mut Wp, edited: bool, name: &str) {
     list.truncate(crate::recent::MAX);
     if !cfg!(test) {
         let _ = wp.settings.save();
+    }
+}
+
+/// `find_macro`, and as a last resort the name in other capitals in the
+/// current folder, where the file system tells them apart (`/m-save`
+/// finds SAVE.WPM there on Linux too).  Only for a name typed by the user
+/// (the command line, the Macro prompt), never for each Alt-letter key.
+pub fn find_macro_typed(wp: &Wp, name: &str) -> Option<PathBuf> {
+    if let Some(p) = find_macro(wp, name) {
+        return Some(p);
+    }
+    let name = name.trim();
+    let file = if name.to_ascii_lowercase().ends_with(".wpm") { name.to_string() } else { format!("{name}.WPM") };
+    let direct = wp.resolve_path(&file);
+    let own = direct.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let rd = std::fs::read_dir(direct.parent()?).ok()?;
+    rd.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(&own)).map(|e| e.path())
+}
+
+/// Play the macro a user named (command line, the Macro prompt): found
+/// as `find_macro_typed` finds it.
+pub fn run_typed(wp: &mut Wp, name: &str) {
+    match find_macro_typed(wp, name) {
+        Some(p) => crate::wpm::run_file(wp, &p),
+        None => wp.flash(&format!("ERROR: File not found -- {}.WPM", name.trim().to_uppercase())),
     }
 }
 

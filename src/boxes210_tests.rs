@@ -63,6 +63,7 @@ fn no_two_items_of_a_box_answer_to_one_key() {
         F::MarkText,
         F::Footnote,
         F::Other(crate::keys::K62_ENVELOPE),
+        F::Screen,
     ];
     let mut faults: Vec<String> = vec![];
     let mut seen: Vec<String> = vec![];
@@ -107,7 +108,7 @@ fn a_clash_is_found() {
 }
 
 /// Issue 28: in Setup L is Location of Files; Work Like is O, and its O
-/// is the letter marked.  5.1 keeps L for Work Like.
+/// is the letter marked, in 5.1 too since 2.0.11 (issue 42).
 #[test]
 fn setup_l_is_location_of_files() {
     let mut wp = fresh();
@@ -128,11 +129,11 @@ fn setup_l_is_location_of_files() {
     assert!(crate::menubar::run_path(&mut wp, "File > Setup > Work Like"));
     assert!(screen(&wp).contains("Work Like"), "{}", screen(&wp));
     crate::dlg::set(false);
-    // 5.1: as before
+    // 5.1: the same since 2.0.11 (issue 42: L is 6 Location of Files there too)
     let mut wp = Wp::new(80, 25);
     wp.input(Input::Func(F::Setup));
-    assert!(screen(&wp).contains("L - Work Like"), "{}", screen(&wp));
-    keys(&mut wp, "l");
+    assert!(screen(&wp).contains("O - Work Like"), "{}", screen(&wp));
+    keys(&mut wp, "o");
     assert!(screen(&wp).contains("Setup: Work Like"), "{}", screen(&wp));
 }
 

@@ -61,6 +61,8 @@ fn picker<T: Clone + 'static>(title: &str, st: Cell<T>, items: Vec<Item>, done: 
     let long = items.iter().flat_map(|it| it.labels.iter()).map(|l| crate::dlg::width(l)).max().unwrap_or(0);
     let mut form = Form::new(title, items);
     form.value_col = (9 + long + 2).clamp(36, 56);
+    // (5.1 has no such screens: a key that is no choice changes nothing)
+    form.strays_kept = true;
     Box::new(Picker { form, st, done })
 }
 
@@ -560,6 +562,7 @@ pub fn style_edit_screen(wp: &Wp, name: Option<&str>, based_on: &str) -> Box<dyn
     ];
     let mut form = Form::new(if old.is_some() { "Edit Box Style" } else { "Create Box Style" }, items);
     form.value_col = 40;
+    form.strays_kept = true;
     Box::new(Picker {
         form,
         st,

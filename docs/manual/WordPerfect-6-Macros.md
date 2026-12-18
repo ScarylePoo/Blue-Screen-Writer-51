@@ -14,7 +14,7 @@ Both kinds are files with the extension `.WPM`, kept in the same folder, played 
 | 5.1 | **Alt-F10**, or **Alt-=**, **Tools**, **Macro**, **Execute** | **Ctrl-F10** (with Work Like row **M** set to *6.2 commands*) | **Home**, **Ctrl-F10**; or **Ctrl-F10**, the name, **2** Edit |
 | 6.2 | **Alt-F10**, or **Tools**, **Macro**, **Play** | **Ctrl-F10**, or **Tools**, **Macro**, **Record** (same Work Like row) | the same keys as in 5.1, or **Tools**, **Macro**, **Edit** |
 
-**The interfaces and your macros.** A command macro works identically in the 5.1 and in the 6.2 interface. A 5.1 keystroke macro that presses menu numbers depends on the interface it was recorded in, and one that presses Ctrl-letter keys depends on the Work Like row **C** Ctrl-Letter Keys ([Setup](Setup#l-work-like)).
+**The interfaces and your macros.** A command macro works identically in the 5.1 and in the 6.2 interface. A 5.1 keystroke macro that presses menu numbers depends on the interface it was recorded in, and one that presses Ctrl-letter keys depends on the Work Like row **C** Ctrl-Letter Keys ([Setup](Setup#o-work-like)).
 
 ## The two kinds side by side
 
@@ -51,7 +51,7 @@ A command of WordPerfect 6.2 for which this program has no function stops the ma
 
 ## Recording
 
-Which kind **Ctrl-F10** records is the Work Like row **M** *Macros Recorded as*: **Shift-F1**, **L**, **M** (6.2 interface: **Shift-F1**, **O**, **M**), then **1** `5.1 keystrokes` or **2** `6.2 commands` (the setting is the same in both interfaces; see [Setup](Setup#l-work-like)). The preset **2** Everything like WordPerfect 6.2 chooses commands. The setting line is `like_macros=62`.
+Which kind **Ctrl-F10** records is the Work Like row **M** *Macros Recorded as*: **Shift-F1**, **O**, **M** (in both interfaces), then **1** `5.1 keystrokes` or **2** `6.2 commands` (the setting is the same in both interfaces; see [Setup](Setup#o-work-like)). The preset **2** Everything like WordPerfect 6.2 chooses commands. The setting line is `like_macros=62`.
 
 With *6.2 commands*:
 
@@ -270,7 +270,7 @@ With the SHOW commands a macro paints a screen of its own, for example a menu: `
 
 A hard return inside a text in quotation marks is not part of the text, as in 6.2: when a long `SHOWTEXT("…")` or `Type("…")` wraps onto the next line of the macro document and has a hard return there, the text is still one piece. (In a macro kept as a plain text file a line break inside quotation marks stays in the text.)
 
-`NTOC` makes a character of every key number, also of keys that are not characters (Enter is -8182), so that `NTOC(key)=NTOC(-8182)` can be asked. A text may stand between typographic quotation marks (`“text”`) as well as between straight ones. A macro that `NEST` cannot find ends the macro with an error; `ONERROR` does not take it.
+`NTOC` makes a character of every key number, also of keys that are not characters (Enter is -8182), so that `NTOC(key)=NTOC(-8182)` can be asked. A text may stand between typographic quotation marks (`“text”`) as well as between straight ones; one that starts with a typographic mark ends at the next typographic mark, so it may hold straight ones (`Type(“5" disk”)`); only when no typographic mark follows anywhere after it does a straight one end it (`Type(“2")`, as typing with smart quotes and regular quotes after numbers makes it). The macro editor itself always types straight quotation marks, whatever QuickCorrect is set to, and makes no QuickCorrect replacements. A text that starts with a straight mark and ends with a typographic one is an error; the list of errors then begins with *Curly quote: type a straight "* (also for a text pasted from a web page or a mail). A macro that `NEST` cannot find ends the macro with an error; `ONERROR` does not take it.
 
 Cancel in one of the boxes is a Cancel for the macro.
 

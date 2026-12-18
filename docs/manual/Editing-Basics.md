@@ -106,12 +106,12 @@ Click to put the cursor anywhere. The mouse wheel scrolls. Drag across text to m
 
 | Interface | Keys |
 |---|---|
-| 5.1 | Right mouse button, after **Shift-F1**, **L** Work Like, **R** Right Mouse Button, **2** 6.2 QuickMenu |
+| 5.1 | Right mouse button, after **Shift-F1**, **O** Work Like, **R** Right Mouse Button, **2** 6.2 QuickMenu |
 | 6.2 | The same (the right button opens the menu bar until you change this row) |
 
 A QuickMenu is a short menu that opens where the mouse pointer is, with the things you do most often at that place. Use it if you like to work with the mouse.
 
-1. Set the right button to the QuickMenu once: **Shift-F1**, **L** (6.2 interface: **O**), **R**, then **2** (6.2 QuickMenu). Press **F7**.
+1. Set the right button to the QuickMenu once: **Shift-F1**, **O**, **R**, then **2** (6.2 QuickMenu). Press **F7**.
 2. Click with the right button on the text. A click outside a Block moves the cursor there first.
 3. Choose with a click, with the arrows and **Enter**, or with the highlighted letter. Any other key (for example **Esc**) closes the menu without doing anything.
 
@@ -120,7 +120,7 @@ A QuickMenu is a short menu that opens where the mouse pointer is, with the thin
 | In the text | Paste, Block, Move..., Font..., Layout..., Table Edit (only in a table), Speller..., Reveal Codes, Bookmark..., Characters..., Go to... |
 | On a Block | Cut, Copy, Paste, Append to Clipboard, Delete, Font..., Convert Case..., Speller..., Block Off |
 
-The choices do the same as their keys: Move is **Ctrl-F4**, Font is **Ctrl-F8**, Layout is **Shift-F8**, Characters opens the [table of characters](#the-table-of-characters), Convert Case is **Shift-F3**, Table Edit is Table Edit itself (**Alt-F11** in the 6.2 interface). This is one of the rows of Work Like: see [Setup](Setup#l-work-like). The setting line is `like_rightclick=62`.
+The choices do the same as their keys: Move is **Ctrl-F4**, Font is **Ctrl-F8**, Layout is **Shift-F8**, Characters opens the [table of characters](#the-table-of-characters), Convert Case is **Shift-F3**, Table Edit is Table Edit itself (**Alt-F11** in the 6.2 interface). This is one of the rows of Work Like: see [Setup](Setup#o-work-like). The setting line is `like_rightclick=62`.
 
 **Limits:** WordPerfect 6.2 has QuickMenus in the margins, on graphics boxes and lines, in headers and footers and on the Ruler as well; here there are only the two menus above. Cut, Copy and Paste use the clipboard of your system (see [The Windows clipboard](#the-windows-clipboard)).
 
@@ -369,7 +369,7 @@ In the 6.2 interface the Move menus are boxes with the same numbers.
 
 Formatting such as bold and italics is kept when copying between Blue Screen Writer 51 documents, and as far as possible with other programs.
 
-With the Ctrl-letter keys of 6.2 switched on (**Shift-F1**, **L** Work Like (6.2 interface: **O**), **C**), **Ctrl-X**, **Ctrl-C** and **Ctrl-V** cut, copy and paste as well; see [Setup](Setup#l-work-like). The menu bar has the same under **Edit** (Move (Cut), Copy, Paste; 6.2 interface: Cut, Copy, Paste).
+With the Ctrl-letter keys of 6.2 switched on (**Shift-F1**, **O** Work Like, **C**), **Ctrl-X**, **Ctrl-C** and **Ctrl-V** cut, copy and paste as well; see [Setup](Setup#o-work-like). The menu bar has the same under **Edit** (Move (Cut), Copy, Paste; 6.2 interface: Cut, Copy, Paste).
 
 ## Changing upper and lower case
 
@@ -387,7 +387,9 @@ Press **Ctrl-V** (or **Ctrl-2**). The status line shows `Key =`. Type two charac
 
 **Any Unicode character by its number** (not in 5.1). At `Key =` type `U+` and the number in hexadecimal, then **Enter**: `U+1E62` gives Ṣ (S with dot below), `U+1E6E` gives Ṯ (T with line below). The number may also follow a comma, like the `set,number` of the WordPerfect characters: `U,1E62` is the same as `U+1E62`. `u1e62`, `u,1e62` and `x1E62` work too: **u** or **x** and two to six hexadecimal digits (small or capital letters). The number is the one Word shows in *Insert Symbol* (*Character code*, from *Unicode (hex)*). A pair of two characters still comes first: **x** and **\*** is ×. A number that is no character (a surrogate, a non-character, a control character) gives `ERROR: Invalid entry`.
 
-With the Ctrl-letter keys of 6.2 switched on (Work Like row **C**), Ctrl-V is Paste; Compose is then **Ctrl-2**, **Ctrl-W** or **Ctrl-A**. See [Setup](Setup#l-work-like).
+With the Ctrl-letter keys of 6.2 switched on (Work Like row **C**), Ctrl-V is Paste; Compose is then **Ctrl-2**, **Ctrl-W** or **Ctrl-A**. See [Setup](Setup#o-work-like).
+
+**Alt and the number pad**, as in DOS and 5.1: hold **Alt**, type a number from 1 to 255 on the number pad, let Alt go. The character with that number in the DOS character set (code page 437) is typed: **Alt-130** é, **Alt-164** ñ, **Alt-168** ¿, **Alt-173** ¡, **Alt-225** ß, **Alt-21** §, **Alt-1** ☺. Num Lock may be on or off. A zero in front changes nothing (as in DOS; it does not switch to the Windows character set). It works in the document, in notes and headers, at prompts and in the macro editor.
 
 ### The table of characters
 
@@ -416,7 +418,7 @@ In the 6.2 interface the box opens with the cursor in Number: two characters or 
 2. Type the text after `-> Srch:`. The last search text is offered; just start typing to replace it. While the extras from WordPerfect 6 are shown, the right end of the line names their keys: `(Shift-F1 Options; F5 Codes; Shift-F5 Specific)`.
 3. Press **F2** again (or **Esc**) to start the search.
 
-The cursor stops just after the text found (searching forward) or at its start (searching backward). If nothing is found, `* Not found *` is shown. To find the next occurrence, press **F2**, **F2**.
+The cursor stops just after the text found (searching forward) or at its start (searching backward). If nothing is found, `* Not found *` is shown for three seconds (or until the next key). To find the next occurrence, press **F2**, **F2**. With Block on, the Block is extended to the text found, as in 5.1.
 
 - **Lowercase** letters find both lower- and uppercase. **Uppercase** letters find only uppercase.
 - **Codes** can be searched for by pressing their keys at the prompt: **Enter** gives [HRt], **Tab** [Tab], **F6** [BOLD] (press again for [bold]), **F8** [UND], **F4** [→Indent], **Shift-F6** [Center], **Ctrl-Enter** [HPg]. You can also type a code name in brackets, for example `[HRt]`.
@@ -444,14 +446,15 @@ They make a search more exact: only whole words, only the same capitals, only a 
 - **Limit Number of Matches** is for Replace: it stops after that many matches. With confirmation the matches you skip count too.
 - The options stay as set until you change them or leave the program.
 
-**Codes with a value** are written as the name, a colon and the value: `[Lft Mar:1.5"]`, `[Rgt Mar:1"]`, `[Top Mar:1"]`, `[Bot Mar:1"]`, `[Font:Courier New]`, `[Font Size:12pt]`, `[Just:Center]`, `[Ln Spacing:2]`, `[Ovrstk:…]` with its characters, and the Advance codes with their distance. An overstrike is found only if all of it is the same; write its attribute codes as Reveal Codes shows them, for example `[Ovrstk:[SUBSCPT].[subscpt]H]` (in the small box **F6** and **F8** type the bold and underline codes). `[Ovrstk]` alone, from the **F5** list, finds any overstrike. You can also type them yourself. Such a text finds only a code with that value. In **Replace with** a code with a value changes the value of the code that was found: search for `[Lft Mar:1.5"]`, replace with `[Lft Mar:2"]`, and every left margin of 1.5 inches becomes 2 inches while the right margin stays. A code of the plain list (without a value) can be searched for but not put in as a replacement: Replace then says `Replace With: a code of the list needs a value (Shift-F5)`.
+**Codes with a value** are written as the name, a colon and the value: `[Lft Mar:1.5"]`, `[Rgt Mar:1"]`, `[Top Mar:1"]`, `[Bot Mar:1"]`, `[Lft Mar Adj:0.5"]`, `[Rgt Mar Adj:0.5"]`, `[Font:Courier New]`, `[Font Size:12pt]`, `[Just:Center]`, `[Ln Spacing:2]`, `[Ovrstk:…]` with its characters, `[Style:Heading]` (the 6.2 interface; it finds the style switched on or opened there, and cannot be a replacement), and the Advance codes with their distance (`[AdvLft:0.5"]`; 6.2 writes `[HAdvLft:…]`). An overstrike is found only if all of it is the same; write its attribute codes as Reveal Codes shows them, for example `[Ovrstk:[SUBSCPT].[subscpt]H]` (in the small box **F6** and **F8** type the bold and underline codes). `[Ovrstk]` alone, from the **F5** list, finds any overstrike. You can also type them yourself. Such a text finds only a code with that value. In **Replace with** a code with a value changes the value of the code that was found: search for `[Lft Mar:1.5"]`, replace with `[Lft Mar:2"]`, and every left margin of 1.5 inches becomes 2 inches while the right margin stays. A code of the plain list (without a value) can be searched for but not put in as a replacement: Replace then says `Replace With: a code of the list needs a value (Shift-F5)`.
 
 **In the 6.2 interface** **F2** and **Shift-F2** open the box **Search**:
 
 1. Type the text in Search For. **Down** in this field brings back earlier search texts.
 2. Press **Enter** or **Tab** to leave the field, then mark the check boxes with their letters: **B** Backward Search, **C** Case Sensitive Search, **W** Find Whole Words Only, **X** Extended Search.
-3. **F5** opens the list of codes, **Shift-F5** the codes with a value.
-4. **F2** starts the search. **F7** closes the box without searching and keeps Case Sensitive and Whole Words for the next time; **Esc** cancels.
+3. **F5** opens the list *Search Codes*, **Shift-F5** the list *Specific Codes* (the codes with a value). Both stand at the right over the Search box, which turns grey, as in 6.2: an edit row at the top for a name search (type the first letters, the bar goes to the first code that starts so), the list with a scroll bar, and the buttons **→ Select** (Enter, F7) and **Close** (Esc); Search Codes also has **Add F9**, which puts the code in and keeps the list open for another one.
+4. Specific Codes lists the fourteen codes of 6.2: Bot Mar, Font, Font Size, HAdv, Just, Lft Mar, Lft Mar Adj, Ln Spacing, Ovrstk, Rgt Mar, Rgt Mar Adj, Style, Top Mar, VAdv (in Search and Replace thirteen: no Style). Choosing one takes the list away and opens a small box for the value, with the Search box grey behind it: a field with the value in force at the cursor (*Bottom Margin Search*, *Font Size Search* `Search for Point Size: 12pt`, *Line Spacing Search* with ▲▼, *Overstrike Search* with **Attributes... Ctrl+F8**), a drop-down list (*Font Search*: the fonts, the one in force marked `*`; *Style Search*: the styles of the document), or radio buttons (*Justification Search*: Left, Center, Right, Full, Full, All Lines; *Horizontal Advance Search*: Left from Cursor, Right from Cursor, From Left Edge of Page; *Vertical Advance Search*: Up from Cursor, Down from Cursor, From Top of Page; the number of a button chooses it and an advance then asks its distance beside it). **Enter** in a field goes on to the next place, **OK** (or **F7** on a button) puts the code with its value into Search For and the focus on Search F2; **Esc** or **Cancel** goes back to the list. From **Search and Replace** (Alt-F2) the box asks both values (*… Search and Replace*: `Search for Point Size:` and `Replace with Point Size:`) and has **Search and Delete F4**, which leaves Replace With empty so that the codes found are deleted.
+5. **F2** starts the search. **F7** closes the box without searching and keeps Case Sensitive and Whole Words for the next time; **Esc** cancels.
 
 ### Extended search (Home, F2)
 
@@ -473,7 +476,7 @@ The pull-down menu of the 5.1 interface (**Alt-=**, Search) also has *Next* and 
 
 With confirmation, the cursor stops at each match and asks `Confirm? No (Yes)`: press **Y** to replace this one, any other key to skip it, **Esc** to stop.
 
-Replace works from the cursor to the end of the document; to replace everywhere, go to the beginning first (**Home**, **Home**, **Up**). Codes are entered with their keys, as for Search. Leaving the replacement empty deletes every occurrence. **Ctrl-Z** undoes a replace.
+Replace works from the cursor to the end of the document; to replace everywhere, go to the beginning first (**Home**, **Home**, **Up**). **With Block on, Replace works in the Block only**, as in 5.1 and 6.2: from the start of the Block forward (also when the Block was made backward or Backward Search is checked), a match that begins inside the Block is replaced, and the Block goes off; the cursor ends behind the last replacement. Home, Alt-F2 (or Extended Search) with Block on also stays in the Block's text and does not enter footnotes or other texts inside codes. Codes are entered with their keys, as for Search. Leaving the replacement empty deletes every occurrence. **Ctrl-Z** undoes a replace.
 
 The options of Search hold for Replace too: Case Sensitive, Whole Words Only, and **Limit Number of Matches**, which stops the replace after that many matches (press **Shift-F1** at the `-> Srch:` prompt). **F5** and **Shift-F5** list the codes at both prompts.
 

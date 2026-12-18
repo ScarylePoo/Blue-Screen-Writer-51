@@ -29,6 +29,9 @@ pub struct Prompt {
     /// The 6.x box: where the focus is, 0 the text, 1 OK, 2 Cancel
     /// (Tab and Shift-Tab move it).
     pub focus: u8,
+    /// The 5.1 interface: keys that act as Enter here (as in 5.1: Space
+    /// at the Para Num prompt, Shift-F9 at the Field prompt of Merge Codes).
+    pub enter_keys: Vec<Input>,
 }
 
 impl Prompt {
@@ -44,7 +47,13 @@ impl Prompt {
             codes: false,
             alt_letters: false,
             focus: 0,
+            enter_keys: Vec::new(),
         })
+    }
+    /// The 5.1 interface: this key acts as Enter (see `enter_keys`).
+    pub fn enter_on(mut self: Box<Self>, i: Input) -> Box<Self> {
+        self.enter_keys.push(i);
+        self
     }
     pub fn with_codes(mut self: Box<Self>) -> Box<Self> {
         self.codes = true;
@@ -135,6 +144,9 @@ impl Screen for Prompt {
                 }
             }
         }
+        if !crate::dlg::on() && self.enter_keys.contains(i) {
+            return self.input(wp, &Input::Func(Func::Enter));
+        }
         let first = std::mem::replace(&mut self.first_key, false);
         match i {
             Input::Char(c) => {
@@ -154,6 +166,12 @@ impl Screen for Prompt {
                 self.text = format!("ALT{}", c.to_ascii_uppercase()).chars().collect();
                 return self.finish(wp, true);
             }
+            // (5.1: F2 or Shift-F2 again at an empty search prompt leaves it,
+            // measured at the keyboard; a playing macro keeps what it had: the
+            // search finds nothing and the macro ends, which old looping macros
+            // rely on (the real 5.1 goes on there); not "Replace with:", where
+            // F2 at nothing replaces with nothing)
+            Input::Func(Func::SearchFwd | Func::SearchBack) if self.codes && self.text.is_empty() && self.label.to_ascii_lowercase().ends_with("srch:") && !crate::dlg::on() && !crate::wtools::macro_playing(wp) => return Outcome::Close,
             Input::Func(Func::SearchFwd | Func::SearchBack | Func::Esc) if self.codes => return self.finish(wp, true),
             // (from 6.x: F5 the list of codes, Shift-F5 codes with a value, Shift-F1 the options)
             Input::Func(f) if self.codes && crate::search62::prompt_key(*f) => return crate::search62::from_prompt(self, *f, first),
@@ -275,11 +293,19 @@ pub struct YesNo {
     /// The 6.x box: the button with the focus (true: Yes); it starts on
     /// the default, Tab and the arrows move it, Enter takes it.
     pub focus_yes: bool,
+    /// The 5.1 interface: Space answers as the default (measured at
+    /// Ctrl-F7, 3 Endnote Placement).
+    pub space_answers: bool,
 }
 
 impl YesNo {
     pub fn new(question: &str, default_yes: bool, f: impl FnOnce(&mut Wp, bool) -> Next + 'static) -> Box<YesNo> {
-        Box::new(YesNo { question: question.into(), default_yes, on_done: Some(Box::new(f)), on_cancel: None, note: String::new(), focus_yes: default_yes })
+        Box::new(YesNo { question: question.into(), default_yes, on_done: Some(Box::new(f)), on_cancel: None, note: String::new(), focus_yes: default_yes, space_answers: false })
+    }
+    /// The 5.1 interface: Space answers as the default here.
+    pub fn space_answers(mut self: Box<Self>) -> Box<Self> {
+        self.space_answers = true;
+        self
     }
     pub fn note(mut self: Box<Self>, note: &str) -> Box<Self> {
         self.note = note.into();
@@ -308,6 +334,7 @@ impl Screen for YesNo {
             Input::Char(c) => match c.to_ascii_lowercase() {
                 'y' | 'j' => Some(true),
                 'n' => Some(false),
+                ' ' if self.space_answers => Some(self.default_yes),
                 _ => None,
             },
             Input::Func(Func::Enter) => Some(self.default_yes),
@@ -367,9 +394,12 @@ impl Screen for YesNo {
         let row = g.rows - 1;
         let st = wp.theme.normal;
         g.fill_row(row, 0, g.cols, ' ', st);
-        let c = g.text(0, row, &self.question, st);
-        let c = g.text(c, row, " ", st);
         let (a, b) = if self.default_yes { ("Yes", "No") } else { ("No", "Yes") };
+        // (a question too long for the line, as one with a long folder
+        // name, loses its middle: its end and the answer stay in view)
+        let room = g.cols.saturating_sub(a.len() + b.len() + 5);
+        let c = g.text(0, row, &crate::ui::short_path(&self.question, room), st);
+        let c = g.text(c, row, " ", st);
         let c2 = g.text(c, row, a, wp.theme.bold);
         let c3 = g.text(c2, row, &format!(" ({b})"), st);
         // the remark at the right end of the line
@@ -841,6 +871,51 @@ fn buttons62(title: &str) -> Buttons {
     }
 }
 
+thread_local! {
+    /// The keys being given come from the mouse wheel (`Wp::mouse`).
+    pub static WHEEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// An Alt-letter a 5.1 menu did not take (see `leaves_51`): the
+    /// program plays its macro once the key is through (`Wp::input_screen`).
+    pub static ALT_IN_MENU: std::cell::Cell<Option<char>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` with the keys it gives counted as the mouse wheel's (see
+/// `leaves_51`).
+pub fn from_wheel<R>(f: impl FnOnce() -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            WHEEL.with(|w| w.set(self.0));
+        }
+    }
+    let _back = Back(WHEEL.with(|w| w.replace(true)));
+    f()
+}
+
+/// The 5.1 interface: a key that leaves a menu when it is none of its
+/// choices, as in 5.1 (measured: Space, a letter, an arrow, the menu's own
+/// function key and any other function key leave a menu line or a
+/// full-screen menu, and nothing else happens with the key).  Not the keys
+/// that are no keys of 5.1 (the menu bar, the program's own commands).
+pub fn leaves_51(i: &Input) -> bool {
+    // (the arrows the mouse wheel sends are no keys pressed: a menu with
+    // nothing to scroll stays as it was, as in 2.0.10)
+    if crate::dlg::on() || WHEEL.with(|w| w.get()) {
+        return false;
+    }
+    match i {
+        Input::Char(_) => true,
+        // (5.1, measured: an Alt-letter in a menu plays its macro, whose keys
+        // go to the menu; without the macro an error, and the menu stays)
+        Input::Func(Func::AltLetter(c)) => {
+            ALT_IN_MENU.with(|a| a.set(Some(*c)));
+            false
+        }
+        Input::Func(Func::Other(_) | Func::MenuBar | Func::Keyboard | Func::MacroCommands | Func::Help | Func::Compose | Func::CloseWindow) => false,
+        Input::Func(_) => true,
+    }
+}
+
 impl Screen for MenuLine {
     fn kind(&self) -> ScreenKind {
         ScreenKind::Menu(0)
@@ -940,6 +1015,12 @@ impl Screen for MenuLine {
             }
             _ => None,
         };
+        // 5.1: a key that is no choice leaves the menu line and is spent
+        // there (Space, the feature's own function key, a letter, an arrow)
+        let pick = match pick {
+            None if leaves_51(i) => Some(usize::MAX),
+            p => p,
+        };
         match pick {
             Some(usize::MAX) => {
                 if let Some(cb) = self.on_cancel.take() {
@@ -970,9 +1051,10 @@ impl Screen for MenuLine {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
+        // (tests: the keys of the choices, in both interfaces)
         #[cfg(test)]
-        if crate::dlg::on() {
-            let title = if self.title62.is_empty() { self.prefix.trim().trim_end_matches(':') } else { self.title62.as_str() };
+        {
+            let title = if self.title62.is_empty() || !crate::dlg::on() { self.prefix.trim().trim_end_matches(':') } else { self.title62.as_str() };
             crate::dlg::note_answers(title, (0..self.items.len()).map(|k| crate::dlg::answer(self.key_of(k), &self.items[k])).collect(), (0..self.items.len()).map(|k| self.key_of(k)).collect());
         }
         if crate::dlg::on() && self.draw_bands(wp, g) {

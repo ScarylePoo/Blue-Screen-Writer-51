@@ -132,6 +132,9 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// A key that does nothing in a list but scroll it to its cursor.
+const SHOW_CUR: u16 = 0xC1EA;
+
 #[derive(Clone)]
 pub struct FileList {
     found: Option<FoundList>,
@@ -146,6 +149,8 @@ pub struct FileList {
     error: Option<String>,
     /// Home was pressed: `*` then marks or unmarks all (the 6.x interface).
     home: bool,
+    /// Home pressed in the 5.1 interface (Home,Up, Home,Home,Down, Home,*)
+    homes: crate::homenav::HomeKeys,
     /// (the summaries read for descriptive names)
     more: more::State,
 }
@@ -389,6 +394,7 @@ impl FileList {
             name_search: None,
             error: None,
             home: false,
+            homes: Default::default(),
             more: Default::default(),
         };
         f.reload();
@@ -503,6 +509,36 @@ impl FileList {
             ".." if e.special => normalize(&self.dir.join("..")),
             _ => self.path_of(e),
         }
+    }
+
+    /// 2 Delete (and the Delete key in 5.1): the file at the cursor or the
+    /// marked files, after a question.
+    fn delete_files(&mut self) -> Outcome {
+        let marked = self.marked_paths();
+        let targets = if marked.is_empty() { vec![self.cur_path()] } else { marked };
+        if self.cur().special && targets.len() == 1 && self.marked_paths().is_empty() {
+            return Outcome::Keep;
+        }
+        let q = if targets.len() == 1 {
+            format!("Delete {}?", targets[0].display())
+        } else {
+            "Delete marked files?".to_string()
+        };
+        let back = self.clone();
+        // (Cancel too goes back to the list)
+        let stay = self.clone();
+        Outcome::Replace(over_list(self, YesNo::new(&q, false, move |wp, yes| {
+            if yes {
+                for t in &targets {
+                    let r = if t.is_dir() { std::fs::remove_dir(t) } else { std::fs::remove_file(t) };
+                    if let Err(e) = r {
+                        wp.flash(&format!("ERROR: {e}"));
+                    }
+                }
+            }
+            Some(Box::new(back.again()))
+        })
+        .on_cancel(move |_| Some(Box::new(stay.again())))))
     }
 
     fn list_rows(&self, g_rows: usize) -> usize {
@@ -700,6 +736,21 @@ impl FileList {
                 }
             }
         }
+        // (5.1) Home,Up / Home,Down: the first / last entry on the screen or
+        // a screen further; Home,Home,Up / Down: the first / last entry;
+        // Home,*: (un)mark all
+        if !crate::dlg::on() {
+            let home = self.homes.pending();
+            match self.homes.key(i) {
+                crate::homenav::Step::Wait => return Outcome::Keep,
+                crate::homenav::Step::Go(nav) => {
+                    (self.sel, self.top) = crate::homenav::apply(nav, self.sel, self.top, n, self.cols(), self.list_rows(rows));
+                    return Outcome::Keep;
+                }
+                crate::homenav::Step::Pass if home && *i == Input::Char('*') => return self.input_inner(wp, &Input::Func(Func::MarkText)),
+                crate::homenav::Step::Pass => {}
+            }
+        }
         // the 6.x interface has its own numbers and letters: they become
         // the keys of 5.1 here, or are done there
         let key62;
@@ -803,33 +854,9 @@ impl FileList {
                 });
                 return Outcome::Push(over_list(self, q.keep_text()));
             }
-            Input::Char('2') | Input::Char('d') | Input::Char('D') => {
-                let marked = self.marked_paths();
-                let targets = if marked.is_empty() { vec![self.cur_path()] } else { marked };
-                if self.cur().special && targets.len() == 1 && self.marked_paths().is_empty() {
-                    return Outcome::Keep;
-                }
-                let q = if targets.len() == 1 {
-                    format!("Delete {}?", targets[0].display())
-                } else {
-                    "Delete marked files?".to_string()
-                };
-                let back = self.clone();
-                // (Cancel too goes back to the list)
-                let stay = self.clone();
-                return Outcome::Replace(over_list(self, YesNo::new(&q, false, move |wp, yes| {
-                    if yes {
-                        for t in &targets {
-                            let r = if t.is_dir() { std::fs::remove_dir(t) } else { std::fs::remove_file(t) };
-                            if let Err(e) = r {
-                                wp.flash(&format!("ERROR: {e}"));
-                            }
-                        }
-                    }
-                    Some(Box::new(back.again()))
-                })
-                .on_cancel(move |_| Some(Box::new(stay.again())))));
-            }
+            // (5.1: the Delete key is choice 2, measured on the real 5.1)
+            Input::Char('2') | Input::Char('d') | Input::Char('D') => return self.delete_files(),
+            Input::Func(Func::Del) if !crate::dlg::on() => return self.delete_files(),
             Input::Char('3') | Input::Char('m') | Input::Char('M') => {
                 if self.cur().special {
                     return Outcome::Keep;
@@ -1081,6 +1108,8 @@ pub struct Look {
     more: more::LookMore,
     /// (6.x: Look at Document, with a cursor, a block, a search)
     l62: look62::State,
+    /// 5.1: Home pressed (Home,Home,Up / Down: the start / end)
+    homes: crate::homenav::HomeKeys,
 }
 
 impl Look {
@@ -1097,7 +1126,7 @@ impl Look {
                 lines.push(ch.iter().collect());
             }
         }
-        Look { title: format!("File: {}", crate::ui::short_path(&p.display().to_string(), 72)), lines, top: 0, files: vec![], at: 0, more, l62: Default::default() }
+        Look { title: format!("File: {}", crate::ui::short_path(&p.display().to_string(), 72)), lines, top: 0, files: vec![], at: 0, more, l62: Default::default(), homes: Default::default() }
     }
 
     fn in_list(mut self, files: Vec<(usize, PathBuf)>, at: usize) -> Look {
@@ -1121,7 +1150,7 @@ impl Look {
             if list.kind() == crate::ui::ScreenKind::List {
                 list.mouse_select(wp, entry, false);
                 // (a key that does nothing: the list scrolls to its cursor)
-                list.input(wp, &Input::Func(Func::Home));
+                list.input(wp, &Input::Func(Func::Other(SHOW_CUR)));
             }
             wp.screens.push(list);
         }
@@ -1145,6 +1174,22 @@ impl Screen for Look {
             return out;
         }
         let h = wp.rows.saturating_sub(3);
+        // Home,Home,Up / Down: the start / end of the document; Home,Up /
+        // Home,Down: a screen up / down (5.1 moves a cursor there first)
+        let end = self.lines.len().saturating_sub(h.max(1));
+        match self.homes.key(i) {
+            crate::homenav::Step::Wait => return Outcome::Keep,
+            crate::homenav::Step::Go(nav) => {
+                self.top = match nav {
+                    crate::homenav::Nav::First => 0,
+                    crate::homenav::Nav::Last => end,
+                    crate::homenav::Nav::ScreenUp => self.top.saturating_sub(h),
+                    crate::homenav::Nav::ScreenDown => (self.top + h).min(end.max(self.top)),
+                };
+                return Outcome::Keep;
+            }
+            crate::homenav::Step::Pass => {}
+        }
         match i {
             Input::Func(Func::Down) => self.top = (self.top + 1).min(self.lines.len().saturating_sub(1)),
             Input::Func(Func::Up) => self.top = self.top.saturating_sub(1),

@@ -104,28 +104,6 @@ pub fn mouse(wp: &mut Wp, kind: MouseKind, col: usize, row: usize) -> bool {
     true
 }
 
-/// "Alt Key Activates Menus" (6.2 Screen Setup): Alt pressed and let go
-/// with no other key or click in between opens the menu bar.
-#[derive(Default)]
-pub struct AltTap {
-    armed: bool,
-}
-
-impl AltTap {
-    /// A key went down (`alt`: it is the Alt key itself; `repeat`: held).
-    pub fn down(&mut self, alt: bool, repeat: bool) {
-        self.armed = alt && (self.armed || !repeat);
-    }
-    /// The mouse or the loss of the focus ends it.
-    pub fn other(&mut self) {
-        self.armed = false;
-    }
-    /// The Alt key went up: open the menu bar?
-    pub fn up(&mut self, wp: &Wp) -> bool {
-        std::mem::take(&mut self.armed) && wp.settings.alt_menu && !wp.has_screens()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,24 +167,5 @@ mod tests {
         wp.mouse(MouseKind::Down, 58, 23);
         assert!(wp.ed_ref().left_col > 0);
         crate::frames::maximize(&mut wp);
-    }
-
-    #[test]
-    fn alt_alone_opens_the_menu_bar_when_set() {
-        let mut wp = Wp::new(80, 25);
-        let mut t = AltTap::default();
-        t.down(true, false);
-        assert!(!t.up(&wp));
-        wp.settings.alt_menu = true;
-        t.down(true, false);
-        t.down(true, true);
-        assert!(t.up(&wp) && !t.up(&wp));
-        // Alt with another key, or with a click, is not a tap
-        t.down(true, false);
-        t.down(false, false);
-        assert!(!t.up(&wp));
-        t.down(true, false);
-        t.other();
-        assert!(!t.up(&wp));
     }
 }

@@ -388,9 +388,9 @@ fn the_5_1_style_list_is_as_it_was_without_the_extras() {
     assert_eq!(screen(&wp), s);
     keys(&mut wp, "4");
     assert!(!screen(&wp).contains("Based On") && screen(&wp).contains("5 - Enter"), "{}", screen(&wp));
+    // (B is no choice here: as in 5.1 such a key goes back to the list)
     keys(&mut wp, "b");
-    assert!(screen(&wp).contains("Styles: Edit"));
-    keys(&mut wp, "^");
+    assert!(screen(&wp).starts_with("Styles\n"), "{}", screen(&wp));
     // with the extras: L the source, P Copy (to the personal library), B Based On
     crate::dlg::set_extras(true);
     let s = screen(&wp);

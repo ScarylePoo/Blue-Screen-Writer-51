@@ -81,7 +81,7 @@ Doc 1 Pg 1 Ln 1" Pos 1"
 
 Tip: to start it more easily, right-click `bsw51.exe` and choose **Show more options**, then **Send to**, **Desktop (create shortcut)**. Or right-click it and choose **Pin to Start** or **Pin to taskbar**.
 
-You can also start the program with a document: drag a document file onto `bsw51.exe`, or set it up as the Windows program for documents (see below).
+You can also start the program with a document: drag a document file onto `bsw51.exe`, or set it up as the Windows program for documents (see below). A name without a folder after the program (in a shortcut, or typed at a command prompt, for example `bsw51.exe LETTER.WP`) is opened from the folder the program was started in if the file is there; otherwise from the Documents folder of Location of Files (Setup), where a new document gets that name if it does not exist yet.
 
 To have one icon that starts the program like WordPerfect 5.1 and another that starts it like WordPerfect 6.2, see [Two icons: one for 5.1, one for 6.2](Two-Interfaces-One-Program#two-icons-one-for-51-one-for-62).
 

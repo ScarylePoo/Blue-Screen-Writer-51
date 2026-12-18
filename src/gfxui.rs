@@ -505,6 +505,17 @@ impl Screen for DefScreen {
             }
             return Outcome::Keep;
         }
+        // 5.1: Alt-F9 here asks for another kind of box for this one, as 5.1
+        // does (measured); a key that is no choice comes back here
+        if *i == Input::Func(Func::Graphics) && !crate::dlg::on() {
+            let (picked, b) = (self.picked.clone(), self.b.clone());
+            return Outcome::Push(MenuLine::new(&["~Figure", "~Table Box", "Text ~Box", "~User Box", "~Equation"], move |_wp, k| {
+                let mut b = b;
+                b.kind = BoxKind::ALL[k.min(4)];
+                *picked.borrow_mut() = Some(b);
+                None
+            }));
+        }
         let c = match i {
             Input::Char(c) => c.to_ascii_lowercase(),
             Input::Func(Func::Cancel | Func::Esc) => return Outcome::Close,
@@ -751,6 +762,8 @@ impl Screen for OptScreen {
             Input::Char(c) => c.to_ascii_lowercase(),
             Input::Func(Func::Cancel | Func::Esc) => return Outcome::Close,
             Input::Func(Func::Exit | Func::Enter) => '0',
+            // (5.1: any other key leaves as Space, measured: Alt-F9, Ctrl-F4)
+            _ if crate::screens::leaves_51(i) => ' ',
             _ => return Outcome::Keep,
         };
         match c {
@@ -780,6 +793,8 @@ impl Screen for OptScreen {
             }
             '8' | 'm' => self.start(8),
             '9' | 'g' => self.start(9),
+            // (5.1: a letter that is no choice leaves as Space, measured)
+            _ if !crate::dlg::on() => return self.input(wp, &Input::Char(' ')),
             _ => {}
         }
         Outcome::Keep
@@ -988,6 +1003,8 @@ impl Screen for LineScreen {
             Input::Char(c) => c.to_ascii_lowercase(),
             Input::Func(Func::Cancel | Func::Esc) => return Outcome::Close,
             Input::Func(Func::Exit | Func::Enter) => '0',
+            // (5.1: any other key leaves as Space, measured: Alt-F9, Ctrl-F4)
+            _ if crate::screens::leaves_51(i) => ' ',
             _ => return Outcome::Keep,
         };
         // (from 6.x: line style, colour, spacing, the document's line styles)
@@ -997,7 +1014,11 @@ impl Screen for LineScreen {
                     let picked = self.picked.clone();
                     return Outcome::Push(crate::linefill::pen_screen(wp, "Line Style and Color", self.l.pen, std::rc::Rc::new(move |_, p| picked.set(Some(p)))));
                 }
-                '8' | 'p' => self.start(8),
+                // (the field is open: the key is spent, it is no choice below)
+                '8' | 'p' => {
+                    self.start(8);
+                    return Outcome::Keep;
+                }
                 '9' | 'd' => return Outcome::Push(crate::linefill::line_styles_screen(wp)),
                 _ => {}
             }
@@ -1022,6 +1043,8 @@ impl Screen for LineScreen {
             '3' | 'l' => self.start(3),
             '4' | 'w' => self.start(4),
             '5' | 'g' => self.start(5),
+            // (5.1: a letter that is no choice leaves as Space, measured)
+            _ if !crate::dlg::on() => return self.input(wp, &Input::Char(' ')),
             _ => {}
         }
         Outcome::Keep

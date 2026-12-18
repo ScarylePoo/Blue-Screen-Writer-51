@@ -1669,7 +1669,13 @@ fn par_num_def(g: &Grp) -> ParNumDef {
     let mut levels: Vec<NumLevel> = vec![];
     for k in 0..8 {
         let (a, s, z) = (g.b(44 + 3 * k), g.b(45 + 3 * k), g.b(46 + 3 * k));
-        let start = if g.has(69 + 2 * k) { (g.w(68 + 2 * k) as u32).max(1) } else { 1 };
+        // (the number before the first one; 0xFFFF: the numbers go on
+        // where they are, `styles::GO_ON`)
+        let start = match g.has(69 + 2 * k).then(|| g.w(68 + 2 * k)) {
+            Some(0xFFFF) => crate::styles::GO_ON,
+            Some(n) => n as u32 + 1,
+            None => 1,
+        };
         let attach = g.has(104) && k > 0 && g.b(104) & (1 << k) != 0;
         let l = if a == 0 && s != 0 {
             let c = wp_to_string(z, s as u16);

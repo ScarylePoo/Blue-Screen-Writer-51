@@ -46,7 +46,7 @@ SCREEN
 WORDPERFECT 6.2
  Version 2 has nearly everything WordPerfect 6.2 for DOS had.  In the 5.1
  menus these are extra choices on letters; Shift-F1 -> 2 -> X hides them.
- Shift-F1 -> L "Work Like": choice 2 makes the program work like 6.2
+ Shift-F1 -> O "Work Like": choice 2 makes the program work like 6.2
  (dialog boxes, 6.2 menu numbers, Ctrl-B/Ctrl-I/Ctrl-C/Ctrl-V, 6.x macro
  recording); choice 1 brings everything back to 5.1.
  Two shortcuts, 5.1 and 6.2: add  --like 62  at the end of a shortcut's

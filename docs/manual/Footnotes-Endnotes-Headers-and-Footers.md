@@ -2,6 +2,8 @@
 
 Footnotes, endnotes, headers, footers and watermarks all contain text of their own. You write that text on a separate editing screen, exactly as in WordPerfect 5.1: the normal editor, with a title such as *Footnote: Press Exit when done* on the status line. You can use all the usual keys there (bold, fonts, Reveal Codes…). Press **F7** (Exit) to finish and return to the document.
 
+**Upper and lower case.** With Block on, **Shift-F3** in a note, header or footer gives `1 Uppercase; 2 Lowercase`, as in the text of the document.
+
 **Switching documents from a note or header.** As in 5.1 and 6.2 you can go to another document from a footnote, endnote, header, footer or watermark: **Shift-F3**, **Home** and a number, the list of documents (**Home**, **Shift-F3**), and in the 6.2 interface also **F3** and Window, Switch to, Next, Previous or Switch. The note stays open in its document: the other document shows its plain status line, and when you switch back you are in the note again, with its text and the menus it came from (a header made from *Format: Page* goes back there with **F7**). The note's text only ever goes into its own document. **F7** (Exit) of the other document brings you back into the note, and so do Exit All and the window's close button: finish the note with **F7** first (the status line says `Exit the footnote or header first (F7)`); nothing is thrown away. A footnote can be made in the second document too. In the 5.1 interface you cannot switch from that one into a document whose own note is still open (`ERROR: Unable to switch documents while in edit mode`, as in 5.1); the 6.2 interface allows it, as 6.2 does.
 
 Other documents still cannot be opened, made or closed from a note or header (Open, Open as Copy, New, a template, a merge into a new document, a file dropped on the window, Ctrl-Y, the macro commands; the macro commands also not while a note waits in another document): the status line says `Exit the footnote or header first (F7)`. From the other editing screens (a comment, a box's text or caption, an envelope address) no other document can be switched to either (the status line says `Exit this screen first (F7)` there, and in Initial Codes and a style's codes); in Initial Codes and in a style's codes **Shift-F3** does nothing, as in 5.1. **F10** (Save) does nothing in a note or header, as in 5.1 and 6.2 (with a block on it saves the block); the same for every other way to save: **Ctrl-F12** and File, Save or Save As of the 6.2 menu bar, and the macro commands Save and FileSave. While a note or header is open or waits in a document, the window's close button never ends the program at once: it goes back into the note first. The timed backup, the crash-recovery copy and Autosave keep the document's own text while you work in a note, never the note's, with its styles, initial codes, summary and password, also while Setup's Initial Codes, an envelope, the macro editor or a style's codes are open over the note. Style (**Alt-F8**) in a note or header lists the document's styles and turns them on and off (the style code stays in the note); Create and Edit do nothing there, in both interfaces, as in 5.1 and 6.2. Delete there takes the style out of the document's list; the style codes in the note go as you choose, those in the text of the document stay as they are, as in 5.1. What belongs to the whole document is the document's while you are in a note or header: styles retrieved or deleted, graphics box, line, border and fill styles, the document summary, words added to the document dictionary, a password, the Format: Document settings; they stay when you leave the note (before 2.0.9 such changes made in a note were lost with it). **Ctrl-F5** Save As (and DOS Text, Save) in a note writes the note's own text, as 5.1 does. A hypertext jump (or Return from Jump) into a document whose note waits is refused with the same message. Retrieving a file is allowed: its text goes into the note or header at the cursor.
@@ -46,7 +48,7 @@ The note number appears in the text, and a code such as **[Footnote:#;[Note Num]
 
 As in 5.1 and 6.2, Print (**Shift-F7**) does nothing on the editing screen of a footnote, endnote, header, footer or watermark (nor in a style's codes or a box's text); exit first to print or to see the page.
 
-On the editing screen the number is a code, **[Note Num]**, as in 5.1. Reveal Codes shows it, with the codes of the style around it. You can type text before it, or delete it: a note without [Note Num] prints no number. To put the number back, put the cursor where it belongs and press **Ctrl-F7**, then **1** (Footnote) or **2** (Endnote).
+On the editing screen the number is a code, **[Note Num]**, as in 5.1. Reveal Codes shows it, with the codes of the style around it. You can type text before it, or delete it: a note without [Note Num] prints no number. To put the number back, put the cursor where it belongs and press **Ctrl-F7**: as in 5.1 the number goes in at once (in the 6.2 interface Ctrl-F7 asks Footnote or Endnote first).
 
 A note that still starts with the style of the options follows the options: change *Style for Number in Note* later and the note changes with it. A note whose number part you changed keeps it as you typed it.
 
@@ -123,7 +125,9 @@ Footnote Options
 - **Ctrl-F7**: [Note Num].
 - **Tab**, **F4** Indent, **Shift-F4** Indent both sides, **Shift-Tab** Margin Release, **Shift-F6** Center, **Alt-F6** Flush Right.
 
-The first press of an attribute key puts the code that turns it on, the second the code that turns it off. Press **Enter** to keep the style, **F1** or **Esc** to leave it as it was. A style must hold [Note Num]. The style is used for the number in the text and in the note, on screen, in View Document, in print and in a PDF. Codes of Shift-F8 (line spacing, margins …) cannot go into a style.
+- **Shift-F8** (5.1 interface): not the Format screens but, as in 5.1, a line of choices at the bottom of the screen, `1 Line; 2 Page; 3 Other: 0`, and after a choice the next line, for example `1 Hyphen; 2 HZone; 3 /; 4 Justification; 5 Line; 6 Margins; 7 Tab Set; 8 W/O: 0`. The last choice puts the name of its code into the style: **Shift-F8**, **1**, **6** gives `[L/R Mar]`. These are the code menus of Search, and the codes hold no values, exactly as in 5.1: a `[L/R Mar]` in a style names the code and sets no margins, and a note prints the same with it and without it. To give the notes margins of their own, see *What a note starts with* below.
+
+The first press of an attribute key puts the code that turns it on, the second the code that turns it off. Press **Enter** to keep the style, **F1** or **Esc** to leave it as it was. A style must hold [Note Num]. The style is used for the number in the text and in the note, on screen, in View Document, in print and in a PDF. Line spacing and margins with values cannot go into a style.
 
 Press **F7** when done. If you changed something, one code **[Ftn Opt]** is placed at the cursor; it holds all nine settings and applies to the footnotes from there on. Put it at the top of the document (or in Initial Codes) for the whole document: in the Initial Codes screen (**Shift-F8**, **3**, **2**, or for all new documents **Shift-F1**, **4**, **5**) press **Ctrl-F7**, **1** Footnote (or **2** Endnote), **4** Options, as in 5.1. New Number and Endnote Placement work there too; Create and Edit do nothing there. The separator line and choice 9 are taken from the options in effect at the first footnote of a page. To change the options later, put the cursor behind the code and open the screen again, or delete the code to return to the standard settings.
 
@@ -132,6 +136,26 @@ Press **F7** when done. If you changed something, one code **[Ftn Opt]** is plac
 The settings this program starts with (footnote number behind a tab, 0.05" between footnotes) are not 5.1's five spaces and 0.167". Type 5.1's values in if you want its look.
 
 *6.2 interface: **Ctrl-F7**, **1**, **4** (footnotes) or **Ctrl-F7**, **3**, **4** (endnotes) shows the options as a box laid out as in 6.2: **1** Spacing Between Footnotes, **2** Amount of Footnote to Keep Together, **3** Footnote Separator Line (a list), and the check boxes **4** Restart Footnote Numbers each Page, **5** Footnotes at Bottom of Page, **6** Print Continued Message. Endnote Options has only **1** Spacing Between Endnotes and **2** Minimum Amount of Endnote to Keep Together. The styles of the numbers are edited from the Notes box (5 and 6), the numbering method from New Number. **Cancel** leaves the options as they were.*
+
+### What a note starts with
+
+As in 5.1, a footnote or endnote does not follow the format codes in the text of the document. It starts with:
+
+| | A footnote or endnote takes it from |
+|---|---|
+| Left and right margins | Initial Codes of the document (**Shift-F8**, **3**, **2**), else the margins the document starts with. A `[L/R Mar]` in the text changes the text, not the notes. |
+| Font | Initial Base Font (**Shift-F8**, **3**, **3**) or a font code in Initial Codes. A `[Font]` in the text does not reach the notes. |
+| Justification | Initial Codes. |
+| Line spacing | *Spacing Within Footnotes* of the options. |
+| Tab settings | Initial Codes. (5.1 takes the tab settings in force where the note is called; here the notes keep those of Initial Codes, because the number of a note stands behind a tab.) |
+
+Initial Codes of Setup (**Shift-F1**, **4**, **5**) are copied into every new document's Initial Codes, so they reach its notes too. The line above the footnotes starts at the same left margin as the notes.
+
+So a document whose text and notes should have different margins gets the margins of the notes in Initial Codes and the margins of the text as a code at the top of the document. One note can have its own: press **Shift-F8**, **1**, **7** on its editing screen, behind the number.
+
+The editing screen of a note shows it between the margins and in the font it prints with.
+
+Documents made with version 2.0.10 or earlier: there the notes ignored Initial Codes and always used the margins, justification and font the document was created with. A document that has margins, a font, justification, line spacing or tab settings in its Initial Codes now prints its footnotes, endnotes, headers and footers with them. Endnotes in a document whose text changes margins, font or justification now print with the initial ones, as in 5.1.
 
 ### Endnote Placement (Ctrl-F7, 3)
 
@@ -195,11 +219,17 @@ The 6.2 Page box (**Shift-F8**, **3**) has them too, as **H** Headers, **O** Foo
 
 As in 5.1, the first **F7** brings you back to *Format: Page*, so you can go on with another header, a footer or the margins at once (also when you opened the header by double-clicking its code in Reveal Codes); **Esc** (Cancel) there goes back one menu, to *Format*. *6.2 interface: **F7** in the header returns to the text, as in WordPerfect 6.2.*
 
+**What a header or footer starts with.** As measured on 5.1, a header or footer has the left and right margins, the font and the tab settings that are in force **where its code stands**: a `[L/R Mar]`, `[Font]` or `[Tab Set]` in front of the header code (or in Initial Codes) counts for it, one behind the code does not, on any page. Line spacing and justification come from Initial Codes only. Margin, font and other codes inside the header itself come last, as before. The editing screen shows the header between these margins and in this font, however it was opened (the 5.1 menus, the boxes of the 6.2 interface, a macro, a double-click on its code in Reveal Codes). A watermark is not a header in this: it starts with the margins and font the document was created with, as before.
+
+WordPerfect 6.2 does this differently: there a header starts with the Initial Codes alone, whatever stands in front of it. The Work Like row **H** Headers and Footers Start with (**Shift-F1**, **O**, **H**) chooses; "Everything like WordPerfect 6.2" sets the 6.2 way; who had chosen that preset before version 2.0.11 keeps the 6.2 way for this row too.
+
+**Lines and boxes.** A graphics line (**Alt-F9**, **5**) in a header, footer or footnote is drawn in View Document and printed, between the margins of the header; so are the lines of a table and the frame and picture of a graphics box. A vertical line set to *Full Page* is left out in a header or footer: give it a length.
+
 A header or footer cannot be made inside Initial Codes, a footnote or endnote, or another header or footer: there **3** Headers and **4** Footers (and **W** Watermarks) of *Format: Page* do nothing, as in 5.1.
 
 *Format: Page* shows beside **3 - Headers** and **4 - Footers** which ones are in force at the cursor, as 5.1 does, for example `HA Every page, HB Even pages` or `FA Odd pages`; a discontinued one is no longer named.
 
-A code such as **[Header A:Every page;text…]** is inserted (at the cursor, or at the start of the paragraph when the Work Like row **A** Auto Code Placement is set the 6.2 way; see [Setup](Setup#l-work-like)). The header or footer is printed from this page on, until it is discontinued or replaced. It is not shown on the editing screen; use **View Document** (Shift-F7, 6) to see it.
+A code such as **[Header A:Every page;text…]** is inserted (at the cursor, or at the start of the paragraph when the Work Like row **A** Auto Code Placement is set the 6.2 way; see [Setup](Setup#o-work-like)). The header or footer is printed from this page on, until it is discontinued or replaced. It is not shown on the editing screen; use **View Document** (Shift-F7, 6) to see it.
 
 ### Page numbers in a header or footer
 

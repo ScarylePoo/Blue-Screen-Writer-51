@@ -523,7 +523,10 @@ pub fn col_form_in(wp: &Wp, nested: bool) -> Box<dyn Screen> {
             edit: Edit::Choice(COL_SIDES.to_vec(), Rc::new(move |_, k| s6.borrow_mut().sides = ColSides::ALL[k.min(2)])),
         },
     ];
-    Box::new(ColBorderForm { form: Form::new("Column Border", items), st, off, nested })
+    let mut form = Form::new("Column Border", items);
+    // (5.1 has no such screen: a key that is no choice changes nothing)
+    form.strays_kept = true;
+    Box::new(ColBorderForm { form, st, off, nested })
 }
 
 impl ColBorderForm {
@@ -1107,7 +1110,10 @@ pub fn form(wp: &Wp, page: bool) -> Box<dyn Screen> {
         // as 6.x numbers them: 1 Border Style, 2 Fill Style, 3 Customize; Off
         items = crate::menus::rekey(items, &[('1', '1'), ('L', '2'), ('C', '3'), ('3', 'O')]);
     }
-    Box::new(BorderForm { form: Form::new(if page { "Page Border" } else { "Paragraph Border" }, items), st, off, page })
+    let mut form = Form::new(if page { "Page Border" } else { "Paragraph Border" }, items);
+    // (5.1 has no such screen: a key that is no choice changes nothing)
+    form.strays_kept = true;
+    Box::new(BorderForm { form, st, off, page })
 }
 
 impl Screen for BorderForm {

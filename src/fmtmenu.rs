@@ -109,7 +109,8 @@ impl Screen for FormOnClose {
 
 pub fn format_line() -> Box<dyn Screen> {
     let items = vec![
-        item('1', "~Hyphenation", |wp| vec![yn(fs(wp).hyph)], Edit::YesNo(Rc::new(|wp, y| wp.ed().insert_format(Code::Hyphenation(y))))),
+        // (5.1 marks the y, measured; H is Line Height)
+        item('1', "H~yphenation", |wp| vec![yn(fs(wp).hyph)], Edit::YesNo(Rc::new(|wp, y| wp.ed().insert_format(Code::Hyphenation(y))))),
         item2(
             '2',
             vec!["Hyphenation ~Zone -  Left", "                     Right"],
@@ -680,12 +681,16 @@ pub(crate) fn set_number(which: u8) -> Box<dyn Screen> {
         ),
         item('3', "~Increment Number", move |_| vec![yn(g3.borrow().inc)], Edit::YesNo(Rc::new(move |_, y| s3.borrow_mut().inc = y))),
         item('4', "~Decrement Number", move |_| vec![yn(g4.borrow().dec)], Edit::YesNo(Rc::new(move |_, y| s4.borrow_mut().dec = y))),
-        item('5', "D~isplay in Document", move |_| vec![yn(s6.borrow().disp)], Edit::YesNo(Rc::new(move |_, y| s5.borrow_mut().disp = y))),
+        item('5', "Dis~play in Document", move |_| vec![yn(s6.borrow().disp)], Edit::YesNo(Rc::new(move |_, y| s5.borrow_mut().disp = y))),
     ];
     // (6.2's letters: Dec~rement, ~Display)
     let items = if crate::dlg::on() { crate::menus::relabel(items, &[('4', "Dec~rement Number"), ('5', "~Display in Document")]) } else { items };
     let title = if crate::dlg::on() { format!("Set {}", NUM_NAME[which as usize]) } else { format!("Format: {}", NUM_NAME[which as usize]) };
-    FormOnClose::new(Form::new(&title, items), move |wp| {
+    let mut form = Form::new(&title, items);
+    // (the numbers of 6.x: 5.1 has no such screen, a key that is no choice
+    // changes nothing)
+    form.strays_kept = true;
+    FormOnClose::new(form, move |wp| {
         let s = st.borrow();
         let (ns, _) = nums_at(wp);
         let cur = ns.meth[which as usize];
@@ -908,13 +913,14 @@ pub(crate) fn suppress_form() -> Box<dyn Screen> {
     let all = SUP_PGNUM | 4 | 8 | 0x10 | 0x20 | if crate::dlg::extras() { SUP_WM_A | SUP_WM_B } else { 0 };
     let items = vec![
         opt('1', "Suppress ~All Page Numbering, Headers and Footers", all, &bits),
-        opt('2', "Suppress ~Headers and Footers", 4 | 8 | 0x10 | 0x20, &bits),
+        opt('2', "~Suppress Headers and Footers", 4 | 8 | 0x10 | 0x20, &bits),
         opt('3', "Print Page Number at ~Bottom Center", SUP_PG_BC, &bits),
         opt('4', "Suppress ~Page Numbering", SUP_PGNUM, &bits),
-        opt('5', "Suppress Header ~A", 4, &bits),
-        opt('6', "Suppress Header ~B", 8, &bits),
-        opt('7', "Suppress Footer A", 0x10, &bits),
-        opt('8', "Suppress Footer B", 0x20, &bits),
+        // (the letters 5.1 marks, measured)
+        opt('5', "Suppress ~Header A", 4, &bits),
+        opt('6', "Suppress H~eader B", 8, &bits),
+        opt('7', "Suppress ~Footer A", 0x10, &bits),
+        opt('8', "Suppress F~ooter B", 0x20, &bits),
         // from 6.x
         opt('W', "Suppress ~Watermark A", SUP_WM_A, &bits),
         opt('M', "Suppress Water~mark B", SUP_WM_B, &bits),

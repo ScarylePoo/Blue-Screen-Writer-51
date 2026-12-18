@@ -65,6 +65,8 @@ impl<T: Copy + 'static> Screen for Picker<T> {
 fn picker<T: Copy + 'static>(title: &str, st: Rc<RefCell<T>>, items: Vec<Item>, done: Done<T>) -> Box<dyn Screen> {
     let mut form = Form::new(title, items);
     form.value_col = 36;
+    // (5.1 has no such screens: a key that is no choice changes nothing)
+    form.strays_kept = true;
     Box::new(Picker { form, st, done })
 }
 
@@ -857,7 +859,8 @@ fn def_screen(cur: LineDef, at: Option<usize>) -> Box<dyn Screen> {
             })),
         },
     ];
-    let form = Form::new(if at.is_some() { "Edit Line Style" } else { "Create Line Style" }, items);
+    let mut form = Form::new(if at.is_some() { "Edit Line Style" } else { "Create Line Style" }, items);
+    form.strays_kept = true;
     Box::new(DefForm { form, st, at })
 }
 

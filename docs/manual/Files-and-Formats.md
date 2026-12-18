@@ -152,12 +152,12 @@ List Files shows the files of a folder, and lets you open, look at, copy, move, 
 
 The list shows all files with their full long names, sizes, dates and times, the parent folder (`..`) and sub-folders. At the top, in the colours of the bars (red in the standard colours, as in 5.1), are the folder name, the size of the current document, the free disk space and the number of files. When a choice asks something (the `Dir` prompt after Enter on a folder, Other Directory, Move/Rename, Copy, Find, Delete, Name Search), the question takes the place of the menu at the bottom and the list stays on the screen above it.
 
-Move with the **arrow keys** and **Page Up/Down**; **End** goes to the last file and **Ctrl-Home** to the first. You can also click with the mouse. Then choose:
+Move with the **arrow keys** and **Page Up/Down**; **End** goes to the last file and **Ctrl-Home** to the first. As in 5.1, **Home**, **Home**, **Up** goes to the first entry and **Home**, **Home**, **Down** to the last; **Home**, **Up** goes to the first entry on the screen and **Home**, **Down** to the last one on the screen (bottom right), and pressed again a screen further. You can also click with the mouse. Then choose:
 
 | Key | Action |
 |---|---|
 | **1** or **R** Retrieve | Opens the highlighted document. (Double-click does the same.) |
-| **2** or **D** Delete | Deletes the file (or the marked files) after asking. |
+| **2** or **D** Delete (or the **Delete** key) | Deletes the file (or the marked files) after asking. |
 | **3** or **M** Move/Rename | Type a new name or a folder to move it there. |
 | **4** or **P** Print | Prints the file without opening it. |
 | **5** or **S** Short/Long Display | Switches between a compact list in two columns and a detailed one. The choice is remembered: the next list, and the list after the next start, show the same (as in 5.1, where it is a setting). |
@@ -172,10 +172,10 @@ Move with the **arrow keys** and **Page Up/Down**; **End** goes to the last file
 | **U** Sort/Setup (or **Shift-F1**) | The order of the list and what it shows. From WordPerfect 6. See below. |
 | **I** Print List (or **Shift-F7**) | Prints the list as it stands. From WordPerfect 6. See below. |
 | **\*** | Marks or unmarks the highlighted file (for Delete or Copy of several files). |
-| **Alt-F5** | Marks all files, or unmarks all if some are marked. |
+| **Alt-F5** or **Home**, **\*** | Marks all files, or unmarks all if some are marked. |
 | **Esc**, **F7**, **Space**, **0** | Leaves the list. |
 
-In **Look** (5.1 interface; for the 6.2 interface see Look at Document in [The 6.2 Interface](The-6.2-Interface)), use the **Up/Down arrows** and **Page Up/Down** to read. The bottom line shows `Look: 1 Next Doc; 2 Prev Doc: 0`: **1** (or **N**) shows the next file of the list, **2** (or **P**) the previous one, without going back to the list in between, so you can leaf through a folder until you find the right document. Folders are passed over; at the last (first) file the key does nothing. Any other key returns to the list, with its cursor on the file you looked at last, ready for **1 Retrieve**.
+In **Look** (5.1 interface; for the 6.2 interface see Look at Document in [The 6.2 Interface](The-6.2-Interface)), use the **Up/Down arrows** and **Page Up/Down** to read; **Home**, **Home**, **Up** / **Down** shows the start / the end, **Home**, **Up** / **Down** a screen up / down. The bottom line shows `Look: 1 Next Doc; 2 Prev Doc: 0`: **1** (or **N**) shows the next file of the list, **2** (or **P**) the previous one, without going back to the list in between, so you can leaf through a folder until you find the right document. Folders are passed over; at the last (first) file the key does nothing. Any other key returns to the list, with its cursor on the file you looked at last, ready for **1 Retrieve**.
 
 If the document has a **summary** (see [Document Information](Document-Information)), Look shows the summary first (descriptive name, subject, author, typist and the other fields). The bottom line is then `Look Doc Summ: 1 Next; 2 Prev; 3 Look at Text; 4 Print Summ; 5 Save to File`: **3** shows the text, **4** prints the summary, **5** saves it as a text file. From the text, **3** goes back to the summary. Look at a **picture file** shows the picture itself in Graphics Mode and Page Mode; in Text Mode it shows the type of the picture, the size of the file and its dimensions.
 
@@ -230,7 +230,7 @@ In the 5.1 interface **F5** at a prompt for a file (`Document to be retrieved:`,
 | 5.1 | In List Files: **T** or **F8** Tree, **U** or **Shift-F1** Sort/Setup, **I** or **Shift-F7** Print List |
 | 6.2 | In the File Manager: **F8** Tree, **Shift-F1** Sort/Setup, **8** or **Shift-F7** Print List |
 
-In the 5.1 interface the three stand on a line of their own above the 5.1 menu: `Tree F8; Sort/Setup Shft-F1; Print List Shft-F7;`. They are hidden together with the other extras (**Shift-F1**, **2**, **X**).
+In the 5.1 interface the three stand on a line of their own above the 5.1 menu: `Tree F8; Sort/Setup Shft-F1; Print List Shft-F7;`. They are hidden together with the other extras (**Shift-F1**, **2**, **X**). In the 5.1 interface **Space** leaves Tree (back to the list, as Esc) and Sort/Setup (back to the list with the choices made, as 0).
 
 **Sort/Setup** sets the order of the list and what it shows. In the 5.1 interface it is a menu:
 
@@ -329,6 +329,8 @@ A WordPerfect 4.2, 5.0 or 5.1 file comes in with all its codes. An overstrike co
 
 **Tables** come in as real tables, with their column widths, position, joined cells, line styles, shaded cells, and each cell's justification and attributes. Where 5.1 keeps two different lines on the same edge (the bottom line of one cell and the top line of the cell below), the line of the lower or right-hand cell is shown.
 
+**Paragraph numbers and outlines** come in as `[Par Num Def]` and `[Par Num]` codes, an outline style of 5.1 as its open style codes (`[Open Style:Outline 1]` …) with the number inside. A definition can start a level at any number, or leave the numbers as they are (5.1 writes that when only the look of the numbers changes): then the numbers go on counting from the paragraph numbers before it, and a level starts at 1 again when the level above it counts. The Paragraph Number Definition screen shows the Starting Paragraph Number of such a definition as 1, as 5.1 does; a number typed there starts the numbers at that number.
+
 **When you open a 5.1 file that WordPerfect 6 saved** (Save As, WordPerfect 5.1/5.2), the names of its fonts are read from the place where that program keeps them, and a `[Ftn Opt]` code stands at the top of a document with footnotes: WordPerfect 6 writes its footnote settings there.
 
 ### WordPerfect 6 files: what is read
@@ -341,7 +343,7 @@ A file of WordPerfect 6.0, 6.1 or 6.2 (and of the later versions, which use the 
 - **Columns and borders:** text columns (newspaper or parallel, the widths worked out from the margins) with their column breaks and column borders. Paragraph and page borders with the line style and colour of each side, the shadow of the border style, and the fill as a grey or as a shade of its colour.
 - **Drop caps** with their height in lines and their options (number of characters or the first word, how far they stand in the margin, wrap, appearance).
 - **Bookmarks** under their names (the QuickMark as a bookmark called QuickMark), and **hypertext links**: a jump to a bookmark in the same document points to that bookmark; a jump to another document names the file (and the bookmark in it).
-- **Styles** keep their names: a paragraph or character style becomes `[Style On]` … `[Style Off]`, an open style `[Open Style]`, and the style list of the document names them with their descriptions. The codes a style gives stand in the text itself, as 6.x wrote them out, so the document looks as it did; the styles in the list are empty and can be filled in. An **outline** comes in as a paragraph number definition (the numbers of its eight levels) with a paragraph number at every numbered paragraph.
+- **Styles** keep their names: a paragraph or character style becomes `[Style On]` … `[Style Off]`, an open style `[Open Style]`, and the style list of the document names them with their descriptions. The codes a style gives stand in the text itself, as 6.x wrote them out, so the document looks as it did; the styles in the list are empty and can be filled in. An **outline** comes in as a paragraph number definition (the numbers of its eight levels) with a paragraph number at every numbered paragraph; a new paragraph number set in the outline (`[Para Num Set]` in 6.x) comes in as the number the definition starts with.
 - **Counters** with their definitions (name, levels, numbering methods) and their codes (set, increase, decrease, method, display), for your own counters and for the five box counters.
 - **Merge:** merge codes as merge commands of 6.x, and what the file is for a merge (form, data text, data table).
 - **Document data:** the document summary (descriptive name, type, subject, author, typist, account, keywords, abstract), the redline method (all four) with its character, the initial font, and the document's initial codes, which become the initial format or stand as codes at the start of the text.
@@ -456,7 +458,10 @@ Besides text, attributes, fonts, margins, tabs, headers, footers, notes and tabl
 - **print colour** (Ctrl-F8, 5);
 - the **numbering of footnotes and endnotes**: numbers, letters or characters, the first number, and footnote numbers that start again on each page (RTF also footnotes right below the text). These settings hold for the whole document: the first `[Ftn Opt]` and `[End Opt]` code counts, and after opening they stand at the top;
 - **paragraph borders** with their grey fill, and the **page border** (in OpenDocument one border for the whole document, with its fill; in RTF without a fill);
-- **drop caps** (in OpenDocument always in the text, not in the margin).
+- **drop caps** (in OpenDocument always in the text, not in the margin);
+- **paragraph numbers and outlines**: every `[Par Num Def]` is written as a list (its eight levels with their numbers, letters or roman numerals, what stands before and behind the number, the first number), every numbered paragraph as an item of it on its level. LibreOffice shows them as its own numbered lists and goes on numbering when you add items. When an OpenDocument file is opened, its lists (bullets too) come in as `[Par Num Def]` and `[Par Num:Auto]` codes, with a tab for each level before the number and an indent behind it, so the document can be edited as an outline and saved in any other format with its numbers. In an RTF file that is opened, the numbers of a list come in as the text they show. An OpenDocument list that continues an earlier one (`text:continue-list`, `text:continue-numbering`) goes on counting, also behind another list. So does a list of a Word document that is taken up again behind another list, text or a table (its lower levels start again where Word starts them), and the lists a paragraph style of Word brings (numbered headings, List Bullet) come in with their numbers, as do the lists in its footnotes, endnotes, headers and footers.
+  The same holds for the part of a .docx that Word reads. What is no list item there is written as the text it shows, so nothing is lost: a number that stands behind text in its paragraph (`Article [Par Num]`), a second number in a paragraph, and the numbers in a footnote, endnote, header or footer. A definition that goes on counting (from a 5.1 file) becomes a list that starts with the number that comes next. Wherever the list written last would show another number than this program does (a number of a level above that the new list has not counted yet, a level that would start again in the wrong place, the number behind one written as text, an outline that skips a level), a further list begins in front of that number, starting with exactly the numbers it shows; so Word and LibreOffice show the numbers this program shows (checked in LibreOffice). An ordinary outline stays one list. A number of 65,535 or more that would need a list of its own is written as the text it shows.
+  Three things these programs count differently, and the numbers then differ when their files are opened here: an outline that **skips a level** in the middle of a list, or an OpenDocument list that begins two or more levels below its first (a third-level number right under a first-level one: LibreOffice counts the missing level as an item, so its next second-level number is one higher there than here; Word was not tried; files saved here do not depend on it); an OpenDocument item whose number is set to **0** (it comes in as 1: paragraph numbers start at 1); and numbers **above 100,000**, which are read as 100,000.
 
 Not kept: watermarks, the characters chosen for footnote marks (`*`, `*+`), the styles of note numbers, the separator line, the "continued" message, borders that are not on all four sides. This was checked with LibreOffice: it shows the colour, the note numbers, the borders and the drop cap of files saved here, and its own files come in with the same codes.
 
@@ -474,6 +479,7 @@ Choice **8** writes a WordPerfect 5.1 document, the format of WordPerfect 5.1 fo
 - headers, footers, footnotes and endnotes, with the footnote and endnote options, new note numbers and endnote placement;
 - tables: column widths, joined cells, the justification and attributes of cells and columns, decimal alignment, row heights, the table position, header rows, lines and shading;
 - text columns, graphics lines, graphics boxes with their text and captions, WPG pictures;
+- paragraph numbers and their definitions (`[Par Num]`, `[Par Num Def]`): the look of the eight levels, the number each level starts with, a definition that goes on counting. WordPerfect 5.1 shows the same numbers and counts on from them (checked in WordPerfect 5.1). A level of 5.1 has one character before its number and one behind it, and a level that hangs on the one before repeats that one whole: a list with a pattern 5.1 cannot hold (`Sec 1:`, `C1` with `1.1` below it; such lists come from Word and OpenDocument files) is written with its numbers as text, so the 5.1 file shows the right characters, and the list of what was not kept names it: `paragraph numbers of a list 5.1 cannot hold (written as text)`. The four formats of the Define screen are always held, with any starting number. Outline styles are written as the codes they contain, like other styles;
 - comments, date codes, merge codes of 5.1, Mark Text codes (index, lists, table of contents, cross-references);
 - overstrikes, with the attribute codes inside them (checked: WordPerfect 6.2 shows `[Ovrstk:[Subscpt On][Bold On].[Bold Off][Subscpt Off]H]` for the H with a dot below);
 - the document summary, the document initial codes and the password;
@@ -482,7 +488,6 @@ Choice **8** writes a WordPerfect 5.1 document, the format of WordPerfect 5.1 fo
 **Changed:**
 
 - **Styles** are written as the codes they contain. The style names are lost.
-- **Paragraph numbers** are written as plain text (`1.`, `a.`).
 - **Tracked changes**: inserted text is written as redline, deleted text as strikeout.
 - **Pictures** that are not WPG graphics (PNG, JPEG): the box and its caption are kept, with the file name. The picture itself is not in the file.
 - **Equations**: the equation text is kept. WordPerfect shows the equation after you edit it there.
@@ -494,7 +499,7 @@ Choice **8** writes a WordPerfect 5.1 document, the format of WordPerfect 5.1 fo
 
 - from WordPerfect 6: watermarks, hidden text, paragraph, page and column borders and border options, drop caps, first line indent, paragraph spacing, end of centring, the character of a dot leader, subdivided pages, delayed codes, double-sided printing, binding width, Center Pages for every page (Center Page of one page is kept), suppress for watermarks, the distance between header or footer and text, page numbering in letters or capital roman numerals, increasing and decreasing the page number, secondary page, chapter and volume numbers, POSTNET bar codes, counter settings, box styles and the borders, fills, shadows, round corners, caption and content options and position offsets of single boxes, brightness, contrast and fill of pictures, merge commands 5.1 does not have;
 - in tables: formulas and floating cells (the results stay), names of cells, locked and ignored cells, vertical alignment in cells, colours and styles of lines and fills, the default line, border and fill of a whole table, fixed column widths, margins of single rows;
-- hyperlinks and bookmarks (the text stays), spreadsheet links (the text stays), paragraph number and math definitions;
+- hyperlinks and bookmarks (the text stays), spreadsheet links (the text stays), math definitions;
 - the redline method and the merge file kind (form, data file or data table). The status line names both among the things not kept.
 
 After saving, the status line names what was not kept, for example `Saved LETTER.wp5 — not kept: hyperlinks (the text is kept) ×2`.

@@ -380,6 +380,19 @@ pub fn save_bytes(p: &Path, data: &[u8]) -> std::io::Result<()> {
 
 pub fn save(p: &Path, doc: &Document) -> std::io::Result<()> {
     let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let fmt = match ext.as_str() {
+        "wp5" | "wpd" | "wp6" if wp_version(p) == Some(5) => "wp5",
+        "wp5" | "wpd" | "wp6" => "wpd",
+        e => e,
+    };
+    save_format(p, doc, fmt)
+}
+
+/// Write `doc` to `p` in format `fmt` (an extension: `txt`, `bsw`, `rtf`,
+/// `odt`, `ott`, `fodt`, `html`, `md`, `wp5` (5.1), `wpd` (6), anything
+/// else Word), whatever `p` is called (`/saveto…`: the switch decides).
+pub fn save_format(p: &Path, doc: &Document, fmt: &str) -> std::io::Result<()> {
+    let ext = fmt.to_ascii_lowercase();
     // (formats without overstrike: a letter with its marks as the
     // character it makes, any other overstrike as its last character)
     let flat = matches!(ext.as_str(), "txt" | "asc" | "rtf" | "odt" | "ott" | "fodt" | "htm" | "html" | "md" | "markdown").then(|| crate::ovrstk::flat_doc(doc)).flatten();
@@ -400,10 +413,8 @@ pub fn save(p: &Path, doc: &Document) -> std::io::Result<()> {
         "fodt" => write_atomic(p, crate::odt::write_fodt(doc).as_bytes()),
         "htm" | "html" => write_atomic(p, crate::export::to_html(doc).as_bytes()),
         "md" | "markdown" => write_atomic(p, crate::fmt_md::write(doc).as_bytes()),
-        "wp5" | "wpd" | "wp6" => match wp_version(p) {
-            Some(5) => write_atomic(p, &crate::wp5w::write(doc)),
-            _ => write_atomic(p, &crate::fmt_wp6w::write(doc)),
-        },
+        "wp5" => write_atomic(p, &crate::wp5w::write(doc)),
+        "wpd" | "wp6" => write_atomic(p, &crate::fmt_wp6w::write(doc)),
         _ => match &doc.password {
             Some(pw) if !pw.is_empty() => write_atomic(p, &crate::agile::encrypt(&docx::write_docx(doc)?, pw)),
             _ => write_atomic(p, &docx::write_docx(doc)?),

@@ -46,6 +46,16 @@ fn setup() {
     let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
 }
 
+/// The tests that make and delete bar files in the shared test settings
+/// folder take turns: the Select list is read again at every key, and a
+/// bar another test makes or deletes meanwhile moves the one chosen (the
+/// 6.2 test then deleted "Test Bar 51" instead of "Test Bar B").
+static BAR_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn bar_files() -> std::sync::MutexGuard<'static, ()> {
+    BAR_FILES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn bar(labels: &[&str]) -> Vec<Button> {
     labels.iter().map(|l| Button { label: l.to_string(), act: Act::Feature(Func::Bold) }).collect()
 }
@@ -150,6 +160,7 @@ fn a_long_bar_scrolls_with_arrows() {
 #[test]
 fn select_create_edit_and_use_a_bar_in_the_6_2_interface() {
     setup();
+    let _turn = bar_files();
     for n in ["Test Bar A", "Test Bar B", "Standard (own)"] {
         let _ = std::fs::remove_file(file(n));
     }
@@ -277,13 +288,14 @@ fn select_create_edit_and_use_a_bar_in_the_6_2_interface() {
 #[test]
 fn the_5_1_interface_has_it_as_an_extra() {
     setup();
+    let _turn = bar_files();
     let _ = std::fs::remove_file(file("Test Bar 51"));
     let mut wp = Wp::new(80, 25);
-    // Setup, Display, T Button Bar Setup
+    // Setup, Display, P Button Bar Setup (T is 3 Text Screen Type, issue 42)
     wp.input(Input::Func(Func::Setup));
     keys(&mut wp, "2");
-    assert!(screen(&wp).contains("T - Button Bar Setup"), "{}", screen(&wp).replace("  ", ""));
-    keys(&mut wp, "t");
+    assert!(screen(&wp).contains("P - Button Bar Setup"), "{}", screen(&wp).replace("  ", ""));
+    keys(&mut wp, "p");
     assert!(screen(&wp).contains("Button Bar: 1 Edit; 2 Select; 3 Options"), "{}", screen(&wp));
     keys(&mut wp, "2");
     let s = screen(&wp);
@@ -301,7 +313,7 @@ fn the_5_1_interface_has_it_as_an_extra() {
     assert!(lines(&wp)[0].starts_with("  Spell "), "{}", lines(&wp)[0]);
     // Options: the position on the menu line
     wp.input(Input::Func(Func::Setup));
-    keys(&mut wp, "2t3");
+    keys(&mut wp, "2p3");
     assert!(screen(&wp).contains("Button Bar Position: 1 Top; 2 Bottom; 3 Left Side; 4 Right Side"), "{}", screen(&wp));
     keys(&mut wp, "4");
     assert_eq!(wp.settings.bars.pos, Pos::Right);

@@ -304,6 +304,9 @@ const PUNCT: [&str; 27] = [":=", "<>", "<=", ">=", "<<", ">>", "(", ")", ";", ",
 /// Source text → tokens with their line numbers (from 1).
 pub fn lex(src: &str) -> Result<Vec<(Tok, u32)>, (u32, String)> {
     let c: Vec<char> = src.chars().collect();
+    // (the last curly quotation mark: a text a curly mark opens after it
+    // may end at a straight one)
+    let last_curly = c.iter().rposition(|&x| x == '\u{201c}' || x == '\u{201d}');
     let mut out = Vec::new();
     let (mut i, mut line) = (0usize, 1u32);
     while i < c.len() {
@@ -318,14 +321,23 @@ pub fn lex(src: &str) -> Result<Vec<(Tok, u32)>, (u32, String)> {
                 i += 1;
             }
         } else if ch == '\u{201c}' || ch == '\u{201d}' {
-            // typographic quotation marks delimit a text too (6.2 plays such macros)
+            // typographic quotation marks delimit a text too (6.2 plays such
+            // macros): it ends at the next curly mark, as it always did;
+            // only where no curly mark follows at all does a straight one
+            // end it: `Type(“2")` is what typing with smart quotes and
+            // regular quotes behind numbers makes
             let start = line;
             let mut s = String::new();
             i += 1;
+            let straight_ends = last_curly.is_none_or(|k| k < i);
             loop {
                 match c.get(i) {
                     None => return Err((start, "A text has no closing quotation mark".into())),
                     Some('\u{201c}') | Some('\u{201d}') => {
+                        i += 1;
+                        break;
+                    }
+                    Some('"') if straight_ends => {
                         i += 1;
                         break;
                     }
@@ -1372,7 +1384,7 @@ pub fn known_command(name: &str) -> bool {
 pub fn compile(src: &str, loader: &dyn Fn(&str) -> Option<String>) -> Result<Program, Vec<CompileError>> {
     let t = match lex(src) {
         Ok(t) => t,
-        Err((line, msg)) => return Err(vec![CompileError { line, msg }]),
+        Err((line, msg)) => return Err(curly_hint(src, vec![CompileError { line, msg }])),
     };
     let mut c = Compiler { t, i: 0, p: Program::default(), errs: vec![], blocks: vec![], scope: 0, main_scope: 0, tmp: 0, used: vec![], loader, used_files: vec![] };
     c.p.parent.push(0);
@@ -1405,8 +1417,29 @@ pub fn compile(src: &str, loader: &dyn Fn(&str) -> Option<String>) -> Result<Pro
         Ok(c.p)
     } else {
         c.errs.sort_by_key(|e| e.line);
-        Err(c.errs)
+        Err(curly_hint(src, c.errs))
     }
+}
+
+/// An error on a line where a curly quotation mark (“ ” „) stands beside
+/// a straight one (a text copied from a page or a mail, `Type(“2")`): the
+/// message says so plainly.  (A text between two curly marks is a text,
+/// as 6.2 plays it; one curly and one straight mark are not a pair.)
+pub fn curly_hint(src: &str, mut errs: Vec<CompileError>) -> Vec<CompileError> {
+    let lines: Vec<&str> = src.split(['\n', HRT_IN_TEXT]).collect();
+    let curly = |l: &str| l.contains(['\u{201c}', '\u{201d}', '\u{201e}']);
+    for e in errs.iter_mut() {
+        let k = (e.line as usize).saturating_sub(1);
+        let here = lines.get(k).copied().unwrap_or("");
+        // (a text with no closing mark is counted from its start; the
+        // curly mark may be on the line before the one named)
+        let near = [Some(here), k.checked_sub(1).and_then(|j| lines.get(j).copied())];
+        if near.iter().flatten().any(|l| curly(l) && (l.contains('"') || l.matches(['\u{201c}', '\u{201d}', '\u{201e}']).count() % 2 == 1)) {
+            // (first: the list of errors cuts a long line at its end)
+            e.msg = format!("Curly quote: type a straight \" -- {}", e.msg);
+        }
+    }
+    errs
 }
 
 // ================================================================== files

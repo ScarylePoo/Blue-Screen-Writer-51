@@ -2,7 +2,7 @@
 
 This page covers the look of your text: fonts and attributes (**Ctrl-F8**), all the **Shift-F8** Format menus, and the alignment keys (Center, Flush Right, Indent, Tab Align) and dates.
 
-Every formatting change inserts a code into the text. You can see and delete these codes in [Reveal Codes](Reveal-Codes). A format code works from where it is to the next code of the same kind, so put it where the change should start. Whether the code stays at the cursor or moves to the start of the paragraph or page is set by the Work Like row **A** Auto Code Placement; see [Setup](Setup#l-work-like).
+Every formatting change inserts a code into the text. You can see and delete these codes in [Reveal Codes](Reveal-Codes). A format code works from where it is to the next code of the same kind, so put it where the change should start. Whether the code stays at the cursor or moves to the start of the paragraph or page is set by the Work Like row **A** Auto Code Placement; see [Setup](Setup#o-work-like).
 
 The keys on this page are those of the 5.1 interface. Where the 6.2 interface differs, its keys are given as *6.2 interface: …*; the complete list is in [The 6.2 Interface](The-6.2-Interface).
 
@@ -59,7 +59,7 @@ Ends all attributes and sizes at the cursor: the text you type next is plain.
 
 Shows the list of all TrueType and OpenType fonts installed on the computer (Times New Roman, Arial, Garamond and so on). The font in use has a `*`. Fonts you hid in [Font Setup](#font-setup) are not in the list.
 
-1. Move to a font with the arrow keys or the mouse (or press **N** and type the start of its name; **Enter** or an arrow key ends the name search, as in 5.1; other letters do nothing in this list, as in 5.1 — in the 6.2 interface typing a name searches at once). The list opens with the font in use on its last row, and the cursor stands at the start of the chosen row. A double click on a name takes it.
+1. Move to a font with the arrow keys or the mouse (or press **N** and type the start of its name; **Enter** or an arrow key ends the name search, as in 5.1; other letters do nothing in this list, as in 5.1 — in the 6.2 interface typing a name searches at once). The list opens with the font in use on its last row, and the cursor stands at the start of the chosen row. As in 5.1, **Home**, **Home**, **Up** / **Down** goes to the first / last font, **Home**, **Up** / **Down** to the first / last font on the screen and, pressed again, a screen further. A double click on a name takes it.
 2. Press **1** (Select) or **Enter**.
 3. Type the size in points at `Point size:` and press **Enter** or **F7**. The cursor stands on the first digit of the size in use, and the first character typed replaces the whole size; after **Backspace**, **Del** or an arrow key, what you type is put in at the cursor (as in 5.1: **Backspace** then **4** makes 412 of 12, **Del** makes 2). Something that is not a number, or a size above 999, goes back to the list with nothing changed. The list of fonts stays on the screen while the size is asked, as in 5.1; after **Enter** you are back where you came from (the document, Format: Document or Setup). **Esc** (Cancel) at `Point size:` goes back to the list, and nothing is changed. From Format: Document the list is titled *Document: Initial Font*.
 
@@ -304,7 +304,7 @@ Press **Shift-F5** (Date/Outline):
 
 - **1 Date Text** types today's date as ordinary text.
 - **2 Date Code** inserts a code **[Date:…]** that always shows the current date (on screen and when printed).
-- **3 Date Format** chooses how dates look. Type a pattern with these numbers:
+- **3 Date Format** chooses how dates look. As in 5.1 a full screen lists the characters with examples, and the pattern is typed on the bottom line (`Date format:`); **Enter** or **F7** takes it and goes back to the Shift-F5 menu. The characters:
 
 | Character | Meaning |
 |---|---|
@@ -318,10 +318,9 @@ Press **Shift-F5** (Date/Outline):
 | 8 | Hour (12-hour clock) |
 | 9 | Minute |
 | 0 | am / pm |
-| % | Before a number: with a leading zero (%1 gives 05) |
-| $ | Before a word: abbreviated to three letters ($3 gives Jan) |
+| %, $ | In front of 1 to 9: a number below 10 gets a leading zero (`%`) or space (`$`): `%1` gives 05, `$1` gives " 5"; a month or weekday is shortened to three letters by either one: `%3` and `$3` give Jan |
 
-Other characters are typed as they are. Examples: `3 1, 4` gives *November 12, 2026* (the standard); `1. 3 4` gives *12. November 2026*; `%1.%2.4` gives *12.11.2026*.
+Other characters are typed as they are (also a `%` or `$` that is not in front of 1 to 9). Examples: `3 1, 4` gives *November 12, 2026* (the standard); `1. 3 4` gives *12. November 2026*; `%1.%2.4` gives *12.11.2026*.
 
 Month and day names are in English, or in German when chosen in **Shift-F1**, **4** Initial Settings, **3** Date Language, or when the text has a German language code (Shift-F8, 4, 4).
 
@@ -381,7 +380,7 @@ The new setting is inserted as a code at the cursor position.
 |---|---|
 | **1 Hyphenation** | Yes switches automatic hyphenation on from here. Long words at the end of a line are then divided according to the language's hyphenation rules. See also "Prompt for Hyphenation" in [Setup](Setup). |
 | **2 Hyphenation Zone** | Left and right zone in per cent of the line width (standard 10% and 4%). A smaller zone means more hyphenation. |
-| **3 Justification** | 1 Left, 2 Center, 3 Right, 4 Full (both margins straight; as in 5.1, the spaces of a line may shrink down to the compression limit of *Word Spacing Justification Limits*, 60% unless set otherwise, to take in one more word), 5 Full, All Lines (from WordPerfect 6; see [Full, All Lines](#full-all-lines) below). A new document starts with Full, as in 5.1, or with Left, as in 6.2: the Work Like row **N** New Documents Start with decides ([Setup](Setup#l-work-like)). |
+| **3 Justification** | 1 Left, 2 Center, 3 Right, 4 Full (both margins straight; as in 5.1, the spaces of a line may shrink down to the compression limit of *Word Spacing Justification Limits*, 60% unless set otherwise, to take in one more word), 5 Full, All Lines (from WordPerfect 6; see [Full, All Lines](#full-all-lines) below). A new document starts with Full, as in 5.1, or with Left, as in 6.2: the Work Like row **N** New Documents Start with decides ([Setup](Setup#o-work-like)). |
 | **4 Line Height** | 1 Auto (follows the font size) or 2 Fixed (type a height, for example 0.25"). |
 | **5 Line Numbering** | Numbers the lines in the left margin, for legal and translation work. Answer Y, then set: 1 Count Blank Lines, 2 Number Every n Lines, 3 Position of Number from Left Edge, 4 Starting Number, 5 Restart Numbering on Each Page. Press F7 when done. Answer N to switch it off from here. |
 

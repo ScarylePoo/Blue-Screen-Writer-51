@@ -292,6 +292,9 @@ fn open_at(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, note_label: Opt
     } else {
         share(&wp.ed_ref().doc, &mut d);
     }
+    // (what a header, footer or note starts with where it prints: every
+    // way of opening one comes through here)
+    d.nest_start = start_of(wp, title, kind, &els);
     let orig = els.clone();
     d.els = els;
     let note = note_label.is_some();
@@ -321,7 +324,49 @@ pub fn open_note(wp: &mut Wp, kind: NoteKind, at: usize, n: u32, els: Vec<El>, o
     let (shown, cursor) = crate::notes::for_editing(&o, &els);
     let title = if kind == NoteKind::Foot { "Footnote" } else { "Endnote" };
     let label = o.label(n);
+    let start = crate::layout::start_at(&wp.ed_ref().doc, at, false);
     open_at(wp, title, shown, false, Some(label), cursor, SubKind::Note, move |wp, els| on_done(wp, crate::notes::after_editing(&o, els)));
+    starts_with(wp, start);
+}
+
+/// The text just opened starts with `codes` on its editing screen, as it
+/// prints (`layout::Starts`: a header of 5.1 has the margins, font and
+/// tab settings in force where its code stands).
+/// (`open_at` finds them itself, `start_of`; a caller that knows the
+/// place of the code exactly names them with this.)
+pub(crate) fn starts_with(wp: &mut Wp, codes: Vec<El>) {
+    if wp.ed_ref().doc.nest_start != codes {
+        let e = wp.ed();
+        e.doc.nest_start = codes;
+        e.relayout();
+    }
+}
+
+/// What the text about to be opened starts with on its editing screen
+/// (`layout::start_at`): for a header, a footer or a note, the place of
+/// its code in the document in front, which is the code with this very
+/// text nearest to the cursor, or the cursor for a new one.  Nothing for
+/// a watermark and for every other kind of text.
+fn start_of(wp: &Wp, title: &str, kind: SubKind, els: &[El]) -> Vec<El> {
+    let header = match kind {
+        SubKind::Note => false,
+        SubKind::HeadFoot if !title.starts_with("Watermark") => true,
+        _ => return vec![],
+    };
+    let e = wp.ed_ref();
+    let own = |x: &El| match x {
+        El::Code(Code::Note { els: v, .. }) => !header && v == els,
+        El::Code(Code::HeadFoot { which, els: v, .. }) => header && *which < crate::doc::HF_WATERMARK && v == els,
+        _ => false,
+    };
+    let at = e.doc.els.iter().enumerate().filter(|(_, x)| own(x)).map(|x| x.0).min_by_key(|i| (i + 1).abs_diff(e.cursor)).unwrap_or(e.cursor);
+    crate::layout::start_at(&e.doc, at, header)
+}
+
+/// `layout::start_at` for header or footer `which` whose code is, or goes
+/// in, at element `at` of the document in front (a watermark: nothing).
+pub(crate) fn hf_start(wp: &Wp, which: u8, at: usize) -> Vec<El> {
+    if which >= crate::doc::HF_WATERMARK { vec![] } else { crate::layout::start_at(&wp.ed_ref().doc, at, true) }
 }
 
 /// The codes of a paired style (an empty `[Comment]` stands for the
@@ -402,6 +447,12 @@ impl Screen for SubEdit {
             }
             // In a note Ctrl-F7, Footnote or Endnote puts the note's number
             // back in (`[Note Num]`); notes in notes are not allowed.
+            // (5.1: at once, without a menu, measured)
+            Input::Func(Func::Footnote) if self.note && !crate::dlg::on() => {
+                wp.ed().insert_code(Code::Unknown { name: crate::notes::NUM_NAME.into(), data: vec![] });
+                wp.after_edit();
+                Outcome::Keep
+            }
             Input::Func(Func::Footnote) if self.note => {
                 wp.push(
                     MenuLine::new(&["~Footnote", "~Endnote"], |wp, k| {
@@ -454,7 +505,9 @@ impl Screen for SubEdit {
                 wp.flash(if self.suspendable() { crate::ui::SUB_EDITOR_OPEN } else { SCREEN_OPEN });
                 Outcome::Keep
             }
-            Input::Func(Func::Footnote) | Input::Func(Func::Switch) => Outcome::Keep,
+            Input::Func(Func::Footnote) => Outcome::Keep,
+            // (Switch with a block on: 1 Uppercase; 2 Lowercase, as in the
+            // text of the document)
             other => {
                 edit_key(wp, other.clone(), self.suspendable(), matches!(self.kind, SubKind::Style | SubKind::Initial));
                 Outcome::Keep
@@ -640,6 +693,7 @@ pub fn headfoot_menu(which_base: u8) -> Box<dyn Screen> {
                     };
                     // (5.1 leaves the cursor right behind the code it edited)
                     wp.ed().cursor = idx + 1;
+                    let start = hf_start(wp, which, idx);
                     open_kind(wp, name, SubKind::HeadFoot, els, false, move |wp, els| {
                         let e = wp.ed();
                         if let Some(El::Code(Code::HeadFoot { els: old, .. })) = e.doc.els.get_mut(idx) {
@@ -649,13 +703,16 @@ pub fn headfoot_menu(which_base: u8) -> Box<dyn Screen> {
                         }
                         back_from_headfoot(wp);
                     });
+                    starts_with(wp, start);
                     return None;
                 }
             };
+            let start = hf_start(wp, which, wp.ed_ref().cursor);
             open_kind(wp, name, SubKind::HeadFoot, vec![], false, move |wp, els| {
                 wp.ed().insert_code(Code::HeadFoot { which, occ, els });
                 back_from_headfoot(wp);
             });
+            starts_with(wp, start);
             None
         })
         .title62(name)

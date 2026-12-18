@@ -4,7 +4,7 @@
 
 The keys on this page are those of the 5.1 interface. Where the 6.2 interface differs, its keys are given as *6.2 interface: …*; the complete list is in [The 6.2 Interface](The-6.2-Interface).
 
-This page shows the Setup menus of the 5.1 interface. The choices marked *From WordPerfect 6* are the extras: they have letters, not numbers, and item **X** of Display hides them. In the 6.2 interface Setup is a box with other numbers: **1** Mouse, **2** Display, **3** Environment, **4** Keyboard Layout, **5** Location of Files, **6** Color Printing Palette, **I** Initial Settings, **W** Windows: open .docx/.wpd… files, **O** Work Like (**L** is Location of Files there, as in 6.2). Every setting on this page is there too; each section below gives its 6.2 keys. The two settings that decide how the program presents itself, **I** Interface and **X** Extras, are explained in [Two Interfaces, One Program](Two-Interfaces-One-Program).
+This page shows the Setup menus of the 5.1 interface. The choices marked *From WordPerfect 6* are the extras: they have letters, not numbers, and item **X** of Display hides them. In the 6.2 interface Setup is a box with other numbers: **1** Mouse, **2** Display, **3** Environment, **4** Keyboard Layout, **5** Location of Files, **6** Color Printing Palette, **I** Initial Settings, **W** Windows: open .docx/.wpd… files, **O** Work Like (**L** is Location of Files, as in 6.2 and in the 5.1 interface). Every setting on this page is there too; each section below gives its 6.2 keys. The two settings that decide how the program presents itself, **I** Interface and **X** Extras, are explained in [Two Interfaces, One Program](Two-Interfaces-One-Program).
 
 How the Setup screens work: press the number (or highlighted letter) of an item. For choices press the number shown at the bottom; for values type the value and press **Enter**. **Esc**, **Enter** or **0** go back one screen; **F7** returns to the document.
 
@@ -20,7 +20,7 @@ Setup
      5 - Keyboard Layout                         ALTRNAT (built in)
      6 - Location of Files
      7 - Windows: open .docx/.wpd… files         with Blue Screen Writer 51
-     L - Work Like                               WordPerfect 5.1
+     O - Work Like                               WordPerfect 5.1
 ```
 
 ## 1 Mouse
@@ -49,15 +49,15 @@ Setup
 | **B Button Bar** | Yes: a row of buttons for the mouse under the menu bar. *From WordPerfect 6.* See [Screen Views and Bars](Screen-Views-and-Bars). | No |
 | **H Horizontal Scroll Bar** | Yes: a scroll bar on the row above the status line shows which part of the width of the page is on the screen; a click or a drag on it moves the view. *From WordPerfect 6.* | No |
 | **I Interface** | 1 5.1 menus; 2 6.2 dialog boxes. With 2, the menus appear as boxes over the document, laid out and numbered as in WordPerfect 6.2, and the menu bar with the ten menus of 6.2 is always shown. The function keys stay the same. To come back, press the same keys: Shift-F1, 2, I, 1. See [For WordPerfect 6 Users](For-WordPerfect-6-Users) and [The 6.2 Interface](The-6.2-Interface). | 5.1 menus |
-| **M Window Margin** | 1 None; 2 Small; 3 Medium; 4 Large: room between the text and the edge of the window, in the colour of the text screen, so the menu title on the top line and the menu on the bottom line do not touch the window frame. The margin grows with the letters (zoom, screen size, the scaling of Windows). Classic 80 columns stays 80x25; with Automatic the letters get a little smaller; with a fixed zoom the screen may have a column or a line fewer. *Not in 5.1 or 6.2.* | Small |
+| **G Window Margin** (before version 2.0.11: M, now 4 Menu Options alone) | 1 None; 2 Small; 3 Medium; 4 Large: room between the text and the edge of the window, in the colour of the text screen, so the menu title on the top line and the menu on the bottom line do not touch the window frame. The margin grows with the letters (zoom, screen size, the scaling of Windows). Classic 80 columns stays 80x25; with Automatic the letters get a little smaller; with a fixed zoom the screen may have a column or a line fewer. *Not in 5.1 or 6.2.* | Small |
 | **N Ribbon** | Yes: a row under the menu bar shows the justification, font and size at the cursor, and Styles and Columns. A click on a field opens the menu that sets it. *From WordPerfect 6.* | No |
 | **O Outline Bar** | Yes: a row of buttons for outline editing under the other bars (see [Styles and Outlines](Styles-and-Outlines)). *From WordPerfect 6.* | No |
 | **R Hard Return and Space Display Characters** | Opens a small menu with **H** Hard Return Character and **S** Space Character. Hard return: type one character, for example `¶` (Ctrl-V composes one; with the Ctrl-letter keys of 6.2 it is Ctrl-W). It is shown on the edit screen wherever a hard return ends a line. It is not printed. Empty: nothing is shown. Space: one character, for example `·`, shown in place of every space on the edit screen. Neither is printed. | Empty |
-| **T Button Bar Setup** | 1 Edit the bar in use; 2 Select, make, delete or rename a bar; 3 Options: where the bar stands (top, bottom, left or right side). *From WordPerfect 6.* See [Screen Views and Bars](Screen-Views-and-Bars#button-bar). | Standard, top |
+| **P Button Bar Setup** (before version 2.0.11: T, now 3 Text Screen Type alone) | 1 Edit the bar in use; 2 Select, make, delete or rename a bar; 3 Options: where the bar stands (top, bottom, left or right side). *From WordPerfect 6.* See [Screen Views and Bars](Screen-Views-and-Bars#button-bar). | Standard, top |
 | **U Ruler on Top** | Yes: the tab ruler (tab stops and margins, as in Reveal Codes) stays in the first line of the document window. *From WordPerfect 6.* | No |
 | **V Vertical Scroll Bar** | Yes: a scroll bar in the last column shows where the cursor is in the document; a click on it goes there. *From WordPerfect 6.* | No |
 | **W Framed Window** | Yes: the current document is shown in a frame that can be moved and sized; No: it fills the screen. Not kept in `settings.txt`. *From WordPerfect 6.* See [Screen Views and Bars](Screen-Views-and-Bars). | No |
-| **X WordPerfect 6 Extras** | 1 Shown: the 5.1 menus carry extra choices on letters for the features that come from WordPerfect 6 (for example W Watermarks and E Envelope on Format: Page). 2 Hidden: these choices are left out, and the 5.1 menus look as in 5.1. Hidden also takes U, B, T, N, V, H, W, O, M and A out of this menu, 5 Color Schemes out of 1 Colors, G, D, L, R and O out of Environment, F Initial Font out of Initial Settings, and T, G and the Shared Library Filename out of Location of Files. Bars that are on stay on. The features are still there through the 6.2 interface, through the menu bar, and through keys of their own such as Shift with the cursor keys or Ctrl-Q. See [Two Interfaces, One Program](Two-Interfaces-One-Program). | Shown |
+| **X WordPerfect 6 Extras** | 1 Shown: the 5.1 menus carry extra choices on letters for the features that come from WordPerfect 6 (for example W Watermarks and E Envelope on Format: Page). 2 Hidden: these choices are left out, and the 5.1 menus look as in 5.1. Hidden also takes U, B, P, N, V, H, W, O, G and A out of this menu, 5 Color Schemes out of 1 Colors, G, D, L, R and O out of Environment, F Initial Font out of Initial Settings, and T, G and the Shared Library Filename out of Location of Files. Bars that are on stay on. The features are still there through the 6.2 interface, through the menu bar, and through keys of their own such as Shift with the cursor keys or Ctrl-Q. See [Two Interfaces, One Program](Two-Interfaces-One-Program). | Shown |
 
 The items stand in this order on the screen. Kept in `settings.txt`: `ruler`, `button_bar`, `ribbon`, `scroll_bar` (vertical), `hscroll_bar`, `outline_bar`, `filename_on_status`, `comments_display` (each `yes` or `no`), `reveal_rows`, `show_extras=yes` or `no`, `interface=51` or `62`, `window_margin` (pixels for letters 18 pixels high: None 0, Small 4, Medium 8, Large 14; any number up to 40; 0 is the look of earlier versions), `window_start=normal`, `maximized` or `full`. The zoom of the text screen (Ctrl + =, Ctrl + Shift + minus, Ctrl + 0, or Screen Size) is kept as `zoom_px`, the height of a line in pixels (0 = automatic) with `screen_mode=fit`; the number of lines then follows from the height of the window. `rows` (Text Screen Type) only counts with `screen_mode=classic`.
 
@@ -70,7 +70,7 @@ The items stand in this order on the screen. Kept in `settings.txt`: `ruler`, `b
 | **3**, **2** Display Characters | **H** Hard Return Character, **S** Space Character |
 | **3**, **4** Window Options | **1** Framed Window, **3** Hor. Scroll Bar, **5** Vert. Scroll Bar, **6** Ruler, **7** Display Comments, **8** Status Line: Filename, Font or Nothing, as in 6.2 (Font shows the font in force at the cursor, for example `Courier New 12pt`; kept as `status_font`. Filename, the default, shows the font too as long as the document has no name, as 6.2 does. The 5.1 interface keeps its own Filename on the Status Line.) |
 | **3**, **5** and **3**, **6** | Reveal Codes: **2** Window Percentage, the part of the screen the Reveal Codes window takes, as 6.2 gives it (`40` = the 10 lines of 5.1 on a screen of 25; typed in place, Up and Down change it by one; as in 6.2 from 5 to 95, less is taken as 5 and more as 95; kept as typed (`reveal_pct`) and in lines of a 25-line screen for 5.1's setting (`reveal_rows`), which, set in the 5.1 interface, takes over again); Zoom (the Screen Size of 5.1, also **4** in Display) |
-| **3**, **7** | Window Margin (not in 6.2) |
+| **7** | Window Margin (not in 6.2) |
 | **6** | Window at Start (not in 6.2) |
 | **5** Interface | as in 5.1 |
 
@@ -147,10 +147,10 @@ These are the options of the menus and the menu bar of the 5.1 interface. They a
 |---|---|---|
 | **1 Menu Letter Display** | How the highlighted letters in menus are shown: 1 Bold, 2 Underline, 3 Reverse, 4 Normal | Bold |
 | **7 Menu Bar Separator Line** | Yes / No: a line below the menu bar when it stays visible | No |
-| **4 Alt Key Selects Pull-Down Menu** | Yes: pressing the Alt key alone and letting it go opens the menu bar | No |
+| **4 Alt Key Selects Pull-Down Menu** | Yes: pressing the Alt key alone and letting it go opens the menu bar, and again closes it (Alt with another key, AltGr or Alt-Tab does not) | No |
 | **8 Menu Bar Remains Visible** | Yes / No: the pull-down menu bar (File, Edit, Search, Layout, Mark, Tools, Font, Graphics, Help) stays at the top of the screen | No |
 
-The items stand in this order on the screen, as in WordPerfect 5.1. **Alt-=** or the right mouse button shows the menu bar at any time (the right button only while Work Like row R is set to 5.1, see [Work Like](#l-work-like)).
+The items stand in this order on the screen, as in WordPerfect 5.1. **Alt-=** or the right mouse button shows the menu bar at any time (the right button only while Work Like row R is set to 5.1, see [Work Like](#o-work-like)).
 
 In the 6.2 interface the menu bar stays on the top row unless **Shift-F1**, **2**, **S**, **1**, **1** Pull-Down Menus is set to No (also **View**, **Pull-Down Menus**). **2** Alt Key Activates Menus in the same box is the same setting as **4** above.
 
@@ -168,7 +168,7 @@ In the 6.2 interface the menu bar stays on the top row unless **Shift-F1**, **2*
 | **F Default Save Format** | The format of a document saved without an extension: 1 Word (.docx), 2 WordPerfect 5.1 (.wp5), 3 WordPerfect 6 (.wpd), 4 OpenDocument (.odt), 5 RTF, 6 Text, 7 Markdown. See [Files and Formats](Files-and-Formats). Standard: Word. |
 | **G Language** | *From WordPerfect 6.* The language of text that has no Language code: the Speller, the Thesaurus and hyphenation use it. It is the same choice as the language in the Speller. A Language code in a document (Shift-F8, 4, 4) still wins. A new installation starts with the language of your system if its dictionary is installed (German on a German system), else with US English. |
 | **L Leave Block On After Formatting** | *From WordPerfect 6.* No (as in 5.1): Block goes off after you format the blocked text. Yes (as in WordPerfect 6.2): Block stays on, so you can give the same text a second attribute, for example Bold and then Small Caps. The next cursor movement turns Block off. |
-| **O Formula Order in Tables** | *From WordPerfect 6.* 1 Left to right (5.1): 1+2*2 = 6; 2 Multiplication first (6.x): 1+2*2 = 5. The same setting as row **F** of [Work Like](#l-work-like), where it is explained. |
+| **O Formula Order in Tables** | *From WordPerfect 6.* 1 Left to right (5.1): 1+2*2 = 6; 2 Multiplication first (6.x): 1+2*2 = 5. The same setting as row **F** of [Work Like](#o-work-like), where it is explained. |
 | **R Typing Replaces Blocked Text** | *From WordPerfect 6.* No (as in 5.1): a character typed with Block on extends the block to that character. Yes (as in 6.2): what you type replaces the blocked text. The replaced text can be brought back with Undelete or Ctrl-Z. |
 | **T Typing Aids** | Smart quotes, spell check as you type, autocorrect. See below. |
 
@@ -188,7 +188,7 @@ The items stand on the screen in this order: 1, 2, T, 7, 8, 3, G, D, L, R, O, F,
 
 A drop-down opens in place: the arrow keys or the first letter move, **Enter** chooses, **Esc** closes it. **Tab** and the arrow keys move between the items and the buttons; **Enter** or **Space** works the one marked, a click works too. **A** Allow Undo, **F** Format Document for Default Printer on Open, **W** WP 5.1 Cursor Movement and **O** Allow Duplicate Codes are in the box as in 6.2 but dim: the program always undoes, has no printer to format for, and keeps one way of moving the cursor and of placing codes. **OK** (Enter, F7) keeps what you changed, **Cancel** (Esc) puts every setting of the box back as it was when the box opened.
 
-**T** Auto Code Placement (Yes or No) is the same setting as row **A** of [Work Like](#l-work-like), where it is explained.
+**T** Auto Code Placement (Yes or No) is the same setting as row **A** of [Work Like](#o-work-like), where it is explained.
 
 ### Delimited Text Options (Shift-F1, 3, D)
 
@@ -257,7 +257,7 @@ Whatever the setting, you can always type a value with its own unit, for example
 
 | Item | What it does | Standard |
 |---|---|---|
-| **2 Date Format** | The pattern for Shift-F5 Date. The bottom line explains the numbers: 1 Day, 2 Month, 3 Month name, 4 Year, 5 Year (2 digits), 6 Weekday, 7 Hour (24), 8 Hour (12), 9 Minute, 0 am/pm. See [Formatting](Formatting). | `3 1, 4` |
+| **2 Date Format** | The pattern for Shift-F5 Date (Shift-F5, 3 shows a full screen that explains the characters). The bottom line explains the numbers: 1 Day, 2 Month, 3 Month name, 4 Year, 5 Year (2 digits), 6 Weekday, 7 Hour (24), 8 Hour (12), 9 Minute, 0 am/pm. See [Formatting](Formatting). | `3 1, 4` |
 | **3 Date Language** | 1 English or 2 Deutsch month and day names. | English |
 | **5 Initial Codes** | Opens an editing screen (with Reveal Codes) for codes that every **new** document starts with, for example your usual margins, font, justification or footnote options (**Ctrl-F7**, **1**, **4**). Press F7 when done: you are back in *Setup: Initial Settings*. These codes are no part of the document on the screen: editing them does not mark it as changed. | none |
 | **6 Repeat Value** | How many times F3 (Repeat) repeats a key when you do not type a number. | 8 |
@@ -274,6 +274,8 @@ Opens the list of `.WPK` keyboard files: select, create, edit or map keyboards, 
 ## 6 Location of Files
 
 *6.2 interface: **Shift-F1**, **5** Location of Files, with the numbers of 6.2: **1** Backup Files, **2** Macros/Keyboards/Button Bar... (a box with the Personal and the Shared Path), **3** Writing Tools... (the Grammar Checker), **4** Printer Files (dim), **5** Style Files... (the Directory and the Library Filenames), **6** Graphics Files (dim), **7** Documents, **8** Spreadsheet Files (dim), **9** QuickFinder Files... (the Personal and the Shared path of the QuickFinder indexes, see [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates)), **T** Template Files, **R** WP.DRS File and *.WFW Files (dim), **F** Graphics Fonts Data Files (dim), and **S** Settings Folder (opens it). **OK** keeps what you changed, **Cancel** puts it back.*
+
+*Typing a path (both interfaces): the path as it is shown is replaced by the first key you type (in 6.2 Backspace empties it); **End**, **Home** or an arrow key first keeps it, and you type or delete inside it (**Del** too), for example **End** and `\Letters` for a sub-folder. A path may be relative (to the current folder), start with `~` (your home folder), end in a separator, contain spaces or stand in quotation marks. A folder that is not there: in the 6.2 interface the program asks **Create Directory …?** and makes it (as 6.2 does); in the 5.1 interface the message line says it is not found and the old path stays.*
 
 A path too long for the screen loses its middle, for example `C:\…\Letters\Outgoing`. Its end, the folder or file name, stays visible.
 
@@ -300,7 +302,7 @@ A folder that does not exist is refused with `ERROR: Directory not found` and th
 
 See [Installation and Starting](Installation-and-Starting).
 
-## L Work Like
+## O Work Like
 
 *Blue Screen Writer 51's own.*
 
@@ -308,10 +310,10 @@ To start the program like 5.1 or like 6.2 for one session, without changing thes
 
 | Interface | Keys |
 |---|---|
-| 5.1 | **Shift-F1**, **L** Work Like |
+| 5.1 | **Shift-F1**, **O** Work Like |
 | 6.2 | **Shift-F1**, **O** Work Like |
 
-In the 6.2 interface **L** opens Location of Files, as in 6.2, so Work Like is **O** there (the letter marked in its name). It is also on the menu bar: **File**, **Setup**, **Work Like**.
+**L** opens 6 Location of Files, as in 5.1 and 6.2, so Work Like is **O** (the letter marked in its name; before version 2.0.11 it was **L** in the 5.1 interface). In the 6.2 interface it is also on the menu bar: **File**, **Setup**, **Work Like**.
 
 WordPerfect 5.1 and WordPerfect 6.2 do a few things in two different ways: the same key means two things, or the same work gives two results. The program can do both. Work Like is the one screen where you choose. It has one row for each such difference, and two presets that set all rows at once.
 
@@ -333,6 +335,7 @@ Setup: Work Like
      R - Right Mouse Button                 5.1 menu bar
      A - Auto Code Placement                5.1 codes at the cursor
      N - New Documents Start with           5.1 Full justification
+     H - Headers and Footers Start with     5.1 margins and font where they stand
 ```
 
 ### The two presets
@@ -434,6 +437,17 @@ With Block on, the codes go where the Block is, with either choice. In the 6.2 i
 | 6.2 Left | A new, empty document has Left justification, as in 6.2. |
 
 The row counts for empty documents only. A document that has text keeps what it has. A justification code in your Initial Codes (**Shift-F1**, **4** Initial Settings; 6.2 interface: **Shift-F1**, **I**) comes first with either choice.
+
+**H Headers and Footers Start with**
+
+| | |
+|---|---|
+| 5.1 margins and font where they stand | A header or footer has the left and right margins, the font and the tab settings in force where its code stands in the document, as 5.1 prints it. |
+| 6.2 the Initial Codes only | A header or footer starts with the document's Initial Codes and Initial Base Font, whatever stands in front of its code, as 6.2 prints it. |
+
+The row is new in version 2.0.11. Settings in which every other row was the 6.2 way ("Everything like WordPerfect 6.2") get the 6.2 way for it, so headers print as they did; all other settings get the 5.1 way.
+
+Footnotes and endnotes start with the Initial Codes with either choice. See [Footnotes, Endnotes, Headers and Footers](Footnotes-Endnotes-Headers-and-Footers).
 
 ### What is not a row
 

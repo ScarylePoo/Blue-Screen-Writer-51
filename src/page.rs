@@ -57,54 +57,88 @@ pub(crate) fn rnd(x: f64) -> f64 {
 /// Lay out nested text (header, footer, note) and return its runs placed
 /// with their top at `y_top`, plus the height used.
 pub fn nested_runs(doc: &Document, els: &[El], m: &dyn crate::layout::Metrics, y_top: i32) -> (Vec<Run>, i32) {
-    let mut d = Document::new();
-    d.init = doc.init.clone();
-    d.opts = doc.opts.clone();
-    d.file_path = doc.file_path.clone();
+    let (p, h) = nested_page(doc, els, m, y_top);
+    (p.runs, h)
+}
+
+/// A line or picture of nested text that belongs on the page: not one as
+/// high as the endless page the text is laid out on (a vertical line
+/// "full page", a page border).
+fn nested_fits((_, _, _, h): (i32, i32, i32, i32)) -> bool {
+    h < 100 * 1200
+}
+
+/// `nested_runs` with what is drawn besides the text: graphics lines, the
+/// lines of tables and borders, pictures and shading (in `rules` and
+/// `images` of the page returned; 5.1 prints a line in a header).
+pub fn nested_page(doc: &Document, els: &[El], m: &dyn crate::layout::Metrics, y_top: i32) -> (Page, i32) {
+    let mut d = crate::layout::nest_doc(doc, els);
     // (laid out where it prints: an advance to a line in it goes to that
     // place on the page, as in 5.1, never below the bottom margin)
     d.init.top = y_top;
     d.init.page_height = i32::MAX / 4;
-    d.els = els.iter().filter(|e| !matches!(e, El::Code(Code::Note { .. } | Code::HeadFoot { .. }))).cloned().collect();
-    let l = crate::layout::nest_layout(doc, &d, m);
+    let l = crate::layout::with_start(vec![], || crate::layout::nest_layout(doc, &d, m));
     // (the room of its lines: a table's lines and spacing in it, `line_slots`)
     let slots = crate::layout::line_slots(&l, crate::layout::block_lines(&l));
     let start = slots.first().map_or(y_top, |s| s.0);
     let h: i32 = slots.iter().map(|s| s.1).sum::<i32>() + (start - y_top).max(0);
-    let pages = build_pages(&d, &l, m);
-    let mut runs = vec![];
+    let pages = crate::layout::with_start(vec![], || build_pages(&d, &l, m));
+    let mut out = Page::default();
     for p in pages {
         for mut r in p.runs {
             r.els = vec![];
-            runs.push(r);
+            out.runs.push(r);
         }
+        out.rules.extend(p.rules.into_iter().filter(|r| nested_fits(*r)));
+        out.images.extend(p.images.into_iter().filter(|i| nested_fits(i.clip)));
     }
-    (runs, h)
+    (out, h)
 }
 
 /// Nested text line by line (a footnote, which may be split between
 /// pages): the height of every line and its runs, placed with the top of
 /// the line at 0.
-fn nested_lines(doc: &Document, els: &[El], m: &dyn crate::layout::Metrics) -> Vec<(i32, Vec<Run>)> {
-    let mut d = Document::new();
-    d.init = doc.init.clone();
-    d.opts = doc.opts.clone();
-    d.file_path = doc.file_path.clone();
+fn nested_lines(doc: &Document, els: &[El], m: &dyn crate::layout::Metrics, room: i32) -> Vec<(i32, Vec<Run>, Vec<(i32, i32, i32, i32)>)> {
+    let mut d = crate::layout::nest_doc(doc, els);
     d.init.top = 0;
     d.init.page_height = i32::MAX / 4;
-    d.els = els.iter().filter(|e| !matches!(e, El::Code(Code::Note { .. } | Code::HeadFoot { .. }))).cloned().collect();
-    let l = crate::layout::layout(&d, m);
+    let l = crate::layout::with_start(vec![], || crate::layout::layout(&d, m));
     let n = crate::layout::block_lines(&l);
-    // (each line with the room it takes: a table's lines and spacing, `line_slots`)
-    let slots = crate::layout::line_slots(&l, n);
-    let mut out: Vec<(i32, Vec<Run>)> = slots.iter().map(|s| (s.1, vec![])).collect();
-    for p in build_pages(&d, &l, m) {
+    // (each line with the room it takes: a table's lines and spacing, and
+    // a row of cells with more than one line in one piece: `note_slots`)
+    let slots = crate::layout::note_slots_in(&l, n, room);
+    let mut out: Vec<(i32, Vec<Run>, Vec<(i32, i32, i32, i32)>)> = slots.iter().map(|s| (s.1, vec![], vec![])).collect();
+    for p in crate::layout::with_start(vec![], || build_pages(&d, &l, m)) {
         for mut r in p.runs {
             let k = slots.partition_point(|s| s.0 <= r.y).saturating_sub(1);
             if let Some(o) = out.get_mut(k) {
                 r.y -= slots[k].0;
                 r.els = vec![];
                 o.1.push(r);
+            }
+        }
+        // (a graphics line, the lines of a table in the note: a thin
+        // line lying flat goes with the line of text it stands in, one at
+        // the border of two with the upper one, so that a row keeps its
+        // bottom line; a line going down and a filled area are cut into
+        // the part beside each line of text, so that a note split between
+        // two pages draws on each page what belongs to its part)
+        for (x, y, w, h) in p.rules.into_iter().filter(|r| nested_fits(*r)) {
+            if slots.is_empty() {
+                continue;
+            }
+            if h <= w && h < 100 {
+                let k = slots.partition_point(|s| s.0 < y).saturating_sub(1);
+                out[k].2.push((x, y - slots[k].0, w, h));
+                continue;
+            }
+            let last = slots.len() - 1;
+            for (k, s) in slots.iter().enumerate() {
+                let top = if k == 0 { y } else { y.max(s.0) };
+                let bottom = if k == last { y + h } else { (y + h).min(s.0 + s.1) };
+                if bottom > top {
+                    out[k].2.push((x, top - s.0, w, bottom - top));
+                }
             }
         }
     }
@@ -290,7 +324,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
     let mut bottom = init.bottom;
     let mut pgnum_pos: u8 = 0;
     let mut page_offset: i64 = 0; // [Pg Num:n] adjustments
-    for e in &doc.initial_codes {
+    for e in doc.initial_codes.iter().chain(&doc.nest_start) {
         if let El::Code(c) = e {
             match c {
                 Code::Font(f) => font = f.clone(),
@@ -805,6 +839,14 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
     // headers, footers and footnotes
     let hf_seps = crate::fmtpage::hf_seps(doc, layout);
     let note_ctx = crate::notes::Ctx::new(doc);
+    // (what headers, footers and notes start with: the margins, font and
+    // tab settings of `layout::Starts`; the footnotes' own left and right
+    // margins are those of the Initial Codes, as 5.1 prints them)
+    let starts = crate::layout::Starts::new(doc);
+    let (note_left, note_right) = crate::layout::nest_initial(doc).iter().fold((init.left, init.right), |m, e| match e {
+        El::Code(Code::LRMargin { left, right }) => (*left, *right),
+        _ => m,
+    });
     // (the top and bottom margins in effect on each page: a [T/B Mar] in
     // the text moves headers, footers and footnotes too)
     let page_margins = crate::fmtpage::margins_per_page(doc, layout);
@@ -829,7 +871,10 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                             continue;
                         }
                         let els = substitute_page_number(&crate::counters::flatten_at(doc, *idx, els), &info);
-                        let (mut runs, _) = nested_runs(doc, &els, m, m_top);
+                        // (as up to 2.0.10: nothing of the Initial Codes
+                        // reaches a watermark; what 5.1 does for headers
+                        // was not measured for the watermarks of 6.2)
+                        let (mut runs, _) = crate::layout::plain_nest(|| nested_runs(doc, &els, m, m_top));
                         runs.iter_mut().for_each(|r| r.gray = WATERMARK_GRAY);
                         wm.extend(runs);
                         continue;
@@ -842,14 +887,19 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     // laid out on this page, its paper and margins)
                     let els = crate::layout::hf_text(doc, &els, m, *idx);
                     let (ph, m_t, m_b) = (p.height, m_top, m_bottom);
-                    let mut runs = crate::layout::on_page(m_t, ph - m_b, || {
+                    let hf_start = starts.codes(doc, *idx, true);
+                    let mut drawn = crate::layout::on_page(m_t, ph - m_b, || {
                         if w < 2 {
-                            nested_runs(doc, &els, m, m_t).0
+                            crate::layout::with_start(hf_start, || nested_page(doc, &els, m, m_t).0)
                         } else {
-                            let h = crate::layout::block_height(doc, &els, m);
-                            nested_runs(doc, &els, m, ph - m_b - h).0
+                            let h = crate::layout::with_start(hf_start.clone(), || crate::layout::block_height(doc, &els, m));
+                            crate::layout::with_start(hf_start, || nested_page(doc, &els, m, ph - m_b - h).0)
                         }
                     });
+                    // (its graphics lines, table lines, pictures)
+                    p.rules.append(&mut drawn.rules);
+                    p.images.append(&mut drawn.images);
+                    let mut runs = drawn.runs;
                     // (its advances stop at the bottom margin; what comes
                     // after them in a small margin stays on the paper, too;
                     // one without an advance prints as in 2.0.9)
@@ -874,7 +924,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                             .flatten()
                             .filter_map(|i| match doc.els.get(*i) {
                                 Some(El::Code(Code::HeadFoot { occ, els, .. })) if occ.applies(p.number) => {
-                                    Some(crate::layout::block_height(doc, &crate::layout::hf_text(doc, els, m, *i), m) + hf_seps.get(pi).map_or(crate::layout::HF_GAP, |s| s[1]))
+                                    Some(crate::layout::with_start(starts.codes(doc, *i, true), || crate::layout::block_height(doc, &crate::layout::hf_text(doc, els, m, *i), m)) + hf_seps.get(pi).map_or(crate::layout::HF_GAP, |s| s[1]))
                                 }
                                 _ => None,
                             })
@@ -885,6 +935,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                 // the footnotes and parts of footnotes, from the top of
                 // their area down
                 let mut area: Vec<Run> = vec![];
+                let mut area_rules: Vec<(i32, i32, i32, i32)> = vec![];
                 let (mut total, mut trail) = (0, 0);
                 // ([Ftn Opt]: the options at the page's first note give the
                 // separator and where the notes stand)
@@ -894,16 +945,21 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     let n = layout.note_nums.get(&pc.el).copied().unwrap_or(0);
                     let o = note_ctx.foot(pc.el);
                     let message = |above: bool, total: &mut i32, area: &mut Vec<Run>| {
-                        let (runs, h) = nested_runs(doc, &crate::notes::cont_block(o, above), m, *total);
+                        let (runs, h) = crate::layout::with_start(starts.codes(doc, pc.el, false), || nested_runs(doc, &crate::notes::cont_block(o, above), m, *total));
                         area.extend(runs);
                         *total += h;
                     };
                     if pc.from > 0 && o.continued {
                         message(true, &mut total, &mut area);
                     }
-                    for (h, runs) in nested_lines(doc, &crate::notes::foot_block(o, n, &crate::counters::flatten_at(doc, pc.el, els)), m).into_iter().take(pc.to).skip(pc.from) {
+                    let lines = crate::layout::with_start(starts.codes(doc, pc.el, false), || nested_lines(doc, &crate::notes::foot_block(o, n, &crate::counters::flatten_at(doc, pc.el, els)), m, crate::layout::note_room(doc, pc.el)));
+                    for (h, runs, rules) in lines.into_iter().take(pc.to).skip(pc.from) {
                         area.extend(runs.into_iter().map(|mut r| {
                             r.y += total;
+                            r
+                        }));
+                        area_rules.extend(rules.into_iter().map(|mut r| {
+                            r.1 += total;
                             r
                         }));
                         total += h;
@@ -924,12 +980,16 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     // right below the text of the page
                     y = y.min(text_end + crate::layout::NOTE_SEP);
                 }
-                let sep = [0, 2400, p.width - init.left - init.right][first.line.min(2) as usize];
+                let sep = [0, 2400, p.width - note_left - note_right][first.line.min(2) as usize];
                 if sep > 0 {
-                    p.rules.push((init.left, y - crate::layout::NOTE_SEP / 2, sep, 8));
+                    p.rules.push((note_left, y - crate::layout::NOTE_SEP / 2, sep, 8));
                 }
                 p.runs.extend(area.into_iter().map(|mut r| {
                     r.y += y;
+                    r
+                }));
+                p.rules.extend(area_rules.into_iter().map(|mut r| {
+                    r.1 += y;
                     r
                 }));
             }

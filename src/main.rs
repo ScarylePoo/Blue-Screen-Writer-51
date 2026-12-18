@@ -3,6 +3,8 @@
 //! WordPerfect 5.1 for DOS editing experience.
 
 mod agile;
+mod datefmt51;
+mod altkeys;
 mod aids;
 mod app;
 mod bidi;
@@ -84,6 +86,7 @@ mod fontsetup;
 mod formula;
 mod grid;
 mod history;
+mod homenav;
 mod hyph;
 mod keys;
 mod layout;
@@ -101,6 +104,10 @@ mod bookmarks;
 mod blockextra;
 mod search62;
 mod search62_box;
+mod srchval62;
+mod screen62;
+#[cfg(test)]
+mod r211s1_tests;
 #[cfg(test)]
 mod search62_tests;
 mod dirtree;
@@ -153,6 +160,7 @@ mod odt;
 mod page;
 mod outline;
 mod ovrstk;
+mod stylecodes;
 #[cfg(test)]
 mod ovrstk_tests;
 mod coach;
@@ -189,6 +197,7 @@ mod redline_tests;
 mod counters_tests;
 mod docinfo;
 mod barcode;
+mod batch;
 mod counters;
 mod envelope;
 mod envbox62;
@@ -288,6 +297,10 @@ mod kbd210_tests;
 #[cfg(test)]
 mod r210v2_tests;
 #[cfg(test)]
+mod r211k1_tests;
+#[cfg(test)]
+mod r211k2_tests;
+#[cfg(test)]
 mod w2_tests;
 #[cfg(test)]
 mod w1r210_tests;
@@ -301,6 +314,28 @@ mod x4r210_tests;
 mod x5r210_tests;
 #[cfg(test)]
 mod x6r210_tests;
+#[cfg(test)]
+mod r211f1_tests;
+#[cfg(test)]
+mod r211s2_tests;
+#[cfg(test)]
+mod r211s3_tests;
+#[cfg(test)]
+mod r211n1_tests;
+#[cfg(test)]
+mod r211fc_tests;
+#[cfg(test)]
+mod r211fa_tests;
+#[cfg(test)]
+mod r211fd_tests;
+#[cfg(test)]
+mod r211fb_tests;
+#[cfg(test)]
+mod r211fe_tests;
+#[cfg(test)]
+mod r211ff_tests;
+#[cfg(test)]
+mod r211fg_tests;
 
 use keys::{Func, Input, K, KeyIn, Mods};
 use std::path::PathBuf;
@@ -441,18 +476,26 @@ fn start_macro_when_free(wp: &mut Wp) -> bool {
         not_played(wp, &name, None);
         return true;
     }
-    macros::run_named(wp, &name);
+    macros::run_typed(wp, &name);
     true
 }
 
 /// Let a running macro make progress.  Returns true if anything happened.
 pub fn pump(wp: &mut Wp) -> bool {
     let mut any = start_macro_when_free(wp);
+    // (`/saveto…` with the window: after the start macro)
+    if batch::when_free(wp, START_MACRO.with(|m| m.borrow().is_some())) {
+        any = true;
+    }
     for _ in 0..20_000 {
         if !wpm::step(wp) && !mac6_vm::step(wp) {
             break;
         }
         any = true;
+        // (a macro that left the program: nothing more of it)
+        if wp.quit {
+            break;
+        }
     }
     // an index being generated (QuickFinder) goes on between the keys
     if quickfinder::step(wp) {
@@ -582,7 +625,12 @@ fn parse_script(s: &str) -> Vec<Act> {
 /// started.  A NAME with a folder in it is no macro name: such an
 /// argument (`/m-dir/doc.txt`) is a file to open.
 fn macro_switch(a: &str) -> Option<String> {
-    let name = a.get(..3).filter(|p| p.eq_ignore_ascii_case("/m-")).map(|_| &a[3..])?;
+    // (`--m-NAME` too, as the switches of a run without a window are written there)
+    let rest = match a.strip_prefix("--") {
+        Some(r) => r,
+        None => a.strip_prefix('/')?,
+    };
+    let name = rest.get(..2).filter(|p| p.eq_ignore_ascii_case("m-")).map(|_| &rest[2..])?;
     (!name.trim().is_empty() && !name.contains(['/', '\\'])).then(|| name.to_string())
 }
 
@@ -666,6 +714,8 @@ fn main() {
     let mut recover: Option<PathBuf> = None;
     let mut start_macro: Option<String> = None;
     let mut files = Vec::new();
+    // /silent, /saveto<format>, /out-, /overwrite, /timeout-, /log- (`batch`)
+    let mut bopts = batch::Opts::default();
     // Start-up switches can also be kept in the file `startup.txt` in the
     // settings folder (one or more per line, e.g. `/ss=43,80`): useful
     // where a program can't easily be started with switches (macOS).
@@ -708,11 +758,29 @@ fn main() {
             // /m-name (as in 5.1 and 6.2): play this macro when the program has started
             // (the last one given counts: one on the command line wins over startup.txt)
             s if macro_switch(s).is_some() => start_macro = macro_switch(s),
+            s if batch::take(s, &mut bopts) => {}
             _ => files.push(a),
         }
     }
+    // A run without a window (a batch file): it ends here, before any
+    // window, question or recovery is made.
+    // (the names of the command line: relative to the folder the program
+    // was started in; with the window only, a name not there is taken from
+    // the Documents folder of Location of Files, as 2.0.10 did)
+    let base = std::env::current_dir().unwrap_or_default();
+    batch::start_paths(&mut wp, &base, &mut files, &mut bopts);
+    if bopts.silent {
+        batch::SILENT.store(true, std::sync::atomic::Ordering::Relaxed);
+        links::HEADLESS.store(true, std::sync::atomic::Ordering::Relaxed);
+        fileio::ORIGINAL_BACKUP.store(false, std::sync::atomic::Ordering::Relaxed);
+        let code = batch::run_silent(&mut wp, &files, start_macro, &bopts);
+        std::process::exit(code);
+    }
+    if bopts.any() {
+        batch::queue(bopts);
+    }
     if let Some(f) = files.first() {
-        let p = wp.resolve_path(f);
+        let p = PathBuf::from(f);
         if p.exists() {
             wp.retrieve(&p);
         } else {

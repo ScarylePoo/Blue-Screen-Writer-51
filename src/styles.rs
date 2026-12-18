@@ -83,6 +83,28 @@ fn placeholders(text: &str) -> Vec<(usize, usize)> {
     v
 }
 
+/// A level's pattern for a format that knows a number by what stands
+/// before it, what behind it and how many levels show (`%1.%2)` = "", ")",
+/// 2): None for a bullet, a pattern without the number of its own level
+/// or one with something other than a full stop between the numbers.
+pub fn level_parts(l: &NumLevel, k: usize) -> Option<(String, String, usize)> {
+    if l.fmt == NumFmt::Bullet {
+        return None;
+    }
+    let ph = placeholders(&l.text);
+    let (first, last) = (ph.first()?, ph.last()?);
+    if last.1 != k || ph.len() > k {
+        return None;
+    }
+    for (n, w) in ph.windows(2).enumerate() {
+        // %(k-n+1) "." %(k-n+2) …
+        if w[0].1 + 1 != w[1].1 || &l.text[w[0].0 + 2..w[1].0] != "." || w[0].1 != k + 1 - ph.len() + n {
+            return None;
+        }
+    }
+    Some((l.text[..first.0].to_string(), l.text[last.0 + 2..].to_string(), ph.len()))
+}
+
 /// A level from WP's display form (`1.`, `(a)`, `I.`, `.1`, `•`).
 pub fn level_from_display(s: &str, k: usize, attach: bool, prev: Option<&NumLevel>, start: u32) -> NumLevel {
     let s = s.trim();
@@ -153,8 +175,11 @@ impl ParNumDef {
 
     /// "Starting Paragraph Number" in legal style, e.g. `1` or `3.2`.
     pub fn start_text(&self) -> String {
-        let last = self.levels.iter().rposition(|l| l.start != 1).unwrap_or(0);
-        self.levels[..=last].iter().map(|l| l.start.to_string()).collect::<Vec<_>>().join(".")
+        // (a level whose numbers go on where they are shows as 1, as 5.1
+        // shows it; so does a start of 0, which counts as 1)
+        let at = |l: &NumLevel| if l.start == GO_ON { 1 } else { l.start.max(1) };
+        let last = self.levels.iter().rposition(|l| at(l) > 1).unwrap_or(0);
+        self.levels[..=last].iter().map(|l| at(l).to_string()).collect::<Vec<_>>().join(".")
     }
 
     pub fn set_start_text(&mut self, s: &str) {
@@ -163,7 +188,8 @@ impl ParNumDef {
         }
         for (k, p) in s.split(['.', ',', ' ']).filter(|p| !p.is_empty()).enumerate().take(8) {
             if let Ok(v) = p.trim().parse::<u32>() {
-                self.levels[k].start = v;
+                // (a number typed is where the level starts, never "go on")
+                self.levels[k].start = if v == GO_ON { GO_ON - 1 } else { v };
             } else if let Some(c) = p.trim().chars().next() {
                 // letters / roman numerals typed as starting values
                 let v = if c.is_ascii_alphabetic() && p.len() == 1 { (c.to_ascii_lowercase() as u8 - b'a' + 1) as u32 } else { 1 };
@@ -171,6 +197,18 @@ impl ParNumDef {
             }
         }
     }
+}
+
+/// The start of a level whose numbers go on where they are: a definition
+/// that changes the look of the numbers only.  It is the value a 5.1 file
+/// holds for it (0xFFFF as "the number before the first one").  A start
+/// of 0 is no such thing: it counts as 1, as it did before 2.0.11.
+pub const GO_ON: u32 = 0xFFFF;
+
+/// Where a level starts when the level above it counts: 1 for a level
+/// that goes on (`GO_ON`).
+pub fn restart_of(l: &NumLevel) -> u32 {
+    if l.start == GO_ON { 1 } else { l.start.max(1) }
 }
 
 /// Predefined numbering formats of the Paragraph Number Definition screen.
@@ -207,10 +245,20 @@ impl Numberer {
         n.reset();
         n
     }
+    /// The numbers start again where the definition says so; a level
+    /// that goes on (`GO_ON`) stays where it is (a definition of a 5.1
+    /// file that changes the look of the numbers only).
     fn reset(&mut self) {
         for k in 0..8 {
-            self.counters[k] = self.def.levels.get(k).map(|l| l.start).unwrap_or(1).saturating_sub(1);
+            match self.def.levels.get(k).map(|l| l.start).unwrap_or(1) {
+                GO_ON => {}
+                start => self.counters[k] = start.saturating_sub(1),
+            }
         }
+    }
+    /// The last number of each level.
+    pub fn counters(&self) -> [u32; 8] {
+        self.counters
     }
     pub fn set_def(&mut self, d: &ParNumDef) {
         self.def = d.clone();
@@ -221,7 +269,7 @@ impl Numberer {
         let l = (level.clamp(1, 8) - 1) as usize;
         self.counters[l] += 1;
         for m in l + 1..8 {
-            self.counters[m] = self.def.levels.get(m).map(|x| x.start).unwrap_or(1).saturating_sub(1);
+            self.counters[m] = self.def.levels.get(m).map_or(1, restart_of) - 1;
         }
         self.text(l)
     }
@@ -236,11 +284,236 @@ impl Numberer {
             out.push_str(&lv.text[last..i]);
             let fmt = self.def.levels.get(m - 1).map(|x| x.fmt).unwrap_or(NumFmt::Decimal);
             let fmt = if fmt == NumFmt::Bullet { NumFmt::Decimal } else { fmt };
-            out.push_str(&fmt_number(self.counters[m - 1].max(1), fmt));
+            // (`%9`: a level we do not count shows as 1)
+            out.push_str(&fmt_number(self.counters.get(m - 1).copied().unwrap_or(1).max(1), fmt));
             last = i + 2;
         }
         out.push_str(&lv.text[last..]);
         out
+    }
+}
+
+/// The numbers of a document for a format whose lists say where every
+/// level starts (Word, OpenDocument, RTF).  Such a list counts in its own
+/// way: a level that has no number yet in the list shows the number it
+/// starts with (with us: the number before it, at least 1), and the first
+/// number of a level is that start.  The start is also what a level goes
+/// back to when a level above it counts; with us a level that goes on
+/// (`GO_ON`) goes back to 1.  And where a number stands on a level whose
+/// level above has none yet in the list, the programs differ about the
+/// next number of that level above (LibreOffice counts it as an item).
+///
+/// So this keeps our own numbers (`num`) beside what the list written
+/// last would show, and before every number that the list would show
+/// otherwise, a further definition is written (`before`): a new list
+/// whose levels start with exactly what this number shows.
+#[derive(Clone)]
+pub struct Explicit {
+    /// our own numbers, with the definitions as the document has them
+    pub num: Numberer,
+    on: bool,
+    /// the list written last: where each level starts,
+    starts: [u32; 8],
+    /// the last number of each level that has one in it,
+    cnt: [Option<u32>; 8],
+    /// and the levels without one that a number below them has shown
+    implied: [bool; 8],
+}
+
+impl Explicit {
+    /// (not `on`: the definitions pass as they are)
+    pub fn new(on: bool) -> Explicit {
+        Explicit { num: Numberer::default(), on, starts: [1; 8], cnt: [None; 8], implied: [false; 8] }
+    }
+    fn list(&mut self, starts: [u32; 8]) {
+        (self.starts, self.cnt, self.implied) = (starts, [None; 8], [false; 8]);
+    }
+    /// A definition comes into force: the one to write for it (a list
+    /// whose levels start with the numbers that come next).
+    pub fn def(&mut self, d: &ParNumDef) -> ParNumDef {
+        self.num.set_def(d);
+        let mut e = d.clone();
+        if self.on {
+            let at = self.num.counters();
+            let mut starts = [1; 8];
+            for (k, l) in e.levels.iter_mut().enumerate().take(8) {
+                // (`GO_ON` itself is no number a list can start with: `fits`)
+                l.start = (at[k] + 1).min(GO_ON - 1);
+                starts[k] = l.start;
+            }
+            self.list(starts);
+        }
+        e
+    }
+    /// The levels above `j` (from 0) whose numbers the number of `j` shows.
+    fn shown_above(&self, j: usize) -> [bool; 8] {
+        let mut v = [false; 8];
+        if let Some(l) = self.num.def.levels.get(j).filter(|l| l.fmt != NumFmt::Bullet) {
+            for (_, m) in placeholders(&l.text) {
+                if m <= j {
+                    v[m - 1] = true;
+                }
+            }
+        }
+        v
+    }
+    /// Where the levels of a list start that shows the next number of
+    /// `j` (from 0) as we do: the levels above it with the numbers they
+    /// show, its own with its number, those below where they start again.
+    fn starts_for(&self, j: usize) -> [u32; 8] {
+        let at = self.num.counters();
+        let mut s = [1; 8];
+        for (k, v) in s.iter_mut().enumerate() {
+            *v = match k.cmp(&j) {
+                std::cmp::Ordering::Less => at[k].max(1),
+                std::cmp::Ordering::Equal => at[k] + 1,
+                std::cmp::Ordering::Greater => self.num.def.levels.get(k).map_or(1, restart_of),
+            };
+        }
+        s
+    }
+    /// Does the list written last show the next number of `j` as we do?
+    fn agrees(&self, j: usize) -> bool {
+        let want = self.starts_for(j);
+        let own = match self.cnt[j] {
+            Some(v) => v + 1 == want[j],
+            None => !self.implied[j] && self.starts[j] == want[j],
+        };
+        let shown = self.shown_above(j);
+        own && (0..j).all(|k| !shown[k] || self.cnt[k].unwrap_or(self.starts[k]) == want[k])
+    }
+    /// Can the next number of `level` be the number of a list item: a
+    /// list can start with what it shows (not with 65535 or more: 65535
+    /// is how a 5.1 file says "go on").
+    pub fn fits(&self, level: u8) -> bool {
+        let j = (level.clamp(1, 8) - 1) as usize;
+        !self.on || self.agrees(j) || self.starts_for(j).iter().all(|v| *v < GO_ON)
+    }
+    /// A number of `level` counts next as an item of the list: the
+    /// definition to write in front of it, when the list written last
+    /// would show another number there.
+    pub fn before(&mut self, level: u8) -> Option<ParNumDef> {
+        if !self.on {
+            return None;
+        }
+        let j = (level.clamp(1, 8) - 1) as usize;
+        let mut def = None;
+        if !self.agrees(j) {
+            let starts = self.starts_for(j).map(|v| v.min(GO_ON - 1));
+            let mut e = self.num.def.clone();
+            for (l, s) in e.levels.iter_mut().zip(starts) {
+                l.start = s;
+            }
+            self.list(starts);
+            def = Some(e);
+        }
+        // the list counts the item
+        for k in 0..j {
+            self.implied[k] |= self.cnt[k].is_none();
+        }
+        self.cnt[j] = Some(self.cnt[j].map_or(self.starts[j], |v| v + 1));
+        self.implied[j] = false;
+        for m in j + 1..8 {
+            (self.cnt[m], self.implied[m]) = (None, false);
+        }
+        def
+    }
+    /// A number of `level` that is written as the text it shows (the
+    /// list does not count it).
+    pub fn text(&mut self, level: u8) -> String {
+        self.num.next(level)
+    }
+}
+
+/// The numbers of a list as Word and LibreOffice count it (see
+/// `Explicit`): for the text of a number written beside its list (RTF).
+#[derive(Clone)]
+pub struct ListNum {
+    pub def: ParNumDef,
+    cnt: [Option<u32>; 8],
+}
+
+impl Default for ListNum {
+    fn default() -> Self {
+        ListNum { def: default_def(), cnt: [None; 8] }
+    }
+}
+
+impl ListNum {
+    /// A definition: a new list.
+    pub fn set_def(&mut self, d: &ParNumDef) {
+        (self.def, self.cnt) = (d.clone(), [None; 8]);
+    }
+    /// Count a number at `level` (1..8) and return its text.
+    pub fn next(&mut self, level: u8) -> String {
+        let l = (level.clamp(1, 8) - 1) as usize;
+        let start = |k: usize| self.def.levels.get(k).map_or(1, restart_of);
+        self.cnt[l] = Some(self.cnt[l].map_or(start(l), |v| v + 1));
+        for m in l + 1..8 {
+            self.cnt[m] = None;
+        }
+        let Some(lv) = self.def.levels.get(l) else { return String::new() };
+        if lv.fmt == NumFmt::Bullet {
+            return lv.text.clone();
+        }
+        let mut out = String::new();
+        let mut last = 0;
+        for (i, m) in placeholders(&lv.text) {
+            out.push_str(&lv.text[last..i]);
+            let fmt = self.def.levels.get(m - 1).map(|x| x.fmt).unwrap_or(NumFmt::Decimal);
+            let fmt = if fmt == NumFmt::Bullet { NumFmt::Decimal } else { fmt };
+            out.push_str(&fmt_number(self.cnt.get(m - 1).copied().flatten().unwrap_or_else(|| start(m - 1)), fmt));
+            last = i + 2;
+        }
+        out.push_str(&lv.text[last..]);
+        out
+    }
+}
+
+/// Can the paragraph number at `k` be the number of a list item: nothing
+/// that prints stands before it in its paragraph, and no other number.
+/// (The formats with lists write any other number as the text it shows.)
+pub fn leads(els: &[El], k: usize) -> bool {
+    for e in els[..k.min(els.len())].iter().rev() {
+        match e {
+            El::Code(Code::HRt | Code::HPg | Code::Cell | Code::Row | Code::TblDef { .. } | Code::TblOff | Code::ColDef { .. } | Code::ColOn | Code::ColOff) => return true,
+            El::Ch(_) | El::Code(Code::ParNum(_) | Code::HardSpace | Code::HardHyphen | Code::Note { .. } | Code::GBox(_)) => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// The text of a note, header or footer with its paragraph numbers as the
+/// text they show there (each such text counts for itself, from the
+/// definition the document starts with).  None: it has no numbers.
+pub fn nested_numbers_as_text(doc: &Document, els: &[El]) -> Option<Vec<El>> {
+    if !els.iter().any(|e| matches!(e, El::Code(Code::ParNum(_)))) {
+        return None;
+    }
+    let mut num = Numberer::default();
+    for e in &doc.initial_codes {
+        if let El::Code(Code::ParNumDef(d)) = e {
+            num.set_def(d);
+        }
+    }
+    let mut out = Vec::with_capacity(els.len() + 8);
+    for (k, e) in els.iter().enumerate() {
+        match e {
+            El::Code(Code::ParNumDef(d)) => num.set_def(d),
+            El::Code(Code::ParNum(_)) => out.extend(num.next(par_num_level(els, k)).chars().map(El::Ch)),
+            _ => out.push(e.clone()),
+        }
+    }
+    Some(out)
+}
+
+/// `nested_numbers_as_text` for a code that holds such a text.
+pub(crate) fn nested_as_text(doc: &Document, c: &Code) -> Option<Code> {
+    match c {
+        Code::Note { kind, els } => nested_numbers_as_text(doc, els).map(|els| Code::Note { kind: *kind, els }),
+        Code::HeadFoot { which, occ, els } => nested_numbers_as_text(doc, els).map(|els| Code::HeadFoot { which: *which, occ: *occ, els }),
+        _ => None,
     }
 }
 
@@ -250,7 +523,9 @@ pub fn auto_level(els: &[El], k: usize) -> u8 {
     let mut tabs = 0u8;
     for e in els[..k.min(els.len())].iter().rev() {
         match e {
-            El::Code(Code::HRt | Code::HPg | Code::Cell | Code::Row) => break,
+            // (the tabs of the last cell of a table are not those of the
+            // paragraph behind the table)
+            El::Code(Code::HRt | Code::HPg | Code::Cell | Code::Row | Code::TblOff) => break,
             El::Code(Code::Tab | Code::Indent | Code::DblIndent) => tabs = tabs.saturating_add(1),
             _ => {}
         }
@@ -366,6 +641,35 @@ pub struct Virtual {
 
 
 pub fn virtual_stream(doc: &Document) -> Option<Virtual> {
+    virtual_with(doc, None)
+}
+
+/// The document for a format with lists of its own: the styles replaced
+/// by their codes as in `flat_document`, but every paragraph number still
+/// a code, `[Par Num:n]` with its level, and every `[Par Num Def]` saying
+/// where each level starts (never 0, "go on").  None: nothing to change.
+pub fn numbered_flat(doc: &Document) -> Option<Document> {
+    numbered_flat_as(doc, true)
+}
+
+/// `numbered_flat`; without `starts` a definition that goes on counting
+/// stays one (a 5.1 file can say so).
+pub fn numbered_flat_as(doc: &Document, starts: bool) -> Option<Document> {
+    let v = virtual_with(doc, Some(starts))?;
+    let mut d = doc.clone();
+    d.initial_codes = v.doc.initial_codes;
+    d.styles.clear();
+    // (without the style codes and without what the numbers of the styles left behind)
+    let gone = El::Code(Code::Comment(String::new()));
+    let had: usize = doc.els.iter().filter(|e| **e == gone).count();
+    d.els = v.doc.els.into_iter().filter(|e| !matches!(e, El::Code(Code::StyleOn(_) | Code::StyleOff(_) | Code::OpenStyle(_))) && (had > 0 || *e != gone)).collect();
+    Some(d)
+}
+
+/// `virtual_stream`; with `keep` the numbers stay codes (`numbered_flat`).
+fn virtual_with(doc: &Document, keep: Option<bool>) -> Option<Virtual> {
+    // (the numbers stay codes; the definitions say where they start)
+    let (keep, starts) = (keep.is_some(), keep == Some(true));
     if !needs_virtual(doc) {
         return None;
     }
@@ -373,10 +677,11 @@ pub fn virtual_stream(doc: &Document) -> Option<Virtual> {
     v.doc.init = doc.init.clone();
     v.doc.opts = doc.opts.clone();
     v.doc.initial_codes = doc.initial_codes.clone();
-    let mut num = Numberer::default();
-    for e in &doc.initial_codes {
+    // (`starts`: for a format with lists, `Explicit`)
+    let mut ex = Explicit::new(starts);
+    for e in v.doc.initial_codes.iter_mut() {
         if let El::Code(Code::ParNumDef(d)) = e {
-            num.set_def(d);
+            *d = ex.def(d);
         }
     }
     let mut out: Vec<El> = Vec::with_capacity(doc.els.len() + 64);
@@ -385,22 +690,66 @@ pub fn virtual_stream(doc: &Document) -> Option<Virtual> {
     let has_places = places(doc);
     // the off codes of an outline level's style, due at the end of its paragraph
     let mut level_off: Vec<El> = vec![];
-    fn push_num(out: &mut Vec<El>, src: &mut Vec<usize>, real: &mut Vec<bool>, k: usize, num: &mut Numberer, lvl: u8, doc: &Document, level_off: &mut Vec<El>) {
-        if let Some((on, off)) = crate::styles_sys::level_style(doc, &num.def.outline_style, lvl) {
+    // (`own`: the number stands in a style of its own, e.g. a level style
+    // of a 5.1 outline, which brings what belongs around it; `keep`: the
+    // number stays a code, with its level)
+    #[allow(clippy::too_many_arguments)]
+    fn push_num(out: &mut Vec<El>, src: &mut Vec<usize>, real: &mut Vec<bool>, k: usize, num: &mut Numberer, lvl: u8, doc: &Document, level_off: &mut Vec<El>, own: bool, keep: Option<&mut Vec<usize>>) {
+        let mut after = vec![];
+        if let Some((on, off)) = crate::styles_sys::level_style(doc, &num.def.outline_style, lvl).filter(|_| !own) {
+            // (a level style with the number in it: what stands behind
+            // the number there comes behind the number)
+            let mut behind = false;
             for e in on {
-                if !matches!(e, El::Code(Code::ParNum(_) | Code::ParNumDef(_))) {
-                    out.push(e);
-                    src.push(k);
-                    real.push(false);
+                match e {
+                    El::Code(Code::ParNum(_)) => behind = true,
+                    El::Code(Code::ParNumDef(_)) => {}
+                    e if behind => after.push(e),
+                    e => {
+                        out.push(e);
+                        src.push(k);
+                        real.push(false);
+                    }
                 }
             }
             level_off.extend(off);
         }
-        for c in num.next(lvl).chars() {
-            out.push(El::Ch(c));
+        let text = num.next(lvl);
+        if let Some(kept) = keep {
+            kept.push(out.len());
+            out.push(El::Code(Code::ParNum(Some(lvl))));
+            src.push(k);
+            real.push(false);
+        } else {
+            for c in text.chars() {
+                out.push(El::Ch(c));
+                src.push(k);
+                real.push(false);
+            }
+        }
+        for e in after {
+            out.push(e);
             src.push(k);
             real.push(false);
         }
+    }
+    let mut kept: Vec<usize> = vec![];
+    // (`starts`, before a number whose code is the last of `out`: the
+    // definition `Explicit::before` asks for, in front of that code; and
+    // whether the number can be the number of a list item, otherwise it
+    // is written as the text it shows)
+    fn item(out: &mut Vec<El>, src: &mut Vec<usize>, real: &mut Vec<bool>, k: usize, ex: &mut Explicit, lvl: u8) -> bool {
+        if !ex.on {
+            return true;
+        }
+        let at = out.len() - 1;
+        let leads = leads(out, at) && ex.fits(lvl);
+        if let Some(d) = if leads { ex.before(lvl) } else { None } {
+            out.insert(at, El::Code(Code::ParNumDef(d)));
+            src.insert(at, k);
+            real.insert(at, false);
+        }
+        leads
     }
     for (k, e) in doc.els.iter().enumerate() {
         if !level_off.is_empty() && k > 0 && matches!(e, El::Code(Code::HRt | Code::HPg)) {
@@ -416,6 +765,12 @@ pub fn virtual_stream(doc: &Document) -> Option<Virtual> {
             El::Code(c) if has_places => out.push(crate::styles_sys::with_place(doc, c).map(El::Code).unwrap_or_else(|| e.clone())),
             _ => out.push(e.clone()),
         }
+        if starts {
+            // (the numbers in a note, header or footer: their text)
+            if let Some(c) = out.last().and_then(|e| e.code()).and_then(|c| nested_as_text(doc, c)) {
+                *out.last_mut().unwrap() = El::Code(c);
+            }
+        }
         src.push(k);
         real.push(true);
         let El::Code(c) = e else { continue };
@@ -423,12 +778,20 @@ pub fn virtual_stream(doc: &Document) -> Option<Virtual> {
             Code::StyleOn(n) | Code::OpenStyle(n) => find_style(doc, n).map(|s| on_els(doc, s)),
             Code::StyleOff(n) => find_style(doc, n).filter(|s| s.kind != StyleKind::Open).map(|s| off_els(doc, s)),
             Code::ParNumDef(d) => {
-                num.set_def(d);
+                let d = ex.def(d);
+                if keep {
+                    *out.last_mut().unwrap() = El::Code(Code::ParNumDef(d));
+                }
                 None
             }
             Code::ParNum(_) => {
                 let lvl = par_num_level(&out, out.len() - 1);
-                push_num(&mut out, &mut src, &mut real, k, &mut num, lvl, doc, &mut level_off);
+                let item = item(&mut out, &mut src, &mut real, k, &mut ex, lvl);
+                if out.len() > v.rv[k] + 1 {
+                    // (a definition went in front of the number)
+                    v.rv[k] += 1;
+                }
+                push_num(&mut out, &mut src, &mut real, k, &mut ex.num, lvl, doc, &mut level_off, false, (keep && item).then_some(&mut kept));
                 None
             }
             _ => None,
@@ -442,10 +805,16 @@ pub fn virtual_stream(doc: &Document) -> Option<Virtual> {
                         src.push(k);
                         real.push(false);
                         let lvl = par_num_level(&out, out.len() - 1);
-                        push_num(&mut out, &mut src, &mut real, k, &mut num, lvl, doc, &mut level_off);
+                        let item = item(&mut out, &mut src, &mut real, k, &mut ex, lvl);
+                        push_num(&mut out, &mut src, &mut real, k, &mut ex.num, lvl, doc, &mut level_off, true, (keep && item).then_some(&mut kept));
                     }
                     El::Code(Code::ParNumDef(d)) => {
-                        num.set_def(d);
+                        let d = ex.def(d);
+                        if keep {
+                            out.push(El::Code(Code::ParNumDef(d)));
+                            src.push(k);
+                            real.push(false);
+                        }
                     }
                     _ => {
                         out.push(x.clone());
@@ -457,8 +826,9 @@ pub fn virtual_stream(doc: &Document) -> Option<Virtual> {
         }
     }
     // the ParNum codes inside the copy must not be expanded again
-    for e in out.iter_mut() {
-        if matches!(e, El::Code(Code::ParNum(_))) {
+    // (`keep`: the one with its level, put behind each, stays)
+    for (k, e) in out.iter_mut().enumerate() {
+        if matches!(e, El::Code(Code::ParNum(_))) && kept.binary_search(&k).is_err() {
             *e = El::Code(Code::Comment(String::new()));
         }
     }
@@ -466,6 +836,133 @@ pub fn virtual_stream(doc: &Document) -> Option<Virtual> {
     v.src = src;
     v.real = real;
     Some(v)
+}
+
+/// The document for the Word part of a .docx, whose lists say where
+/// they start (`Explicit`): no definition goes on, a number that cannot
+/// be the number of a list item (`leads`) is the text it shows, and so
+/// are the numbers in notes, headers and footers.  The styles stay.
+/// None: nothing to change.
+#[cfg(test)]
+pub fn explicit_starts(doc: &Document) -> Option<Document> {
+    explicit_starts_with(doc).map(|x| x.0)
+}
+
+/// What `docx_stream_but` puts behind a style code: the codes of the style
+/// that make text.
+fn docx_style_els(doc: &Document, e: &El) -> Vec<El> {
+    let structural = |e: &El| matches!(e, El::Ch(_) | El::Code(Code::HRt | Code::HPg | Code::Tab | Code::Indent | Code::DblIndent | Code::MarRel | Code::HardSpace | Code::ParNum(_)));
+    match e {
+        El::Code(Code::StyleOn(n)) => find_style(doc, n).map(|s| on_els(doc, s).into_iter().filter(|x| structural(x)).collect()),
+        El::Code(Code::StyleOff(n)) => find_style(doc, n).map(|s| off_els(doc, s).into_iter().filter(|x| structural(x)).collect()),
+        El::Code(Code::OpenStyle(n)) => find_style(doc, n).map(|s| on_els(doc, s).into_iter().filter(|x| !matches!(x, El::Code(Code::StyleOn(_) | Code::StyleOff(_) | Code::OpenStyle(_)))).collect()),
+        _ => None,
+    }
+    .unwrap_or_default()
+}
+
+/// `explicit_starts`, and the places in the document it returns of the
+/// style codes whose text stands behind them already (a style that
+/// brings a number behind text: the number is the text it shows there);
+/// `docx_stream_but` adds nothing to those.
+pub fn explicit_starts_with(doc: &Document) -> Option<(Document, Vec<usize>)> {
+    let has = |v: &[El]| v.iter().any(|e| matches!(e, El::Code(Code::ParNum(_))));
+    // (a style in use that brings a number: it may stand behind text)
+    let by_style = |e: &El| matches!(e, El::Code(Code::StyleOn(n) | Code::OpenStyle(n)) if find_style(doc, n).is_some_and(|s| has(&on_els(doc, s))));
+    let nested = |e: &El| matches!(e, El::Code(Code::Note { els, .. } | Code::HeadFoot { els, .. }) if has(els));
+    // (any number may need a list of its own: `Explicit`)
+    if !doc.els.iter().any(|e| matches!(e, El::Code(Code::ParNum(_))) || nested(e) || by_style(e)) {
+        return None;
+    }
+    let mut done: Vec<usize> = vec![];
+    let mut d = doc.clone();
+    let mut ex = Explicit::new(true);
+    for e in d.initial_codes.iter_mut() {
+        if let El::Code(Code::ParNumDef(def)) = e {
+            *def = ex.def(def);
+        }
+    }
+    let mut out: Vec<El> = Vec::with_capacity(doc.els.len() + 16);
+    for (k, e) in doc.els.iter().enumerate() {
+        match e {
+            El::Code(Code::ParNumDef(def)) => out.push(El::Code(Code::ParNumDef(ex.def(def)))),
+            El::Code(Code::ParNum(_)) => {
+                let lvl = par_num_level(&doc.els, k);
+                if leads(&out, out.len()) && ex.fits(lvl) {
+                    if let Some(def) = ex.before(lvl) {
+                        out.push(El::Code(Code::ParNumDef(def)));
+                    }
+                    ex.num.next(lvl);
+                    out.push(El::Code(Code::ParNum(Some(lvl))));
+                } else {
+                    out.extend(ex.text(lvl).chars().map(El::Ch));
+                }
+            }
+            El::Code(Code::StyleOn(n) | Code::OpenStyle(n)) => {
+                // the numbers a style brings (its tabs before the number count for the level)
+                let on = find_style(doc, n).map(|s| on_els(doc, s)).unwrap_or_default();
+                // a number of the style that stands behind text (of the
+                // paragraph, of the style, or behind another number): no
+                // item of a list; the text of the style is written here,
+                // the number as the text it shows
+                let written = docx_style_els(doc, e);
+                if has(&written) {
+                    let (at, ex0) = (out.len(), ex.clone());
+                    out.push(e.clone());
+                    let mut as_text = false;
+                    for x in &written {
+                        match x {
+                            El::Code(Code::ParNum(l)) => {
+                                let lvl = l.unwrap_or_else(|| auto_level(&out, out.len())).clamp(1, 8);
+                                if leads(&out, out.len()) && ex.fits(lvl) {
+                                    if let Some(def) = ex.before(lvl) {
+                                        out.push(El::Code(Code::ParNumDef(def)));
+                                    }
+                                    ex.num.next(lvl);
+                                    out.push(El::Code(Code::ParNum(Some(lvl))));
+                                } else {
+                                    as_text = true;
+                                    out.extend(ex.text(lvl).chars().map(El::Ch));
+                                }
+                            }
+                            El::Code(Code::ParNumDef(def)) => out.push(El::Code(Code::ParNumDef(ex.def(def)))),
+                            _ => out.push(x.clone()),
+                        }
+                    }
+                    if as_text {
+                        done.push(at);
+                        continue;
+                    }
+                    // (every number an item: as it was)
+                    out.truncate(at);
+                    ex = ex0;
+                }
+                for (j, x) in on.iter().enumerate() {
+                    let lvl = match x {
+                        El::Code(Code::ParNum(Some(l))) => *l,
+                        El::Code(Code::ParNum(None)) => (auto_level(&doc.els, k) + auto_level(&on, j) - 1).min(8),
+                        El::Code(Code::ParNumDef(def)) => {
+                            ex.def(def);
+                            continue;
+                        }
+                        _ => continue,
+                    };
+                    if let Some(def) = ex.before(lvl) {
+                        out.push(El::Code(Code::ParNumDef(def)));
+                    }
+                    ex.num.next(lvl);
+                }
+                out.push(e.clone());
+            }
+            El::Code(c) => out.push(nested_as_text(doc, c).map(El::Code).unwrap_or_else(|| e.clone())),
+            _ => out.push(e.clone()),
+        }
+    }
+    if done.is_empty() && out == doc.els && d.initial_codes == doc.initial_codes {
+        return None;
+    }
+    d.els = out;
+    Some((d, done))
 }
 
 /// The virtual stream as a plain document (for printing): style codes and
@@ -522,14 +1019,20 @@ pub fn remap_layout(l: &mut Layout, v: &Virtual) {
 /// For .docx export: style codes stay (they become Word styles), and of
 /// the style's own codes only what shapes the text (returns, tabs, text)
 /// is added; open styles are expanded completely.
-pub fn docx_stream(doc: &Document) -> Vec<El> {
+///
+/// The style codes at the places `done` (in order) have their text
+/// behind them already (`explicit_starts_with`).
+pub fn docx_stream_but(doc: &Document, done: &[usize]) -> Vec<El> {
     if !doc.els.iter().any(is_style_code) {
         return doc.els.clone();
     }
     let structural = |e: &El| matches!(e, El::Ch(_) | El::Code(Code::HRt | Code::HPg | Code::Tab | Code::Indent | Code::DblIndent | Code::MarRel | Code::HardSpace | Code::ParNum(_)));
     let mut out = Vec::with_capacity(doc.els.len());
-    for e in &doc.els {
+    for (k, e) in doc.els.iter().enumerate() {
         out.push(e.clone());
+        if done.binary_search(&k).is_ok() {
+            continue;
+        }
         match e {
             El::Code(Code::StyleOn(n)) => {
                 if let Some(s) = find_style(doc, n) {

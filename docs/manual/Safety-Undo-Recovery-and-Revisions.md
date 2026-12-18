@@ -33,7 +33,7 @@ Undo takes back a change you have just made; Redo puts it back if you went too f
 
 Undo works for typing, deleting, formatting, Replace, Sort, merges, restoring a revision, accepting or rejecting tracked changes, and so on. Typing is taken back a word or so at a time.
 
-Ctrl-Y is Redo only while the Ctrl-letter keys are the 5.1 way. With **Shift-F1**, **L** Work Like (6.2 interface: **O**), **C** Ctrl-Letter Keys set to 6.2, **Ctrl-Y** goes to the next open document (as in WordPerfect 6.2; with only one document open the status line says `No other document is open`), and Redo is **Edit**, **Redo** on the menu bar; the menu then shows no key behind Redo. See [Setup](Setup#l-work-like).
+Ctrl-Y is Redo only while the Ctrl-letter keys are the 5.1 way. With **Shift-F1**, **O** Work Like, **C** Ctrl-Letter Keys set to 6.2, **Ctrl-Y** goes to the next open document (as in WordPerfect 6.2; with only one document open the status line says `No other document is open`), and Redo is **Edit**, **Redo** on the menu bar; the menu then shows no key behind Redo. See [Setup](Setup#o-work-like).
 
 This program goes further than WordPerfect 6.2, which has no Redo and whose Undo takes back only the last action.
 

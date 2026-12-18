@@ -469,6 +469,9 @@ enum Menu {
     Appear,
     /// 6.x only: 2 Size (Fine … Extra Large).
     Rel,
+    /// 5.1, a note number style: the code menus of Shift-F8, the level
+    /// shown (stylecodes.rs).
+    Codes(u8),
 }
 
 /// The prompt of Create and Edit Overstrike: characters, and attribute
@@ -514,6 +517,7 @@ impl OvrPrompt {
 
     fn shown(&self, i: &Item) -> String {
         match (i, &self.other) {
+            (Item::Ch(c), Some(_)) if crate::stylecodes::name(*c).is_some() => crate::stylecodes::name(*c).unwrap_or_default().to_string(),
             (Item::Ch(c), Some(o)) => o.codes.iter().find(|x| x.0 == *c).map_or_else(|| shown(i), |x| x.1.to_string()),
             _ => shown(i),
         }
@@ -561,6 +565,21 @@ impl OvrPrompt {
     }
 
     fn menu_key(&mut self, c: char) {
+        // (the code menus of a note number style: another line of
+        // choices, or the code goes in at the cursor)
+        if let Menu::Codes(level) = self.menu {
+            self.menu = match crate::stylecodes::pick(level, c) {
+                Some(crate::stylecodes::Pick::Menu(l)) => Menu::Codes(l),
+                Some(crate::stylecodes::Pick::Code(name)) => {
+                    if let Some(ch) = crate::stylecodes::ch(name) {
+                        self.put(Item::Ch(ch));
+                    }
+                    Menu::None
+                }
+                None => Menu::None,
+            };
+            return;
+        }
         let c = c.to_ascii_lowercase();
         let pick = |list: &[(&str, &str, Attr)], six: bool| {
             c.to_digit(10)
@@ -589,7 +608,7 @@ impl OvrPrompt {
             Menu::Rel => (Menu::None, pick(&SIZE[2..], true)),
             Menu::Size => (Menu::None, pick(&SIZE, false)),
             Menu::Appear => (Menu::None, pick(&APPEAR, six)),
-            Menu::None => (Menu::None, None),
+            Menu::None | Menu::Codes(_) => (Menu::None, None),
         };
         self.menu = next;
         if let Some(a) = attr {
@@ -704,6 +723,8 @@ impl Screen for OvrPrompt {
                     self.menu = Menu::Font;
                     self.box_focus = crate::dlg::Focus::new(3);
                 }
+                // (5.1, a note number style: 1 Line; 2 Page; 3 Other)
+                Func::Format if self.other.is_some() && !crate::dlg::on() => self.menu = Menu::Codes(0),
                 Func::Compose => self.compose = Some(None),
                 Func::Left => self.pos = self.pos.saturating_sub(1),
                 Func::Right => self.pos = (self.pos + 1).min(self.items.len()),
@@ -763,6 +784,9 @@ impl Screen for OvrPrompt {
         let row = g.rows - 1;
         let st = wp.theme.normal;
         g.fill_row(row, 0, g.cols, ' ', st);
+        if let Menu::Codes(level) = self.menu {
+            return crate::stylecodes::draw(wp, g, level);
+        }
         if self.menu != Menu::None {
             // the menu of the Font key, in place of the prompt
             let list: Vec<&str> = match self.menu {

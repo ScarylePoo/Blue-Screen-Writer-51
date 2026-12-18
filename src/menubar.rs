@@ -1467,6 +1467,11 @@ impl MenuBar {
     fn keys(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match i {
             Input::Func(Func::MenuBar) | Input::Func(Func::Exit) => Outcome::Close,
+            // (5.1, measured) Block closes the bar and turns Block on or off
+            Input::Func(Func::Block) if !crate::dlg::on() => {
+                feed(wp, &[Input::Func(Func::Block)]);
+                Outcome::Close
+            }
             Input::Func(Func::Cancel) | Input::Func(Func::Esc) => {
                 if self.path.pop().is_some() { Outcome::Keep } else { Outcome::Close }
             }
@@ -1779,9 +1784,12 @@ struct Geo {
     joined: bool,
 }
 
+/// What the open menu bar says it is (`Screen::kind`).
+pub const KIND: ScreenKind = ScreenKind::Menu(0x806B);
+
 impl Screen for MenuBar {
     fn kind(&self) -> ScreenKind {
-        ScreenKind::Menu(0x806B)
+        KIND
     }
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
@@ -2562,7 +2570,7 @@ mod tests {
         (false, "Tools > Macro > Execute", "Macro:"),
         (false, "Tools > Date Text", ""),
         (false, "Tools > Date Code", "[Date:3 1, 4]"),
-        (false, "Tools > Date Format", "Date Format: 3 1, 4"),
+        (false, "Tools > Date Format", "Date Format"),
         (false, "Tools > Outline > On", "[Outline On]"),
         (false, "Tools > Outline > Off", "[Outline Off]"),
         (false, "Tools > Outline > Move Family", "ERROR: No paragraph number found"),

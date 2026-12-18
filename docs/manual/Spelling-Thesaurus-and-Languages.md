@@ -194,7 +194,7 @@ The thesaurus shows the word's meanings with synonyms (and antonyms where availa
 1 Replace Word; 2 View Doc; 3 Look Up Word; 4 Clear Column; 5 History: 0
 ```
 
-(**5 History** is an extra of this program; with the extras hidden the line ends at 4 Clear Column, as in 5.1.)
+(**5 History** is an extra of this program; with the extras hidden the line ends at 4 Clear Column, as in 5.1.) **0**, the **Space bar**, **Enter**, **F7** or **Esc** leave the thesaurus.
 
 | Choice | What it does |
 |---|---|

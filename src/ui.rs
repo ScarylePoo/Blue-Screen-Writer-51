@@ -900,11 +900,13 @@ impl Wp {
     }
 
     /// A flashed message goes away by itself, as in 5.1: after about four
-    /// seconds, an error after seven.  The window calls this on its timer
-    /// tick (headless runs never do); true when the screen changed.
+    /// seconds, an error after seven, "* Not found *" after three (5.1
+    /// about two; issue 33 asked for two to four).  The window calls this
+    /// on its timer tick (headless runs never do); true when the screen
+    /// changed.
     pub fn expire_message(&mut self, now: std::time::Instant) -> bool {
         let Some((m, t)) = self.passing_message() else { return false };
-        let secs = if m.starts_with("ERROR") { 7 } else { 4 };
+        let secs = message_secs(m);
         if now.saturating_duration_since(*t) < std::time::Duration::from_secs(secs) {
             return false;
         }
@@ -1020,6 +1022,12 @@ impl Wp {
                 rec.push(i.clone());
             }
         }
+        // 5.1: Ctrl-F10 in a menu while a macro is being recorded ends the
+        // recording, and the menu stays (measured)
+        if i == Input::Func(Func::MacroDefine) && self.recording.is_some() && !self.screens.is_empty() && !crate::dlg::on() {
+            crate::macros::define_toggle(self);
+            return;
+        }
         // Esc repeat count handling
         if let Some(n) = self.pending_repeat.take() {
             match &i {
@@ -1075,7 +1083,9 @@ impl Wp {
             // Screens pushed by the handler itself stay on top of it.
             let base = self.screens.len();
             let switches = self.switch_gen;
+            crate::screens::ALT_IN_MENU.with(|a| a.set(None));
             let out = top.input(self, &i);
+            let alt = crate::screens::ALT_IN_MENU.with(|a| a.take()).filter(|_| matches!(i, Input::Func(Func::AltLetter(_))));
             if switches != self.switch_gen {
                 return self.after_switching_key(out);
             }
@@ -1089,6 +1099,17 @@ impl Wp {
                 Outcome::Push(n) => {
                     self.screens.insert(base, top);
                     self.screens.insert(base + 1, n);
+                }
+            }
+            // 5.1: an Alt-letter in a menu plays its macro there (its keys go
+            // to the menu); without one, the error and the menu stays
+            // (measured).  Not from a playing macro: as 2.0.10, nothing.
+            if let Some(c) = alt.filter(|_| !crate::wtools::macro_playing(self)) {
+                let name = format!("ALT{}", c.to_ascii_uppercase());
+                if crate::macros::find_macro(self, &name).is_some() {
+                    crate::macros::run_named(self, &name);
+                } else {
+                    self.flash(&format!("ERROR: File not found -- {name}.WPM"));
                 }
             }
             return;
@@ -1743,8 +1764,9 @@ impl Wp {
     /// Autosave a never-named document to its BSW-Unsaved-….docx file (it
     /// still counts as unsaved: F7 asks for a name as usual).
     fn autosave_unnamed(&mut self, k: usize) {
-        // no file for a blank document (only spaces, returns or codes)
-        if !self.docs[k].has_content() {
+        // no file for a blank document (only spaces, returns or codes);
+        // none in a run without a window (`batch`)
+        if !self.docs[k].has_content() || crate::batch::silent() {
             return;
         }
         let fp = crate::history::fingerprint(&self.docs[k].doc);
@@ -2339,7 +2361,8 @@ impl Wp {
             });
             self.push(m.prefix("").title62("Move"));
         } else {
-            let m = MenuLine::new(&["~Sentence", "~Paragraph", "~Page", "~Retrieve"], |wp, k| {
+            // (5.1 marks the a of Page, measured)
+            let m = MenuLine::new(&["~Sentence", "~Paragraph", "P~age", "~Retrieve"], |wp, k| {
                 if k == 3 {
                     return Some(MenuLine::new(&["~Block", "~Tabular Column", "~Rectangle"], |wp, k| {
                         match k {
@@ -2364,7 +2387,7 @@ impl Wp {
                 };
                 e.block_anchor = Some(s);
                 e.cursor = t;
-                Some(MenuLine::new(crate::blockextra::move_items(), |wp, k| {
+                let mut m = MenuLine::new(crate::blockextra::move_items(), |wp, k| {
                     let els = wp.ed_ref().block_els().unwrap_or_default();
                     match k {
                         0 | 1 => {
@@ -2392,7 +2415,14 @@ impl Wp {
                         }
                     }
                 })
-                .title62("Move") as Box<dyn Screen>)
+                .title62("Move");
+                // (leaving the line: the block goes, the cursor stays at its
+                // end, as in 5.1, measured)
+                m.on_cancel = Some(Box::new(|wp| {
+                    wp.ed().block_anchor = None;
+                    None
+                }));
+                Some(m as Box<dyn Screen>)
             });
             self.push(m.title62("Move"));
         }
@@ -2759,7 +2789,7 @@ impl Wp {
                     wp.last_replace = crate::search62::parse_rep(wp, &r)?;
                     crate::search62::begin(true);
                     if confirm {
-                        if wp.do_search(true) {
+                        if crate::search62::start_confirm(wp, true) {
                             return Some(Box::new(ReplaceConfirm) as Box<dyn Screen>);
                         }
                         None
@@ -2942,17 +2972,21 @@ impl Screen for ReplaceConfirm {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let yes = match i {
             Input::Char(c) if c.eq_ignore_ascii_case(&'y') || c.eq_ignore_ascii_case(&'j') => true,
-            Input::Func(Func::Cancel) | Input::Func(Func::Exit) => return Outcome::Close,
+            Input::Func(Func::Cancel) | Input::Func(Func::Exit) => {
+                crate::search62::end();
+                return Outcome::Close;
+            }
             _ => false,
         };
         if yes {
             crate::search62::replace_here(wp);
         }
         // (the limit on the number of matches counts those not replaced too)
-        if crate::search62::more() && wp.do_search(crate::search62::forward()) {
+        if crate::search62::more() && crate::search62::search_next(wp) {
             wp.after_edit();
             Outcome::Keep
         } else {
+            crate::search62::end();
             wp.message = None;
             Outcome::Close
         }
@@ -3192,9 +3226,12 @@ impl Wp {
                 return;
             }
             let f = if n < 0 { Func::Down } else { Func::Up };
-            for _ in 0..(n.unsigned_abs() * 3).min(30) {
-                self.input(Input::Func(f));
-            }
+            // (5.1: in a menu the arrows of the wheel do not leave it)
+            crate::screens::from_wheel(|| {
+                for _ in 0..(n.unsigned_abs() * 3).min(30) {
+                    self.input(Input::Func(f));
+                }
+            });
             return;
         }
         if kind == MouseKind::Right {
@@ -3314,7 +3351,9 @@ impl Wp {
         match code {
             Code::Note { kind, els } => {
                 let title = if matches!(kind, NoteKind::Foot) { "Footnote" } else { "Endnote" };
+                let start = crate::layout::start_at(&self.ed_ref().doc, i, false);
                 put_back(self, Box::new(move |els| Code::Note { kind, els }), title, crate::subedit::SubKind::Note, els);
+                crate::subedit::starts_with(self, start);
             }
             Code::HeadFoot { which, occ, els } => {
                 let title = if which < 2 { "Header" } else if which < 4 { "Footer" } else { "Watermark" };
@@ -3326,7 +3365,9 @@ impl Wp {
                     self.push(crate::fmtmenu::format_page());
                     crate::doc::hf_name(which)
                 };
+                let start = crate::subedit::hf_start(self, which, i);
                 put_back(self, Box::new(move |els| Code::HeadFoot { which, occ, els }), title, crate::subedit::SubKind::HeadFoot, els);
+                crate::subedit::starts_with(self, start);
             }
             Code::Comment(_) => {
                 self.ed().cursor = i;
@@ -4240,5 +4281,16 @@ mod flash_tests {
         // without the window's clock nothing goes by itself
         wp.flash("Saved");
         assert_eq!(wp.message.as_deref(), Some("Saved"));
+    }
+}
+
+/// How many seconds a flashed message `m` stays on the screen.
+pub(crate) fn message_secs(m: &str) -> u64 {
+    if m.starts_with("ERROR") {
+        7
+    } else if m.starts_with("* Not found *") {
+        3
+    } else {
+        4
     }
 }

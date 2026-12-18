@@ -14,13 +14,13 @@ In the tables, "5.1 keys" are the keys of the 5.1 interface and "6.2 keys" those
 1. Press **Shift-F1** Setup, **2** Display, **I** Interface.
 2. Choose **2** *6.2 dialog boxes* (or **1** *5.1 menus* to go back).
 
-With the 6.2 interface the way back is the same keys: **Shift-F1**, **2**, **I**, **1**. Row **I** of Work Like (**Shift-F1**, **O** in the 6.2 interface, **L** in 5.1) is the same setting. It is kept in `settings.txt` as `interface=62` or `interface=51`.
+With the 6.2 interface the way back is the same keys: **Shift-F1**, **2**, **I**, **1**. Row **I** of Work Like (**Shift-F1**, **O** in both interfaces) is the same setting. It is kept in `settings.txt` as `interface=62` or `interface=51`.
 
 ## How the boxes work
 
 - A **number** or the **highlighted letter** of a choice selects it, as in the 5.1 menus. The mouse works too.
 - The buttons of a box stand at its bottom right as in 6.2: `OK      Cancel`, two blanks between two buttons and before the frame, OK as wide as Cancel; the one Enter presses is white on red (in Black & White reverse between parentheses), and a click anywhere on a button presses it.
-- One item of a box has the **focus**, shown in reverse (in Black & White reverse between the parentheses of a button). As in 6.2 it starts on the button Enter presses (Close, OK, or the answer Enter gives in a Yes/No box). **Tab** and **Down** (or Right) move it to the next item and on to the buttons, **Shift-Tab** and **Up** (or Left) back; **Enter** (or Space) acts on the item with the focus: *Shift-F8, Down, Down, Enter* opens Margins. In a Yes/No box the arrows and Tab only go from Yes to No; nothing is chosen until Enter. A box that asks for a text (Date Format and the like) has OK and Cancel buttons, which Tab reaches. In the **Print** box (Shift-F7) the focus starts on Print and Tab goes round Select, the five things to print (Blocked Text only with a block), the output options, 6 to 8, the qualities and Print Color, then Setup, Print, Close and Cancel; Enter or Space does what has it (a click on Print prints what is marked). In the **Font** box Tab goes from OK to Cancel, the Font and Size fields, the groups (the arrows stay in a group), Setup, Normal and Color...; Enter on the Font field opens its list, on the Size field opens the field (Down opens the lists); elsewhere Enter is OK except on a button. In **Keyboard Layout**, Edit Keyboard and Keyboard Map the focus starts on the list (or the map), whose arrows stay its own, and Tab goes on to the choices and the buttons. The same holds in the file prompt box (the field, File List, QuickList, OK, Cancel), Select List, File List, Specify File Manager List, Look at Document (from the text to its choices and Close), QuickCorrect's Replacement Word List, the QuickFinder search box (it starts on OK), the File Indexer and QuickFinder Operators. The file prompts of Print (Document on Disk) and of Keyboard Layout (Create, Copy, Rename, Save as Macro, Retrieve Macro) are such boxes, with File List F5 and QuickList F6 (in 5.1 F5 at them is List Files).
+- One item of a box has the **focus**, shown in reverse (in Black & White reverse between the parentheses of a button). As in 6.2 it starts on the button Enter presses (Close, OK, or the answer Enter gives in a Yes/No box). **Tab** and **Down** (or Right) move it to the next item and on to the buttons, **Shift-Tab** and **Up** (or Left) back; **Enter** (or Space) acts on the item with the focus: *Shift-F8, Down, Down, Enter* opens Margins. In a Yes/No box the arrows and Tab only go from Yes to No; nothing is chosen until Enter. A box that asks for a text (Date Format and the like) has OK and Cancel buttons, which Tab reaches. In the **Print** box (Shift-F7) the focus starts on Print and Tab goes round Select, the five things to print (Blocked Text only with a block), the output options, 6 to 8, the qualities and Print Color, then Setup, Print, Close and Cancel; Enter or Space does what has it (a click on Print prints what is marked). In the **Font** box Tab goes from OK to Cancel, the Font and Size fields, the groups (the arrows stay in a group), Setup, Normal and Color...; Enter on the Font field opens its list, on the Size field opens the field (Down opens the lists); elsewhere Enter is OK except on a button. In **Keyboard Layout**, Edit Keyboard and Keyboard Map the focus starts on the list (or the map), whose arrows stay its own, and Tab goes on to the choices and the buttons. In **Create Key** and **Edit Key** Tab and the arrows go from Key to Description, Text, Command, Macro (and its three entries while Macro is chosen), OK and Cancel; Enter or Space does what has the focus. The same holds in the file prompt box (the field, File List, QuickList, OK, Cancel), Select List, File List, Specify File Manager List, Look at Document (from the text to its choices and Close), QuickCorrect's Replacement Word List, the QuickFinder search box (it starts on OK), the File Indexer and QuickFinder Operators. The file prompts of Print (Document on Disk), of Keyboard Layout (Create, Copy, Rename) and of Edit Key (Retrieve Macro, Save Macro) are such boxes, with File List F5 and QuickList F6 (in 5.1 F5 at them is List Files).
 - In a box with a **list** (Counters, Paper Size/Type, Labels, Outline Style List, Color Schemes, Edit Text Screen Colors, a list to choose from) the focus starts on the list, where Up and Down move the bar as before and Enter does what the default button does; Tab leaves the list for the choices and the buttons, and on them the arrows move the focus too. In **Tab Set** the arrows stay on the ruler and Tab goes on to Absolute, Relative, Dot Leader, the four kinds, Set Tab, Repeat Every, Clear One, Clear All, OK and Cancel, as 6.2 does. In **WordPerfect Characters** Tab goes Set, Number, Characters, Insert, Close; in the **Equation Editor** Tab goes from the text to Set, the list, Keyword and Symbol (the arrows stay the text's and the list's). In **Help** Tab and Shift-Tab go over the buttons (the focus starts on Look) while the arrows move the bar. In **Personal Information** Tab out of the last field reaches OK and Cancel.
 - The same holds in the **Directory Tree** (the tree, whose arrows stay its own, then the five choices, Print Tree and Cancel), the lists of **Font Setup** (Select Graphics Fonts, Color Printing Palette and its colours: the list, the choices, Close), **Open Document** (the field, Method, where Up and Down choose, Templates, File Manager, QuickList, OK, Cancel), **Output Options** and **Control Printer** (the job list, the commands, Close), **File Manager Sort/Setup** (it starts on OK; in Sort List by and Display List Mode Up and Down choose), the Thesaurus **History List** (the list, Select, Cancel), the boxes of the Speller under the text and **Overstrike Attributes** (the three groups and Cancel, where it starts; in an open group its choices).
 - The same holds in Select Button Bar, Edit Button Bar, Button Bar Options, the Style List's Create Style and Style Options, Sort (both boxes), the merge boxes Field Names, Mark Data Records and Define Conditions, Document Summary, the Speller's dictionary lists, Hypertext and Create/Edit Hypertext Link, Hidden Text, Make It Fit, Bookmark, the Thesaurus, the table boxes Appearance, Size and Row Format, Create Overstrike, Which Box to Edit, the file name of Create Graphics Box and Print Multiple Pages (Shift-F7, 4: the focus starts on OK and goes round the eight choices). Where a box has a list (button bars, bookmarks, marked records, dictionary words, the Thesaurus columns) it is one stop of Tab: Up and Down stay the list's keys. A text field is one stop too: typing goes into it, Tab leaves it, and Enter at the end of the typing takes the focus to the default button (OK, Make It Fit), so a second Enter accepts. In Document Summary Tab goes through the eight fields and then the buttons; in Define Conditions it goes through the three columns, then OK and Cancel.
@@ -233,9 +233,9 @@ Printer Functions:
 | Color Printing Palette | Ctrl-F8, 6, 4, 4 (in Font Setup) | Shift-F1, 6 |
 | Initial Settings (2 Date Format, 3 Date Language, 5 Initial Codes, 6 Repeat Value, F Initial Font) | Shift-F1, 4 | Shift-F1, I |
 | Windows: open .docx/.wpd… files | Shift-F1, 7 | Shift-F1, W |
-| Work Like | Shift-F1, L | Shift-F1, O |
+| Work Like | Shift-F1, O | Shift-F1, O |
 
-Work Like is described in [Setup](Setup#l-work-like).
+Work Like is described in [Setup](Setup#o-work-like).
 
 ### Display
 
@@ -250,7 +250,7 @@ In 6.2, Display has **1** Graphics Mode Screen Type/Colors and **2** Text Mode S
 | Ribbon | N | 3, 1, 4 |
 | Outline Bar | O | 3, 1, 5 |
 | Button Bar | B | 3, 1, 7 |
-| Select Button Bar, Button Bar Options | T, 2 and T, 3 | 3, 1, 8 and 3, 1, 9; View menu, Button Bar Setup |
+| Select Button Bar, Button Bar Options | P, 2 and P, 3 | 3, 1, 8 and 3, 1, 9; View menu, Button Bar Setup |
 | Menu Options (for the 5.1 menus) | 4 | (in the 5.1 interface only) |
 | Pull-Down Menus (the menu bar of the 6.2 interface stays visible) | — | 3, 1, 1; View menu |
 | Alt Key Activates Menus | 4, 4 | 3, 1, 2 |
@@ -264,7 +264,7 @@ In 6.2, Display has **1** Graphics Mode Screen Type/Colors and **2** Text Mode S
 | Space Display Character | R, S | 3, 2, S |
 | Reveal Codes Window Size | 6 | 3, 5 |
 | Screen Size | 5 | 4 Zoom (Screen Size); 3, 6; View, Zoom |
-| Window Margin (not in 5.1 or 6.2) | M | 3, 7 |
+| Window Margin (not in 5.1 or 6.2) | G | 7 |
 | Window at Start (not in 5.1 or 6.2) | A | 6 |
 | WordPerfect 6 Extras (shown or hidden) | X | — (the extras are choices of the 5.1 menus) |
 | Interface | I | I |
@@ -292,14 +292,14 @@ Window Options has 2 free. Colors (5.1) also offers **5** Color Schemes…, the 
 | Language (a drop-down) | G | 4 |
 | Delimited Text Options | D | 5 |
 | Cursor Speed (a drop-down) | 3 | 6 |
-| Auto Code Placement (a check box) | Shift-F1, L, A | T (also Shift-F1, O, A) |
+| Auto Code Placement (a check box) | Shift-F1, O, A | T (also Shift-F1, O, A) |
 | Prompt for Hyphenation (a drop-down) | 7 | 7 |
 | Alternate Keyboard (6.2: [ ] WP 5.1 Keyboard (F1 = Cancel), checked = No) | 9 | K |
 | Leave Block On (5.1: After Formatting; 6.2: After Block Operation; a check box) | L | V |
 | Typing Replaces Blocked Text (a check box) | R | Y |
 | Typing Aids | T | X, 1 (Extras of This Program) |
 | Default Save Format | F | X, 2 |
-| Formula Order in Tables | O (also Shift-F1, L, F) | X, 3 (also Shift-F1, O, F) |
+| Formula Order in Tables | O (also Shift-F1, O, F) | X, 3 (also Shift-F1, O, F) |
 
 The 6.2 box is laid out as 6.2's: 1 to 5 open boxes, 6 and 7 are drop-down lists that open in place, the letters are check boxes that their letter, Space or a click turns on and off, and the buttons are OK and Cancel (Cancel puts back every setting changed in the box, Language and Prompt for Hyphenation too). A Allow Undo, F Format Document for Default Printer on Open, W WP 5.1 Cursor Movement and O Allow Duplicate Codes are shown dim, as settings this program does not have. X Extras of This Program holds what 6.2 does not have. Auto Code Placement and Formula Order are the same settings as the Work Like rows A and F. Beep Options (2) opens a box with three choices: Beep on Error, Beep on Hyphenation, Beep on Search Failure.
 
@@ -608,17 +608,29 @@ The keyboards stand in a box, the choices beside it; the one in use has a `*`. K
 | Alternate keyboard (built in) | A | A |
 | Name Search | N | N |
 
-**3** Edit opens the box **Edit Keyboard**: the keys of the keyboard with their actions in a list, the choices beside it.
+**3** Edit opens the box **Edit Keyboard**, as 6.2 has it: over the whole screen (Setup and Keyboard Layout are not seen while it is open), the keys of the keyboard in a list with **Key**, **Action** and **Description** (the action is `TEXT`, `MACRO` or the name of a command of 6.2, such as `BoldKey`; the keys in the order of the keyboard's key table), the choices under the list.
 
 | Choice | 5.1 keys in Keyboard: Edit | 6.2 keys in Edit Keyboard |
 |---|---|---|
-| Create (a key and its action) | 4 | 1 or C |
-| Edit (the action of the key of the bar) | 1 or Enter | 2, E or Enter |
-| Delete Mapping (the key has its original action again) | 3 | 3 or D |
-| Description | 2 | P |
-| Move (the action to another key) | 5 | M |
-| Macro: Save, Retrieve | 6, 7 | S, R |
-| Key Name Search (press the key; the bar goes to it) | — | N |
+| Create (a key and its action: the box Create Key) | 4 | 1 or C |
+| Edit (the key of the bar: the box Edit Key) | 1 or Enter | 2, E or Enter |
+| Delete Mapping (asks `Delete mapping for Alt+K`, No first; the key has its original action again) | 3 | 3 or D |
+| Key Name Search (a small box `Name Search`, `Key:`: press the key; the bar goes to it) | — | N |
+| Move (the action to another key; this program's own, not in 6.2) | 5 | M |
+
+Description, Save Macro and Retrieve Macro are in the box Edit Key, as in 6.2. Cancel (Esc) asks `Cancel changes?` (No first) when something was changed.
+
+**Create Key** (1) waits for the key: press it, and it stands after `1. Key:` (`Alt+I`); the key's own command stands after Action Type (`ALTI`), as in 6.2. **Edit Key** (2) opens with the focus on OK. Both have the same items:
+
+| Item | What it does |
+|---|---|
+| 1 Key | Press another key (Edit Key: the mapping goes to that key). |
+| 2 Description | Type the description (up to 40 characters). |
+| 3 Text | The key types a text: type it in the field, Enter. |
+| 4 Command... | The box **Keyboard Commands**: the commands of 6.2 by name (`AdvanceDlg`, `ALTA` … `BoldKey` …), the key's present one marked `*`; typing goes to the first name that begins so; Enter or Select gives it to the key. A keyboard of 5.1 lists only the commands it can hold. |
+| 5 Macro | The key plays a macro. Its three entries are then numbered: **1 Edit/Create Macro** opens the macro editor of 6.x macros on the key's macro (the same editor as Macro Edit; Ctrl-PgUp lists the commands; F7 compiles it and puts it back into the key, with errors the list of them); **2 Retrieve Macro** takes a macro file (`Macro Name:`, with File List F5 and QuickList F6) into the key; **3 Save Macro** writes the key's macro as a macro file (`Save Macro to File`, `Filename:`). Esc leaves the entries. |
+
+OK (or F7) puts the key into the list; the keyboard file is written when Edit Keyboard is left with OK. A keyboard created in the 6.2 interface (Keyboard Layout, 2 Create) is a keyboard of WordPerfect 6, as in 6.2, so its keys can have macros of 6.x; a keyboard of 5.1 stays one of 5.1, and its macros are macros of 5.1 (keystrokes): Edit/Create Macro opens the key macro editor of 5.1 for them, and Retrieve Macro takes only macros of 5.1.
 
 **7** Map opens the box **Keyboard Map** with the five rows of keys and the action of each under it. The arrows or the mouse choose a key; its action and description stand below the rows.
 
@@ -846,8 +858,8 @@ With Block on, Alt-F5 offers the same choices in both interfaces: 1 ToC, 2 List,
 | Rewrite | Ctrl-F3, 3 (or Ctrl-F3 twice) | Ctrl-F3, R (or Ctrl-F3 twice) |
 | Page Mode / Text Mode | Ctrl-F3, 4 | Ctrl-F3, 4 / 2 |
 | Graphics Mode | Ctrl-F3, 5 (6 from Page Mode) | Ctrl-F3, 3 |
-| Zoom (in Page Mode) | Ctrl-F3, 5 | Ctrl-F3, 7 |
-| Screen Setup | Shift-F1, 2 (Setup: Display) | Ctrl-F3, S or Shift-F1 in the Screen box (Setup... Shft+F1, as in 6.2); also Shift-F1, 2, 3 and View, Screen Setup... (Ctrl+F3 on the menu, as in 6.2) |
+| Zoom (in Page Mode) | Ctrl-F3, 5 | Ctrl-F3, 7 (Percentage or Page Width) |
+| Screen Setup | Shift-F1, 2 (Setup: Display) | Ctrl-F3, Shift-F1 in the Screen box (Setup... Shft+F1, as in 6.2); also Shift-F1, 2, 3 and View, Screen Setup... (Ctrl+F3 on the menu, as in 6.2) |
 
 ### Font (Ctrl-F8)
 
@@ -878,7 +890,7 @@ See [Editing Basics](Editing-Basics#search-f2-shift-f2).
 
 - **Shift-F3** with Block on: the box Convert Case with 1 Uppercase, 2 Lowercase, 3 Initial Caps.
 - **Ctrl-V**, **Ctrl-2** (and **Ctrl-W** with the Ctrl-letter keys of 6.2): the box **WordPerfect Characters** with 1 Set, 2 Number, 3 Characters. In the 5.1 interface press the Compose key twice.
-- The right mouse button opens the menu bar, or a QuickMenu when **Shift-F1**, **O**, **R** (5.1 interface: **Shift-F1**, **L**, **R**) says so. This choice does not depend on the interface.
+- The right mouse button opens the menu bar, or a QuickMenu when **Shift-F1**, **O**, **R** says so (in both interfaces). This choice does not depend on the interface.
 
 ## The menu bar
 

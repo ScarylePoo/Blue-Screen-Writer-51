@@ -270,7 +270,7 @@ fn menu_boxes_have_the_numbers_of_6_2() {
     shows(F::MergeSort, "1", &["Run Merge", "1. Form File", "2. Data File"]);
     shows(F::Shell, "", &["Shell", "1. Go to Shell", "6. Shell Command"]);
     shows(F::Shell, "6", &["Shell Command"]);
-    shows(F::Screen, "", &["Screen", "1. Window", "5. Line Draw", "R. Rewrite"]);
+    shows(F::Screen, "", &["Screen", "1. Window", "5. Line Draw", "Rewrite"]);
     shows(F::Screen, "1", &["Window", "2. Frame", "S. Size"]);
     // (Split Screen: View, Split Window; Window, Split Screen — not in 6.2's Window box)
     shows(F::Move, "", &["Move", "1. ( ) Sentence", "2. ( ) Paragraph", "3. ( ) Page"]);
@@ -370,13 +370,13 @@ fn the_5_1_setup_menus_are_in_order_and_spaced() {
 
 #[test]
 fn window_margin_is_a_choice_of_setup_display() {
-    // 5.1: an extra of Setup: Display
+    // 5.1: an extra of Setup: Display (G since 2.0.11: M is 4 Menu Options)
     let wp = open(false, F::Setup, "2");
-    assert!(screen(&wp).contains("M - Window Margin") && screen(&wp).contains("Small"), "{}", screen(&wp));
-    let wp = open(false, F::Setup, "2m3");
+    assert!(screen(&wp).contains("G - Window Margin") && screen(&wp).contains("Small"), "{}", screen(&wp));
+    let wp = open(false, F::Setup, "2g3");
     assert_eq!(wp.settings.window_margin, 8);
     assert!(screen(&wp).contains("Medium"));
-    let wp = open(false, F::Setup, "2ml");
+    let wp = open(false, F::Setup, "2gl");
     assert_eq!(wp.settings.window_margin, 14);
     crate::dlg::set_extras(false);
     let wp = open(false, F::Setup, "2");
@@ -740,9 +740,10 @@ fn button_bar_and_color_scheme_boxes() {
         }
         assert!(!s.contains('╔'), "{s}");
     };
-    look("2", &["T - Button Bar Setup"]);
-    look("2t", &["Button Bar: 1 Edit; 2 Select; 3 Options: 0"]);
-    look("2t2", &["Button Bar Setup: Select", "[Standard]"]);
+    // (P since 2.0.11: T is 3 Text Screen Type)
+    look("2", &["P - Button Bar Setup"]);
+    look("2p", &["Button Bar: 1 Edit; 2 Select; 3 Options: 0"]);
+    look("2p2", &["Button Bar Setup: Select", "[Standard]"]);
     look("21", &["4 Custom…;", "5 Color Schemes…: 0"]);
     look("215", &["Setup: Color Schemes", "High Contrast"]);
     crate::dlg::set(false);
@@ -986,15 +987,15 @@ fn the_mouse_box_has_the_numbers_of_6_2() {
     assert!(s.contains("1 - Type and Port") && s.contains("3 - Double Click Interval") && s.contains("6 - Left-Handed Mouse"), "{s}");
 }
 
-/// Issue 21: Screen Setup from the Screen box (Ctrl-F3, Shift-F1 or S).
+/// Issue 21: Screen Setup from the Screen box (Ctrl-F3, Shift-F1; since
+/// 2.0.11 the box is 6.2's, whose Setup button has no letter).
 #[test]
 fn screen_setup_is_in_the_screen_box() {
-    let wp = shows(F::Screen, "", &["Screen", "S. Setup...  Shft+F1"]);
+    let wp = shows(F::Screen, "", &["Screen", "Setup... Shft+F1"]);
     drop(wp);
     let mut wp = open(true, F::Screen, "");
     wp.input(Input::Func(F::Setup));
     assert!(screen(&wp).contains("═ Screen Setup ═") && screen(&wp).contains("6. Zoom"), "{}", screen(&wp));
-    shows(F::Screen, "s", &["═ Screen Setup ═"]);
     crate::dlg::set(false);
     // 5.1: Ctrl-F3 as it was
     let wp = open(false, F::Screen, "");

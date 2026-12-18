@@ -103,7 +103,7 @@ pub const KEYS62: &[(&str, &str, &str)] = &[
     ("Go to Shell (Command Prompt)", "Ctrl-F1,1", "=Go to Shell"),
     ("Grammar Checker, Location", "Shft-F1,5,3,1", "=Grammar Checker (LanguageTool):"),
     ("Graphics Lines", "Alt-F9,2", "=Graphics Lines"),
-    ("Graphics Mode", "Ctrl-F3,3", "=Graphics Mode"),
+    ("Graphics Mode", "Ctrl-F3,3", "=Graphics"),
     ("Headers", "Shft-F8,5,1,1", "Header A"),
     ("Hidden Text", "Alt-=,O,T", "Hidden Text"),
     ("Hidden Text, Show", "Alt-F5,7", "Hidden Text"),
@@ -143,7 +143,7 @@ pub const KEYS62: &[(&str, &str, &str)] = &[
     ("Outline Bar", "Shft-F1,2,3,1,5", "=Outline Bar"),
     ("Overstrike", "Shft-F8,6,5", "Create Overstrike"),
     ("Page Borders", "Shft-F8,3,B", "Create Page Border"),
-    ("Page Mode", "Ctrl-F3,4", "=Page Mode"),
+    ("Page Mode", "Ctrl-F3,4", "=Page"),
     ("Page Numbering", "Shft-F8,3,1", "Page Numbering"),
     ("Paper Size", "Shft-F8,3,4", "Paper Size/Type"),
     ("Paragraph Borders", "Shft-F8,1,5", "Create Paragraph Border"),
@@ -173,7 +173,7 @@ pub const KEYS62: &[(&str, &str, &str)] = &[
     ("Template Files, Location", "Shft-F1,5,T", "=Template Files"),
     ("Templates", "Alt-=,F,T", "Template"),
     ("Text Box", "Alt-F9,1,1,Y", "Text Box"),
-    ("Text Mode (from Page Mode)", "Ctrl-F3,2", "=Text Mode"),
+    ("Text Mode (from Page Mode)", "Ctrl-F3,2", "=Text"),
     ("Thesaurus", "Alt-F1,2", "Thesaurus"),
     ("QuickCorrect", "Alt-F1,6", "QuickCorrect"),
     ("Interface (5.1 Menus or 6.2 Boxes)", "Shft-F1,2,5", "=Interface"),
@@ -208,7 +208,7 @@ pub const KEYS62: &[(&str, &str, &str)] = &[
     ("WordPerfect 6 Format, Save in", "F10", "Save Document"),
     ("Word Count", "Ctrl-F2,C", "=Count Words"),
     ("WordPerfect 6 Extras, Show or Hide", "(5.1 interface)", ""),
-    ("Zoom (in Page or Graphics Mode)", "Ctrl-F3,7", "Zoom in percent (0 = page width)"),
+    ("Zoom (in Page or Graphics Mode)", "Ctrl-F3,7", "=Zoom"),
     ("Zoom (Screen Size)", "Shft-F1,2,4", "1. Automatic"),
     ("Zoom (View Document)", "Shft-F7,7", "=Print Preview"),
 ];
@@ -370,8 +370,10 @@ mod tests {
     /// Does the last key of a path reach what the table says?
     fn reached(reach: &str, last: &Input, before: &str, after: &str) -> bool {
         match (reach.strip_prefix('='), last) {
-            // (a check box: `6. [ ] Hyphenation`)
-            (Some(label), Input::Char(c)) => ["", "[ ] ", "[X] "].iter().any(|b| before.contains(&format!("{}. {b}{label}", c.to_ascii_uppercase()))),
+            // (a check box: `6. [ ] Hyphenation`; a radio button: `2. ( ) Text`)
+            (Some(label), Input::Char(c)) if ["", "[ ] ", "[X] ", "( ) ", "(■) "].iter().any(|b| before.contains(&format!("{}. {b}{label}", c.to_ascii_uppercase()))) => true,
+            // (a button without a number, its letter the first: `Rewrite`)
+            (Some(label), Input::Char(c)) => label.starts_with(c.to_ascii_uppercase()) && before.contains(label),
             (Some(_), _) => false,
             (None, _) => {
                 let title = format!("═ {reach} ═");
@@ -444,7 +446,10 @@ mod tests {
                 if ["Copy a File", "Delete File", "Look at a File", "Look: Next and Previous Document"].contains(feat) {
                     inputs.splice(n - 1..n - 1, [Input::Func(Func::Home), Input::Func(Func::Home), Input::Func(Func::Down), Input::Func(Func::Down)]);
                 } else if feat.contains("Table Edit, Block On") {
-                    inputs.splice(n - 1..n - 1, [Input::Func(Func::Block), Input::Func(Func::Right), Input::Func(Func::Right), Input::Func(Func::Right)]);
+                    // (5.1: Block before the menu of Table Edit, which a key
+                    // that is no choice leaves, as in 5.1)
+                    let at = if boxes { n - 1 } else { 1.min(n - 1) };
+                    inputs.splice(at..at, [Input::Func(Func::Block), Input::Func(Func::Right), Input::Func(Func::Right), Input::Func(Func::Right)]);
                 }
                 wp.message = None;
                 let (last, first) = inputs.split_last().unwrap();

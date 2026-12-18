@@ -50,7 +50,7 @@ const TASKS: &[Task] = &[
     ("Set tabs", "Shift-F8, Line, Tab Set|Ctrl-F11", &[f(F::Format), c('1'), c('t')], &[f(F::Other(crate::keys::K62_TAB_SET))]),
     ("Change the left and right margins", "Shift-F8, Line, Margins|Shift-F8, Margins", &[f(F::Format), c('1'), c('7')], &[f(F::Format), c('m')]),
     ("Change the top and bottom margins", "Shift-F8, Page, Margins|Shift-F8, Margins", &[f(F::Format), c('2'), c('5')], &[f(F::Format), c('m')]),
-    ("Number the pages", "Shift-F8, Page, Page Numbering", &[f(F::Format), c('2'), c('p')], &[f(F::Format), c('p'), c('p')]),
+    ("Number the pages", "Shift-F8, Page, Page Numbering", &[f(F::Format), c('2'), c('p')], &[f(F::Format), c('p'), c('1')]),
     ("Add a header or footer", "Shift-F8, Page, Headers|Shift-F8, Header/Footer/Watermark", &[f(F::Format), c('2'), c('h')], &[f(F::Format), c('h')]),
     ("Add a watermark", "Shift-F8, Page, Watermarks|Shift-F8, Header/Footer/Watermark, 3", &[f(F::Format), c('2'), c('w')], &[f(F::Format), c('h'), c('w')]),
     ("Make an envelope", "Shift-F8, Page, Envelope|Alt-F12", &[f(F::Format), c('2'), c('e')], &[f(F::Other(crate::keys::K62_ENVELOPE))]),
@@ -75,7 +75,7 @@ const TASKS: &[Task] = &[
     ("Switch to another document", "Shift-F3", &[f(F::Switch)], &[]),
     ("Change the screen colors", "Shift-F1, 2, 1|Shift-F1, 2, 2, 2", &[f(F::Setup), c('2'), c('1')], &[f(F::Setup), c('2'), c('2'), c('2')]),
     // what version 2 added, by what a user looks for
-    ("Work like WordPerfect 6.2, or like 5.1", "Shift-F1, L|Shift-F1, O", &[f(F::Setup), c('l')], &[f(F::Setup), c('o')]),
+    ("Work like WordPerfect 6.2, or like 5.1", "Shift-F1, O", &[f(F::Setup), c('o')], &[]),
     ("Write on the page as it prints (Page Mode)", "Ctrl-F3, 4", &[f(F::Screen), c('4')], &[]),
     ("Number chapters and volumes", "Shift-F8, 2, 6, C|Shift-F8, 3, 1, 4", &[f(F::Format), c('2'), c('6'), c('c')], &[f(F::Format), c('3'), c('1'), c('4')]),
     ("Number the lines", "Shift-F8, 1, 5|Shift-F8, 1, 4", &[f(F::Format), c('1'), c('5')], &[f(F::Format), c('1'), c('4')]),
@@ -92,12 +92,12 @@ const TASKS: &[Task] = &[
     ("Make a form or a data file for a merge", "Shift-F9", &[f(F::MergeCodes)], &[]),
     ("Run a merge with a data file or a data table", "Ctrl-F9, R|Ctrl-F9, 1", &[f(F::MergeSort), c('r')], &[f(F::MergeSort), c('1')]),
     ("Play a macro", "Alt-F10", &[f(F::Macro)], &[]),
-    ("Record a macro as WordPerfect 6 commands", "Shift-F1, L, M, then Ctrl-F10|Shift-F1, O, M, then Ctrl-F10", &[f(F::Setup), c('l'), c('m')], &[f(F::Setup), c('o'), c('m')]),
+    ("Record a macro as WordPerfect 6 commands", "Shift-F1, O, M, then Ctrl-F10", &[f(F::Setup), c('o'), c('m')], &[]),
     ("Check the grammar", "Ctrl-F2, G", &[f(F::Spell), c('g')], &[]),
     ("Type a character that is not on the keyboard", "Ctrl-2", &[f(F::Compose)], &[]),
     ("Type a character by its Unicode number (U+1E62)", "Ctrl-2, U+1E62, Enter", &[f(F::Compose), c('U'), c('+')], &[f(F::Compose)]),
     ("Pick a character from a table (Unicode too)", "Ctrl-2, Ctrl-2|Ctrl-2", &[f(F::Compose), f(F::Compose)], &[f(F::Compose)]),
-    ("Leave room between the text and the window edge", "Shift-F1, 2, M|Shift-F1, 2, 3, 7", &[f(F::Setup), c('2'), c('m')], &[f(F::Setup), c('2'), c('3'), c('7')]),
+    ("Leave room between the text and the window edge", "Shift-F1, 2, G|Shift-F1, 2, 7", &[f(F::Setup), c('2'), c('g')], &[f(F::Setup), c('2'), c('7')]),
     ("Make the letters on the screen larger or smaller", "Shift-F1, 2, 5|Shift-F1, 2, 4", &[f(F::Setup), c('2'), c('5')], &[f(F::Setup), c('2'), c('4')]),
     ("Correct typing slips as you type", "Shift-F1, 3, T|Alt-F1, 6", &[f(F::Setup), c('3'), c('t')], &[f(F::Thesaurus), c('6')]),
 ];
@@ -231,6 +231,124 @@ mod tests {
                 let after = crate::ui::els_to_prompt(&wp.ed_ref().doc.els);
                 let did = wp.has_screens() || after != before || wp.ed_ref().reveal || wp.cur != 0 || crate::pagemode::on(&wp);
                 assert!(did || wp.message.as_deref().is_some_and(|m| !m.starts_with("The keys")), "{} ({boxes}): nothing happened", task.0);
+            }
+        }
+        dlg::set(false);
+    }
+
+    /// What each task must show, with the 5.1 menus and with the 6.2
+    /// boxes: a text of the menu, box or prompt it names (or the keys on
+    /// the status line, for a task that only presses a key; `|` between
+    /// two texts: either).  The test
+    /// above is content with any screen; this one catches keys that lead
+    /// into the wrong menu (Shift-F1, L opened Location of Files after
+    /// Work Like moved to O).
+    const SHOWS: &[(&str, &str, &str)] = &[
+        ("Open a document", "Document to be retrieved:", "Open Document"),
+        ("Save the document", "Document to be saved:", "Save Document"),
+        ("Save as Word, PDF, 5.1 or another format", "1 Word (.docx)", "Save Document"),
+        // (the hint has no room beside a long folder name, as macOS's temp
+        // folder: then the prompt itself at the start of the last line)
+        ("See the files in a folder", "Type = to change default Dir|\nDir ", "Specify File Manager List"),
+        ("Print", "1 - Full Document", "Current Printer"),
+        ("See the pages before printing", "5 Thumbnails", "Thumbs"),
+        ("Undo a mistake", "The keys for this: Ctrl-Z", "The keys for this: Ctrl-Z"),
+        ("Bring back deleted text", "The keys for this: Cancel", "The keys for this: Cancel"),
+        // (with a fresh settings folder there is nothing kept yet: the message)
+        ("Go back to an older version", "Retrieve as new document|No revisions yet", "Retrieve as new document|No revisions yet"),
+        ("Move or copy text", "1 Sentence; 2 Paragraph", "Delete and Append"),
+        ("Search for text", "-> Srch:", "Search For:"),
+        ("Replace text", "w/Confirm?", "Search and Replace"),
+        ("See the hidden codes", "The keys for this: Alt-F3", "The keys for this: Alt-F3"),
+        ("Make text bold", "The keys for this: F6", "The keys for this: F6"),
+        ("Underline text", "The keys for this: F8", "The keys for this: F8"),
+        ("Change the font, size or other attributes", "1 Size; 2 Appearance", " Font ═"),
+        ("Center a line", "The keys for this: Shift-F6", "The keys for this: Shift-F6"),
+        ("Indent a paragraph", "The keys for this: F4", "The keys for this: F4"),
+        ("Justify, center or right-align text", "1 Left; 2 Center; 3 Right", "Line Format"),
+        ("Change the line spacing", "Format: Line", "Line Format"),
+        ("Set tabs", "Type: Relative to Margin", " Tab Set ═"),
+        ("Change the left and right margins", "Format: Line", "Margin Format"),
+        ("Change the top and bottom margins", "Format: Page", "Margin Format"),
+        ("Number the pages", "Format: Page Numbering", "═ Page Numbering ═"),
+        ("Add a header or footer", "1 Header A; 2 Header B", "1. Headers"),
+        ("Add a watermark", "1 Watermark A; 2 Watermark B", "1. Watermark A"),
+        ("Make an envelope", "Envelope size:", " Envelope ═"),
+        ("Add a footnote", "The keys for this: Ctrl-F7, 1, 1", "The keys for this: Ctrl-F7, 1, 1"),
+        ("Create a table", "Number of Columns:", "Create Table"),
+        ("Put text in columns", "Text Column Definition", "Text Columns"),
+        ("Draw a border around a paragraph", "Paragraph Border", "Create Paragraph Border"),
+        ("Insert a picture", "Definition: Figure", "Create Graphics Box"),
+        ("Insert today's date", "The keys for this: Shift-F5, 1", "The keys for this: Shift-F5, 1"),
+        ("Insert a link or a bookmark", "1 Hyperlink; 2 Bookmark", " Bookmark ═"),
+        ("Add a comment", "Comment: 1 Create", " Notes ═"),
+        ("Check the spelling", "Check: 1 Word", " Speller ═"),
+        // (".dat not found": the Thesaurus of a language another test chose
+        // in the shared test settings, with no thesaurus file on this machine)
+        ("Find another word (thesaurus)", "1 Replace Word|Word not found|.dat not found", " Thesaurus ═|.dat not found"),
+        ("Count the words", "Document Information", "Document Information"),
+        ("Protect the document with a password", "1 Add/Change; 2 Remove", " Password ═"),
+        ("Merge a letter with a list of addresses", "Primary file:", " Run Merge ═"),
+        ("Sort lines, paragraphs or the rows of a table", "Input file to sort:", "Sort (Source and Destination)"),
+        ("Choose the paper size", "Format: Paper Size/Type", " Paper Size/Type ═"),
+        ("Print labels", "Format: Paper Size/Type", " Labels ═"),
+        ("Use or make a style", "1 On; 2 Off; 3 Create", " Style List ═"),
+        ("Record a macro", "Define macro:", " Record Macro ═"),
+        ("Switch to another document", "Doc 2", "Doc 2"),
+        ("Change the screen colors", "5 Color Schemes", " Color Schemes ═"),
+        ("Work like WordPerfect 6.2, or like 5.1", "Setup: Work Like", "Setup: Work Like"),
+        ("Write on the page as it prints (Page Mode)", "The keys for this: Ctrl-F3, 4", "The keys for this: Ctrl-F3, 4"),
+        ("Number chapters and volumes", "Format: Chapter Number", " Set Chapter Number ═"),
+        ("Number the lines", "Line Numbering? No (Yes)", "Line Numbering?"),
+        ("Make balanced columns", "4 Balanced", "Text Columns"),
+        ("Print odd pages, even pages or some pages", "Page(s):", "Print Multiple Pages"),
+        ("Fit the document on a number of pages", "Format: Make It Fit", " Make It Fit ═"),
+        ("Copy the format of a piece of text", "QuickFormat: 1 Fonts and Attributes", " QuickFormat ═"),
+        ("Draw a border around the page", "Page Border", "Create Page Border"),
+        ("Start a paragraph with a large letter (drop cap)", "Drop Cap: 1 In Text", " Drop Cap ═"),
+        ("Set a bookmark and go to it", "1 Hyperlink; 2 Bookmark", " Bookmark ═"),
+        ("Insert the name of the file", "1 Insert Filename; 2 Insert Path and Filename", " Insert Filename ═"),
+        ("Insert a POSTNET bar code", "POSTNET Bar Code", "POSTNET Bar Code"),
+        ("Count things with a counter", "1 Create; 2 Edit; 3 Delete", " Counters ═"),
+        ("Make a form or a data file for a merge", "1 Field; 2 End Record", " Merge Codes ═"),
+        ("Run a merge with a data file or a data table", "Run Merge", " Run Merge ═"),
+        ("Play a macro", "Macro:", " Play Macro ═"),
+        ("Record a macro as WordPerfect 6 commands", "1 5.1 keystrokes; 2 6.2 commands", "Setup: Work Like"),
+        ("Check the grammar", "Grammar: 1 Page; 2 Document", " Grammar ═"),
+        ("Type a character that is not on the keyboard", "Key =", "Characters ═"),
+        ("Type a character by its Unicode number (U+1E62)", "Key = U+", "Characters ═"),
+        ("Pick a character from a table (Unicode too)", "═ Characters ═", "Characters ═"),
+        ("Leave room between the text and the window edge", "1 None; 2 Small; 3 Medium; 4 Large", "4. Large"),
+        ("Make the letters on the screen larger or smaller", "5 Smaller text", "5. Smaller text"),
+        ("Correct typing slips as you type", "Setup: Typing Aids", " QuickCorrect ═"),
+    ];
+
+    /// Every task, in both interfaces, opens the menu, box or prompt it
+    /// names: the keys of the task followed to their screen.
+    #[test]
+    fn every_task_shows_what_it_names_in_both_interfaces() {
+        let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
+        assert_eq!(SHOWS.len(), TASKS.len(), "every task has its line in SHOWS");
+        for boxes in [false, true] {
+            for (n, task) in TASKS.iter().enumerate() {
+                let (name, s51, s62) = SHOWS[n];
+                assert_eq!(name, task.0, "SHOWS is in the order of TASKS");
+                let mut wp = Wp::new(80, 25);
+                wp.cwd = std::env::temp_dir();
+                dlg::set(boxes);
+                for ch in "some text".chars() {
+                    wp.input(Input::Char(ch));
+                }
+                open(&mut wp);
+                for _ in 0..n {
+                    wp.input(Input::Func(F::Down));
+                }
+                wp.input(Input::Func(F::Enter));
+                let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+                wp.draw(&mut g);
+                let text: String = g.cells.chunks(g.cols).map(|r| r.iter().map(|c| c.ch).collect::<String>() + "\n").collect();
+                let want = if boxes { s62 } else { s51 };
+                assert!(want.split('|').any(|w| text.contains(w)), "{name} ({}): `{want}` not on the screen:\n{text}", if boxes { "6.2" } else { "5.1" });
             }
         }
         dlg::set(false);

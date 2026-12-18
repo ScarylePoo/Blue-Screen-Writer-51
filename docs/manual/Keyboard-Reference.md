@@ -63,11 +63,11 @@ The function keys are the same in both interfaces, except those in the table abo
 | **F1** Help | The help screen; **1** to **6**° What's New, Glossary, Keystrokes, Error Messages, Macros, System Information; a function key explains that key | The Help box: Contents (Index, What's New, How Do I, Glossary, Keyboard Template, Keystrokes, Error Messages, Macros, System Information) |
 | **F2**, **Shift-F2** Search | The prompt `-> Srch:` (backward `<- Srch:`); there: Shift-F1 Options°, F5 Codes°, Shift-F5 Specific° | The Search box: Backward Search, Case Sensitive Search, Find Whole Words Only, Extended Search; Codes F5, Specific Codes Shift-F5 |
 | **Alt-F2** Replace | `w/Confirm? No (Yes)`, then the Srch and Replace prompts with the same keys | The Search and Replace box (also Confirm Replacement, Limit Number of Matches) |
-| **Shift-F1** Setup | 1 Mouse; 2 Display; 3 Environment; 4 Initial Settings; 5 Keyboard Layout; 6 Location of Files; 7 Windows: open .docx/.wpd… files; L Work Like | 1 Mouse; 2 Display; 3 Environment; 4 Keyboard Layout; 5 Location of Files; 6 Color Printing Palette; I Initial Settings; W Windows: open .docx/.wpd… files; O Work Like |
+| **Shift-F1** Setup | 1 Mouse; 2 Display; 3 Environment; 4 Initial Settings; 5 Keyboard Layout; 6 Location of Files; 7 Windows: open .docx/.wpd… files; O Work Like | 1 Mouse; 2 Display; 3 Environment; 4 Keyboard Layout; 5 Location of Files; 6 Color Printing Palette; I Initial Settings; W Windows: open .docx/.wpd… files; O Work Like |
 | **Ctrl-F1** Shell | 1 Go to Shell; 2 Shell Command; 3 Save to Clipboard°; 4 Append to Clipboard°; 5 Retrieve Clipboard° | 1 Go to Shell; 3 Save to Clipboard; 4 Append to Clipboard; 5 Retrieve Clipboard; 6 Shell Command |
 | **Alt-F1** Thesaurus (6.2: Writing Tools) | `Word:`, then 1 Replace Word; 2 View Doc; 3 Look Up Word; 4 Clear Column; 5 History° | The Writing Tools box: 1 Speller; 2 Thesaurus (the Thesaurus box: Replace, View, Look Up, History, Clear Column); 3 Grammar; 4 Document Information; 5 Disable Speller/Grammar (in this part of the document); 6 QuickCorrect |
 | **Ctrl-F2** Spell | 1 Word; 2 Page; 3 Document; 4 New Sup. Dictionary; 5 Look Up; 6 Count; 7 Change Language; G Grammar°; S Setup°; E Edit Sup.° | 1 Word; 2 Page; 3 Document; 4 From Cursor; 5 Look Up Word; 6 Edit Supplemental Dictionary; C Count Words; N Language; G Grammar; Setup Shift-F1 |
-| **Ctrl-F3** Screen | 1 Window; 2 Line Draw; 3 Rewrite; 4 Page Mode°; 5 Graphics Mode°. In Page Mode or Graphics Mode: 4 Text Mode; 5 Zoom; 6 the other mode | 1 Window (box: 1 Minimize; 2 Frame; 3 Maximize; 4 Tile; 5 Cascade; 6 Next; 7 Previous; 8 Switch to; 9 Move; S Size; L Split Screen); 3 Graphics Mode; 4 Page Mode; 5 Line Draw; R Rewrite. In Page Mode or Graphics Mode also 2 Text Mode and 7 Zoom, and the mode you are in is left out |
+| **Ctrl-F3** Screen | 1 Window; 2 Line Draw; 3 Rewrite; 4 Page Mode°; 5 Graphics Mode°. In Page Mode or Graphics Mode: 4 Text Mode; 5 Zoom; 6 the other mode | The Screen box of 6.2: 1 Window... (box: 1 Minimize; 2 Frame; 3 Maximize; 4 Tile; 5 Cascade; 6 Next; 7 Previous; 8 Switch to; 9 Move; S Size); Display Mode 2 Text, 3 Graphics, 4 Page; 5 Line Draw; 6 Reveal Codes Window Percentage; 7 Zoom (Page and Graphics Mode); Setup... Shift-F1; R Rewrite; OK; Cancel |
 | **Shift-F3** | Switch to the other document. With Block: 1 Uppercase; 2 Lowercase; 3 Initial Caps° | the same |
 | **Ctrl-F4** Move | 1 Sentence; 2 Paragraph; 3 Page; 4 Retrieve (1 Block; 2 Tabular Column; 3 Rectangle); then 1 Move; 2 Copy; 3 Delete; 4 Append; 5 Append to Clipboard°. With Block: 1 Block; 2 Tabular Column; 3 Rectangle, then the same five | the same numbers, as boxes |
 | **F5** | `Dir` prompt (there: = changes the default directory; F4 QuickFinder°, F6 QuickList°, F8 Tree°), then List Files: 1 Retrieve; 2 Delete; 3 Move/Rename; 4 Print; 5 Short/Long Display; 6 Look; 7 Other Directory; 8 Copy; 9 Find; N Name Search; Q or F6 QuickList°; K or F4 QuickFinder°; T or F8 Tree°; U or Shift-F1 Sort/Setup°; I or Shift-F7 Print List° | The Specify File Manager List box (QuickList F6, QuickFinder F4, = Change Default Dir, Directory Tree F8), then the File Manager: 1 Open into New Document; 2 Retrieve into Current Doc; 3 Look; 4 Copy; 5 Move/Rename; 6 Delete; 7 Print; 8 Print List; 9 Create Dir; H Change Default Dir; U Current Dir (F5); F QuickFinder (F4); E Search for Filename (F2); N Name Search; Q QuickList (F6); * (Un)mark; Sort/Setup Shift-F1; Directory Tree F8 |
@@ -132,11 +132,12 @@ The function keys are the same in both interfaces, except those in the table abo
 | **Home**, **Tab** | Hard left tab |
 | **Home**, **Shift-F6** / **Home**, **Alt-F6** / **Home**, **Ctrl-F6** | Hard centre / right / decimal tab |
 | **Alt-F6**, **Alt-F6** | Flush right with dot leader |
+| **Alt** and a number on the number pad | The character with that number in the DOS character set (code page 437), as in 5.1: **Alt-130** é, **Alt-164** ñ. Num Lock on or off. |
 | **Ctrl-V** or **Ctrl-2** | Compose a special character (the prompt `Key =`): two characters, `set,number` and **Enter**, or a Unicode number such as `U+1E62` (or `U,1E62`) and **Enter**; pressed twice: the table of characters. In the 6.2 interface **Ctrl-V** opens the table at once. With the Ctrl-letter keys of 6.2, **Ctrl-V** is Paste; use **Ctrl-2**, **Ctrl-W** or **Ctrl-A**. |
 
 ## The Ctrl-letter keys of 6.2
 
-WordPerfect 6.2 gave many Ctrl-letter keys a meaning of their own (Ctrl-B for bold and so on); in WordPerfect 5.1 most of them did nothing. The program has both sets. You choose with row **C** Ctrl-Letter Keys of [Work Like](Setup#l-work-like): **Shift-F1**, **L** Work Like (6.2 interface: **O**), **C**, then **1** (5.1, the standard) or **2** (6.2). The choice is the same in both interfaces.
+WordPerfect 6.2 gave many Ctrl-letter keys a meaning of their own (Ctrl-B for bold and so on); in WordPerfect 5.1 most of them did nothing. The program has both sets. You choose with row **C** Ctrl-Letter Keys of [Work Like](Setup#o-work-like): **Shift-F1**, **O** Work Like, **C**, then **1** (5.1, the standard) or **2** (6.2). The choice is the same in both interfaces.
 
 | Key | 5.1 way (standard) | 6.2 way |
 |---|---|---|
@@ -229,7 +230,7 @@ These functions were not in WordPerfect 5.1. The first table is the program's ow
 | Default Save Format | **Shift-F1**, **3**, **F** | **Shift-F1**, **3**, **X**, **2** |
 | Make Windows open documents with Blue Screen Writer 51 | **Shift-F1**, **7** | **Shift-F1**, **W** |
 | Interface: 5.1 menus or 6.2 dialog boxes | **Shift-F1**, **2**, **I** | the same |
-| Work Like | **Shift-F1**, **L** | **Shift-F1**, **O** |
+| Work Like | **Shift-F1**, **O** | **Shift-F1**, **O** |
 | Show or hide the WordPerfect 6 extras in the 5.1 menus | **Shift-F1**, **2**, **X** | (not in the 6.2 interface) |
 
 **The features from WordPerfect 6**
@@ -241,9 +242,9 @@ These functions were not in WordPerfect 5.1. The first table is the program's ow
 | Drag a Block with the mouse | drag the Block | the same |
 | QuickMark: set; find | **Ctrl-Q**; **Ctrl-F** | the same |
 | Search options (backward, case, whole words, extended, a limit; codes with a value) | **F2** or **Alt-F2**, then **Shift-F1**, **F5**, **Shift-F5** | **F2**, **Alt-F2** (the boxes) |
-| QuickMenu on the right mouse button | **Shift-F1**, **L**, **R**, **2** | **Shift-F1**, **O**, **R**, **2** |
+| QuickMenu on the right mouse button | **Shift-F1**, **O**, **R**, **2** | **Shift-F1**, **O**, **R**, **2** |
 | Table of characters | **Ctrl-V**, **Ctrl-V** | **Ctrl-V** |
-| Ctrl-letter keys of 6.2 | **Shift-F1**, **L**, **C**, **2** | **Shift-F1**, **O**, **C**, **2** |
+| Ctrl-letter keys of 6.2 | **Shift-F1**, **O**, **C**, **2** | **Shift-F1**, **O**, **C**, **2** |
 | Typing Replaces Blocked Text; Leave Block On | **Shift-F1**, **3**, **R**; **L** | **Shift-F1**, **3**, **Y**; **V** |
 | Bookmark list | **Alt-F5**, **8**, **5** | **Alt-F5**, **5** |
 | Hypertext | **Alt-F5**, **8**, **6** | **Alt-F5**, **6** |
@@ -277,7 +278,7 @@ These functions were not in WordPerfect 5.1. The first table is the program's ow
 | Make It Fit | **Shift-F8**, **M** | **Shift-F8**, **8** |
 | QuickFormat | **Shift-F8**, **Q** | **Shift-F8**, **9** |
 | Styles of 6.2 (types, Based On, two libraries) | **Alt-F8** | the same |
-| Auto Code Placement | **Shift-F1**, **L**, **A** | **Shift-F1**, **O**, **A** or **Shift-F1**, **3**, **T** |
+| Auto Code Placement | **Shift-F1**, **O**, **A** | **Shift-F1**, **O**, **A** or **Shift-F1**, **3**, **T** |
 | *Columns and tables* | | |
 | Balanced newspaper columns | **Alt-F7**, **1**, **3**, **1**, **4** | **Alt-F7**, **1**, **1**, **2** |
 | Column borders | **Alt-F9**, **7**, **3** | **Alt-F9**, **3**, **3** |
@@ -288,7 +289,7 @@ These functions were not in WordPerfect 5.1. The first table is the program's ow
 | Number types; cell and column attributes | Table Edit, **2** Format | Table Edit, **1** Cell, **2** Column, **4** Table |
 | Line colours and fills of a table | Table Edit, **3** Lines | Table Edit, **6** Lines/Fill |
 | Formula recognition while typing | Table Edit, **6** Options | Table Edit, **5**, **2** |
-| Formula order; how results are shown | **Shift-F1**, **L**, **F**; **D** | **Shift-F1**, **O**, **F**; **D** |
+| Formula order; how results are shown | **Shift-F1**, **O**, **F**; **D** | **Shift-F1**, **O**, **F**; **D** |
 | *Graphics* | | |
 | Box styles | **Alt-F9**, **8** | **Alt-F9**, **1**, **4** |
 | Graphics lines with styles | **Alt-F9**, **5** | **Alt-F9**, **2** |
@@ -301,7 +302,7 @@ These functions were not in WordPerfect 5.1. The first table is the program's ow
 | *The screen* | | |
 | Page Mode; Graphics Mode; Text Mode | **Ctrl-F3**, **4**; **5**; in those modes **4** | **Ctrl-F3**, **4**; **3**; **2** |
 | Zoom in Page and Graphics Mode | **Ctrl-F3**, **5** | **Ctrl-F3**, **7** |
-| Button Bar; Button Bar Setup | **Shift-F1**, **2**, **B**; **T** | **Shift-F1**, **2**, **S**, **1**, **B**; **8** and **9**; **View** menu |
+| Button Bar; Button Bar Setup | **Shift-F1**, **2**, **B**; **P** | **Shift-F1**, **2**, **S**, **1**, **B**; **8** and **9**; **View** menu |
 | Ribbon, Outline Bar, Ruler, scroll bars | **Shift-F1**, **2**, **N**, **O**, **U**, **V**, **H** | **Shift-F1**, **2**, **S**, **1**, **R** and **O**; **S**, **4**, **R**, **V**, **3**; **View** menu |
 | Framed window | **Shift-F1**, **2**, **W**; **Alt-=**, **Edit**, **Window Frame** | **Ctrl-F3**, **1**, **2**; **Window** menu |
 | Minimize, Maximize, Move, Size a window | **Alt-=**, **Edit**, **Window Frame** | **Ctrl-F3**, **1**, **1** / **3** / **9** / **S** |
@@ -336,7 +337,7 @@ These functions were not in WordPerfect 5.1. The first table is the program's ow
 | Drag | Mark a Block; along the horizontal scroll bar: move the view; the title line of a frame: move it; its lower right corner: size it |
 | Wheel | Scroll |
 | Ctrl + wheel | Zoom |
-| Right button | Menu bar, as in 5.1; with row **R** of [Work Like](Setup#l-work-like) set to 6.2, the QuickMenu on the text. In a menu or prompt: Cancel |
+| Right button | Menu bar, as in 5.1; with row **R** of [Work Like](Setup#o-work-like) set to 6.2, the QuickMenu on the text. In a menu or prompt: Cancel |
 | Ctrl + click on a link | Open the link |
 
 ## Keys inside menus and prompts

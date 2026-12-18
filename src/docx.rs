@@ -231,6 +231,12 @@ pub struct Parts {
     pub note_ref: &'static str,
     /// Paragraph number definitions used (numbering.xml; numId = index + 1).
     pub nums: Vec<ParNumDef>,
+    /// The definition in force in the main text (index into `nums`), and
+    /// whether the text written next is part of the main text (the text
+    /// itself, a table cell, a parallel column): its numbers belong to
+    /// that definition, and a definition in it holds behind it.
+    pub list_cur: Option<usize>,
+    pub list_share: bool,
     /// Pictures for word/media (gfxdocx.rs).
     pub media: crate::gfxdocx::Media,
 }
@@ -338,6 +344,7 @@ fn parallel_xml(doc: &Document, els: &[El], cols: &[(i32, i32)], protect: bool, 
         } else {
             pieces[k].to_vec()
         };
+        parts.list_share = parts.nested == 0;
         let inner = body_xml(doc, &content, parts);
         x.push_str(if inner.is_empty() { "<w:p/>" } else { &inner });
         x.push_str("</w:tc>");
@@ -405,9 +412,19 @@ fn place_watermarks(parts: &mut Parts) {
 }
 
 pub fn document_xml(doc: &Document, parts: &mut Parts) -> String {
-    let els = crate::styles::docx_stream(doc);
+    // (a list of Word says where it starts: a definition whose numbers go
+    // on where they are gets the number that comes next)
+    let started = crate::styles::explicit_starts_with(doc);
+    // (a style that brings a number behind text: its text is in the
+    // document made, with the number as the text it shows)
+    let (doc, done) = match &started {
+        Some((d, done)) => (d, done.as_slice()),
+        None => (doc, &[][..]),
+    };
+    let els = crate::styles::docx_stream_but(doc, done);
     // (attributes of table cells and columns: as run properties)
     let els = crate::tables::tblx::baked(&els).unwrap_or(els);
+    parts.list_share = true;
     let body = body_xml(doc, &els, parts);
     place_watermarks(parts);
     let mut refs = String::new();
@@ -456,7 +473,8 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
     // styles / paragraph numbering state
     let mut para_style: Option<String> = None;
     let mut cstyle: Option<String> = None;
-    let mut cur_num: Option<usize> = None;
+    let share = std::mem::take(&mut parts.list_share);
+    let mut cur_num: Option<usize> = if share { parts.list_cur } else { None };
     let style_kind = |n: &str| crate::styles::find_style(doc, n).map(|s| s.kind);
     let mut fps = crate::fmtdocx::ParaState::new(doc);
     let any_hyph = crate::fmtdocx::any_hyph(doc);
@@ -491,6 +509,9 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                         }
                         let end = els[i + 1..].iter().position(|e| matches!(e, El::Code(Code::ColOff))).map(|k| i + 1 + k).unwrap_or(n);
                         body.push_str(&parallel_xml(doc, &els[i + 1..end], &cols, kind == ColKind::ParallelProtect, parts));
+                        if share {
+                            cur_num = parts.list_cur;
+                        }
                         i = end;
                     }
                     _ => {}
@@ -522,6 +543,10 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
             if let El::Code(Code::TblDef { .. }) = els[i] {
                 if let Some(t) = crate::tables::parse(els, i) {
                     body.push_str(&table_xml(doc, els, &t, parts));
+                    if share {
+                        // (a definition in a cell holds behind the table)
+                        cur_num = parts.list_cur;
+                    }
                     i = t.off + 1;
                     if i < n && matches!(els[i], El::Code(Code::HRt)) {
                         i += 1;
@@ -549,10 +574,14 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                 Code::StyleOn(s) if style_kind(s).is_some_and(|k| k != StyleKind::Open && k != StyleKind::Character) => para_style = Some(s.clone()),
                 Code::StyleOff(s) if para_style.as_ref() == Some(s) => para_style = None,
                 // (a character style at the start of a paragraph belongs to its runs)
-                Code::StyleOn(s) if style_kind(s) == Some(StyleKind::Character) => break,
+                // (… unless it brings the paragraph number: its codes follow it)
+                Code::StyleOn(s) if style_kind(s) == Some(StyleKind::Character) && !els[lead + 1..j].iter().take_while(|e| !matches!(e, El::Ch(_))).any(|e| matches!(e, El::Code(Code::ParNum(_)))) => break,
                 Code::ParNumDef(d) => {
                     parts.nums.push(d.clone());
                     cur_num = Some(parts.nums.len() - 1);
+                    if share {
+                        parts.list_cur = cur_num;
+                    }
                 }
                 Code::Tab | Code::Indent | Code::DblIndent if num_at.is_none() => lead_tabs += 1,
                 Code::ParNum(l) if num_at.is_none() => num_at = Some(l.unwrap_or(lead_tabs + 1).clamp(1, 8)),
@@ -601,11 +630,16 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
             let id = match cur_num {
                 Some(k) => k,
                 None => {
-                    parts.nums.push(crate::styles::default_def());
+                    // (the definition the document starts with: its Initial Codes)
+                    let init = doc.initial_codes.iter().rev().find_map(|e| if let El::Code(Code::ParNumDef(d)) = e { Some(d.clone()) } else { None });
+                    parts.nums.push(init.unwrap_or_else(crate::styles::default_def));
                     parts.nums.len() - 1
                 }
             };
             cur_num = Some(id);
+            if share {
+                parts.list_cur = cur_num;
+            }
             ppr.push_str(&format!("<w:numPr><w:ilvl w:val=\"{}\"/><w:numId w:val=\"{}\"/></w:numPr>", l - 1, id + 1));
         }
         fps.scan(&els[i..j]);
@@ -816,6 +850,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                     let rp_now = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone(), color, noproof };
                     match c {
                         Code::Tab | Code::Indent | Code::DblIndent | Code::MarRel if numbered && k < lead => {}
+                        Code::StyleOn(s) if k < lead && style_kind(s) == Some(StyleKind::Character) => cstyle = Some(s.clone()),
                         Code::StyleOn(_) | Code::StyleOff(_) | Code::ParNumDef(_) | Code::ParNum(_) if k < lead => {}
                         Code::StyleOn(s) => {
                             if style_kind(s).is_some_and(|k| k != StyleKind::Open && k != StyleKind::Paragraph) {
@@ -832,6 +867,9 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                         Code::ParNumDef(d) => {
                             parts.nums.push(d.clone());
                             cur_num = Some(parts.nums.len() - 1);
+                            if share {
+                                parts.list_cur = cur_num;
+                            }
                         }
                         Code::Tab => {
                             if rp_now != cur {
@@ -1268,6 +1306,7 @@ fn table_xml(doc: &Document, els: &[El], t: &crate::tables::Table, parts: &mut P
                 x.push_str("<w:p/></w:tc>");
                 continue;
             }
+            parts.list_share = parts.nested == 0;
             let inner = body_xml(doc, &els[a..b], parts);
             x.push_str(if inner.is_empty() { "<w:p/>" } else { &inner });
             x.push_str("</w:tc>");
@@ -1511,11 +1550,15 @@ pub fn read_parts_with_media(read_part: &mut dyn FnMut(&str) -> Option<String>, 
         }
     }
     let styles = read_part("word/styles.xml");
+    let numbering = read_part("word/numbering.xml");
+    // (the lists in notes, headers and footers: each kind counts for itself)
+    let wnum = numbering.as_deref().map(crate::docx_styles::read_numbering).unwrap_or_default();
     let mut notes: std::collections::HashMap<(bool, String), Vec<El>> = Default::default();
     for (part, tag, foot) in [("word/footnotes.xml", "footnote", true), ("word/endnotes.xml", "endnote", false)] {
         if let Some(x) = read_part(part) {
+            let mut lists = crate::docx_styles::ListState::default();
             for (id, inner) in elements_with_id(&x, tag) {
-                let mut d = parse_document_xml(&wrap_body(&inner), styles.as_deref());
+                let mut d = parse_nested_xml(&wrap_body(&inner), styles.as_deref(), &wnum, &mut lists);
                 if d.els.iter().any(crate::notes::is_num) {
                     // the number mark at the start goes, with the space after
                     // it (the options print it); one elsewhere stays
@@ -1536,7 +1579,6 @@ pub fn read_parts_with_media(read_part: &mut dyn FnMut(&str) -> Option<String>, 
             comments.insert(id, cd.plain_text(0, cd.len()).trim_end_matches('\n').to_string());
         }
     }
-    let numbering = read_part("word/numbering.xml");
     let rels0 = read_part("word/_rels/document.xml.rels").unwrap_or_default();
     let body_xml_conv = crate::gfxdocx::convert_drawings(&docxml, &rels0, media, styles.as_deref());
     let mut d = parse_document_xml_full(&body_xml_conv, styles.as_deref(), numbering.as_deref(), &notes, &comments, true);
@@ -1581,7 +1623,7 @@ pub fn read_parts_with_media(read_part: &mut dyn FnMut(&str) -> Option<String>, 
                     }
                     wms.push((which, occ, els));
                 }
-                let hd = parse_document_xml(&wrap_body(&x), styles.as_deref());
+                let hd = parse_nested_xml(&wrap_body(&x), styles.as_deref(), &wnum, &mut Default::default());
                 let mut els = hd.els;
                 resolve_links(&mut els, "");
                 while matches!(els.last(), Some(El::Code(Code::HRt))) {
@@ -2005,12 +2047,32 @@ pub fn parse_document_xml_full(
     comments: &std::collections::HashMap<String, String>,
     with_styles: bool,
 ) -> Document {
+    let wnum = numbering.map(crate::docx_styles::read_numbering).unwrap_or_default();
+    parse_document_xml_lists(xml, styles, &wnum, &mut crate::docx_styles::ListState::default(), notes, comments, with_styles)
+}
+
+/// The text of a note, header or footer (`parse_document_xml`) with the
+/// lists of numbering.xml; `lists` counts them from one such text to the
+/// next, as Word does.
+fn parse_nested_xml(xml: &str, styles: Option<&str>, wnum: &crate::docx_styles::WNumbering, lists: &mut crate::docx_styles::ListState) -> Document {
+    lists.new_text();
+    parse_document_xml_lists(xml, styles, wnum, lists, &Default::default(), &Default::default(), false)
+}
+
+/// `parse_document_xml_full` with the lists read and their state.
+fn parse_document_xml_lists(
+    xml: &str,
+    styles: Option<&str>,
+    wnum: &crate::docx_styles::WNumbering,
+    lists: &mut crate::docx_styles::ListState,
+    notes: &std::collections::HashMap<(bool, String), Vec<El>>,
+    comments: &std::collections::HashMap<String, String>,
+    with_styles: bool,
+) -> Document {
     let wstyles = match styles {
         Some(s) if with_styles => crate::docx_styles::read_word_styles(s),
         _ => Default::default(),
     };
-    let wnum = numbering.map(crate::docx_styles::read_numbering).unwrap_or_default();
-    let mut lists = crate::docx_styles::ListState::default();
     let mut p_style: Option<String> = None;
     let mut num_id: Option<String> = None;
     let mut num_ilvl: u8 = 0;
@@ -2796,6 +2858,17 @@ pub fn parse_document_xml_full(
                         wpb.close(&mut d);
                     }
                     if let Some(id) = p_style.take() {
+                        // (a list the paragraph style brings: Word shows its number)
+                        if num_id.is_none() {
+                            if let Some((n, l)) = crate::docx_styles::style_list(&wstyles, &id) {
+                                // (a level that shows nothing stays out: no number, no indent)
+                                // (and a list numbering.xml does not define: Word shows no number)
+                                if wnum.defined(&n) && wnum.def(&n).is_some_and(|d| !d.levels[(l as usize).min(7)].text.is_empty()) {
+                                    num_ilvl = l;
+                                    num_id = Some(n);
+                                }
+                            }
+                        }
                         if let Some(name) = use_style(&mut d, &id, false, &base_font) {
                             style_jc = wstyles.get(&id).and_then(|w| w.jc);
                             d.els.push(El::Code(Code::StyleOn(name.clone())));
@@ -2803,7 +2876,15 @@ pub fn parse_document_xml_full(
                         }
                     }
                     if let Some(id) = num_id.take() {
-                        let codes = lists.para(&wnum, &id, num_ilvl);
+                        // (the justification of a numbered paragraph stands before
+                        // its number: behind it the number would stay where the
+                        // paragraph before it was, e.g. centred)
+                        let j = para_jc.unwrap_or(Justify::Left);
+                        if !(style_jc.is_some() && (para_jc.is_none() || para_jc == style_jc)) && j != cur_just && depth_tbl == 0 && wnum.def(&id).is_some() {
+                            d.els.push(El::Code(Code::Just(j)));
+                            cur_just = j;
+                        }
+                        let codes = lists.para(wnum, &id, num_ilvl);
                         d.els.extend(codes);
                     }
                 }

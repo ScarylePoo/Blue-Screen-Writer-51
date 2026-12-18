@@ -424,13 +424,15 @@ pub struct FontList {
     pub set_initial: bool,
     /// The initial font of all new documents (Font Setup).
     pub all_new: bool,
+    /// 5.1: Home pressed (Home,Up, Home,Home,Down)
+    homes: crate::homenav::HomeKeys,
 }
 
 impl FontList {
     pub fn new(current: FontSpec) -> FontList {
         let names = crate::fontsetup::visible(families(), &current.name);
         let sel = names.iter().position(|n| n.eq_ignore_ascii_case(&current.name)).unwrap_or(0);
-        FontList { names, sel, top: usize::MAX, current, search: None, set_initial: false, all_new: false }
+        FontList { names, sel, top: usize::MAX, current, search: None, set_initial: false, all_new: false, homes: Default::default() }
     }
 
     /// The first name shown (`usize::MAX` in `top`: not yet placed).  5.1
@@ -536,6 +538,18 @@ impl Screen for FontList {
         let n = self.names.len().max(1);
         let vis = wp.rows.saturating_sub(4);
         self.top = self.top_for(vis);
+        // (5.1) Home,Up / Home,Down: the first / last font on the screen or
+        // a screen further; Home,Home,Up / Down: the first / last font
+        if self.search.is_none() && !crate::dlg::on() {
+            match self.homes.key(i) {
+                crate::homenav::Step::Wait => return Outcome::Keep,
+                crate::homenav::Step::Go(nav) => {
+                    (self.sel, self.top) = crate::homenav::apply1(nav, self.sel, self.top, self.names.len(), vis);
+                    return Outcome::Keep;
+                }
+                crate::homenav::Step::Pass => {}
+            }
+        }
         if let Some(s) = &mut self.search {
             match i {
                 Input::Char(c) => {
@@ -568,6 +582,8 @@ impl Screen for FontList {
                 // anything there, as in real 5.1)
                 Input::Char('n' | 'N') if !crate::dlg::on() => self.search = Some(String::new()),
                 Input::Func(Func::Exit) | Input::Func(Func::Cancel) | Input::Char('0') => return Outcome::Close,
+                // (5.1: Space leaves the list too, measured; Ctrl-F8 does nothing)
+                Input::Char(' ') if !crate::dlg::on() => return Outcome::Close,
                 Input::Char(c) if !c.is_ascii_digit() && crate::dlg::on() => {
                     // typing a name searches incrementally (Name Search)
                     let s = c.to_string();

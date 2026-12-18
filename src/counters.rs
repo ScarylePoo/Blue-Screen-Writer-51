@@ -818,7 +818,9 @@ fn def_form(wp: &Wp, idx: Option<usize>, level: u8, p: Rc<RefCell<Pending>>) -> 
             ),
         },
     ];
-    let form = Form::new(if idx.is_some() { "Edit Counter Definition" } else { "Create Counter Definition" }, items);
+    let mut form = Form::new(if idx.is_some() { "Edit Counter Definition" } else { "Create Counter Definition" }, items);
+    // (5.1 has no such screen: a key that is no choice changes nothing)
+    form.strays_kept = true;
     Box::new(DefForm { form, draft, idx, p })
 }
 

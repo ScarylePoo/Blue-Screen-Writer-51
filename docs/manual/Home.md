@@ -13,7 +13,7 @@ Choose the line that fits you.
 | You | Start with | Then |
 |---|---|---|
 | **have used WordPerfect 5.1** for years | [What Is New in Version 2](What-Is-New-in-Version-2): its first section says exactly what looks different from 5.1 and how to hide it. Nothing you know has changed. | [Two Interfaces, One Program](Two-Interfaces-One-Program) if you want the screen to be pure 5.1; the *Quick start* below |
-| **have used WordPerfect 6.0, 6.1 or 6.2** for DOS | [For WordPerfect 6 Users](For-WordPerfect-6-Users): how to make the program work like 6.2 (**Shift-F1**, **L**, **2**, **Y**), where each 6.2 function is, and what is not here. | [The 6.2 Interface](The-6.2-Interface) for every key |
+| **have used WordPerfect 6.0, 6.1 or 6.2** for DOS | [For WordPerfect 6 Users](For-WordPerfect-6-Users): how to make the program work like 6.2 (**Shift-F1**, **O**, **2**, **Y**), where each 6.2 function is, and what is not here. | [The 6.2 Interface](The-6.2-Interface) for every key |
 | **have never used WordPerfect** | [Help, How Do I and Coaches](Help-How-Do-I-and-Coaches): the program can show you the keys and take you through a task step by step. | [The Screen and Keyboard](The-Screen-and-Keyboard), [Editing Basics](Editing-Basics), [Reveal Codes](Reveal-Codes) |
 | **used an earlier version** of this program | [What Is New in Version 2](What-Is-New-in-Version-2) | |
 
@@ -49,7 +49,7 @@ Everything new is optional. You can ignore all of it and simply keep working as 
 | **Ctrl + =** / **Ctrl + Shift + minus** / **Ctrl + 0** | Larger / smaller / normal letters |
 | **Ctrl-F5**, **6** | Revisions: every saved version of the document |
 | **Ctrl-F3**, **4** | Page Mode: write on the page as it prints (the same keys bring the blue screen back) |
-| **Shift-F1**, **L** (6.2 interface: **O**) | Work Like: everything like WordPerfect 5.1, everything like 6.2, or your own mix |
+| **Shift-F1**, **O** | Work Like: everything like WordPerfect 5.1, everything like 6.2, or your own mix |
 | **Shift-F1**, **2**, **I** | Interface alone: 5.1 menus or 6.2 dialog boxes |
 
 ## Contents

@@ -819,6 +819,12 @@ fn def6_action(v: u16, parts: Option<&Parts6>) -> (Vec<u16>, Option<Six>) {
     }
 }
 
+/// A word of a 6.x key table as an edited definition (the Edit Key box
+/// of the 6.2 interface: a command chosen from its list).
+pub fn def6(v: u16) -> (Vec<u16>, Option<Six>) {
+    def6_action(v, None)
+}
+
 /// The original 6.2 action of `key` as an edited definition (Keyboard
 /// Map: Key, Original).
 pub fn default6_def(key: &KeyIn) -> Option<(Vec<u16>, Option<Six>)> {
@@ -844,7 +850,7 @@ fn read_defs6(d: &[u8]) -> Result<Vec<KeyDef>, String> {
 
 /// The word of a 6.x key table for one 5.1 macro word, if there is one
 /// that does the same.
-fn word6_of(w: u16) -> Option<u16> {
+pub(crate) fn word6_of(w: u16) -> Option<u16> {
     match w {
         0x0020..=0x007E | 0x0100..=0x0CFF => Some(w),
         0xFE41..=0xFE5A => Some(0xFDDC + (w - 0xFE41)),
@@ -860,7 +866,7 @@ fn word6_of(w: u16) -> Option<u16> {
 /// The source of a 6.x macro that does what these 5.1 words do: the
 /// characters typed, the keys pressed (PRESSKEY of the 6.x key numbers is
 /// not used: the commands are named).  `None`: a word has no command.
-fn words_source(words: &[u16]) -> Option<String> {
+pub(crate) fn words_source(words: &[u16]) -> Option<String> {
     let mut src = String::new();
     let mut text = String::new();
     let flush = |src: &mut String, text: &mut String| {
@@ -1179,6 +1185,13 @@ impl KeyDef {
             _ => None,
         }
     }
+}
+
+/// Where `key` stands in the key table of a keyboard file (of 5.1, or of
+/// 6.x: `v6`): 6.2 lists the keys of a keyboard in this order.
+pub fn table_order(key: &KeyIn, v6: bool) -> usize {
+    let t = if v6 { default62() } else { default_table() };
+    table_entries(&t).iter().position(|e| slot_key(e.slot).as_ref() == Some(key)).unwrap_or(usize::MAX)
 }
 
 /// Has the key table of a keyboard file (of 5.1, or of 6.x: `v6`) a place

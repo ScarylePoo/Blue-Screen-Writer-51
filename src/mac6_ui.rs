@@ -1021,16 +1021,50 @@ struct MacroEditor {
 
 const EDIT_TITLE: &str = "Macro (Ctrl-PgUp lists the commands)";
 
+/// Where the editor puts the text when it is done: a macro file, or (the
+/// Edit Key box of the 6.2 interface) the macro of a key of a keyboard:
+/// the editor's title and what takes the text.
+#[derive(Clone)]
+enum Dest {
+    File(std::path::PathBuf),
+    Key(String, Rc<dyn Fn(&mut Wp, &str)>),
+}
+
+impl Dest {
+    fn store(&self, wp: &mut Wp, src: &str) {
+        match self {
+            Dest::File(path) => save_source(wp, path, src),
+            Dest::Key(_, f) => f(wp, src),
+        }
+    }
+}
+
 /// Open the source `src` of the macro file `path`, the cursor on `line`.
 pub fn edit_source(wp: &mut Wp, path: std::path::PathBuf, src: &str, line: u32) {
+    open_editor(wp, Dest::File(path), src, line);
+}
+
+/// The macro of a key (Edit Key, Edit/Create Macro, of the 6.2
+/// interface): its source in the macro editor; when it is done (and
+/// compiles, or is kept as it is) `store` takes the text.  `title` must
+/// begin with "Macro" (an editor apart from the document).
+pub fn edit_key_macro(wp: &mut Wp, title: &str, src: &str, store: impl Fn(&mut Wp, &str) + 'static) {
+    open_editor(wp, Dest::Key(title.to_string(), Rc::new(store)), src, 1);
+}
+
+fn open_editor(wp: &mut Wp, dest: Dest, src: &str, line: u32) {
     let els = crate::mac6::source_els(src);
     let at = els.iter().enumerate().filter(|(_, e)| matches!(e, El::Code(Code::HRt))).map(|(k, _)| k + 1).nth((line as usize).saturating_sub(2)).filter(|_| line > 1).unwrap_or(0);
     let depth = wp.screens.len();
-    crate::subedit::open(wp, EDIT_TITLE, els, false, move |wp, els| {
+    let title = match &dest {
+        Dest::Key(t, _) => t.clone(),
+        Dest::File(_) => EDIT_TITLE.to_string(),
+    };
+    crate::subedit::open(wp, &title, els, false, move |wp, els| {
         let src = crate::mac6::els_source(&els);
         match crate::mac6_vm::compile_for(wp, &src) {
-            Ok(_) => save_source(wp, &path, &src),
-            Err(errs) => wp.push(Box::new(ErrorList { path, src, errs, focus: dlg::Focus::new(0) })),
+            Ok(_) => dest.store(wp, &src),
+            Err(errs) => wp.push(Box::new(ErrorList { dest, src, errs, focus: dlg::Focus::new(0) })),
         }
     });
     if wp.screens.len() == depth + 1 {
@@ -1095,7 +1129,7 @@ impl Screen for MacroEditor {
 
 /// The errors the compiler found.
 struct ErrorList {
-    path: std::path::PathBuf,
+    dest: Dest,
     src: String,
     errs: Vec<crate::mac6::CompileError>,
     /// the focus: 0 Edit, 1 Save as it is, 2 Do not save
@@ -1116,13 +1150,13 @@ impl Screen for ErrorList {
         }
         match i {
             Input::Char('1' | 'e' | 'E') | Input::Func(Func::Enter) => {
-                let (path, src, line) = (self.path.clone(), self.src.clone(), self.errs[0].line);
-                edit_source(wp, path, &src, line);
+                let (dest, src, line) = (self.dest.clone(), self.src.clone(), self.errs[0].line);
+                open_editor(wp, dest, &src, line);
                 // (edit_source pushed the editor; this box goes)
                 Outcome::Close
             }
             Input::Char('2' | 's' | 'S') => {
-                save_source(wp, &self.path, &self.src);
+                self.dest.clone().store(wp, &self.src);
                 Outcome::Close
             }
             Input::Char('3' | 'n' | 'N') | Input::Func(Func::Cancel | Func::Esc | Func::Exit) => Outcome::Close,

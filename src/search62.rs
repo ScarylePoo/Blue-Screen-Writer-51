@@ -41,6 +41,9 @@ thread_local! {
     static OPTS: Cell<Opts> = const { Cell::new(Opts { case: false, whole: false, backward: false, extended: false, confirm: false, limit: 0 }) };
     /// the replace that runs: forward?, matches handled, replacements made
     static RUN: Cell<(bool, u32, u32)> = const { Cell::new((true, 0, 0)) };
+    /// the end of the block a replace runs in (with Block on), moved as
+    /// replacements change the length of the text
+    static END: Cell<Option<usize>> = const { Cell::new(None) };
     /// earlier texts of Search For and Replace With, the newest first
     static HIST: RefCell<[Vec<String>; 2]> = const { RefCell::new([Vec::new(), Vec::new()]) };
 }
@@ -110,7 +113,15 @@ const SPEC: &[(&str, Val, &str)] = &[
     ("Ovrstk", Val::Text, "the characters; codes as [SUBSCPT].[subscpt]H"),
     ("Rgt Mar", Val::Measure, "a margin, as 1\""),
     ("Top Mar", Val::Measure, "a margin, as 1\""),
+    // (the entries of 6.2's list the prompts of 5.1 do not offer)
+    ("Lft Mar Adj", Val::Measure, "a distance, as 0.5\""),
+    ("Rgt Mar Adj", Val::Measure, "a distance, as 0.5\""),
+    ("Style", Val::Text, "the name of a style"),
 ];
+
+/// The entries of `SPEC` the list of the 5.1 prompts offers (those before
+/// the ones 6.2's list added).
+const SPEC51: usize = 15;
 
 fn spec(kind: &str) -> Option<&'static (&'static str, Val, &'static str)> {
     SPEC.iter().find(|s| s.0 == kind)
@@ -170,9 +181,14 @@ fn made(kind: &str, v: &str, old: Option<&Code>, st: &FormatState) -> Option<Cod
         }
         "Just" => {
             let v = v.trim().to_lowercase();
-            let all = [Justify::Left, Justify::Center, Justify::Right, Justify::Full];
-            Code::Just(*all.iter().find(|j| !v.is_empty() && j.name().to_lowercase().starts_with(&v))?)
+            let all = [Justify::Left, Justify::Center, Justify::Right, Justify::Full, Justify::FullAll];
+            // (the whole name first: Full is not Full, All Lines)
+            Code::Just(*all.iter().find(|j| j.name().to_lowercase() == v).or_else(|| all.iter().find(|j| !v.is_empty() && j.name().to_lowercase().starts_with(&v)))?)
         }
+        "Lft Mar Adj" => Code::Fmt(crate::fmt::Fmt::ParaLeft(m()?)),
+        "Rgt Mar Adj" => Code::Fmt(crate::fmt::Fmt::ParaRight(m()?)),
+        // (a style is searched for by its name only; nothing is made of it)
+        "Style" => return None,
         "Ln Spacing" => {
             let n: f64 = v.trim().replace(',', ".").parse().ok()?;
             if !(n > 0.0 && n < 100.0) {
@@ -190,6 +206,9 @@ fn made(kind: &str, v: &str, old: Option<&Code>, st: &FormatState) -> Option<Cod
 /// form; `None`: not a value of this kind.
 pub fn token(kind: &str, v: &str) -> Option<String> {
     let (_, val, _) = spec(kind)?;
+    if kind == "Style" {
+        return (!v.trim().is_empty()).then(|| format!("[Style:{}]", v.trim()));
+    }
     let st = FormatState::from_init(&InitialFormat::default());
     let c = made(kind, v, None, &st)?;
     Some(match (val, &c) {
@@ -274,6 +293,10 @@ fn matches(p: &str, c: &Code) -> bool {
             ("Bot Mar", Code::TBMargin { bottom, .. }) => near(*bottom, v),
             ("Font", Code::Font(f)) => f.name.eq_ignore_ascii_case(v) || code_text(c).eq_ignore_ascii_case(&format!("[{p}]")),
             ("Font Size", Code::Font(f)) => points(v) == Some(f.size_cpt),
+            ("Lft Mar Adj", Code::Fmt(crate::fmt::Fmt::ParaLeft(a))) => near(*a, v),
+            ("Rgt Mar Adj", Code::Fmt(crate::fmt::Fmt::ParaRight(a))) => near(*a, v),
+            ("Style", Code::StyleOn(n) | Code::OpenStyle(n)) => n.eq_ignore_ascii_case(v.trim()),
+            ("Lft Mar Adj" | "Rgt Mar Adj" | "Style", _) => false,
             ("Lft Mar" | "Rgt Mar" | "Top Mar" | "Bot Mar" | "Font Size", _) => false,
             // (`[BOLD]` and `[bold]` are different codes)
             ("Ovrstk", _) => code_text(c) == format!("[{p}]"),
@@ -285,7 +308,7 @@ fn matches(p: &str, c: &Code) -> bool {
 /// Can every code of a Replace With text be put into the document?  (A
 /// code of the list without a value cannot.)
 pub fn rep_ok(rep: &[El]) -> bool {
-    rep.iter().all(|e| pat_of(e).is_none_or(|p| p.split_once(':').is_some_and(|(k, _)| spec(k).is_some())))
+    rep.iter().all(|e| pat_of(e).is_none_or(|p| p.split_once(':').is_some_and(|(k, _)| spec(k).is_some() && k != "Style")))
 }
 
 // -------------------------------------------------------------- engine
@@ -347,6 +370,71 @@ pub fn replace_at(e: &mut Editor, i: usize, n: usize, rep: &[El]) -> usize {
 /// A replace starts: its direction; nothing counted yet.
 pub fn begin(forward: bool) {
     RUN.with(|r| r.set((forward, 0, 0)));
+    END.with(|b| b.set(None));
+}
+
+/// With Block on, a replace runs in the block only, as in the real 5.1
+/// and 6.2 (measured): from the start of the block forward whichever way
+/// the block was made or the search was asked, a match that starts in the
+/// block counts, the block goes off.  Where the cursor stood before.
+fn confine(wp: &mut Wp) -> Option<usize> {
+    let e = wp.ed();
+    let (lo, hi) = e.block_range()?;
+    let was = e.cursor;
+    e.note_block();
+    e.block_anchor = None;
+    e.cursor = lo;
+    END.with(|b| b.set(Some(hi)));
+    RUN.with(|r| {
+        let (_, n, d) = r.get();
+        r.set((true, n, d));
+    });
+    Some(was)
+}
+
+/// The replace in a block is over (nothing left of it for a later search).
+pub fn end() {
+    END.with(|b| b.set(None));
+}
+
+/// The end of the block the replace runs in, moved by a replacement that
+/// made the text `before` elements long `after` long (the whole text: a
+/// code deleted can take its partner along).
+fn shift(before: usize, after: usize) {
+    END.with(|b| b.set(b.get().map(|h| (h + after).saturating_sub(before))));
+}
+
+/// The next match of a replace with Confirm, in the block it runs in (if
+/// any); as `Wp::do_search` otherwise.
+pub fn search_next(wp: &mut Wp) -> bool {
+    let Some(hi) = END.with(|b| b.get()) else { return wp.do_search(forward()) };
+    let needle = wp.last_search.clone();
+    let e = wp.ed();
+    match find(&e.doc.els, &needle, e.cursor, true) {
+        Some(i) if i < hi => {
+            e.cursor = i + needle.len();
+            true
+        }
+        _ => {
+            wp.flash("* Not found *");
+            false
+        }
+    }
+}
+
+/// A replace with Confirm starts (after `begin`): in the block when Block
+/// is on; the first match, or false.
+pub fn start_confirm(wp: &mut Wp, fwd: bool) -> bool {
+    let was = confine(wp);
+    let found = if was.is_some() { search_next(wp) } else { wp.do_search(fwd) };
+    if !found {
+        if let Some(c) = was {
+            // (nothing in the block: the cursor stays where it was)
+            wp.ed().cursor = c;
+        }
+        end();
+    }
+    found
 }
 
 /// The direction of the replace that runs.
@@ -374,7 +462,9 @@ pub fn replace_here(wp: &mut Wp) {
     let (n, rep, fwd) = (wp.last_search.len(), wp.last_replace.clone(), forward());
     let e = wp.ed();
     let start = if fwd { e.cursor.saturating_sub(n) } else { e.cursor };
+    let len = e.doc.els.len();
     let k = replace_at(e, start, n, &rep);
+    shift(len, e.doc.els.len());
     e.cursor = if fwd { start + k } else { start };
     RUN.with(|r| {
         let (f, n, d) = r.get();
@@ -383,14 +473,22 @@ pub fn replace_here(wp: &mut Wp) {
 }
 
 /// Replace without confirming, in the text of the document, from the
-/// cursor on (or back); at most as many as the limit says.
+/// cursor on (or back); at most as many as the limit says.  With Block on
+/// in the block only (`confine`).
 pub fn replace_all(wp: &mut Wp, fwd: bool) -> u32 {
     begin(fwd);
+    let was = confine(wp);
+    let fwd = fwd || was.is_some();
     let (needle, rep, limit) = (wp.last_search.clone(), wp.last_replace.clone(), opts().limit);
     let e = wp.ed();
     let (mut at, mut n) = (e.cursor, 0u32);
     while let Some(i) = find(&e.doc.els, &needle, at, fwd) {
+        if END.with(|b| b.get()).is_some_and(|hi| i >= hi) {
+            break;
+        }
+        let len = e.doc.els.len();
         let k = replace_at(e, i, needle.len(), &rep);
+        shift(len, e.doc.els.len());
         at = if fwd { i + k } else { i };
         n += 1;
         if n >= 1_000_000 || (limit > 0 && n >= limit) {
@@ -399,7 +497,11 @@ pub fn replace_all(wp: &mut Wp, fwd: bool) -> u32 {
     }
     if n > 0 {
         e.cursor = at.min(e.doc.els.len());
+    } else if let Some(c) = was {
+        // (nothing in the block: the cursor stays where it was)
+        e.cursor = c.min(e.doc.els.len());
     }
+    end();
     RUN.with(|r| r.set((fwd, n, n)));
     n
 }
@@ -518,17 +620,14 @@ pub fn code_items() -> Vec<String> {
 pub enum Picked {
     Keep,
     Cancel,
-    /// the text for Search For and, from the box Search and Replace, the
-    /// one for Replace With (`Some("")`: delete what is found)
-    Insert(String, Option<String>),
+    /// the text for the prompt
+    Insert(String),
 }
 
 /// The list of the codes (F5) or of the codes with a value (Shift-F5),
 /// and the question for the value.
 pub struct Pick {
     specific: bool,
-    /// also ask the value to replace it with
-    both: bool,
     items: Vec<String>,
     sel: usize,
     /// asking the value(s) of `items[sel]`: the fields, the one typed in
@@ -537,9 +636,9 @@ pub struct Pick {
 }
 
 impl Pick {
-    pub fn new(specific: bool, both: bool) -> Pick {
-        let items = if specific { SPEC.iter().map(|s| s.0.to_string()).collect() } else { code_items() };
-        Pick { specific, both: both && specific, items, sel: 0, value: None, err: false }
+    pub fn new(specific: bool) -> Pick {
+        let items = if specific { SPEC[..SPEC51].iter().map(|s| s.0.to_string()).collect() } else { code_items() };
+        Pick { specific, items, sel: 0, value: None, err: false }
     }
 
     fn choose(&mut self) -> Picked {
@@ -548,7 +647,7 @@ impl Pick {
             self.err = false;
             return Picked::Keep;
         }
-        Picked::Insert(self.items[self.sel].clone(), None)
+        Picked::Insert(self.items[self.sel].clone())
     }
 
     /// A click on entry `n`; a double click chooses it.
@@ -565,23 +664,10 @@ impl Pick {
         if let Some((f, cur)) = &mut self.value {
             match i {
                 Input::Func(Func::Cancel | Func::Esc) => self.value = None,
-                Input::Func(Func::Tab | Func::MarRel | Func::Up | Func::Down) if self.both => *cur = 1 - *cur,
-                Input::Func(Func::Enter) if self.both && *cur == 0 => *cur = 1,
-                Input::Func(Func::Enter | Func::Exit | Func::SearchFwd) => {
-                    let find = token(&kind, &f[0].string());
-                    let rep = f[1].string();
-                    let with = if !self.both {
-                        Some(None)
-                    } else if rep.trim().is_empty() {
-                        Some(Some(String::new()))
-                    } else {
-                        token(&kind, &rep).map(Some)
-                    };
-                    match (find, with) {
-                        (Some(a), Some(b)) => return Picked::Insert(a, b),
-                        _ => self.err = true,
-                    }
-                }
+                Input::Func(Func::Enter | Func::Exit | Func::SearchFwd) => match token(&kind, &f[0].string()) {
+                    Some(a) => return Picked::Insert(a),
+                    None => self.err = true,
+                },
                 // an overstrike: Bold and Underline type their codes
                 Input::Func(k @ (Func::Bold | Func::Underline)) if kind == "Ovrstk" => {
                     let (on, off) = if *k == Func::Bold { ("[BOLD]", "[bold]") } else { ("[UND]", "[und]") };
@@ -651,12 +737,12 @@ impl Pick {
         g.cursor = Some((x + 3, y + 1 + self.sel - top));
         if let Some((f, cur)) = &self.value {
             let kind = &self.items[self.sel];
-            let (vw, vh) = (60.min(g.cols), if self.both { 8 } else { 7 });
+            let (vw, vh) = (60.min(g.cols), 7);
             let (vx, vy) = ((g.cols - vw) / 2, (g.rows - vh) / 2);
-            frame(g, vx, vy, vw, vh, &format!("{kind} {}", if self.both { "Search and Replace" } else { "Search" }));
+            frame(g, vx, vy, vw, vh, &format!("{kind} Search"));
             let fst = if boxed { crate::dlg::BTN } else { wp.theme.normal.reverse() };
             let mut cursor = None;
-            for (k, label) in ["Search For:", "Replace With:"].iter().enumerate().take(if self.both { 2 } else { 1 }) {
+            for (k, label) in ["Search For:"].iter().enumerate() {
                 g.text(vx + 3, vy + 2 + k, label, st);
                 let c = f[k].draw(g, vx + 18, vy + 2 + k, vw - 21, fst);
                 if k == *cur {
@@ -664,7 +750,7 @@ impl Pick {
                 }
             }
             let hint = spec(kind).map_or("", |s| s.2);
-            let line = if self.err { format!("Not {hint}") } else { format!("Type {hint}{}", if self.both { "; empty deletes it" } else { "" }) };
+            let line = if self.err { format!("Not {hint}") } else { format!("Type {hint}") };
             g.text(vx + 3, vy + vh - 3, &line.chars().take(vw - 6).collect::<String>(), if self.err { hi } else { st });
             g.text(vx + 3, vy + vh - 2, "Enter OK; Esc Cancel", st);
             g.cursor = cursor;
@@ -706,7 +792,7 @@ pub fn from_prompt(p: &mut Prompt, f: Func, first: bool) -> Outcome {
     q.alt_letters = p.alt_letters;
     let what = match f {
         Func::Setup => What::Opts(None),
-        f => What::Pick(Pick::new(f == Func::DateOutline, false)),
+        f => What::Pick(Pick::new(f == Func::DateOutline)),
     };
     Outcome::Replace(Box::new(OverPrompt { clear: first && p.replace_on_type, prompt: Some(q), what }))
 }
@@ -733,7 +819,7 @@ impl OverPrompt {
         match r {
             Picked::Keep => Outcome::Keep,
             Picked::Cancel => self.back(None),
-            Picked::Insert(s, _) => self.back(Some(&s)),
+            Picked::Insert(s) => self.back(Some(&s)),
         }
     }
 }

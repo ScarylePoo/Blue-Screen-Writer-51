@@ -335,6 +335,16 @@ fn save_prompt(wp: &mut Wp, ext: &'static str, enc: Option<crate::export::TextEn
 
 /// Save a copy in another format (the document keeps its own name).
 pub fn save_as(wp: &mut Wp, p: &std::path::Path, ext: &str, enc: Option<crate::export::TextEnc>) {
+    save_as_in(wp, p, ext, enc, false);
+}
+
+/// `save_as`, but the format is `ext` whatever `p` is called (`/saveto…`
+/// with `/out-`: the switch decides the format, not the name).
+pub fn save_as_format(wp: &mut Wp, p: &std::path::Path, ext: &str, enc: Option<crate::export::TextEnc>) {
+    save_as_in(wp, p, ext, enc, true);
+}
+
+fn save_as_in(wp: &mut Wp, p: &std::path::Path, ext: &str, enc: Option<crate::export::TextEnc>, forced: bool) {
     let doc = wp.ed_ref().doc.clone();
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let res = match (ext, enc) {
@@ -360,9 +370,9 @@ pub fn save_as(wp: &mut Wp, p: &std::path::Path, ext: &str, enc: Option<crate::e
                 }
             })
         }
-        _ => crate::fileio::save(p, &doc).map(|()| {
+        _ => if forced { crate::fileio::save_format(p, &doc, ext) } else { crate::fileio::save(p, &doc) }.map(|()| {
             // (RTF and OpenDocument have no Delay Codes)
-            let lost = crate::borders::format_losses(p, &doc);
+            let lost = crate::borders::format_losses(&if forced { p.with_extension(ext) } else { p.to_path_buf() }, &doc);
             if lost.is_empty() {
                 wp.flash(&format!("Saved {name}"));
             } else {

@@ -195,7 +195,8 @@ pub fn numbering_xml(defs: &[ParNumDef]) -> String {
         for (l, lv) in d.levels.iter().enumerate() {
             x.push_str(&format!(
                 "<w:lvl w:ilvl=\"{l}\"><w:start w:val=\"{}\"/><w:numFmt w:val=\"{}\"/><w:lvlText w:val=\"{}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"{}\" w:hanging=\"720\"/></w:pPr></w:lvl>",
-                lv.start,
+                // (a start of 0 counts as 1; `styles::explicit_starts` leaves no level that goes on)
+                if lv.start == crate::styles::GO_ON { 1 } else { lv.start.max(1) },
                 fmt_val(lv.fmt),
                 xml_esc(&lv.text),
                 (l + 1) * 720
@@ -231,6 +232,10 @@ pub struct WStyle {
     /// style adds to it.
     pub base: Option<String>,
     own: Option<Box<WStyle>>,
+    /// `w:numPr` of a paragraph style: the list its paragraphs are items
+    /// of (numId), and the level when the style names it.
+    pub num_id: Option<String>,
+    pub ilvl: Option<u8>,
 }
 
 /// All styles defined in word/styles.xml, by style id.
@@ -301,6 +306,10 @@ pub fn read_word_styles(xml: &str) -> HashMap<String, WStyle> {
                                     b"sz" => s.size = get_attr(e, b"val").and_then(|v| v.parse().ok()),
                                     _ => {}
                                 }
+                            } else if in_ppr && n == b"numId" {
+                                s.num_id = get_attr(e, b"val");
+                            } else if in_ppr && n == b"ilvl" {
+                                s.ilvl = get_attr(e, b"val").and_then(|v| v.parse().ok());
                             } else if in_ppr && n == b"jc" {
                                 s.jc = match get_attr(e, b"val").as_deref() {
                                     Some("center") => Some(Justify::Center),
@@ -348,6 +357,21 @@ pub fn read_word_styles(xml: &str) -> HashMap<String, WStyle> {
         }
     }
     out
+}
+
+/// The list a paragraph style makes its paragraphs items of (`w:numPr`
+/// of the style or of a style it is based on): numId and level (the
+/// first, when the style names none).
+pub fn style_list(all: &HashMap<String, WStyle>, id: &str) -> Option<(String, u8)> {
+    let mut cur = id;
+    for _ in 0..=all.len() {
+        let s = all.get(cur)?;
+        if let Some(n) = &s.num_id {
+            return Some((n.clone(), s.ilvl.unwrap_or(0)));
+        }
+        cur = s.based_on.as_deref()?;
+    }
+    None
 }
 
 fn comes_round(all: &HashMap<String, WStyle>, id: &str) -> bool {
@@ -423,8 +447,12 @@ impl WStyle {
 /// word/numbering.xml: numId → its 8 levels.
 #[derive(Default, Debug)]
 pub struct WNumbering {
-    abs: HashMap<String, Vec<NumLevel>>,
+    /// the levels of an abstractNum, by `w:ilvl` (None: not written)
+    abs: HashMap<String, Vec<Option<NumLevel>>>,
     num: HashMap<String, String>,
+    /// `w:lvlOverride` of a numId: the level, `w:startOverride`, and the
+    /// level written anew (`w:lvl`)
+    over: HashMap<String, Vec<(usize, Option<u32>, Option<NumLevel>)>>,
 }
 
 fn bullet_char(text: &str) -> String {
@@ -446,18 +474,26 @@ fn bullet_char(text: &str) -> String {
 pub fn read_numbering(xml: &str) -> WNumbering {
     let mut n = WNumbering::default();
     let mut r = Reader::from_str(xml);
-    let mut abs: Option<(String, Vec<NumLevel>)> = None;
+    let mut abs: Option<(String, Vec<Option<NumLevel>>)> = None;
     let mut lvl: Option<NumLevel> = None;
+    // (the level being read: its `w:ilvl`)
+    let mut ilvl: Option<usize> = None;
     let mut num: Option<String> = None;
+    // (inside w:num: the level of the w:lvlOverride being read)
+    let mut over: Option<usize> = None;
     loop {
         let ev = r.read_event();
         match ev {
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => match local(e.name().as_ref()) {
                 b"abstractNum" => abs = Some((get_attr(e, b"abstractNumId").unwrap_or_default(), vec![])),
-                b"lvl" => lvl = Some(NumLevel { fmt: NumFmt::Decimal, text: String::new(), start: 1 }),
+                b"lvl" => {
+                    lvl = Some(NumLevel { fmt: NumFmt::Decimal, text: String::new(), start: 1 });
+                    ilvl = get_attr(e, b"ilvl").and_then(|v| v.parse::<usize>().ok());
+                }
                 b"start" => {
                     if let Some(l) = lvl.as_mut() {
-                        l.start = get_attr(e, b"val").and_then(|v| v.parse().ok()).unwrap_or(1);
+                        // (below `styles::GO_ON`, which is no number to start at)
+                        l.start = get_attr(e, b"val").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).clamp(1, crate::styles::GO_ON - 1);
                     }
                 }
                 b"numFmt" => {
@@ -483,15 +519,40 @@ pub fn read_numbering(xml: &str) -> WNumbering {
                         n.num.insert(id.clone(), a);
                     }
                 }
+                b"lvlOverride" => {
+                    over = get_attr(e, b"ilvl").and_then(|v| v.parse::<usize>().ok());
+                    if let (Some(id), Some(l)) = (num.as_ref(), over) {
+                        n.over.entry(id.clone()).or_default().push((l, None, None));
+                    }
+                }
+                b"startOverride" => {
+                    if let (Some(id), Some(_), Some(v)) = (num.as_ref(), over, get_attr(e, b"val").and_then(|v| v.parse::<u32>().ok())) {
+                        if let Some(o) = n.over.get_mut(id).and_then(|v| v.last_mut()) {
+                            o.1 = Some(v.clamp(1, crate::styles::GO_ON - 1));
+                        }
+                    }
+                }
                 _ => {}
             },
             Ok(Event::End(ref e)) => match local(e.name().as_ref()) {
                 b"lvl" => {
-                    if let (Some(mut l), Some((_, v))) = (lvl.take(), abs.as_mut()) {
-                        if l.fmt == NumFmt::Bullet {
-                            l.text = bullet_char(&l.text);
+                    let Some(mut l) = lvl.take() else { continue };
+                    if l.fmt == NumFmt::Bullet {
+                        l.text = bullet_char(&l.text);
+                    }
+                    if let Some((_, v)) = abs.as_mut() {
+                        // (by its `w:ilvl`, wherever it stands; without one: the next)
+                        let k = ilvl.unwrap_or(v.len());
+                        if k < 9 {
+                            if v.len() <= k {
+                                v.resize(k + 1, None);
+                            }
+                            v[k] = Some(l);
                         }
-                        v.push(l);
+                    } else if let (Some(id), Some(_)) = (num.as_ref(), over) {
+                        if let Some(o) = n.over.get_mut(id).and_then(|v| v.last_mut()) {
+                            o.2 = Some(l);
+                        }
                     }
                 }
                 b"abstractNum" => {
@@ -499,6 +560,7 @@ pub fn read_numbering(xml: &str) -> WNumbering {
                         n.abs.insert(id, v);
                     }
                 }
+                b"lvlOverride" => over = None,
                 b"num" => num = None,
                 _ => {}
             },
@@ -518,39 +580,137 @@ impl WNumbering {
         let mut d = crate::styles::preset(0);
         if let Some(levels) = self.num.get(num_id).and_then(|a| self.abs.get(a)) {
             for (k, l) in levels.iter().enumerate().take(8) {
-                d.levels[k] = l.clone();
+                if let Some(l) = l {
+                    d.levels[k] = l.clone();
+                }
+            }
+        }
+        // (a level the list writes anew for itself)
+        for (k, _, l) in self.over.get(num_id).into_iter().flatten() {
+            if let (Some(l), true) = (l, *k < 8) {
+                d.levels[*k] = l.clone();
             }
         }
         Some(d)
     }
+
+    /// Does numbering.xml say what the list looks like: the numId is
+    /// there, with a level of its abstractNum or one of its own?  (Not: a
+    /// numId that is missing, no numbering.xml, an abstractNum that only
+    /// names a list style, `w:numStyleLink`.)
+    pub fn defined(&self, num_id: &str) -> bool {
+        self.num.get(num_id).and_then(|a| self.abs.get(a)).is_some_and(|v| v.iter().any(|l| l.is_some())) || self.over.get(num_id).is_some_and(|v| v.iter().any(|o| o.2.is_some()))
+    }
+
+    /// Where level `k` of this list starts the first time the list uses
+    /// it, when the list says so itself (`w:startOverride`; a level
+    /// written anew changes the pattern and goes on counting).
+    fn first_start(&self, num_id: &str, k: usize) -> Option<u32> {
+        self.over.get(num_id)?.iter().rev().find(|o| o.0 == k)?.1
+    }
+
+    /// Where each level starts again when a level above it counts (what
+    /// the abstractNum says, also behind a `w:startOverride`).
+    fn starts(&self, num_id: &str) -> [u32; 8] {
+        let mut own = [1u32; 8];
+        if let Some(levels) = self.num.get(num_id).and_then(|a| self.abs.get(a)) {
+            for (o, l) in own.iter_mut().zip(levels) {
+                *o = l.as_ref().map_or(1, |l| l.start.max(1));
+            }
+        }
+        own
+    }
+
+    /// What counts together: Word counts the lists (numIds) of one
+    /// abstractNum as one list.
+    fn group(&self, num_id: &str) -> String {
+        match self.num.get(num_id) {
+            Some(a) => format!("a{a}"),
+            None => format!("n{num_id}"),
+        }
+    }
 }
 
-/// Import state for lists: continue numbering of a list after another
-/// list interrupted it (WP restarts at every [Par Num Def]).
+/// Import state for lists.  Word keeps the numbers of every list while
+/// other lists and text stand between its items; with us one definition
+/// counts at a time and every `[Par Num Def]` sets the numbers.  So a list
+/// taken up again gets a definition that starts at its next numbers, and
+/// before the next item above a level that would then start again at the
+/// wrong number, a further definition (the levels up to the item going
+/// on, those below it starting where the list starts them).
 #[derive(Default)]
 pub struct ListState {
-    current: Option<String>,
+    /// what our own numbers do at this place of the text
+    num: crate::styles::Numberer,
+    /// a definition stands in this text (the one of `num`)
+    known: bool,
+    /// the last number of each level, for the lists of Word that count together
     counts: HashMap<String, [u32; 8]>,
+    /// (numId, level) that had an item
+    used: std::collections::HashSet<(String, usize)>,
+    /// the levels that have a number in their list (since a level above
+    /// them counted last), for the lists that count together
+    counted: HashMap<String, [bool; 8]>,
 }
 
 impl ListState {
+    /// Another text begins (a note, a header): its numbers start with no
+    /// definition of the lists; the lists of Word count on.
+    pub fn new_text(&mut self) {
+        self.known = false;
+    }
+
     /// Codes to put at the start of a list paragraph.
     pub fn para(&mut self, nb: &WNumbering, num_id: &str, ilvl: u8) -> Vec<El> {
+        use crate::styles::{restart_of, GO_ON};
         let Some(mut def) = nb.def(num_id) else { return vec![] };
         let mut out = vec![];
-        let cnt = self.counts.entry(num_id.to_string()).or_insert([0; 8]);
-        if self.current.as_deref() != Some(num_id) {
-            for k in 0..8 {
-                def.levels[k].start += cnt[k];
-            }
-            out.push(El::Code(Code::ParNumDef(def)));
-            self.current = Some(num_id.to_string());
-        }
         let l = (ilvl as usize).min(7);
-        cnt[l] += 1;
-        for c in cnt.iter_mut().skip(l + 1) {
-            *c = 0;
+        // where each level starts again when a level above it counts
+        let own = nb.starts(num_id);
+        let cnt = self.counts.entry(nb.group(num_id)).or_insert(own.map(|s| s - 1));
+        // (a list that says where it starts: the first time it has an item of the level)
+        if self.used.insert((num_id.to_string(), l)) {
+            if let Some(v) = nb.first_start(num_id, l) {
+                cnt[l] = v - 1;
+            }
         }
+        let have = self.num.counters();
+        let same = self.known && self.num.def.levels.iter().zip(&def.levels).all(|(a, b)| a.fmt == b.fmt && a.text == b.text);
+        // (a level above the item that has no number yet in its list
+        // shows the number it starts with there; with us a level shows
+        // its last number: the number before the start, at least 1)
+        let counted = self.counted.entry(nb.group(num_id)).or_insert([false; 8]);
+        let mut want = *cnt;
+        for k in 0..l {
+            if !counted[k] && cnt[k] + 1 == own[k] && own[k] > 1 {
+                want[k] = own[k];
+            }
+        }
+        if !same || (0..=l).any(|k| have[k] != want[k]) || (l + 1..8).any(|m| restart_of(&self.num.def.levels[m]) != own[m]) {
+            for (k, lv) in def.levels.iter_mut().enumerate() {
+                lv.start = if k > l || want[k] + 1 == own[k] {
+                    own[k]
+                } else if k > 0 && same && have[k] == want[k] && own[k] == 1 {
+                    // (it goes on, and starts at 1 again under the next number above it)
+                    GO_ON
+                } else {
+                    want[k] + 1
+                };
+            }
+            self.num.set_def(&def);
+            self.known = true;
+            out.push(El::Code(Code::ParNumDef(def)));
+        }
+        counted[l] = true;
+        for c in counted.iter_mut().skip(l + 1) {
+            *c = false;
+        }
+        cnt[l] += 1;
+        for (m, c) in cnt.iter_mut().enumerate().skip(l + 1) {
+            *c = own[m] - 1;
+        }
+        self.num.next(l as u8 + 1);
         for _ in 0..l {
             out.push(El::Code(Code::Tab));
         }

@@ -12,6 +12,47 @@ In one paragraph: the last gaps against WordPerfect 5.1 were closed. Nearly ever
 
 Unless a line says otherwise, the keys on this page are those of the 5.1 interface. The 6.2 keys are on the page that is linked, and all together in [The 6.2 Interface](The-6.2-Interface).
 
+## New in 2.0.11
+
+Sixteen reports, most of them about small keys that 5.1 has and this program did not, each measured on the real program first; notes and headers that take their margins and font as 5.1 gives them; numbered lists to and from other programs; and converting documents without a window.
+
+**Both interfaces**
+
+- **Footnotes and endnotes follow Initial Codes,** as in 5.1: margins, justification, a font, tab settings, hyphenation and line height set in Format: Document, Initial Codes (and so in Setup, Initial Codes for a new document) now apply to the notes, on the note's editing screen, in View Document and in print, and the line above the footnotes starts at that left margin. Footnotes used to take the page's standard margins whatever the Initial Codes said; endnotes used to take the margins, font and justification that the text had at the end of the document. A margin or font code in the text itself does not reach a note, in 5.1 or here: to give the notes margins of their own, set theirs in Initial Codes and the text's at the top of the document ([Footnotes, Endnotes, Headers and Footers](Footnotes-Endnotes-Headers-and-Footers)).
+- **Headers and footers start with the margins, font and tab settings in force where their code stands,** and with the justification and line spacing of Initial Codes, as in 5.1, so a header no longer needs margin codes of its own to stand under the text's margins; a change further down the document does not reach it. WordPerfect 6.2 starts a header with the Initial Codes alone: the new Work Like row **H Headers and Footers Start with** chooses, and "Everything like 6.2" sets the 6.2 way (if you had chosen that before, the new row is already the 6.2 way).
+- **Documents that look different from 2.0.10 for these two reasons:** those with footnotes, endnotes, headers or footers whose Initial Codes set margins, justification, line spacing, tab settings or a font (with double spacing in Initial Codes a header or footer is now double-spaced; footnotes keep their own spacing); in the 5.1 way those whose header or footer code comes after a margin, font or tab code in the text; and those with endnotes whose text changes margins, font or justification. A header can be higher or lower than before, so page breaks can move. One small thing more: a paragraph number right behind a table no longer takes its level from the tabs in the table's last cell.
+- **Lines in headers, footers and footnotes:** a graphics line, the lines of a table and the frame of a box inside a header, footer or footnote are drawn in View Document and printed. They were kept in the document but did not appear. A table in a footnote whose cells have more than one line is placed as it is in a header; its lines used to print over each other. Such a row stays whole when the note goes over two pages, unless it is higher than a page.
+- **Switch (Shift-F3) with Block on** offers Uppercase and Lowercase inside a footnote, endnote, header or footer too.
+- **A table formula with TIMEVALUE** in a WordPerfect 6 file is read (the formula was dropped and `??` stayed), calculated, and kept in this program's own files and in a WordPerfect 6 file.
+- **Numbered lists and outlines from other programs:** lists in an OpenDocument or Word file come in as paragraph numbers with their numbering (number format, text before and after, first number, levels), no longer as typed digits. A paragraph after a centred line is no longer centred with it. In a WordPerfect 5.1 file the first number of a list is read as 5.1 stores it (numbers one too low, or 65535, are gone), and an outline style that holds its own number is indented once. In a WordPerfect 6 file a list that starts at a number of its own (`[Para Num Set]`) starts there. A list that takes up an earlier list again (OpenDocument and Word) goes on counting; in a Word file, lists in footnotes, endnotes and headers and lists that a paragraph style brings (numbered headings, List Bullet) are read too, so such a document can show numbers it did not show before.
+- **Numbered lists to other programs:** saved as Word, OpenDocument, RTF or WordPerfect 5.1, paragraph numbers are real lists there (Word and OpenDocument: list styles; RTF: a list table; 5.1: `[Par Num Def]` and `[Par Num]`); they used to be lost or written as digits. A number that cannot be a list item there (behind text, or in a note or header) is written as the text it shows, and a list whose pattern 5.1 cannot hold is written to a 5.1 file as text and named among what was not kept. Checked in LibreOffice and in WordPerfect 5.1: what LibreOffice shows is what this program shows. In a file from another program, a list that skips a level in the middle, or begins two or more levels down, can still be counted differently here ([Files and Formats](Files-and-Formats)).
+- **Typing in a field of a menu:** **End**, **Home**, **Left** or **Right** as the first key keeps what is there and puts a cursor into it, so that a long path can be changed without typing it again; a letter as the first key still replaces the value. A folder field takes a path with spaces, a relative path, `~` and a separator at the end. A folder that does not exist: the 6.2 interface asks `Create Directory`, the 5.1 interface says so on the bottom line (it said nothing visible, and nothing typed was kept).
+- **Converting without a window:** `bsw51 letter.wp /silent /savetodocx` writes `letter.wp.docx` and ends; fourteen formats, with `/out-PATH`, `/overwrite`, `/timeout-N`, `/log-FILE`, and with `/m-NAME` to play a macro on each document first. In such a run, names are taken from the folder the program was started in. Started with the window, `bsw51 name` opens the file of that name in the folder the program was started in when it is there, and otherwise in the Documents folder as before. A run always ends, with an exit code a batch file can test ([Building from Source](Building-from-Source), "Converting documents without a window").
+- **Replace with Block on** replaces inside the block only, as in 5.1 and 6.2, from the start of the block, also with Confirm, in Extended Replace and in the Search and Replace box of 6.2; the block is off afterwards. It used to start at the cursor (the end of a block made forward) and go on to the end of the document.
+- **Save as Macro** in the keyboard editors asks before it replaces a macro file that exists.
+- **`* Not found *`** stays three seconds.
+- **Alt-F4** no longer brings the menu bar with it when "Alt Key Selects Pull-Down Menu" is on.
+
+**5.1 interface**
+
+- **A key that is not a choice leaves a menu,** as in 5.1: the Space bar, the menu's own function key pressed again, a letter that is no choice. This holds for the menus on the bottom line and the full-screen menus (Move, Date/Outline, Mark Text, Text In/Out, Columns/Table, Footnote, Font, Merge Codes, Graphics, Merge/Sort, Thesaurus, Styles and the rest). Where 5.1 does something else with the key, so does this program: Space at `Paragraph Level` is Enter, Shift-F9 in Merge Codes opens the list of all codes, Ctrl-F7 in a note's editing screen puts the note number in, Alt-F9 in a box definition changes the kind of box, Space at `Input file to sort` takes `(Screen)`. Ctrl-F9 twice no longer starts a merge: press **R**. This program's own screens (borders, line and box styles, counters) ignore such a key (the Space bar leaves them, as before), and the mouse wheel closes no menu ([The Screen and Keyboard](The-Screen-and-Keyboard)).
+- **Keystroke macros recorded in an earlier version** that counted on a menu ignoring a key, on Date Format or Outline going back to the document, or on one of the letters changed below, may have to be recorded again. Macros from WordPerfect 5.1 itself now find the menus as they expect them.
+- **Macros and menus:** an Alt-letter macro pressed while a full-screen menu or a menu on the bottom line is open plays there, its keys going to the menu, as in 5.1; Ctrl-F10 inside a menu ends the recording of a macro.
+- **Date Format** (Shift-F5, 3) is the full screen of 5.1 with the list of format characters and examples, and `%` and `$` before a number work as in 5.1 (a leading zero or space; a shortened month or weekday name). A date format of yours that uses `%` or `$` before 3 or 6, or `$` before a number, now shows the short name or the space.
+- **Alt alone opens the menu bar** when Setup, Display, Menu Options, 4 "Alt Key Selects Pull-Down Menu" is Yes (it is No at first, as in 5.1), and Alt alone closes it again. **Alt with the key left of Backspace** opens the bar on every keyboard layout (on a US keyboard that key is `=`).
+- **Alt with the number pad** types a character by its number (Alt 130 gives é, Alt 21 §), with Num Lock on or off, in documents, prompts and the macro editor.
+- **Delete** in List Files deletes the file or the marked files after asking, as choice 2; in the Styles list it is choice 5, in the keyboard list choice 2.
+- **Home, Home, Up** and **Home, Home, Down** go to the first and last entry, **Home, Up** and **Home, Down** move a screen, in List Files, the Base Font list, Styles, the keyboard list and the printer list. In List Files the Space bar leaves Tree and Sort/Setup.
+- **Letters that two choices of one menu shared** are put right, the choice of 5.1 keeping its letter: Format: Line, H**y**phenation; Suppress, **S**uppress Headers and Footers, **H**eader A, H**e**ader B, **F**ooter A, F**o**oter B; Move, P**a**ge. Of this program's own choices, in Setup: Display Button Bar Setup is **P** and Window Margin **G**, and in Setup **Work Like is O** (it was L, which is Location of Files as in 5.1).
+- **Footnote Options, Style for Number** (3 and 4): Shift-F8 opens the code menus of 5.1 on the bottom line. As in 5.1 they put the name of a code into the style and nothing more.
+
+**6.2 interface**
+
+- **Search with specific codes** (F2, Shift-F5) as in 6.2: the Search box turns grey, the list of fourteen codes opens at the right with a name search, and choosing one opens its small box for the value: a list of fonts or styles, a field for a size, a margin or the line spacing, buttons for Justification and Advance. In Search and Replace (Alt-F2) the box asks for both values and has Search and Delete. **F5** opens the list of Search Codes with Add.
+- **Screen** (Ctrl-F3) is the box of 6.2: Window, the display modes Text, Graphics and Page, Zoom, Line Draw, Reveal Codes Window Percentage, Setup and Rewrite.
+- **Edit Keyboard** fills the screen as in 6.2, with the columns Key, Action and Description and Create, Edit, Delete Mapping and Key Name Search under the list (Move, this program's own, stays). **Create Key** and **Edit Key** are the boxes of 6.2: Description, then Text, Command (the list of the commands of 6.2) or Macro, with Edit/Create Macro (the macro editor on the key's macro), Retrieve Macro and Save Macro. A keyboard created in the 6.2 interface is a keyboard of WordPerfect 6 ([The 6.2 Interface](The-6.2-Interface)).
+- **Macros of WordPerfect 6:** a text that begins with a curly quotation mark and has no curly mark to end it may end with a straight one, and an error on a line with curly marks says `Curly quote: type a straight "`.
+
 ## New in 2.0.10
 
 The reports of the week: the pull-down menus of 5.1, View Document, the Base Font list, dot leaders, and many boxes of the 6.2 interface, each measured on the real program first.
@@ -191,7 +232,7 @@ No 5.1 key and no 5.1 menu number was changed. The program still starts with the
 
 | What you see | Details |
 |---|---|
-| **Extra choices on letters** in the full-screen menus | Format has `M - Make It Fit` and `Q - QuickFormat`. Format: Line has `B` and `P`. Format: Page has `W`, `G`, `T`, `E`, `B`, `V`, `L`, `D` below choice 8. Format: Other has `E`, `T`, `R`, `N`, `F`. Page Numbering has `M`, `E`, `C`, `V`. Setup has `L - Work Like`; Display and Environment have new letters. Print has `O`, `J`, `L`, `R`. |
+| **Extra choices on letters** in the full-screen menus | Format has `M - Make It Fit` and `Q - QuickFormat`. Format: Line has `B` and `P`. Format: Page has `W`, `G`, `T`, `E`, `B`, `V`, `L`, `D` below choice 8. Format: Other has `E`, `T`, `R`, `N`, `F`. Page Numbering has `M`, `E`, `C`, `V`. Setup has `O - Work Like`; Display and Environment have new letters. Print has `O`, `J`, `L`, `R`. |
 | **One more number** at the end of some one-line menus | Font: `6 Other`. Graphics: `7 Borders; 8 Box Styles`. Screen: `4 Page Mode; 5 Graphics Mode`. Mark Text: `8 Bookmark/Link`. Merge Codes: `7 Field Names; 8 Data Table; 9 Display of Codes`. Merge/Sort: `R Run Merge`. Justification: `5 Full, All Lines`. Column type: `4 Balanced`. The Speller line names `G Grammar; S Setup; E Edit Sup.` |
 | **One more line in List Files** | Above the two menu lines: `Tree F8; Sort/Setup Shft-F1; Print List Shft-F7;`. The menu itself names `QuickList` and `QuickFinder` at its end. |
 | **A hint at the Search prompt** | `-> Srch:` is followed by `(Shift-F1 Options; F5 Codes; Shift-F5 Specific)`. Searching works as before if you ignore it. |
@@ -232,7 +273,7 @@ You will notice these even if you use nothing new:
 
 *New in 2.0.1:* the program can be started like 5.1 or like 6.2 for one session with the switch `--like 51` or `--like 62`, so that you can keep two icons. See [Two icons: one for 5.1, one for 6.2](Two-Interfaces-One-Program#two-icons-one-for-51-one-for-62).
 
-WordPerfect 5.1 and 6.2 do nine things in two different ways. **Shift-F1**, **L** Work Like has one row for each, and two presets:
+WordPerfect 5.1 and 6.2 do ten things in two different ways. **Shift-F1**, **O** Work Like (it was **L** before 2.0.11) has one row for each, and two presets:
 
 | Key | What it sets |
 |---|---|
@@ -247,8 +288,9 @@ WordPerfect 5.1 and 6.2 do nine things in two different ways. **Shift-F1**, **L*
 | **R** Right Mouse Button | The menu bar, or the QuickMenu |
 | **A** Auto Code Placement | Codes at the cursor, or at the start of the paragraph or page |
 | **N** New Documents Start with | Full justification, or Left |
+| **H** Headers and Footers Start with | The margins and font where their code stands, or the Initial Codes only |
 
-Every row is explained in [Setup](Setup#l-work-like). How the pieces fit together is in [Two Interfaces, One Program](Two-Interfaces-One-Program).
+Every row is explained in [Setup](Setup#o-work-like). How the pieces fit together is in [Two Interfaces, One Program](Two-Interfaces-One-Program).
 
 ## The 6.2 interface
 
@@ -275,10 +317,10 @@ Each of these works in both interfaces. The keys are those of the 5.1 interface.
 | Drag a Block to another place with the mouse | drag the Block | [Editing Basics](Editing-Basics) |
 | QuickMark: one bookmark set and found with one key | **Ctrl-Q**, **Ctrl-F** | [Editing Basics](Editing-Basics) |
 | Search options: backward, case sensitive, whole words, extended, a limit; codes with a value | **F2**, then **Shift-F1**, **F5**, **Shift-F5** | [Editing Basics](Editing-Basics) |
-| QuickMenu on the right mouse button | **Shift-F1**, **L**, **R**, **2** | [Editing Basics](Editing-Basics) |
+| QuickMenu on the right mouse button | **Shift-F1**, **O**, **R**, **2** | [Editing Basics](Editing-Basics) |
 | The table of characters | **Ctrl-V**, **Ctrl-V** | [Editing Basics](Editing-Basics) |
 | Any Unicode character: by its number at `Key =` (`U+1E62` is Ṣ), or from the Unicode blocks of the table of characters (not in 6.2) | **Ctrl-V**, `U+1E62`, **Enter** | [Editing Basics](Editing-Basics#special-characters-compose) |
-| The Ctrl-letter keys of 6.2 (Ctrl-B, Ctrl-I, Ctrl-U, Ctrl-N, Ctrl-X, Ctrl-C, Ctrl-V, Ctrl-W, Ctrl-A, Ctrl-R, Ctrl-T, Ctrl-P, Ctrl-Y) | **Shift-F1**, **L**, **C**, **2** | [Keyboard Reference](Keyboard-Reference#the-ctrl-letter-keys-of-62) |
+| The Ctrl-letter keys of 6.2 (Ctrl-B, Ctrl-I, Ctrl-U, Ctrl-N, Ctrl-X, Ctrl-C, Ctrl-V, Ctrl-W, Ctrl-A, Ctrl-R, Ctrl-T, Ctrl-P, Ctrl-Y) | **Shift-F1**, **O**, **C**, **2** | [Keyboard Reference](Keyboard-Reference#the-ctrl-letter-keys-of-62) |
 | Typing Replaces Blocked Text; Leave Block On After Formatting | **Shift-F1**, **3**, **R** and **L** | [Setup](Setup) |
 | Bookmarks with a list: find, find and block, rename, move | **Alt-F5**, **8**, **5** | [Document Information](Document-Information) |
 | Hypertext: links to bookmarks, documents, macros and web addresses | **Alt-F5**, **8**, **6** | [Document Information](Document-Information) |
@@ -314,7 +356,7 @@ Each of these works in both interfaces. The keys are those of the 5.1 interface.
 | Make It Fit: squeeze or stretch a document to a number of pages | **Shift-F8**, **M** | [Formatting](Formatting#make-it-fit) |
 | QuickFormat: copy the format of one piece of text to others | **Shift-F8**, **Q** | [Formatting](Formatting#quickformat) |
 | Styles of 6.2: Paragraph, Character, Open and Outline types, Based On, a personal and a shared library | **Alt-F8** | [Styles and Outlines](Styles-and-Outlines) |
-| Auto Code Placement | **Shift-F1**, **L**, **A** | [Setup](Setup#l-work-like) |
+| Auto Code Placement | **Shift-F1**, **O**, **A** | [Setup](Setup#o-work-like) |
 
 ### Columns and tables
 
@@ -332,7 +374,7 @@ Each of these works in both interfaces. The keys are those of the 5.1 interface.
 | Join two tables, split a table, make a table from text | see the page | same page |
 | Line colours, fill styles, a default line and a border for the whole table | Table Edit, **3** Lines | same page |
 | Formula recognition while typing in a cell | Table Edit, **6** Options | same page |
-| Formula order and how results are shown | **Shift-F1**, **L**, **F** and **D** | [Setup](Setup#l-work-like) |
+| Formula order and how results are shown | **Shift-F1**, **O**, **F** and **D** | [Setup](Setup#o-work-like) |
 | Spreadsheet files of Lotus 1-2-3, Quattro Pro and old Excel, and DIF files | **Ctrl-F5**, **5**; **Shift-F10** | [Spreadsheets](Spreadsheets) |
 
 ### Graphics
@@ -364,11 +406,11 @@ Each of these works in both interfaces. The keys are those of the 5.1 interface.
 | Page Mode: write on the page as it prints | **Ctrl-F3**, **4** | [Screen Views and Bars](Screen-Views-and-Bars) |
 | Graphics Mode: the real fonts without the paper | **Ctrl-F3**, **5** | same page |
 | Zoom in both modes | in those modes, **Ctrl-F3** | same page |
-| Button Bar, with Button Bar Setup: bars of your own, on any side | **Shift-F1**, **2**, **B** and **T** | same page |
+| Button Bar, with Button Bar Setup: bars of your own, on any side | **Shift-F1**, **2**, **B** and **P** | same page |
 | Ribbon, Outline Bar, Ruler, vertical and horizontal scroll bars | **Shift-F1**, **2**, **N**, **O**, **U**, **V**, **H** | same page |
 | Framed windows; Tile and Cascade | **Shift-F1**, **2**, **W**; **Alt-=**, Edit | same page |
 | Color schemes with names | **Shift-F1**, **2**, **1**, **5** | [Setup](Setup) |
-| Window Margin: room between the text and the edge of the window (not in 6.2) | **Shift-F1**, **2**, **M** | [Setup](Setup) |
+| Window Margin: room between the text and the edge of the window (not in 6.2) | **Shift-F1**, **2**, **G** | [Setup](Setup) |
 
 ### Files
 

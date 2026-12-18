@@ -421,6 +421,8 @@ fn ask_params(name: &'static str, got: Vec<String>) -> Box<dyn Screen> {
         }
         Some(ask_params(name, got))
     })
+    // (5.1: Shift-F9 at the prompt as Enter, measured: {FIELD}~ goes in)
+    .enter_on(Input::Func(Func::MergeCodes))
 }
 
 pub(crate) fn pick_command(wp: &mut Wp, name: &'static str) -> Next {
@@ -450,7 +452,9 @@ pub fn merge_codes_menu(wp: &mut Wp) {
         7 => Some(merge62::FieldNames::new(wp, true)),
         _ => Some(merge62::display_menu()),
     })
-    .title62("Merge Codes"));
+    .title62("Merge Codes")
+    // (5.1: Shift-F9 again opens the list of all merge codes, as 6 More)
+    .func_pick(Func::MergeCodes, 5));
 }
 
 /// The commands of 6.x with their parameters as its list shows them, and
@@ -704,7 +708,8 @@ impl Screen for MergeSortLine {
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match i {
-            Input::Char('r' | 'R') | Input::Func(Func::MergeSort) => Outcome::Replace(merge62::run_box(wp)),
+            // (Ctrl-F9 once more leaves the line, as in 5.1)
+            Input::Char('r' | 'R') => Outcome::Replace(merge62::run_box(wp)),
             _ => self.0.input(wp, i),
         }
     }

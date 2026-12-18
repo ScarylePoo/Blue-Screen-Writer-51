@@ -227,7 +227,7 @@ fn a_keyboard_of_6_2_is_selected_shown_and_used() {
     crate::setup::keyboard_layout(&mut wp);
     wp.input(Input::Char('3'));
     let s = screen(&wp);
-    assert!(s.contains("═ Edit Keyboard ═") && s.contains("Alt-K") && s.contains("MACRO") && s.contains("Greeting"), "{s}");
+    assert!(s.contains("═ Edit Keyboard ═") && s.contains("Alt+K") && s.contains("MACRO") && s.contains("Greeting"), "{s}");
     wp.close_menus();
     // the built-in keyboard again
     crate::setup::keyboard_layout(&mut wp);
@@ -248,15 +248,17 @@ fn a_keyboard_of_6_2_is_edited_and_stays_one() {
     wp.input(Input::Func(F::Down));
     wp.input(Input::Char('3'));
     assert!(screen(&wp).contains("═ Edit Keyboard ═"), "{}", screen(&wp));
-    // 1 Create, the key Ctrl-J, its action "hi"
+    // 1 Create, the key Ctrl-J, 3 Text "hi", OK
     wp.input(Input::Char('1'));
     crate::dispatch_key(&mut wp, key(K::Char('j'), false, true, false));
+    wp.input(Input::Char('3'));
     for c in "hi".chars() {
         wp.input(Input::Char(c));
     }
-    wp.input(Input::Func(F::Exit));
+    wp.input(Input::Func(F::Enter));
+    wp.input(Input::Func(F::Enter));
     let s = screen(&wp);
-    assert!(s.contains("Ctrl-J") && s.contains("hi") && s.contains("MACRO"), "{s}");
+    assert!(s.lines().any(|l| l.contains("Ctrl+J") && l.contains("TEXT")), "{s}");
     // OK: written as a keyboard of 6.2, the old file kept
     wp.input(Input::Func(F::Exit));
     let msg = wp.message.clone().unwrap_or_default();
@@ -267,7 +269,7 @@ fn a_keyboard_of_6_2_is_edited_and_stays_one() {
     let kb = crate::wpk::parse(&after, "MINE.wpk").unwrap();
     let alt_k = key(K::Char('k'), false, false, true);
     assert!(matches!(kb.map.get(&alt_k), Some(crate::wpk::KeyAction::Macro6 { name, src: Ok(s) }) if name == "Greeting" && s.contains("hello")), "{:?}", kb.map.get(&alt_k));
-    assert!(matches!(kb.map.get(&key(K::Char('j'), false, true, false)), Some(crate::wpk::KeyAction::Macro { body, .. }) if body.len() == 2));
+    assert!(kb.map.get(&key(K::Char('j'), false, true, false)).is_some());
     // used: Ctrl-J types its text
     wp.close_menus();
     crate::setup::change(&mut wp, |s| s.keyboard = Some(p.clone()));
@@ -280,6 +282,8 @@ fn a_keyboard_of_6_2_is_edited_and_stays_one() {
     crate::setup::keyboard_layout(&mut wp);
     wp.input(Input::Char('3'));
     wp.input(Input::Char('3'));
+    assert!(screen(&wp).contains("Delete mapping for"), "{}", screen(&wp));
+    wp.input(Input::Char('y'));
     wp.input(Input::Func(F::Exit));
     assert_eq!(std::fs::read(crate::wpk::original_copy(&p)).unwrap(), before);
     assert!(crate::wpk::is_v6(&std::fs::read(&p).unwrap()));

@@ -597,6 +597,8 @@ impl Screen for FmSetup {
         match i {
             Input::Func(Func::Cancel | Func::Esc) => return Outcome::Replace(Box::new(self.back.clone())),
             Input::Func(Func::Enter | Func::Exit) | Input::Char('0') => return self.done(wp, false),
+            // (5.1: Space leaves as 0 does, back to the list)
+            Input::Char(' ') if !dlg::on() => return self.done(wp, false),
             Input::Char(c) => match (c.to_ascii_lowercase(), dlg::on()) {
                 ('1' | 's', _) => {
                     self.group = 1;

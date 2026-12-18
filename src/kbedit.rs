@@ -124,6 +124,9 @@ pub struct KeyboardList {
     dirs: Vec<PathBuf>,
     /// 6.x: the place with the focus (the list, a choice, Close)
     focus62: crate::dlg::Focus,
+    /// 5.1: the first row shown, and Home pressed (Home,Up, Home,Home,Down)
+    top: Cell<usize>,
+    homes: crate::homenav::HomeKeys,
 }
 
 fn scan(dirs: &[PathBuf]) -> Vec<PathBuf> {
@@ -151,7 +154,7 @@ impl KeyboardList {
         }
         let files = scan(&dirs);
         let sel = wp.settings.keyboard.as_ref().and_then(|k| files.iter().position(|f| f == k)).unwrap_or(0);
-        KeyboardList { files: RefCell::new(files), seen: Cell::new(FILES_GEN.load(Ordering::Relaxed)), sel: Cell::new(sel), dirs, focus62: crate::dlg::Focus::new(0) }
+        KeyboardList { files: RefCell::new(files), seen: Cell::new(FILES_GEN.load(Ordering::Relaxed)), sel: Cell::new(sel), dirs, focus62: crate::dlg::Focus::new(0), top: Cell::new(0), homes: Default::default() }
     }
 
     fn refresh(&self) {
@@ -200,6 +203,30 @@ fn name_prompt(label: &str, init: &str, f: impl FnOnce(&mut Wp, PathBuf) -> Next
     crate::fileprompt::FilePrompt::new(p, "keyboard").files(None, "*.WPK")
 }
 
+/// Write a macro file of the keyboard editors (Save as Macro, 6.2 Edit
+/// Key's Save Macro): an existing file only after "Replace …? No (Yes)"
+/// (the 6.2 box in that interface), No first.
+pub(crate) fn write_asking(wp: &mut Wp, path: PathBuf, bytes: Vec<u8>) -> Next {
+    let p = path.clone();
+    let write = move |wp: &mut Wp| {
+        if let Err(e) = std::fs::write(&path, &bytes) {
+            wp.flash(&format!("ERROR: {e}"));
+        }
+    };
+    if !p.exists() {
+        write(wp);
+        return None;
+    }
+    // (the name only: a long folder would push the answer off the line)
+    let name = p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
+    Some(YesNo::new(&format!("Replace {name}?"), false, move |wp, yes| {
+        if yes {
+            write(wp);
+        }
+        None
+    }))
+}
+
 /// A macro-name prompt of Edit Keyboard, as a file prompt (`name_prompt`).
 fn macro_prompt(wp: &Wp, p: Box<Prompt>, title: &str) -> Box<dyn Screen> {
     let dir = wp.macro_dirs.iter().find(|d| d.is_dir()).cloned();
@@ -243,8 +270,32 @@ impl Screen for KeyboardList {
             i
         };
         let n = self.files.borrow().len();
+        // (5.1) Home,Up / Home,Down: the first / last keyboard on the screen
+        // or a screen further; Home,Home,Up / Down: the first / last one
+        if !crate::dlg::on() {
+            let vis = wp.rows.saturating_sub(5).max(1);
+            let top = crate::homenav::in_sight(self.top.get(), self.sel.get(), vis);
+            match self.homes.key(i) {
+                crate::homenav::Step::Wait => return Outcome::Keep,
+                crate::homenav::Step::Go(nav) => {
+                    let (s, t) = crate::homenav::apply1(nav, self.sel.get(), top, n, vis);
+                    self.sel.set(s);
+                    self.top.set(t);
+                    return Outcome::Keep;
+                }
+                crate::homenav::Step::Pass => {}
+            }
+        }
         let sel = self.selected();
         let fname = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // (5.1: the Delete key is choice 2 Delete, measured on the real 5.1)
+        let del;
+        let i = if *i == Input::Func(Func::Del) && !crate::dlg::on() {
+            del = Input::Char('2');
+            &del
+        } else {
+            i
+        };
         match i {
             Input::Func(Func::Down) => self.sel.set((self.sel.get() + 1).min(n.saturating_sub(1))),
             Input::Func(Func::Up) => self.sel.set(self.sel.get().saturating_sub(1)),
@@ -303,12 +354,15 @@ impl Screen for KeyboardList {
                     if let Some(d) = p.parent() {
                         let _ = std::fs::create_dir_all(d);
                     }
-                    if let Err(e) = std::fs::write(&p, crate::wpk::encode(&[])) {
+                    // (the 6.2 interface makes a keyboard of 6.x, as 6.2 does: its
+                    // keys can have macros of 6.x)
+                    let bytes = if crate::dlg::on() { crate::wpk::encode6_on(None, &[]).unwrap_or_else(|_| crate::wpk::encode(&[])) } else { crate::wpk::encode(&[]) };
+                    if let Err(e) = std::fs::write(&p, bytes) {
                         wp.flash(&format!("ERROR: {e}"));
                         return None;
                     }
                     files_changed();
-                    Some(KbEdit::open(&p, Vec::new()))
+                    Some(KbEdit::open_new(&p))
                 }));
             }
             Input::Char('5') | Input::Char('y') | Input::Char('Y') => {
@@ -375,7 +429,8 @@ impl Screen for KeyboardList {
         g.text(0, 0, "Setup: Keyboard Layout", wp.theme.bold);
         let files = self.files.borrow();
         let max = g.rows.saturating_sub(5);
-        let start = self.sel.get().saturating_sub(max.saturating_sub(1));
+        let start = crate::homenav::in_sight(self.top.get(), self.sel.get(), max);
+        self.top.set(start);
         for (k, f) in files.iter().enumerate().skip(start).take(max) {
             let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let mark = if wp.settings.keyboard.as_ref() == Some(f) { '*' } else { ' ' };
@@ -409,12 +464,14 @@ struct KbState {
     v6: bool,
     /// the file as it was read (a 6.x keyboard is written back on it)
     base: Option<Vec<u8>>,
+    /// a keyboard just created here: no copy of it as it was is kept
+    fresh: bool,
 }
 
 impl KbState {
     fn new(path: &Path, defs: Vec<KeyDef>, sel: usize) -> KbState {
         let base = std::fs::read(path).ok().filter(|d| crate::wpk::is_v6(d));
-        KbState { path: path.to_path_buf(), defs, sel, modified: false, goto: None, v6: base.is_some(), base }
+        KbState { path: path.to_path_buf(), defs, sel, modified: false, goto: None, v6: base.is_some(), base, fresh: false }
     }
 }
 
@@ -427,7 +484,13 @@ fn save(wp: &mut Wp, st: &St) -> bool {
     if !s.modified {
         return true;
     }
-    match crate::wpk::save_keyboard(&s.path, &s.defs, s.v6, s.base.as_deref()) {
+    // (a keyboard of 6.x created here: written as it is, nothing to keep)
+    let written = if s.fresh && s.v6 {
+        crate::wpk::encode6_on(s.base.as_deref(), &s.defs).and_then(|b| std::fs::write(&s.path, b).map_err(|e| e.to_string())).map(|_| None)
+    } else {
+        crate::wpk::save_keyboard(&s.path, &s.defs, s.v6, s.base.as_deref())
+    };
+    match written {
         Ok(note) => {
             if wp.settings.keyboard.as_ref() == Some(&s.path) {
                 // the active keyboard changed: load it again
@@ -550,6 +613,13 @@ impl KbEdit {
     pub fn open(path: &Path, defs: Vec<KeyDef>) -> Box<dyn Screen> {
         Box::new(KbEdit { st: Rc::new(RefCell::new(KbState::new(path, defs, 0))), focus62: crate::dlg::Focus::new(0) })
     }
+
+    /// A keyboard just created (Keyboard Layout, Create).
+    fn open_new(path: &Path) -> Box<dyn Screen> {
+        let mut s = KbState::new(path, Vec::new(), 0);
+        s.fresh = true;
+        Box::new(KbEdit { st: Rc::new(RefCell::new(s)), focus62: crate::dlg::Focus::new(0) })
+    }
 }
 
 impl Screen for KbEdit {
@@ -562,31 +632,14 @@ impl Screen for KbEdit {
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
         self.focus62.at = 0;
         self.st.borrow_mut().sel = n;
-        if double { self.input(wp, &Input::Char('1')) } else { Outcome::Keep }
+        // (a double click edits the key: 1 in 5.1, 2 in 6.2)
+        if double { self.input(wp, &Input::Char(if crate::dlg::on() { '2' } else { '1' })) } else { Outcome::Keep }
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        // 6.x: Tab and the arrows move the focus, Enter or Space acts on it
+        // 6.x: the box of 6.2 (kb62), its keys edited in Create Key / Edit Key
         if crate::dlg::on() {
-            let off = if self.st.borrow().sel >= self.st.borrow().defs.len() { "23PMS" } else { "" };
-            match kb62::focus_key(&mut self.focus62, kb62::Which::Edit, off, i) {
-                kb62::Step::Moved => return Outcome::Keep,
-                kb62::Step::Act(k) => return self.input(wp, &k),
-                kb62::Step::Pass => {}
-            }
+            return self.input62(wp, i);
         }
-        // the 6.x interface numbers the choices its own way
-        let key62;
-        let i = if crate::dlg::on() {
-            match kb62::edit_key(i) {
-                Some(k) => {
-                    key62 = k;
-                    &key62
-                }
-                None => return Outcome::Keep,
-            }
-        } else {
-            i
-        };
         let st = self.st.clone();
         let n = st.borrow().defs.len();
         let idx = st.borrow().sel;
@@ -667,10 +720,8 @@ impl Screen for KbEdit {
                             Some(Six::Word(v)) => crate::mac6::encode(&crate::wpk::word6_name(*v)),
                             None => crate::wpm::encode_wpm(&d.desc, &d.words),
                         };
-                        if let Err(e) = std::fs::write(&path, bytes) {
-                            wp.flash(&format!("ERROR: {e}"));
-                        }
-                        None
+                        drop(b);
+                        write_asking(wp, path, bytes)
                     })
                     .with_alt_letters(),
                     "Save as Macro",

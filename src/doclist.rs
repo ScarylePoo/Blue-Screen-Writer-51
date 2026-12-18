@@ -638,7 +638,8 @@ mod tests {
             let before = text_of(&wp);
             assert_eq!(before.contains("G Grammar"), opens);
             wp.input(c('g'));
-            assert_eq!(text_of(&wp) != before, opens, "G in the Speller: {}", text_of(&wp));
+            // (hidden: G is no choice, and as in 5.1 such a key leaves the line)
+            assert_eq!(wp.has_screens(), opens, "G in the Speller: {}", text_of(&wp));
             let dir = std::env::temp_dir().join(format!("bsw51-extras-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("a.txt"), "a").unwrap();

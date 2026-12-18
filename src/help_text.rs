@@ -109,7 +109,7 @@ pub const GLOSSARY: &[(&str, &str)] = &[
     ("Watermark", "Text or a picture printed light behind the text of the page."),
     ("Widow and orphan", "The first or last line of a paragraph alone at the bottom or top of a page. Widow/Orphan Protection prevents it."),
     ("Window", "The part of the screen that shows a document. Up to nine documents can be open, each in its own window."),
-    ("Work Like", "Setup, L (6.2 interface: O): where 5.1 and 6.2 do the same thing in two ways, which way you want."),
+    ("Work Like", "Setup, O: where 5.1 and 6.2 do the same thing in two ways, which way you want."),
     ("Zoom", "How large the page or the letters are shown."),
 ];
 
@@ -132,7 +132,7 @@ pub const WHATS_NEW: &[&str] = &[
     "    and numbered as in 6.2 with a menu bar always on top.  The same",
     "    documents and the same features in both.",
     "",
-    "Work Like (Setup, L)",
+    "Work Like (Setup, O)",
     "    Where 5.1 and 6.2 do the same thing in two ways, one row each:",
     "    the interface, the Ctrl-letter keys, how macros are recorded, how",
     "    merge codes are written, the order and the display of formulas,",

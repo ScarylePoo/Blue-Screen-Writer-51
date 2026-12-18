@@ -310,6 +310,8 @@ fn x3_way_a_undo_after_a_style_saved_again() {
     f(&mut wp, F::Down);
     f(&mut wp, F::Graphics);
     keys(&mut wp, "71c217");
+    // (7 is no choice of Border Line Styles, a screen of this program's
+    // own: it changes nothing there, as in 2.0.10)
     f(&mut wp, F::Exit);
     f(&mut wp, F::Exit);
     keys(&mut wp, "n1Mine");

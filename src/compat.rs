@@ -31,7 +31,29 @@ pub const TOGGLES: &[Toggle] = &[
     Toggle { id: "rightclick", key: 'R', label: "~Right Mouse Button", ways: ["5.1 menu bar", "6.2 QuickMenu"] },
     Toggle { id: "codes", key: 'A', label: "~Auto Code Placement", ways: ["5.1 codes at the cursor", "6.2 paragraph or page start"] },
     Toggle { id: "newdoc", key: 'N', label: "~New Documents Start with", ways: ["5.1 Full justification", "6.2 Left"] },
+    // (measured on both: layout.rs `Starts`)
+    Toggle { id: "headers", key: 'H', label: "~Headers and Footers Start with", ways: ["5.1 margins and font where they stand", "6.2 the Initial Codes only"] },
 ];
+
+/// The rows whose 5.1 way has no entry in a settings file written up to
+/// 2.0.10 (it wrote only `like_<id>=62`).  Every row added later has an
+/// entry for either way in every file written since it exists.
+const ROWS_OF_2_0_10: &[&str] = &["interface", "shortcuts", "macros", "merge", "formula", "digits", "rightclick", "codes", "newdoc"];
+
+/// A settings file just read that was written before a row existed (the
+/// row has no entry in it; `seen`: the `like_` rows that have one): when
+/// every row the file knows is the 6.2 way, "Everything like 6.2", the
+/// rows added since are the 6.2 way too, so that the program goes on as
+/// it did and Setup still says WordPerfect 6.2.  Otherwise they are the
+/// 5.1 way, as a row without an entry always was.
+pub fn rows_added(s: &mut Settings, seen: &[String]) {
+    let added: Vec<&str> = TOGGLES.iter().map(|t| t.id).filter(|id| !ROWS_OF_2_0_10.contains(id) && !seen.iter().any(|x| x == id)).collect();
+    if !added.is_empty() && TOGGLES.iter().filter(|t| !added.contains(&t.id)).all(|t| get(s, t.id)) {
+        for id in added {
+            set(s, id, true);
+        }
+    }
+}
 
 /// What stands in the settings file for the rows, while a session was
 /// started "like 5.1" or "like 6.2": interface, formula order, the others.
@@ -282,6 +304,12 @@ mod tests {
                 w.ed_ref().doc.els.iter().position(|e| matches!(e, El::Code(Code::Just(_)))).unwrap().to_string()
             }
             "newdoc" => format!("{:?} {:?}", w.ed_ref().doc.init.justify, w.fresh_editor().doc.init.justify),
+            // (what a header starts with after a margin code: layout.rs `Starts`)
+            "headers" => {
+                let mut d = crate::doc::Document::new();
+                d.els = vec![El::Code(Code::LRMargin { left: 2400, right: 2400 }), El::Code(Code::HRt)];
+                format!("{:?}", crate::layout::start_at(&d, 1, true))
+            }
             other => panic!("the row {other} has no probe: add one that shows what it changes"),
         };
         Settings::default().apply(&mut w);

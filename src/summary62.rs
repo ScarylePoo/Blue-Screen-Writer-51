@@ -740,6 +740,9 @@ mod tests {
         assert!(s.contains("5 - Comments") && !s.contains("Keywords") && !s.contains("Extract") && !s.contains("Setup"), "{s}");
         keys(&mut wp, "x");
         assert!(is_empty(&wp.ed_ref().doc.summary));
+        // (X is no choice then: as in 5.1 such a key leaves the screen, back to Format: Document)
+        assert!(screen(&wp).starts_with("Format: Document"), "{}", screen(&wp));
+        let mut wp = summary(false);
         func(&mut wp, Func::Retrieve);
         assert_eq!(wp.ed_ref().doc.summary.subject, "The broken mill wheel");
         crate::dlg::set_extras(true);

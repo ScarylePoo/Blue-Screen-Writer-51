@@ -93,6 +93,9 @@ struct Instance {
 static INSTANCE: std::sync::OnceLock<Option<Instance>> = std::sync::OnceLock::new();
 
 fn instance() -> Option<&'static Instance> {
+    if crate::batch::silent() {
+        return None;
+    }
     INSTANCE
         .get_or_init(|| {
             let t = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
@@ -179,6 +182,10 @@ fn recovery_file(e: &Editor, slot: usize) -> PathBuf {
 
 /// Write the recovery copy for a modified document.
 pub fn write_recovery(e: &Editor, slot: usize) -> std::io::Result<()> {
+    // (a run without a window leaves nothing behind: `batch`)
+    if crate::batch::silent() {
+        return Ok(());
+    }
     let mut text = String::new();
     text.push_str(&format!("#PATH {}\n", e.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default()));
     text.push_str(&crate::stream::write(&e.doc));
@@ -295,7 +302,7 @@ pub struct Revision {
 
 /// Store a snapshot of `doc` (no-op if identical to the latest one).
 pub fn record(doc: &Document, path: Option<&Path>, kind: &str) {
-    if doc.id.is_empty() {
+    if doc.id.is_empty() || crate::batch::silent() {
         return;
     }
     let dir = history_dir(&doc.id);

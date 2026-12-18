@@ -25,7 +25,7 @@ struct App {
     renderer: Renderer,
     grid: Grid,
     mods: ModifiersState,
-    alt_tap: crate::viewbars::AltTap,
+    alt_keys: crate::altkeys::AltKeys,
     blink_on: bool,
     next_blink: Instant,
     last_alt_f4: Option<Instant>,
@@ -51,6 +51,12 @@ pub fn convert(ev: &KeyEvent, mods: ModifiersState) -> Option<KeyIn> {
         match c {
             KeyCode::NumpadAdd => return Some(KeyIn { k: K::PadPlus, m }),
             KeyCode::NumpadSubtract => return Some(KeyIn { k: K::PadMinus, m }),
+            // Alt-= by the key where US keyboards have = (as DOS reads Alt
+            // with a key by its place): the menu bar also on keyboards whose
+            // = needs Shift (Spanish: Shift-0) or is elsewhere
+            KeyCode::Equal if m.alt && !m.ctrl && !matches!(ev.key_without_modifiers(), Key::Character(ref t) if t.chars().next().is_some_and(|c| c.is_alphanumeric())) => {
+                return Some(KeyIn { k: K::Char('='), m: Mods { shift: false, ..m } });
+            }
             _ => {}
         }
     }
@@ -111,6 +117,19 @@ pub fn convert(ev: &KeyEvent, mods: ModifiersState) -> Option<KeyIn> {
         }
     };
     Some(KeyIn { k, m })
+}
+
+/// A key event as the Alt key handling knows it: Alt itself (not AltGr),
+/// a digit of the number pad by its place (so with Num Lock on or off),
+/// or another key.
+fn alt_key_of(ev: &KeyEvent) -> crate::altkeys::Key {
+    use crate::altkeys::Key as A;
+    if matches!(ev.logical_key, Key::Named(NamedKey::Alt)) {
+        return A::Alt;
+    }
+    let PhysicalKey::Code(c) = ev.physical_key else { return A::Other };
+    let pad = [KeyCode::Numpad0, KeyCode::Numpad1, KeyCode::Numpad2, KeyCode::Numpad3, KeyCode::Numpad4, KeyCode::Numpad5, KeyCode::Numpad6, KeyCode::Numpad7, KeyCode::Numpad8, KeyCode::Numpad9];
+    pad.iter().position(|k| *k == c).map_or(A::Other, |d| A::Pad(d as u8))
 }
 
 /// The zoom keys of the window (Ctrl+= or Ctrl++, whichever the keyboard
@@ -381,7 +400,7 @@ impl App {
         self.blink_on = true;
         self.next_blink = Instant::now() + BLINK;
         crate::pagemode::pointer(self.mouse_px.0, self.mouse_px.1);
-        self.alt_tap.other();
+        self.alt_keys.other();
         self.wp.mouse(kind, col, row);
         crate::pump(&mut self.wp);
         if let Some(w) = &self.window {
@@ -425,6 +444,8 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if self.mods.alt_key() {
+                    // (Windows took the F4 for itself: Alt was not alone)
+                    self.alt_keys.other();
                     self.last_alt_f4 = Some(Instant::now());
                     self.ignore_next_f4 = true;
                     self.handle_key(KeyIn { k: K::F(4), m: Mods { shift: false, ctrl: false, alt: true } });
@@ -471,15 +492,26 @@ impl ApplicationHandler for App {
                 if !self.ime_preedit.is_empty() {
                     return;
                 }
-                // Alt alone, pressed and let go: the menu bar (when Setup says so)
-                let is_alt = matches!(event.logical_key, winit::keyboard::Key::Named(winit::keyboard::NamedKey::Alt));
+                // Alt alone, pressed and let go: the menu bar (when Setup says
+                // so); Alt with digits of the number pad: a character by its number
+                let key = alt_key_of(&event);
                 if event.state == ElementState::Pressed {
-                    self.alt_tap.down(is_alt, event.repeat);
-                } else if is_alt && self.alt_tap.up(&self.wp) {
-                    self.wp.input(crate::keys::Input::Func(crate::keys::Func::MenuBar));
+                    let (m, rep) = (self.mods, event.repeat);
+                    if self.alt_keys.press(key, rep, m.alt_key(), m.control_key(), m.shift_key()) == crate::altkeys::Act::Swallow {
+                        return;
+                    }
+                } else {
+                    match self.alt_keys.release(key) {
+                        crate::altkeys::Act::MenuBar => {
+                            crate::altkeys::tap(&mut self.wp);
+                        }
+                        crate::altkeys::Act::Char(c) => self.handle_key(KeyIn { k: K::Char(c), m: Mods::default() }),
+                        _ => return,
+                    }
                     if let Some(w) = &self.window {
                         w.request_redraw();
                     }
+                    return;
                 }
                 if event.state == ElementState::Pressed {
                     if let Some(ki) = convert(&event, self.mods) {
@@ -585,8 +617,12 @@ impl ApplicationHandler for App {
                     self.mouse(crate::ui::MouseKind::Wheel(n), c, r);
                 }
             }
-            WindowEvent::Focused(true) => {
-                self.mods = ModifiersState::empty();
+            WindowEvent::Focused(on) => {
+                // (Alt-Tab away and back: the Alt let go is no tap)
+                self.alt_keys.other();
+                if on {
+                    self.mods = ModifiersState::empty();
+                }
             }
             // A file dragged onto the window: open it, in an empty
             // document when the current one is in use.
@@ -647,7 +683,7 @@ pub fn run(wp: Wp) {
         renderer: Renderer::new(),
         grid,
         mods: ModifiersState::empty(),
-        alt_tap: Default::default(),
+        alt_keys: Default::default(),
         blink_on: true,
         next_blink: Instant::now() + BLINK,
         last_alt_f4: None,

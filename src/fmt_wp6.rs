@@ -181,7 +181,8 @@
 //! * Outline: `D3/0E` names the outline definition packet (0x31: the
 //!   numbering method of its eight levels and the numbers as they show);
 //!   `D4/32` … `D4/33` a paragraph number (the level, from 0, at 2) with
-//!   the number as it was last shown.
+//!   the number as it was last shown; `D8/06` a new paragraph number
+//!   (levels, the first, a word each: the number before the next one).
 //! * Document data: packet 0x12 the summary (records: size, tag, four
 //!   bytes, text; tags 0x11 descriptive name, 0x12 type, 0x05 author,
 //!   0x30 typist, 0x2E subject, 0x02 account, 0x1A keywords, 0x01
@@ -1559,7 +1560,7 @@ pub(crate) const FUNCTIONS: &[(u16, &str)] = &[
     (0x0D1F, "YEAR"), (0x0D20, "DATETEXT"), (0x0D22, "VAR"), (0x0D23, "RANDOM"), (0x0D24, "CURRENCY"), (0x0D26, "ISVALUE"), (0x0D27, "ISTEXT"),
     (0x0D28, "REPLACE"), (0x0D29, "RADIANS"), (0x0D2B, "SUBTRACT"), (0x0D2D, "FIND"), (0x0D2E, "LEFT"), (0x0D2F, "RIGHT"), (0x0D30, "UPPER"),
     (0x0D31, "LOWER"), (0x0D32, "PROPER"), (0x0D34, "CODE"), (0x0D35, "TRIM"), (0x0D36, "REPEAT"), (0x0D39, "DDB"), (0x0D3F, "DEGREES"),
-    (0x0D40, "HOUR"), (0x0D41, "MINUTE"), (0x0D42, "SECOND"), (0x0D43, "HMS"), (0x0D44, "TIMETEXT"), (0x0D46, "PRODUCT"), (0x0D47, "QUOTIENT"),
+    (0x0D40, "HOUR"), (0x0D41, "MINUTE"), (0x0D42, "SECOND"), (0x0D43, "HMS"), (0x0D44, "TIMETEXT"), (0x0D45, "TIMEVALUE"), (0x0D46, "PRODUCT"), (0x0D47, "QUOTIENT"),
     (0x0D48, "VARP"), (0x0D49, "STDEVP"), (0x0D4F, "ISERR"), (0x0D50, "ISERR2"), (0x0D51, "CHOOSE"),
 ];
 
@@ -1645,6 +1646,8 @@ struct Parser<'c, 'a> {
     para_spacing: u32,
     /// hyphenation zone, %
     hzone: (u8, u8),
+    /// the outline definition in force (for a new paragraph number)
+    outline: Option<ParNumDef>,
     /// decimal / align character, thousands separator
     dec: (char, char),
     /// the page is subdivided
@@ -1697,6 +1700,7 @@ impl<'c, 'a> Parser<'c, 'a> {
             para: [0; 3],
             para_spacing: 100,
             hzone: (10, 4),
+            outline: None,
             dec: ('.', ','),
             subdivided: false,
             on: [false; 4],
@@ -2458,6 +2462,7 @@ impl Parser<'_, '_> {
                 // its eight levels
                 0x0E => {
                     if let Some(def) = pids.first().and_then(|&id| self.ctx.outline(id)) {
+                        self.outline = Some(def.clone());
                         b.code_before_text(Code::ParNumDef(def));
                     }
                 }
@@ -2750,6 +2755,24 @@ impl Parser<'_, '_> {
                     let els = self.sub_text(pid, &b.font.clone(), true);
                     b.note(if sub == 0 { NoteKind::Foot } else { NoteKind::End }, els);
                 }
+            }
+            // new paragraph number (`D8/06`: how many levels, the first of
+            // them, for each the number before the one that comes next):
+            // the definition in force, starting there
+            0xD8 if sub == 6 => {
+                let (n, first) = (body.first().copied().unwrap_or(0) as usize, body.get(1).copied().unwrap_or(0) as usize);
+                let mut def = self.outline.clone().unwrap_or_else(crate::styles::default_def);
+                for k in 0..n.min(8) {
+                    if let (Some(v), Some(l)) = (u16_at(body, 2 + 2 * k), def.levels.get_mut(first + k)) {
+                        l.start = if v == 0xFFFF { crate::styles::GO_ON } else { v as u32 + 1 };
+                    }
+                }
+                // (right behind its definition: one code)
+                if matches!(b.els.last(), Some(El::Code(Code::ParNumDef(_)))) && !b.breaks_pending() {
+                    b.els.pop();
+                }
+                self.outline = Some(def.clone());
+                b.code_before_text(Code::ParNumDef(def));
             }
             // new page number
             0xD8 if sub == 2 && self.main => {
@@ -4385,6 +4408,29 @@ pub(crate) mod tests {
             _ => String::new(),
         }).collect();
         assert_eq!(shown, "<pp>xpara</pp>|<pp><cc>chr</cc>after");
+    }
+
+    /// `D8/06` behind an outline: the numbers start where it says.
+    #[test]
+    fn a_new_paragraph_number_sets_where_the_outline_starts() {
+        let packets = vec![(
+            PF_CHILD_IDS,
+            PT_OUTLINE,
+            hx("08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 23 6e 41 00 01 03 00 01 03 00 01 33 00 37 00 3d 00 43 00 49 00 51 00 59 00 61 00 67 00 ad 00 00 00 ad 00 00 00 \
+                31 00 2e 00 00 00 61 00 2e 00 00 00 69 00 2e 00 00 00 28 00 31 00 29 00 00 00 28 00 61 00 29 00 00 00 28 00 69 00 29 00 00 00 31 00 29 00 00 00 61 00 29 00 00 00"),
+        )];
+        let t = st(&[
+            "d3 0e 12 00 80 01 01 00 05 00 20 65 00 01 03 12 00 d3",
+            // eight levels from the first: 769 before the next number of level 1
+            "d8 06 2d 00 00 12 00 08 00 01 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 2d 00 d8",
+            "d4 32 0e 00 03 04 00 20 65 00 01 0e 00 d4 31 2e d4 33 0a 00 03 00 00 0a 00 d4",
+            "'one",
+        ]);
+        let d = read(&build_pk(&packets, &t)).unwrap();
+        assert_eq!(rc(&d.els), "[Par Num Def][Par Num:1]one");
+        let def = d.els.iter().find_map(|e| if let El::Code(Code::ParNumDef(def)) = e { Some(def.clone()) } else { None }).unwrap();
+        assert_eq!(def.levels.iter().map(|l| l.start).collect::<Vec<_>>(), [770, 1, 1, 1, 1, 1, 1, 1]);
+        assert_eq!(def.display()[0], "1.");
     }
 
     #[test]

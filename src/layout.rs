@@ -956,7 +956,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         hyph: false,
         fx: Default::default(),
     };
-    for e in &doc.initial_codes {
+    for e in doc.initial_codes.iter().chain(&doc.nest_start) {
         if let El::Code(c) = e {
             apply_code(&mut st, c);
         }
@@ -2205,16 +2205,21 @@ pub fn block_height(doc: &Document, els: &[El], m: &dyn Metrics) -> i32 {
 
 /// … and the heights of its lines (`line_slots`).
 pub fn block_line_heights(doc: &Document, els: &[El], m: &dyn Metrics) -> Vec<i32> {
-    let mut d = Document::new();
-    d.init = doc.init.clone();
-    d.opts = doc.opts.clone();
-    d.file_path = doc.file_path.clone();
-    d.init.page_height = i32::MAX / 4;
+    block_heights_as(doc, els, m, None)
+}
+
+/// `block_line_heights` of a footnote (`note_slots_in` with `room`).
+pub fn note_line_heights(doc: &Document, els: &[El], m: &dyn Metrics, room: i32) -> Vec<i32> {
+    block_heights_as(doc, els, m, Some(room))
+}
+
+fn block_heights_as(doc: &Document, els: &[El], m: &dyn Metrics, note: Option<i32>) -> Vec<i32> {
     // Nested blocks never contain notes/headers, so a plain layout is fine;
     // avoid recursion through paginate by laying out a copy without them.
-    d.els = els.iter().filter(|e| !matches!(e, El::Code(Code::Note { .. } | Code::HeadFoot { .. }))).cloned().collect();
-    let l = nest_layout(doc, &d, m);
-    let slots = line_slots(&l, block_lines(&l));
+    let mut d = nest_doc(doc, els);
+    d.init.page_height = i32::MAX / 4;
+    let l = with_start(vec![], || nest_layout(doc, &d, m));
+    let slots = slots_of(&l, block_lines(&l), note);
     let mut h: Vec<i32> = slots.iter().map(|s| s.1).collect();
     // (an advance before its first line: the room down to it counts, as in
     // 5.1: a header with `[AdvToLn]` pushes the text of the page down)
@@ -2222,6 +2227,128 @@ pub fn block_line_heights(doc: &Document, els: &[El], m: &dyn Metrics) -> Vec<i3
         *f += (s.0 - d.init.top).max(0);
     }
     h
+}
+
+thread_local! {
+    /// The codes the nested text laid out next starts with besides the
+    /// document's initial ones (`with_start`).
+    static NEST_START: std::cell::RefCell<Vec<El>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The codes in the text of a document that a header, a footer or a note
+/// further down starts with.  Measured on 5.1 (print to a file): a header
+/// or footer has the left and right margins, the font and the tab
+/// settings in force where its code stands, and the line spacing and
+/// justification of the document's Initial Codes; a footnote or endnote has
+/// the margins, font and justification of the Initial Codes (and Initial
+/// Base Font) and the tab settings in force where it is called.  6.2
+/// starts them all with its initial codes alone ("Work Like", `headers`).
+/// (A note here keeps the tab settings of the Initial Codes: its number
+/// stands behind a `[Tab]`, 5.1's behind five spaces, and would move with
+/// every tab setting of the text.)
+pub struct Starts {
+    /// (element, 0 margins / 1 font / 2 tab settings)
+    at: Vec<(usize, u8)>,
+}
+
+impl Starts {
+    pub fn new(doc: &Document) -> Starts {
+        let mut at = vec![];
+        if !crate::compat::is62("headers") {
+            for (i, e) in doc.els.iter().enumerate() {
+                match e {
+                    El::Code(Code::LRMargin { .. }) => at.push((i, 0)),
+                    El::Code(Code::Font(_)) => at.push((i, 1)),
+                    El::Code(Code::TabSet(_)) => at.push((i, 2)),
+                    _ => {}
+                }
+            }
+        }
+        Starts { at }
+    }
+
+    /// What the header or footer (`header`) or the note whose code is
+    /// element `at` of `doc` starts with.
+    pub fn codes(&self, doc: &Document, at: usize, header: bool) -> Vec<El> {
+        if !header {
+            // (a note has the line spacing of its options, "Spacing
+            // Within Footnotes", not that of the Initial Codes: measured
+            // on 5.1, N1e2)
+            let spaced = doc.initial_codes.iter().any(|e| matches!(e, El::Code(Code::LineSpacing(_))));
+            return if spaced { vec![El::Code(Code::LineSpacing(doc.init.line_spacing))] } else { vec![] };
+        }
+        let before = &self.at[..self.at.partition_point(|x| x.0 < at)];
+        (0..3u8).filter_map(|kind| before.iter().rev().find(|x| x.1 == kind).and_then(|x| doc.els.get(x.0).cloned())).collect()
+    }
+}
+
+thread_local! {
+    /// `plain_nest`.
+    static NEST_PLAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f` with the nested text it lays out (`nest_doc`) starting with the
+/// page's measures alone, nothing of the Initial Codes: a watermark.
+pub fn plain_nest<T>(f: impl FnOnce() -> T) -> T {
+    let before = NEST_PLAIN.with(|p| p.replace(true));
+    let r = f();
+    NEST_PLAIN.with(|p| p.set(before));
+    r
+}
+
+/// `Starts::codes` for one place.
+pub fn start_at(doc: &Document, at: usize, header: bool) -> Vec<El> {
+    Starts::new(doc).codes(doc, at, header)
+}
+
+/// `f` with the nested text it lays out starting with `codes` (`Starts`).
+pub fn with_start<T>(codes: Vec<El>, f: impl FnOnce() -> T) -> T {
+    let before = NEST_START.with(|s| s.replace(codes));
+    let r = f();
+    NEST_START.with(|s| *s.borrow_mut() = before);
+    r
+}
+
+/// The Initial Codes of a document that its headers, footers and notes
+/// start with (measured on 5.1: margins, justification, line spacing and
+/// tab settings there reach them); nothing of the page.
+pub fn nest_initial(doc: &Document) -> Vec<El> {
+    use crate::fmt::Fmt;
+    doc.initial_codes
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                El::Code(
+                    Code::LRMargin { .. }
+                        | Code::Font(_)
+                        | Code::LineSpacing(_)
+                        | Code::Just(_)
+                        | Code::TabSet(_)
+                        | Code::Hyphenation(_)
+                        | Code::Fmt(Fmt::HZone { .. } | Fmt::LnHeight(_) | Fmt::JustLim { .. } | Fmt::DecAlign { .. } | Fmt::Lang(_) | Fmt::Kern(_) | Fmt::WrdLtr { .. } | Fmt::LeadingAdj { .. } | Fmt::Undrln { .. })
+                )
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+/// A header, a footer or a note of `doc` as a document of its own: the
+/// page's measures, the initial codes that reach it and what `with_start`
+/// names.  (Lay it out inside `with_start(vec![], …)`: what is nested in
+/// it, the text of a box, starts with nothing of that.)
+pub(crate) fn nest_doc(doc: &Document, els: &[El]) -> Document {
+    let mut d = Document::new();
+    d.init = doc.init.clone();
+    d.opts = doc.opts.clone();
+    d.file_path = doc.file_path.clone();
+    if !NEST_PLAIN.with(|p| p.get()) {
+        d.initial_codes = nest_initial(doc);
+        d.nest_start = NEST_START.with(|s| s.borrow().clone());
+    }
+    d.els = els.iter().filter(|e| !matches!(e, El::Code(Code::Note { .. } | Code::HeadFoot { .. }))).cloned().collect();
+    d
 }
 
 /// Nested text (`d`: a header, a footer, a note of `doc`) laid out on a
@@ -2270,23 +2397,30 @@ pub fn hf_too_high_at(doc: &Document, els: &[El], m: &dyn Metrics, at: usize) ->
 /// `hf_too_high_at` for header or footer `which` going in at element `at`:
 /// the other headers and footers in force there count with it.
 pub fn hf_too_high_for(doc: &Document, els: &[El], m: &dyn Metrics, at: usize, which: u8) -> bool {
+    // (only one with an advance can be: `hf_too_high_in`)
+    if !els.iter().any(is_vadv) {
+        return false;
+    }
     let frame = page_frame_at(doc, at);
-    hf_too_high_in(doc, els, m, frame, hf_others(doc, m, at, which, frame), which < 2)
+    // (each with the margins and font in force where it stands)
+    let starts = Starts::new(doc);
+    let others = hf_others(doc, m, at, which, frame, &starts);
+    with_start(starts.codes(doc, at, true), || hf_too_high_in(doc, els, m, frame, others, which < 2))
 }
 
 /// The highest header and the highest footer in force at element `at`
 /// of `doc` other than `which` (on the frame given).
-fn hf_others(doc: &Document, m: &dyn Metrics, at: usize, which: u8, (page_h, top, bottom): (i32, i32, i32)) -> (i32, i32) {
-    let mut cur: [Option<&[El]>; HF_WATERMARK as usize] = [None; HF_WATERMARK as usize];
-    for e in &doc.els[..at.min(doc.els.len())] {
+fn hf_others(doc: &Document, m: &dyn Metrics, at: usize, which: u8, (page_h, top, bottom): (i32, i32, i32), starts: &Starts) -> (i32, i32) {
+    let mut cur: [Option<(usize, &[El])>; HF_WATERMARK as usize] = [None; HF_WATERMARK as usize];
+    for (i, e) in doc.els[..at.min(doc.els.len())].iter().enumerate() {
         if let El::Code(Code::HeadFoot { which: w, occ, els }) = e {
             if let Some(c) = cur.get_mut(*w as usize) {
-                *c = (*occ != Occurrence::Discontinue).then_some(els.as_slice());
+                *c = (*occ != Occurrence::Discontinue).then_some((i, els.as_slice()));
             }
         }
     }
     let h = |k: usize| match cur[k] {
-        Some(els) if k != which as usize => on_page(top, page_h - bottom, || block_height(doc, els, m)),
+        Some((i, els)) if k != which as usize => with_start(starts.codes(doc, i, true), || on_page(top, page_h - bottom, || block_height(doc, els, m))),
         _ => 0,
     };
     (h(0).max(h(1)), h(2).max(h(3)))
@@ -2360,6 +2494,36 @@ pub fn block_lines(l: &Layout) -> usize {
 /// of them has the height, the others none.  Lines in text columns: each
 /// its own height.
 pub fn line_slots(l: &Layout, n: usize) -> Vec<(i32, i32)> {
+    slots_of(l, n, None)
+}
+
+/// `line_slots` for a footnote, which is placed and split between pages
+/// line by line: the lines of a table row whose cells have more than one
+/// line share the room of the whole row too (the last of them has its
+/// height: the row stays in one piece).  (The program asks with the room
+/// of a page, `note_slots_in`; this one, without a limit, is for tests.)
+#[cfg(test)]
+pub fn note_slots(l: &Layout, n: usize) -> Vec<(i32, i32)> {
+    slots_of(l, n, Some(i32::MAX))
+}
+
+/// `note_slots` where a page has `room` for footnotes (`note_room`): a
+/// row higher than that cannot stay in one piece: its lines one by one,
+/// as `line_slots` gives them.
+pub fn note_slots_in(l: &Layout, n: usize, room: i32) -> Vec<(i32, i32)> {
+    slots_of(l, n, Some(room))
+}
+
+/// The most room the footnotes of a page can have where the note at
+/// element `at` of `doc` stands: the page between its margins less the
+/// line between text and notes.
+pub fn note_room(doc: &Document, at: usize) -> i32 {
+    let (h, top, bottom) = page_frame_at(doc, at);
+    h - top - bottom - NOTE_SEP
+}
+
+/// `rows`: for a footnote (`note_slots`), with the room of a page.
+fn slots_of(l: &Layout, n: usize, rows: Option<i32>) -> Vec<(i32, i32)> {
     let lines = &l.lines[..n.min(l.lines.len())];
     let Some(first) = lines.first() else { return vec![] };
     let vr: Vec<Option<usize>> = (0..lines.len()).map(|k| l.line_vrow.get(k).copied().filter(|v| *v < l.vrow_y.len())).collect();
@@ -2367,6 +2531,60 @@ pub fn line_slots(l: &Layout, n: usize) -> Vec<(i32, i32)> {
         (Some(a), Some(b)) => b >= a && l.vrow_y[b] >= l.vrow_y[a],
         _ => false,
     });
+    // (the visual rows of tables: between a top and a bottom border)
+    let mut in_tbl = vec![false; l.vrows.len()];
+    let mut cur = false;
+    for (v, row) in l.vrows.iter().enumerate() {
+        if let VRow::Border { kind, .. } = row {
+            cur = *kind != BorderKind::Bottom;
+        }
+        in_tbl[v] = cur;
+    }
+    let tbl = |k: usize| vr[k].is_some_and(|v| in_tbl[v]);
+    if let (false, Some(room), true, true) = (down, rows, (0..lines.len()).any(tbl), vr.iter().all(|v| v.is_some()) && l.vrow_y.windows(2).all(|w| w[0] <= w[1])) {
+        // the lines of one cell after those of the cell before it: the
+        // visual rows go back up.  Lines whose visual rows lie between
+        // each other are one piece, from its first visual row to the
+        // first of the next piece.  Only the rows of a table: lines in
+        // text columns, and a row higher than a page has room for, each
+        // as `line_slots` has them.
+        let tbl: Vec<bool> = (0..lines.len()).map(tbl).collect();
+        let vr: Vec<usize> = vr.into_iter().flatten().collect();
+        let start = l.vrow_y.first().copied().unwrap_or(first.y).min(first.y);
+        let mut end = lines.iter().map(|x| x.y + x.height).max().unwrap_or(start);
+        for (v, row) in l.vrows.iter().enumerate() {
+            if let (VRow::Border { table, kind, row }, Some(&y)) = (row, l.vrow_y.get(v)) {
+                end = end.max(y + l.tables[*table].border_height(*kind, *row));
+            }
+        }
+        // (the lowest visual row from each line on)
+        let mut after = vec![usize::MAX; vr.len() + 1];
+        for k in (0..vr.len()).rev() {
+            after[k] = after[k + 1].min(vr[k]);
+        }
+        // the pieces: (first line, last line, top)
+        let mut pieces: Vec<(usize, usize, i32)> = vec![];
+        let (mut from, mut high) = (0, 0);
+        for k in 0..vr.len() {
+            high = high.max(vr[k]);
+            if after[k + 1] > high {
+                let top = if pieces.is_empty() { start } else { l.vrow_y[after[from]] };
+                pieces.push((from, k, top));
+                (from, high) = (k + 1, 0);
+            }
+        }
+        let mut out = Vec::with_capacity(vr.len());
+        for (i, &(a, b, top)) in pieces.iter().enumerate() {
+            let bottom = pieces.get(i + 1).map_or(end, |p| p.2);
+            if b > a && (!tbl[a..=b].iter().any(|t| *t) || bottom - top > room) {
+                out.extend(lines[a..=b].iter().map(|x| (x.y, x.height)));
+                continue;
+            }
+            out.extend((a..b).map(|_| (top, 0)));
+            out.push((top, (bottom - top).max(0)));
+        }
+        return out;
+    }
     if !down || vr.iter().any(|v| v.is_none()) {
         return lines.iter().map(|x| (x.y, x.height)).collect();
     }
@@ -2642,6 +2860,8 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
     type Hf = [Option<(usize, Occurrence, i32)>; HF_KINDS];
     let mut hf: Hf = [None; HF_KINDS];
     let mut hf_cache: std::collections::HashMap<usize, i32> = Default::default();
+    // (what headers, footers and notes start with: `Starts`)
+    let starts = Starts::new(doc);
     let note_ctx = crate::notes::Ctx::new(doc);
     let mut msg_cache: std::collections::HashMap<u32, i32> = Default::default();
     let mut foot = FootArea { pages: vec![vec![]], ..Default::default() };
@@ -2698,7 +2918,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                                 // (an advanced one may keep less: `hf_room`;
                                 // it prints where its advances take it, as
                                 // 5.1 prints a footer over the text)
-                                on_page(t, ph - b, || block_height(doc, &hf_text(doc, els, m, k), m))
+                                with_start(starts.codes(doc, k, true), || on_page(t, ph - b, || block_height(doc, &hf_text(doc, els, m, k), m)))
                             }) };
                             hf[w] = Some((k, *occ, h));
                         }
@@ -2866,8 +3086,9 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                     // spacing) and the room up to the next note
                     foot.dims.entry(k).or_insert_with(|| {
                         let o = note_ctx.foot(k);
-                        let msg = if o.continued { *msg_cache.entry(o.within).or_insert_with(|| block_height(doc, &crate::notes::cont_block(o, false), m)) } else { 0 };
-                        NoteDim { lines: block_line_heights(doc, &crate::notes::foot_block(o, l.note_nums.get(&k).copied().unwrap_or(0), els), m), between: o.between, keep: o.keep, msg }
+                        let msg = if o.continued { *msg_cache.entry(o.within).or_insert_with(|| with_start(starts.codes(doc, k, false), || block_height(doc, &crate::notes::cont_block(o, false), m))) } else { 0 };
+                        let lines = with_start(starts.codes(doc, k, false), || note_line_heights(doc, &crate::notes::foot_block(o, l.note_nums.get(&k).copied().unwrap_or(0), els), m, note_room(doc, k)));
+                        NoteDim { lines, between: o.between, keep: o.keep, msg }
                     });
                     row_notes.push((k, 0));
                 }

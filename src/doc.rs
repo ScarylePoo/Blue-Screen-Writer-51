@@ -924,6 +924,11 @@ pub struct Document {
     /// On the editing screen of a note: its number as the `[Note Num]`
     /// code in it shows it.  Never written into a file.
     pub note_label: String,
+    /// On the editing screen of a header, footer or note, and while one
+    /// is laid out to print: the codes it starts with after the initial
+    /// ones (the margins, font and tab settings in force where it stands
+    /// in its document, `layout::Starts`).  Never written into a file.
+    pub nest_start: Vec<El>,
     /// Which document this is while the program runs (what was copied
     /// or cut knows where it came from: carry.rs); a note's text has the
     /// key of its document.  Never written into a file.

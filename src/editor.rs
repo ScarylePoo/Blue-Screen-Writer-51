@@ -1312,7 +1312,7 @@ impl Editor {
     /// the start of the current line if the cursor is at line start.
     pub fn format_state_at(&self, idx: usize) -> FormatState {
         let mut f = FormatState::from_init(&self.doc.init);
-        for e in self.doc.initial_codes.iter().chain(self.doc.els[..idx.min(self.doc.els.len())].iter()) {
+        for e in self.doc.initial_codes.iter().chain(&self.doc.nest_start).chain(self.doc.els[..idx.min(self.doc.els.len())].iter()) {
             if let El::Code(c) = e {
                 f.apply(c);
             }

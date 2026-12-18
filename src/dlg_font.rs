@@ -90,12 +90,12 @@ fn parse_points(s: &str) -> Option<u32> {
 /// test a fixed list, so that no test depends on the fonts of the system
 /// it runs on).
 #[cfg(not(test))]
-fn families() -> Vec<String> {
+pub(crate) fn families() -> Vec<String> {
     crate::fonts::families()
 }
 
 #[cfg(test)]
-fn families() -> Vec<String> {
+pub(crate) fn families() -> Vec<String> {
     TEST_FAMILIES.iter().map(|s| s.to_string()).collect()
 }
 

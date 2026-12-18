@@ -29,6 +29,15 @@ struct Rtf<'a> {
     border: Option<crate::fmt::Border>,
     /// print colour in effect (`[Color]`, 0 = black)
     color: u32,
+    /// paragraph numbers (main text): the lists made from the `[Par Num
+    /// Def]` codes so far, each with what follows the number of a level
+    /// (true: a tab); the numbers as they count; the definitions and the
+    /// number at the start of the paragraph being written (their places)
+    lists: Vec<(ParNumDef, [bool; 8])>,
+    num: crate::styles::ListNum,
+    num_main: bool,
+    pnd_done: Vec<usize>,
+    lead_num: Option<usize>,
 }
 
 fn rtf_text(out: &mut String, s: &str) {
@@ -129,6 +138,30 @@ impl<'a> Rtf<'a> {
         s
     }
 
+    /// A list for a definition (None: the one in force): what follows the
+    /// number of each level up to the next definition, from `at`.
+    fn new_list(&mut self, d: Option<&ParNumDef>, els: &[El], at: usize) {
+        let mut tab = [None; 8];
+        for (q, e) in els.iter().enumerate().skip(at + 1) {
+            match e {
+                El::Code(Code::ParNumDef(_)) => break,
+                El::Code(Code::ParNum(Some(l))) => {
+                    let t = &mut tab[((*l).clamp(1, 8) - 1) as usize];
+                    *t = t.or(Some(matches!(els.get(q + 1), Some(El::Code(Code::Tab | Code::Indent | Code::DblIndent)))));
+                }
+                _ => {}
+            }
+        }
+        if let Some(El::Code(Code::ParNum(Some(l)))) = els.get(at) {
+            let t = &mut tab[((*l).clamp(1, 8) - 1) as usize];
+            *t = Some(matches!(els.get(at + 1), Some(El::Code(Code::Tab | Code::Indent | Code::DblIndent))));
+        }
+        if let Some(d) = d {
+            self.num.set_def(d);
+        }
+        self.lists.push((self.num.def.clone(), tab.map(|t| t.unwrap_or(true))));
+    }
+
     fn para_start(&mut self, els: &[El], i: usize, intbl: bool) {
         // apply paragraph-level codes at the start of the paragraph
         let mut k = i;
@@ -173,12 +206,48 @@ impl<'a> Rtf<'a> {
             Justify::Full => "\\qj",
             Justify::FullAll => "\\qd",
         };
-        let li = self.left - self.doc.init.left + indent * 600 + self.par.0;
+        // a paragraph number before the text (main text): the paragraph
+        // is an item of the list of the definition in force, on the
+        // number's level; the tabs before the number and the one behind
+        // it are the list's
+        let mut list = None;
+        self.lead_num = None;
+        if self.num_main {
+            let end = els[i..].iter().position(|e| matches!(e, El::Ch(_) | El::Code(Code::HRt | Code::HPg | Code::TblDef { .. } | Code::Cell | Code::Row | Code::TblOff))).map_or(els.len(), |p| i + p);
+            for (q, e) in els[i..end].iter().enumerate() {
+                match e {
+                    El::Code(Code::ParNumDef(d)) => {
+                        self.new_list(Some(d), els, i + q);
+                        self.pnd_done.push(e as *const El as usize);
+                    }
+                    El::Code(Code::ParNum(Some(l))) => {
+                        if self.lists.is_empty() {
+                            self.new_list(None, els, i + q);
+                        }
+                        let l = (*l).clamp(1, 8) as i32;
+                        list = Some((l, self.lists.last().is_some_and(|x| x.1[(l - 1) as usize])));
+                        self.lead_num = Some(e as *const El as usize);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if list.is_some() {
+            (indent, dbl) = (0, false);
+        }
+        let li = self.left - self.doc.init.left + indent * 600 + self.par.0 + list.map_or(0, |(l, tab)| if tab { l * 600 } else { (l - 1) * 600 });
         let ri = self.right - self.doc.init.right + if dbl { indent * 600 } else { 0 } + self.par.1;
         let tw = |w: i32| w as i64 * 1440 / 1200;
         let mut s = format!("\\pard{}{q}\\li{}\\ri{}\\sl{}\\slmult1", if intbl { "\\intbl" } else { "" }, tw(li), tw(ri), 240 * self.spacing / 100);
+        if let Some((l, tab)) = list {
+            s.push_str(&format!("\\ls{}\\ilvl{}", self.lists.len(), l - 1));
+            if tab {
+                s.push_str("\\fi-720");
+            }
+        }
         // [First Ln Ind], and [Para Spacing] as room after the paragraph
-        if self.par.2 != 0 && indent == 0 && !intbl {
+        if self.par.2 != 0 && indent == 0 && !intbl && list.is_none() {
             s.push_str(&format!("\\fi{}", tw(self.par.2)));
         }
         if self.par.3 > 100 && !intbl {
@@ -238,6 +307,8 @@ impl<'a> Rtf<'a> {
         let mut i = 0;
         let mut para_start = true;
         let mut leading = true;
+        // before the paragraph number of a list item
+        let mut num_ahead = false;
         let mut link_depth = 0;
         // the letter that went into the drop cap paragraph
         let mut dropped: Option<std::ops::Range<usize>> = None;
@@ -260,6 +331,7 @@ impl<'a> Rtf<'a> {
                     }
                 }
                 self.para_start(els, i, intbl);
+                num_ahead = self.lead_num.is_some();
                 if dropped.as_ref().is_some_and(|k| k.start >= i) {
                     let st = self.char_state();
                     self.out.push_str(&st);
@@ -281,6 +353,41 @@ impl<'a> Rtf<'a> {
                     Code::HPg => {
                         self.out.push_str("\\par\\page\n");
                         para_start = true;
+                    }
+                    // (before the number of a list item: the level's)
+                    Code::Tab | Code::Indent | Code::DblIndent | Code::MarRel if num_ahead => {}
+                    // a paragraph number: at the start of its paragraph the
+                    // number of a list item (written out for a program
+                    // that knows no lists), anywhere else its text
+                    Code::ParNum(l) if self.num_main => {
+                        let level = l.unwrap_or(1).clamp(1, 8);
+                        let mut text = String::new();
+                        rtf_text(&mut text, &self.num.next(level));
+                        if self.lead_num == Some(&els[i] as *const El as usize) {
+                            num_ahead = false;
+                            let tab = self.lists.last().is_some_and(|x| x.1[(level - 1) as usize]);
+                            self.out.push_str(&format!("{{\\listtext {text}{}}}", if tab { "\\tab " } else { "" }));
+                            if tab {
+                                // the tab behind the number is the list's
+                                i += 1;
+                                while matches!(els.get(i + 1), Some(El::Code(Code::MarRel))) {
+                                    i += 1;
+                                }
+                            }
+                        } else {
+                            leading = false;
+                            self.out.push_str(&text);
+                        }
+                    }
+                    Code::ParNumDef(d) if self.num_main => {
+                        // (those before the number of their paragraph are lists already)
+                        let at = &els[i] as *const El as usize;
+                        match self.pnd_done.iter().position(|p| *p == at) {
+                            Some(p) => {
+                                self.pnd_done.remove(p);
+                            }
+                            None => self.new_list(Some(d), els, i),
+                        }
                     }
                     Code::Tab => {
                         leading = false;
@@ -614,6 +721,59 @@ fn attr_off(a: Attr) -> &'static str {
     }
 }
 
+/// The list table and the list override table for the paragraph number
+/// definitions of a document: list n (from 1) is definition n, its nine
+/// levels (the ninth as the eighth) with the number of level n at (n - 1)
+/// half inches and the text behind a tab at the next, or right behind it.
+fn list_tables(lists: &[(ParNumDef, [bool; 8])]) -> String {
+    if lists.is_empty() {
+        return String::new();
+    }
+    let mut s = String::from("{\\*\\listtable");
+    for (n, (d, tab)) in lists.iter().enumerate() {
+        s.push_str(&format!("{{\\list\\listtemplateid{}", n + 1));
+        for k in 0..9usize {
+            let l = &d.levels[k.min(7).min(d.levels.len().saturating_sub(1))];
+            let nfc = match l.fmt {
+                NumFmt::Decimal => 0,
+                NumFmt::UpperRoman => 1,
+                NumFmt::LowerRoman => 2,
+                NumFmt::UpperLetter => 3,
+                NumFmt::LowerLetter => 4,
+                NumFmt::Bullet => 23,
+            };
+            // the pattern: its length, its characters, a level's number as the byte of the level
+            let (mut text, mut places, mut len) = (String::new(), String::new(), 0);
+            let mut it = l.text.chars().peekable();
+            while let Some(c) = it.next() {
+                len += 1;
+                match (c, it.peek().and_then(|d| d.to_digit(10))) {
+                    ('%', Some(m)) if (1..=9).contains(&m) && l.fmt != NumFmt::Bullet => {
+                        it.next();
+                        text.push_str(&format!("\\'{:02x}", m - 1));
+                        places.push_str(&format!("\\'{len:02x}"));
+                    }
+                    _ => rtf_text(&mut text, &c.to_string()),
+                }
+            }
+            let t = tab[k.min(7)];
+            let (fi, li) = if t { (-720, (k as i32 + 1) * 720) } else { (0, k as i32 * 720) };
+            s.push_str(&format!(
+                "{{\\listlevel\\levelnfc{nfc}\\levelnfcn{nfc}\\leveljc0\\leveljcn0\\levelfollow{}\\levelstartat{}{{\\leveltext\\'{len:02x}{text};}}{{\\levelnumbers{places};}}\\fi{fi}\\li{li}}}",
+                if t { 0 } else { 2 },
+                l.start.max(1)
+            ));
+        }
+        s.push_str(&format!("\\listid{}}}", n + 1));
+    }
+    s.push_str("}\n{\\*\\listoverridetable");
+    for n in 1..=lists.len() {
+        s.push_str(&format!("{{\\listoverride\\listid{n}\\listoverridecount0\\ls{n}}}"));
+    }
+    s.push_str("}\n");
+    s
+}
+
 /// The document as RTF (Unicode-escaped, readable by Word, WordPad, LibreOffice).
 pub fn to_rtf(doc: &Document) -> String {
     // counters as the text they show; a file name is a FILENAME field
@@ -621,6 +781,11 @@ pub fn to_rtf(doc: &Document) -> String {
     let doc = counted.as_ref().unwrap_or(doc);
     let baked = crate::tables::tblx::for_export(doc);
     let doc = &*baked;
+    // paragraph numbers become lists: the styles that bring them as their
+    // codes, every number a code with its level
+    let has_num = |v: &[El]| v.iter().any(|e| matches!(e, El::Code(Code::ParNum(_))));
+    let numbered = (has_num(&doc.els) || doc.styles.iter().any(|s| has_num(&s.on))).then(|| crate::styles::numbered_flat(doc)).flatten();
+    let doc = numbered.as_ref().unwrap_or(doc);
     let mut base = doc.init.font.clone();
     for e in &doc.initial_codes {
         if let El::Code(Code::Font(f)) = e {
@@ -644,7 +809,17 @@ pub fn to_rtf(doc: &Document) -> String {
         colors: vec![],
         border: None,
         color: 0,
+        lists: vec![],
+        num: crate::styles::ListNum::default(),
+        num_main: false,
+        pnd_done: vec![],
+        lead_num: None,
     };
+    for e in &doc.initial_codes {
+        if let El::Code(Code::ParNumDef(d)) = e {
+            w.num.set_def(d);
+        }
+    }
     crate::borders::scan_para(&mut w.border, &doc.initial_codes);
     for e in &doc.initial_codes {
         if let El::Code(c) = e {
@@ -687,6 +862,7 @@ pub fn to_rtf(doc: &Document) -> String {
     }
     let st = w.char_state();
     w.out.push_str(&st);
+    w.num_main = true;
     w.els(&doc.els, false);
     let body = std::mem::take(&mut w.out);
     let tw = |v: i32| v as i64 * 1440 / 1200;
@@ -701,7 +877,9 @@ pub fn to_rtf(doc: &Document) -> String {
     for c in &w.colors {
         s.push_str(&format!("\\red{}\\green{}\\blue{};", (c >> 16) & 255, (c >> 8) & 255, c & 255));
     }
-    s.push_str("}\n{\\*\\generator Blue Screen Writer 51;}\n");
+    s.push_str("}\n");
+    s.push_str(&list_tables(&w.lists));
+    s.push_str("{\\*\\generator Blue Screen Writer 51;}\n");
     if !w.authors.is_empty() {
         s.push_str("{\\*\\revtbl {Unknown;}");
         for a in &w.authors {
@@ -758,6 +936,10 @@ pub fn to_rtf(doc: &Document) -> String {
     s.push_str(&page_border_rtf(doc));
     s.push_str(&hf);
     s.push_str(&body);
+    // (an empty last paragraph behind a list item is no item of the list)
+    if body.ends_with("\\par\n") && body.rfind("\\pard").is_some_and(|p| body[p..].split(' ').next().is_some_and(|x| x.contains("\\ls"))) {
+        s.push_str("\\pard");
+    }
     s.push_str("\\par\n}");
     s
 }

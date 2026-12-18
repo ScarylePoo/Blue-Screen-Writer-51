@@ -761,6 +761,8 @@ pub use crate::preview::ViewDoc;
 pub struct SelectPrinter {
     names: Vec<String>,
     sel: usize,
+    /// 5.1: Home pressed (Home,Up, Home,Home,Down)
+    homes: crate::homenav::HomeKeys,
 }
 
 impl SelectPrinter {
@@ -768,7 +770,7 @@ impl SelectPrinter {
         let names = sysprint::list_printers();
         let cur = wp.printer_name();
         let sel = names.iter().position(|n| *n == cur).unwrap_or(0);
-        SelectPrinter { names, sel }
+        SelectPrinter { names, sel, homes: Default::default() }
     }
 }
 
@@ -782,6 +784,16 @@ impl Screen for SelectPrinter {
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let n = self.names.len().max(1);
+        // (5.1) Home,Up / Home,Down, Home,Home,Up / Down: the first / last
+        // printer (the list is shown whole)
+        match self.homes.key(i) {
+            crate::homenav::Step::Wait => return Outcome::Keep,
+            crate::homenav::Step::Go(nav) => {
+                self.sel = crate::homenav::apply1(nav, self.sel, 0, self.names.len(), n).0;
+                return Outcome::Keep;
+            }
+            crate::homenav::Step::Pass => {}
+        }
         match i {
             Input::Func(Func::Down) => self.sel = (self.sel + 1).min(n - 1),
             Input::Func(Func::Up) => self.sel = self.sel.saturating_sub(1),

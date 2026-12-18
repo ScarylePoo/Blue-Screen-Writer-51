@@ -24,11 +24,13 @@ Move with the **arrow keys** (or click). The bottom line shows:
 | **2 Off** | Switches the current paired style off (moves the cursor past its [Style Off] code). |
 | **3 Create** | Creates a new style and opens the edit screen. |
 | **4 Edit** | Edits the highlighted style. |
-| **5 Delete** | Deletes the highlighted style: 1 Leaving Codes (its codes stay in the text where it was used), 2 Including Codes (the style codes are removed from the text), 3 Definition Only. |
+| **5 Delete** (or the **Delete** key) | Deletes the highlighted style: 1 Leaving Codes (its codes stay in the text where it was used), 2 Including Codes (the style codes are removed from the text), 3 Definition Only. |
 | **6 Save** | Saves the document's styles to a style file. |
 | **7 Retrieve** | Brings in the styles of a style file (or of any document). If names clash, you are asked `Replace Existing Styles?`. |
 | **8 Update** | Brings in the styles of the style library set up in Setup. |
 | **N** | Name search: type the start of a style name. |
+
+In the 5.1 interface, as in 5.1: **Home**, **Home**, **Up** / **Down** goes to the first / last style; **Home**, **Up** / **Down** to the first / last style on the screen, and pressed again a screen further.
 
 **F7**, **Esc**, **Space** or **0** leave the list.
 
@@ -194,7 +196,7 @@ The *Paragraph Number Definition* screen sets how numbers look, from the cursor 
 
 | Option | What it does |
 |---|---|
-| **1 Starting Paragraph Number** | The number to start with (for example `3` or `1.4` for several levels). |
+| **1 Starting Paragraph Number** | The number to start with (for example `3` or `1.4` for several levels); `0` counts as `1`. A definition from a WordPerfect 5.1 file that changes only the look of the numbers goes on counting where the numbers are: the screen shows `1` for it, as 5.1 does, and a number typed here makes it start there. |
 | **2 Paragraph** | The style 1. a. i. (1) (a) (i) 1) a) |
 | **3 Outline** | The style I. A. 1. a. (1) (a) i) a) |
 | **4 Legal (1.1.1)** | The style 1 .1 .1 .1 … (1.1, 1.1.1 …) |

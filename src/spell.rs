@@ -1243,9 +1243,16 @@ impl Screen for Spell {
                     // not in 5.1: grammar checking with LanguageTool
                     'g' if crate::dlg::extras() => return Outcome::Replace(crate::grammar::menu(wp)),
                     '0' => return Outcome::Close,
+                    // (5.1: a key that is no choice leaves, measured: Space)
+                    _ if crate::screens::leaves_51(i) => return Outcome::Close,
                     _ => self.msg = had_msg,
                 },
                 Input::Func(Func::Enter) | Input::Func(Func::Cancel | Func::Esc | Func::Exit) => {
+                    wp.after_edit();
+                    return Outcome::Close;
+                }
+                // (5.1: so does any other key, measured: Ctrl-F2)
+                _ if crate::screens::leaves_51(i) => {
                     wp.after_edit();
                     return Outcome::Close;
                 }
@@ -1801,6 +1808,8 @@ impl Screen for Thes {
                     }
                 }
                 Input::Char('0') => return Outcome::Close,
+                // (5.1: Space leaves the Thesaurus, as the reporter of issue 44 has it)
+                Input::Char(' ') if !crate::dlg::on() => return Outcome::Close,
                 Input::Char(c) => {
                     if let Some(k) = letter_index(*c) {
                         if let Some((_, w)) = self.visible_entries(rows).get(k).cloned() {

@@ -851,6 +851,8 @@ impl Screen for ChoiceScreen {
                 Some(n) => Outcome::Replace(n),
                 None => Outcome::Close,
             },
+            // (5.1: a key that is no choice goes back as Space)
+            None if crate::screens::leaves_51(i) => Outcome::Close,
             None => Outcome::Keep,
         }
     }

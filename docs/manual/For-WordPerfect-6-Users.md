@@ -9,13 +9,13 @@ Be aware of what the program is: it started as a re-creation of WordPerfect **5.
 One preset makes the program work like 6.2 in every respect it can:
 
 1. Press **Shift-F1** (Setup).
-2. Press **L** Work Like.
+2. Press **O** Work Like.
 3. Press **2** Everything like WordPerfect 6.2.
 4. Press **Y**.
 
-The change is immediate and is kept for the next start. The Setup box now reads *Work Like: WordPerfect 6.2*. In the 6.2 interface Work Like is **O** in Setup (**L** is Location of Files there, as in 6.2). To go back to the program as it first started: **Shift-F1**, **O**, **1**, **Y**.
+The change is immediate and is kept for the next start. The Setup box now reads *Work Like: WordPerfect 6.2*. Work Like is **O** in Setup in both interfaces (**L** is Location of Files, as in 5.1 and 6.2). To go back to the program as it first started: **Shift-F1**, **O**, **1**, **Y**.
 
-The preset sets nine things at once. Each is a row of Work Like and can also be set by itself:
+The preset sets ten things at once. Each is a row of Work Like and can also be set by itself:
 
 | Row | What you get with the 6.2 way |
 |---|---|
@@ -28,8 +28,9 @@ The preset sets nine things at once. Each is a row of Work Like and can also be 
 | **R** Right Mouse Button | The QuickMenu at the pointer. |
 | **A** Auto Code Placement | Format codes go to the start of the paragraph or the top of the page. |
 | **N** New Documents Start with | Left justification. |
+| **H** Headers and Footers Start with | The document's Initial Codes only, not the margins and font in front of the header code. |
 
-[Setup](Setup#l-work-like) describes each row exactly. If you only want the look of 6.2 and none of the rest, set the first row alone: **Shift-F1**, **2** Display, **I** Interface, **2**.
+[Setup](Setup#o-work-like) describes each row exactly. If you only want the look of 6.2 and none of the rest, set the first row alone: **Shift-F1**, **2** Display, **I** Interface, **2**.
 
 Then choose your view, as in 6.2: **View**, **Text Mode**, **Graphics Mode** or **Page Mode** (or **Ctrl-F3**, **2**, **3**, **4**). The program starts in Text Mode.
 
@@ -52,7 +53,7 @@ Then choose your view, as in 6.2: **View**, **Text Mode**, **Graphics Mode** or 
 | In 6.2 | Here |
 |---|---|
 | Text Mode, Graphics Mode, Page Mode | The same three, on the **View** menu and on **Ctrl-F3**. Graphics Mode and Page Mode have no screen types or colour schemes of their own. |
-| Zoom | In Graphics and Page Mode: **Ctrl-F3**, **7** asks for a percentage (0 = page width); Ctrl + = and Ctrl + Shift + minus step through 50 to 400 %. Margin Width and Full Page are not choices. **View**, **Zoom** sets the size of the *text* screen instead. |
+| Zoom | In Graphics and Page Mode: **Ctrl-F3**, **7**, then Percentage (typed) or Page Width; Ctrl + = and Ctrl + Shift + minus step through 50 to 400 %. Margin Width and Full Page are not choices. **View**, **Zoom** sets the size of the *text* screen instead. |
 | Button Bar | **View**, **Button Bar**; **View**, **Button Bar Setup**: Edit (Add Menu Item, Add Feature, Add Macro, Delete Button, Move Button), Select (several named bars: create, delete, rename), Options (top, bottom, left or right side). The buttons show text only; no Add Button Bar or Paste Button. See [Screen Views and Bars](Screen-Views-and-Bars#button-bar). |
 | Color Schemes (text mode) | **Shift-F1**, **2**, **2**, **2**: named schemes with Select, Create, Edit, Delete and Copy. Edit has Text Attributes and Menus & Dialogs: the colours of the boxes are part of the scheme. See [Setup](Setup#color-schemes-shift-f1-2-1-5). |
 | Ribbon | **View**, **Ribbon**: justification, font, size, Styles, columns. A click opens the menu; there are no drop-down lists and no Zoom field. |
@@ -97,7 +98,7 @@ Keys are for the 6.2 interface. "Differences" names only what a 6.2 user would s
 | Cut and Paste (Ctrl+Del), Copy and Paste (Ctrl+Ins) | The same keys and Edit menu items in the 6.2 interface | With Block on, as in 6.2: Enter puts the text where the cursor is. Without a block Ctrl-Del deletes the word and Ctrl-Ins copies nothing; in the 5.1 interface Ctrl-Ins copies the Block to the clipboard of your system. |
 | Block (Alt+F4), Select | The same; **Shift** with the cursor keys also blocks | |
 | Convert Case | **Shift-F3** with Block on | 1 Uppercase, 2 Lowercase, 3 Initial Caps. |
-| Search, Replace | **F2**, **Shift-F2**, **Alt-F2** | The boxes Search and Search and Replace: Backward, Case Sensitive, Whole Words Only, Extended Search, Confirm Replacement, Limit Number of Matches, Codes (F5) and Specific Codes (Shift-F5). With Case Sensitive off the rule of 5.1 holds: small letters find capitals too, capitals only capitals. Codes with a value: margins, font, font size, justification, line spacing, advance, overstrike. |
+| Search, Replace | **F2**, **Shift-F2**, **Alt-F2** | The boxes Search and Search and Replace: Backward, Case Sensitive, Whole Words Only, Extended Search, Confirm Replacement, Limit Number of Matches, Codes (F5) and Specific Codes (Shift-F5). With Case Sensitive off the rule of 5.1 holds: small letters find capitals too, capitals only capitals. Specific Codes has the fourteen entries of 6.2 (margins, margin adjustments, font, font size, justification, line spacing, horizontal and vertical advance, overstrike, style), each with the small value box of 6.2. |
 | Bookmark | **Alt-F5**, **5** | The box Bookmark: 1 Find, 2 Find and Block, 3 Create, 4 Rename, 5 Delete, 6 Move, Name Search, Set QuickMark on Save. Also **Shift-F12**. |
 | QuickMark | **Ctrl-Q** sets, **Ctrl-F** finds | As in 6.2. |
 | Go to | **Ctrl-Home** | The 5.1 prompt on the bottom line. |
@@ -144,9 +145,9 @@ See the table under *The screen* above. **View**, **Screen Setup** (also Shift-F
 | Grammatik | **Ctrl-F2**, **G** | Not Grammatik. An optional connection to the free program **LanguageTool**, which you install yourself. It has never been run against a real LanguageTool server by the authors. See [Spelling, Thesaurus and Languages](Spelling-Thesaurus-and-Languages). |
 | QuickCorrect | **Alt-F1**, **6** (also **Shift-F1**, **3**, **X**, **1** Typing Aids) | The QuickCorrect box: Capitalize First Letter, Correct TWo IRregular CApitals, Double Space to Single Space, the end-of-sentence spaces, smart quotes, Use Regular Quotes with Numbers, Replace Words as You Type and the Replacement Word List (Add, Edit, Delete). The built-in list of slips is our own, not that of 6.2. |
 | Document Information | **Alt-F1**, **4** | Words, characters, standard lines and pages, an invoice amount. Not sentences or average word length. |
-| Macro: Play, Record | **Alt-F10**, **Ctrl-F10** | Both kinds: the command macros of 6.x and the keystroke macros of 5.1. Which kind Ctrl-F10 records is set in **Shift-F1**, **O**, **M** *Macros Recorded as* (5.1 interface: **L** for **O**). See [WordPerfect 6 Macros](WordPerfect-6-Macros). |
+| Macro: Play, Record | **Alt-F10**, **Ctrl-F10** | Both kinds: the command macros of 6.x and the keystroke macros of 5.1. Which kind Ctrl-F10 records is set in **Shift-F1**, **O**, **M** *Macros Recorded as*. See [WordPerfect 6 Macros](WordPerfect-6-Macros). |
 | Outline | **Ctrl-F5** (also **Shift-F5**, **O**), **Shift-F5**, **P**, **D**; Tools, Outline; **Ctrl-O** | Outline Edit (Ctrl-O) and the Outline Bar move and promote families, show levels, hide body text and hide one family (**-** and **+**). The definition screen is that of 5.1. Outline styles: **Shift-F5**, **O**, **6** (6.2 has them on 3): Bullets, Headings, Legal, Numbers, Outline, Paragraph and your own; no Legal 2. |
-| Merge | **Shift-F9**, **Ctrl-F9**, **1** | Form files and data files (text or table), `FIELD(name)`, the Run Merge box with its options. Shift-F9 asks "Form or Data" once. To see the codes as 6.2 writes them, set **Shift-F1**, **O**, **G** *Merge Codes Written as* to 6.2 (5.1 interface: **L** for **O**). See [Merge and Sort](Merge-and-Sort). |
+| Merge | **Shift-F9**, **Ctrl-F9**, **1** | Form files and data files (text or table), `FIELD(name)`, the Run Merge box with its options. Shift-F9 asks "Form or Data" once. To see the codes as 6.2 writes them, set **Shift-F1**, **O**, **G** *Merge Codes Written as* to 6.2. See [Merge and Sort](Merge-and-Sort). |
 | Sort | **Ctrl-F9**, **2** | The 6.2 boxes, with an order for each key and **5** Case. Parallel columns are sorted row by row when the cursor is in them. There is no Allow Undo: a sort can always be undone. |
 | Date | **Shift-F5**, **1**, **2**, **3** | |
 | Index, Table of Contents, List, Table of Authorities, Cross-Reference, Generate | **Alt-F5**, **1**, **2**, **4** | 6.2 numbers; the definition screens are those of 5.1. A reference can be tied to a page, secondary page, chapter or volume number, a paragraph, a note or a box; not to a counter. |
@@ -172,7 +173,7 @@ See the table under *The screen* above. **View**, **Screen Setup** (also Shift-F
 | Create, Edit | **Alt-F7**, **2** (in a table the focus is on Edit); **Alt-F11** | Table Edit has the 6.2 frame, the letters and the row numbers, with the table alone at the top of the screen. |
 | Cell, Column, Row, Table Format | **1** to **4** in Table Edit | Appearance and size of the text of a cell or column, justification with decimal align and its position, vertical alignment, number type, lock, ignore when calculating, column width and fixed width, row height, single-line rows and row margins, header rows, position. The boxes are laid out as in 6.2. Column Margins of one column are dim; Table Format sets them for the whole table. |
 | Lines/Fill | **6** in Table Edit | Seven line styles and a grey shading at once; every line style and a colour under **8** More, **F** Fill opens Fill Style and Color (the Fill Styles box, and the Color Selection box for the foreground and background colour). **1** Default Line and **2** Border/Fill for the whole table. |
-| Formulas, Functions, Names, Calculate | **5**, **N**, **A** in Table Edit | 109 functions. In the 6.2 way of calculating, multiplication comes before addition, and a result is shown as it is (5, not 5.00). The Work Like preset sets both; alone they are **Shift-F1**, **O**, **F** and **D** (5.1 interface: **Shift-F1**, **L**, ...). |
+| Formulas, Functions, Names, Calculate | **5**, **N**, **A** in Table Edit | 109 functions. In the 6.2 way of calculating, multiplication comes before addition, and a result is shown as it is (5, not 5.00). The Work Like preset sets both; alone they are **Shift-F1**, **O**, **F** and **D**. |
 | Data Fill | **U** AutoFill in Table Edit | |
 | Floating Cell | **Alt-F7**, **4** | |
 | Join, Split | **7**, **8** in Table Edit | Cells. Whole tables: **Alt-F7**, **2** Tables, **3** Join or **4** Split, as in 6.2; also **4** Table, **J** Join with Next Table and **H** Split Table Here in Table Edit. After these two you are back in the document. |
@@ -209,7 +210,7 @@ See [Tables, Columns and Math](Tables-Columns-and-Math).
 
 ## The Ctrl-letter keys of 6.2
 
-WordPerfect 6.2 gave many Ctrl-letter keys a meaning. 5.1 gave some of the same keys another meaning, so this is a row of Work Like. The preset sets it; alone it is **Shift-F1**, **O** Work Like (5.1 interface: **L**), **C** Ctrl-Letter Keys, **2**. It does not depend on the interface.
+WordPerfect 6.2 gave many Ctrl-letter keys a meaning. 5.1 gave some of the same keys another meaning, so this is a row of Work Like. The preset sets it; alone it is **Shift-F1**, **O** Work Like, **C** Ctrl-Letter Keys, **2**. It does not depend on the interface.
 
 | Key | What it does |
 |---|---|
@@ -236,7 +237,7 @@ Your macros of WordPerfect 6.0 to 6.2 for DOS work here: the program has the mac
 | You want to | Do this |
 |---|---|
 | Play a macro | **Alt-F10**, the name. Or **Tools**, **Macro**, **Play**. A macro of 6.x is recognised by its file, whatever Work Like says. |
-| Record a macro as commands | With the Work Like preset, **Ctrl-F10** records commands. Alone: **Shift-F1**, **O**, **M**, **2** (5.1 interface: **L** for **O**). |
+| Record a macro as commands | With the Work Like preset, **Ctrl-F10** records commands. Alone: **Shift-F1**, **O**, **M**, **2**. |
 | Edit a macro | **Home**, **Ctrl-F10**, the name. A command macro opens as text in the macro editor of 6.x. |
 | Use your 6.x macro files | Put them in the macros folder (**Shift-F1**, **5** Location of Files, **2**). The program reads the text of the macro that WordPerfect keeps in the file. A macro that exists in compiled form only is read from that form (see [WordPerfect 6 Macros](WordPerfect-6-Macros)). |
 | Turn a 5.1 keystroke macro into commands | **Ctrl-F10**, the name of the macro, **4** Convert to commands. |
@@ -269,7 +270,7 @@ When the file binds keys to commands this program does not have, Select names th
 
 The keyboards that come with 6.2 (CUA, Macros, Macro Editor, Equation) were played key by key here and in 6.2 from the same text, with the same result: in the CUA keyboard Ctrl-J, Ctrl-R, Ctrl-L and Ctrl-F (justification), Shift-F7, F7, Ctrl-F7 and Alt-F7 (center, indent, hanging indent, flush right), Enter, Ctrl-Left and Ctrl-Right, End, Ctrl-End, Insert, F8 with the arrows and Del (Del deletes the block); in the Macro Editor keyboard Alt-C (comment on and off), Alt-I (the Variable Incrementor box) and Alt-K (the number of a key); in the Macros keyboard Alt-S (Spaces to Tabs). A key macro that waits for a key with `CHAR` gets the next key itself, even when the keyboard binds that key to a macro or a command too, with the number 6.2 gives it (measured key by key: Ctrl-B -8155, Shift-F8 -8141, Alt-F -543, F3 -7832, Ctrl-Enter -8097; a key the keyboard gives a command, such as CUA's Ctrl-G, the number of that command, -6791), and `PRESSKEY` of that number does what the key does: CUA's Home followed by Ctrl-G opens Go To, by Ctrl-B turns on bold, by Shift-F8 opens Format. Not the same: the CUA keyboard's Home and Ctrl-Home followed by a key that is not Home (6.2 leaves out the following key in some cases this program carries out).
 
-**Edit, Copy, Rename, Delete and Map** work on keyboards of 6.2 too. Edit lists the keys the file changes, with what they do: a character or a text, the name of a command of 6.2 (for example `GoToDlg`), or `MACRO` with the macro's description. You can change, add and remove keys as in a keyboard of 5.1, give a key a macro of 6.x (**Retrieve Macro**) and save a key's macro as a file. A key that does more than type a text becomes a small macro of 6.x. When you leave Edit with OK, the file is written again **as a keyboard of WordPerfect 6** that WordPerfect 6.2 can read; the macros of the keyboard are kept byte for byte. What the file holds that this program does not show (its other key tables, button bar and other parts, the keys you did not change) stays as it was. The new file is written beside the old one and only then put in its place. The first time a keyboard of 6.2 is saved, the file as it was is kept beside it as `NAME.WPK.original` (rename it to `NAME.WPK` to get it back); the message line says whether a copy was kept. A key whose action cannot be held by a keyboard of 6.x, or a text with characters a keyboard of 6.x cannot hold, is named, and nothing is written.
+**Edit, Copy, Rename, Delete and Map** work on keyboards of 6.2 too. Edit lists the keys the file changes, with what they do: a character or a text, the name of a command of 6.2 (for example `GoToDlg`), or `MACRO` with the macro's description. In the 6.2 interface Edit Keyboard and its boxes Create Key and Edit Key are those of 6.2: a key types a **Text**, gives a **Command** of 6.2 chosen from the list Keyboard Commands, or plays a **Macro** that **Edit/Create Macro** opens in the macro editor of 6.x macros (F7 puts it back into the key), **Retrieve Macro** takes from a macro file, and **Save Macro** writes to one. A keyboard created in the 6.2 interface is a keyboard of WordPerfect 6. A key that does more than type a text becomes a small macro of 6.x. When you leave Edit with OK, the file is written again **as a keyboard of WordPerfect 6** that WordPerfect 6.2 can read; the macros of the keyboard are kept byte for byte. What the file holds that this program does not show (its other key tables, button bar and other parts, the keys you did not change) stays as it was. The new file is written beside the old one and only then put in its place. The first time a keyboard of 6.2 is saved, the file as it was is kept beside it as `NAME.WPK.original` (rename it to `NAME.WPK` to get it back); the message line says whether a copy was kept. A key whose action cannot be held by a keyboard of 6.x, or a text with characters a keyboard of 6.x cannot hold, is named, and nothing is written.
 
 ## Merge
 
@@ -279,7 +280,7 @@ The merge of 6.x is here: form files and data files, data files as text or as a 
 |---|---|
 | Shift-F9: Form, Data [Text], Data [Table] | **Shift-F9**: the same three choices the first time; after that the merge codes of the kind of file you chose |
 | Ctrl-F9, 1 Merge: the Run Merge box | **Ctrl-F9**, **1**: Form File, Data File, Output, Repeat Merge for Each Data Record, Display of Merge Codes, Blank Fields in Data File, Page Break Between Merged Records, Data Record Selection, Envelopes, Default Settings |
-| Merge codes shown as `FIELD(1)` | With the Work Like preset. Alone: **Shift-F1**, **O**, **G**, **2** (5.1 interface: **L** for **O**). |
+| Merge codes shown as `FIELD(1)` | With the Work Like preset. Alone: **Shift-F1**, **O**, **G**, **2**. |
 | Your form and data files of 6.x | Open them as they are. The merge codes are read from `.wpd` files and written to them. |
 
 A merge file of 5.1 works as well, and so does a CSV or Excel file as the data file. The few differences from 6.2 are in the Limits lines of [Merge and Sort](Merge-and-Sort): there is no field list on F5 at the Field prompt, at a keyboard stop you type on the bottom line, and there is one Display of Merge Codes setting, not two.
@@ -318,7 +319,7 @@ So that you do not search for them. This list was made again for version 2.0 by 
 
 | Feature | Not here |
 |---|---|
-| Search, Specific Codes | Codes with a value that this program does not make. The list is shorter than that of 6.2. |
+| Search, Codes (F5) | The list has the codes of this program, named as its Reveal Codes names them (`BOLD`, `bold`), not 6.2's longer list (`Bold On`, `Bold Off`, the merge commands…). |
 | QuickMenu | QuickMenus in other places than the text and a Block: in the margins, on graphics boxes and lines, in headers and footers, on the bars. |
 
 *View and Setup*

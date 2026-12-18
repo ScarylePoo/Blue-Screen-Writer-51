@@ -224,7 +224,9 @@ fn the_extra_of_the_menu_goes_with_the_extras() {
     keys(&mut wp, "45");
     assert!(screen(&wp).ends_with("1 Create; 2 Edit: 0"), "{}", screen(&wp));
     keys(&mut wp, "3");
-    assert!(screen(&wp).ends_with("1 Create; 2 Edit: 0"), "3 is no choice of 5.1");
+    // (3 is no choice of 5.1: as in 5.1 such a key leaves the line, back
+    // to Format: Other, and does nothing else)
+    assert!(screen(&wp).starts_with("Format: Other") && codes(&wp).is_empty(), "3 is no choice of 5.1: {}", screen(&wp));
 }
 
 #[test]
