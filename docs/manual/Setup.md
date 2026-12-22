@@ -37,10 +37,10 @@ Setup
 | Item | Choices | Standard |
 |---|---|---|
 | **1 Colors/Fonts/Attributes** | 1 Standard colours (white on blue, each attribute in its own colour, Doc 2 white on cyan); 2 Classic blue (the factory colours of WordPerfect 5.1); 3 Black & White (the whole screen in black and white, menus, boxes and bars too; the letters that choose are bold, the chosen item reverse, the buttons of the 6.2 boxes in parentheses); 4 Custom… (your own colours, see below); 5 Color Schemes… (named colour sets, see below; *from WordPerfect 6*) | Standard colours |
-| **2 Screen Font Attributes** | 1 Real bold/italic/underline (letters are drawn bold, slanted, underlined, on top of the colours); 2 Colours only (as on a DOS screen) | Real bold/italic/underline |
+| **2 Screen Font Attributes** | 1 Real bold/italic/underline (letters are drawn bold, slanted, underlined, on top of the colours); 2 Colours only (as on a DOS screen); 3 Screen Font… (the font of the text screen, see [Screen font](#screen-font-shift-f1-2-2-3) below; *not in 5.1 or 6.2*) | Real bold/italic/underline |
 | **3 Text Screen Type** | 1 80x25; 2 80x43; 3 80x50 (number of lines). The menu shows it as, for example, `80x25 16 Color`. | 80x25 |
 | **4 Menu Options** | See below | |
-| **5 Screen Size** | 1 Automatic (large letters: 80 columns fill the window; documents with Chinese, Japanese or Korean get just enough extra columns for their lines); 2 Whole page; 3 Classic 80 columns; 4 Larger text; 5 Smaller text; 6 Smallest text (letters 8 pixels high, the smallest the screen draws, as small as they get when the window is made small with the mouse). Larger and Smaller start from the letters as they are on the screen. | Automatic (large letters) |
+| **5 Screen Size** | 1 Automatic (large letters: 80 columns fill the window; documents with Chinese, Japanese or Korean get just enough extra columns for their lines); 2 Whole page; 3 Classic 80 columns; 4 Larger text; 5 Smaller text; 6 Smallest text (letters 8 pixels high, the smallest the screen draws, as small as they get when the window is made small with the mouse). Larger and Smaller start from the letters as they are on the screen. When 80 columns and 25 lines already fill the window, Larger makes the window larger, and the program opens with that window from then on (`window_text`, until Automatic is chosen). A message says so when there is no room (a maximized window, the edge of the monitor). With the start-up switch `/ss=rows,columns` the lines and columns stay and the window gets larger or smaller; choices 1 to 3 leave the `/ss` screen until the next start. 7 Keep proportions… (Yes / No, at first No): the window keeps its shape when you drag its frame, so the letters get larger or smaller without empty stripes or stretched lines. On Windows the frame follows while you drag; the window does not grow beyond the edge of the monitor; on Linux and macOS the window is put right a moment after you let go. Kept as `keep_proportions`. *Not in 5.1 or 6.2.* | Automatic (large letters) |
 | **6 Reveal Codes Window Size** | Number of lines of the Reveal Codes part (1–20), for a 25-line screen | 10 |
 | **7 Filename on the Status Line** | Yes / No | Yes |
 | **8 Comments Display** | Yes / No: show document comments in boxes on the screen | Yes |
@@ -65,7 +65,7 @@ The items stand in this order on the screen. Kept in `settings.txt`: `ruler`, `b
 
 | 6.2 keys | Holds |
 |---|---|
-| **2** Text Mode Screen Type/Colors | **1** Screen Type, **2** Color Schemes, **F** Screen Font Attributes, **B** Bold on Screen |
+| **2** Text Mode Screen Type/Colors | **1** Screen Type, **2** Color Schemes, **3** Screen Font, **F** Screen Font Attributes, **B** Bold on Screen |
 | **3** Screen Setup, **1** Screen Options | **1** Pull-Down Menus, **2** Alt Key Activates Menus, **4** Ribbon, **5** Outline Bar, **7** Button Bar, **8** Select Button Bar, **9** Button Bar Options |
 | **3**, **2** Display Characters | **H** Hard Return Character, **S** Space Character |
 | **3**, **4** Window Options | **1** Framed Window, **3** Hor. Scroll Bar, **5** Vert. Scroll Bar, **6** Ruler, **7** Display Comments, **8** Status Line: Filename, Font or Nothing, as in 6.2 (Font shows the font in force at the cursor, for example `Courier New 12pt`; kept as `status_font`. Filename, the default, shows the font too as long as the document has no name, as 6.2 does. The 5.1 interface keeps its own Filename on the Status Line.) |
@@ -106,6 +106,20 @@ The colours are kept in `settings.txt` in the settings folder (**Shift-F1**, **6
 - `box_text=0,7`, `box_letters=4,7`, `box_selected=15,4`, `box_buttons=7,1`, `box_shadow=8,0`: the colours of the dialog boxes of the 6.2 interface (set in the 6.2 interface, see Color schemes below).
 
 *6.2 interface:* there is no Custom item; choose **[Custom]** in the Color Schemes box (**Shift-F1**, **2**, **2**, **2**) and press **3** Edit.
+
+### Screen font (Shift-F1, 2, 2, 3)
+
+*Not in 5.1 or 6.2.* In the 6.2 interface: **Shift-F1**, **2** Display, **2** Text Mode Screen Type/Colors, **3** Screen Font.
+
+The text screen uses the built-in DejaVu Sans Mono. The list shows the monospaced fonts installed on your system (Consolas, Courier New, Menlo …), with a `*` at the one in use.
+
+| Key | What it does |
+|---|---|
+| **1** Select | Uses the highlighted font at once, for the document, the menus and the boxes. Enter and a double-click do the same. The first entry is the built-in font. |
+| **2** Font File | Asks for the name of a font file (`.ttf`, `.otf`, `.ttc`) that is not installed. A name without a folder is looked for in the current directory; the whole path is kept. |
+| **N** Name Search | Finds a font by its first letters. |
+
+A font whose letters differ in width is refused. Characters the font does not have come from the built-in one, and lines and boxes are drawn by the program, so they join in every font. If the font is gone at a later start, the program says so and uses the built-in font. Page Mode, View Document and printing are not affected: they show the fonts of the document. Kept as `screen_font` (the name of the font, or the font file; empty = built in).
 
 ### Color schemes (Shift-F1, 2, 1, 5)
 
@@ -230,7 +244,7 @@ The crash recovery copy (every 30 seconds) and the revision history are always o
 
 | Item | What it does | Standard |
 |---|---|---|
-| **1 Smart Quotes** | Typing `"` and `'` gives the typographic quotes of the language. | Yes |
+| **1 Smart Quotes** | Typing `"` and `'` gives the typographic quotes of the language. `Double only`, `Single only` or other marks shown here come from QuickCorrect of the 6.2 interface or a macro; **Y** or **N** sets both kinds and the marks of the language again. | Yes |
 | **2 Quote Style Language** | 1 Auto (spelling language): the quotes of the language set in Environment, **G** Language; or always 2 Deutsch „…“, 3 Français « … », 4 Italiano «…», 5 Español «…», 6 Russian «…», 7 US English “…”, 8 UK English “…”. A [Lang] code in the text always wins. | Auto, shown as `Same as spelling language` |
 | **3 Spell Check As You Type** | Red underline for misspelled words. | Yes |
 | **4 Autocorrect Typing Errors** | Corrects common typing errors when you finish a word. | Yes |
@@ -273,7 +287,7 @@ Opens the list of `.WPK` keyboard files: select, create, edit or map keyboards, 
 
 ## 6 Location of Files
 
-*6.2 interface: **Shift-F1**, **5** Location of Files, with the numbers of 6.2: **1** Backup Files, **2** Macros/Keyboards/Button Bar... (a box with the Personal and the Shared Path), **3** Writing Tools... (the Grammar Checker), **4** Printer Files (dim), **5** Style Files... (the Directory and the Library Filenames), **6** Graphics Files (dim), **7** Documents, **8** Spreadsheet Files (dim), **9** QuickFinder Files... (the Personal and the Shared path of the QuickFinder indexes, see [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates)), **T** Template Files, **R** WP.DRS File and *.WFW Files (dim), **F** Graphics Fonts Data Files (dim), and **S** Settings Folder (opens it). **OK** keeps what you changed, **Cancel** puts it back.*
+*6.2 interface: **Shift-F1**, **5** Location of Files, with the numbers of 6.2: **1** Backup Files, **2** Macros/Keyboards/Button Bar... (a box with the Personal and the Shared Path), **3** Writing Tools... (the Grammar Checker), **4** Printer Files (dim), **5** Style Files... (the Directory and the Library Filenames), **6** Graphics Files (dim), **7** Documents, **8** Spreadsheet Files (dim), **9** QuickFinder Files... (the Personal and the Shared path of the QuickFinder indexes, see [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates)), **T** Template Files, **R** WP.DRS File and *.WFW Files (dim), **F** Graphics Fonts Data Files (dim), and **S** Settings Folder (opens it). **OK** keeps what you changed, **Cancel** puts it back. **F8** Directory Tree and **F6** QuickList pick the directory instead of typing it, here and in the boxes one level down.*
 
 *Typing a path (both interfaces): the path as it is shown is replaced by the first key you type (in 6.2 Backspace empties it); **End**, **Home** or an arrow key first keeps it, and you type or delete inside it (**Del** too), for example **End** and `\Letters` for a sub-folder. A path may be relative (to the current folder), start with `~` (your home folder), end in a separator, contain spaces or stand in quotation marks. A folder that is not there: in the 6.2 interface the program asks **Create Directory …?** and makes it (as 6.2 does); in the 5.1 interface the message line says it is not found and the old path stays.*
 

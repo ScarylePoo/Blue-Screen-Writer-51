@@ -33,7 +33,7 @@ pub(super) fn attributes51(scope: usize, from: Option<(usize, usize)>) -> Box<dy
     // (behind the four of 5.1: the decimal alignment of the cell alone)
     let items: &[&str] = if scope == 0 { &["~Size", "~Appearance", "~Normal", "~Reset", "~Decimal Align"] } else { &["~Size", "~Appearance", "~Normal"] };
     MenuLine::new(items, move |wp, k| match k {
-        0 => Some(MenuLine::new(&["Sup~rscpt", "~Subscpt", "~Fine", "S~mall", "~Large", "~Vry Large", "~Ext Large"], move |wp, n| {
+        0 => Some(MenuLine::new(&[crate::dlg::by_ui("Su~prscpt", "Sup~rscpt"), crate::dlg::by_ui("Su~bscpt", "~Subscpt"), "~Fine", crate::dlg::by_ui("~Small", "S~mall"), "~Large", "~Vry Large", "~Ext Large"], move |wp, n| {
             set_attrs51(wp, scope, from, |b| with_attr(b, SIZES[n.min(6)]));
             None
         })
@@ -61,7 +61,7 @@ pub(super) fn attributes51(scope: usize, from: Option<(usize, usize)>) -> Box<dy
 /// 5.1: Table Edit, 2 Format, 3 Row Height.
 pub(super) fn row_height51(from: Option<(usize, usize)>) -> Box<dyn Screen> {
     let cur = |wp: &Wp| cur_info(wp).map(|(n, r, _)| n.row(r)).unwrap_or_default();
-    MenuLine::new(&["Single ~Fixed", "Single ~Auto", "Multi-line Fi~xed", "Multi-line A~uto"], move |wp, k| {
+    MenuLine::new(&["Single ~Fixed", crate::dlg::by_ui("Single Au~to", "Single ~Auto"), "Multi-line Fi~xed", crate::dlg::by_ui("Multi-line ~Auto", "Multi-line A~uto")], move |wp, k| {
         let single = k < 2;
         if k % 2 == 1 {
             change_rows(wp, from, |x| (x.single, x.height) = (single, None));

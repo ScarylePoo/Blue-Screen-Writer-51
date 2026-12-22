@@ -335,7 +335,7 @@ impl Screen for Tree {
         let mut c = 0;
         for (k, l) in COMMANDS {
             let a = c;
-            c = g.text(c, by, &format!("{} ", k.to_ascii_uppercase()), st);
+            c = g.text(c, by, &format!("{} ", k.to_ascii_uppercase()), wp.theme.bold);
             c = g.text_mn(c, by, &l.replace("...", "").replace(" Directory", "").replace("Rescan Drive", "Rescan"), st, wp.theme.bold);
             wp.hit(by, a, c, HitAction::Input(Input::Char(k)));
             c = g.text(c, by, if k == 'N' { ": " } else { "; " }, st);

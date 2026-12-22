@@ -156,7 +156,7 @@ pub fn screen(wp: &Wp) -> Box<dyn Screen> {
 
 /// The screen of the Standard palette.
 pub fn form() -> Box<dyn Screen> {
-    const LABELS: [&str; 11] = ["Blac~k", "~White", "~Red", "~Green", "~Blue", "~Yellow", "~Magenta", "~Cyan", "~Orange", "Gr~ay", "Brow~n"];
+    const LABELS: [&str; 11] = ["Blac~k", "~White", "~Red", "~Green", "~Blue", "~Yellow", "~Magenta", "~Cyan", "Orang~e", "Gr~ay", "Brow~n"];
     const KEYS: [char; 11] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'N'];
     let mix = |r: u8, g: u8, b: u8| format!("{r:>4}%  {g:>4}%  {b:>4}%");
     let mut items: Vec<Item> = COLORS

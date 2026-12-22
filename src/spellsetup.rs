@@ -490,7 +490,7 @@ impl Screen for SupEdit {
                 } else {
                     let row = g.rows - 1;
                     g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
-                    let c = g.text_mn(0, row, "Add: 1 ~Skip; 2 ~Replacement; 3 ~Alternates: 0", wp.theme.normal, wp.theme.bold);
+                    let c = g.text_menu(0, row, "Add: 1 ~Skip; 2 ~Replacement; 3 ~Alternates: 0", wp.theme.normal, wp.theme.bold);
                     g.cursor = Some((c - 1, row));
                 }
             }
@@ -590,7 +590,7 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, head: &str, items: &[String], s
                 };
                 format!("{} {l}", k + 1)
             }).collect();
-            let c = g.text_mn(0, row, &format!("{}: 0", menu.join("; ")), st, wp.theme.bold);
+            let c = g.text_menu(0, row, &format!("{}: 0", menu.join("; ")), st, wp.theme.bold);
             g.cursor = Some((c - 1, row));
         }
     }

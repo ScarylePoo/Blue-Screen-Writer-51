@@ -159,6 +159,12 @@ const SELECT: &[Mi] = &[
     nob("~Paragraph", "", &[f(F::Move), c('2')]),
     nob("P~age", "", &[f(F::Move), c('3')]),
 ];
+// 6.2: the text is blocked, nothing more (the Move box is Ctrl-F4)
+const SELECT62: &[Mi] = &[
+    Mi { label: "~Sentence", key: "", act: Act::Call(|wp| crate::move62::select(wp, 0)), when: When::NoBlock },
+    Mi { label: "~Paragraph", key: "", act: Act::Call(|wp| crate::move62::select(wp, 1)), when: When::NoBlock },
+    Mi { label: "P~age", key: "", act: Act::Call(|wp| crate::move62::select(wp, 2)), when: When::NoBlock },
+];
 const COMMENT: &[Mi] = &[
     it("~Create", "", &[f(F::TextInOut), c('4'), c('1')]),
     it("~Edit", "", &[f(F::TextInOut), c('4'), c('2')]),
@@ -639,7 +645,7 @@ const EDIT62: &[Mi] = &[
     sub("~Append", "", APPEND62),
     SEP,
     it("~Block", "Alt+F4", &[f(F::Block)]),
-    sub("~Select", "", SELECT),
+    sub("~Select", "", SELECT62),
     // (6.2: dim without a block)
     Mi { label: "Con~vert Case", key: "Shft+F3", act: Act::Sub(CASE), when: When::Block },
     SEP,
@@ -750,7 +756,7 @@ const MACRO62: &[Mi] = &[
 const DATE62: &[Mi] = &[
     nob("~Text", "", &[f(F::DateOutline), c('1')]),
     nob("~Code", "", &[f(F::DateOutline), c('2')]),
-    nob("~Format...", "", &[f(F::DateOutline), c('3')]),
+    Mi { label: "~Format...", key: "", act: Act::Call(|wp| { let s = crate::menus::date_format_prompt(wp); wp.push(s) }), when: When::NoBlock },
 ];
 const OUTLINE62: &[Mi] = &[
     it("~On", "", &[f(F::DateOutline), c('o'), c('1')]),
@@ -766,6 +772,10 @@ const OUTLINE62: &[Mi] = &[
     call("~Hide Family", "", crate::outline::hide_family),
     call("Show F~amily", "", crate::outline::show_family),
     Mi { label: "Change to Body ~Text / Outline Level", key: "^Ctrl+T", act: Act::Call(crate::outline::toggle_item), when: When::NoBlock },
+    SEP,
+    // (Shift-F5 in 5.1; the Date box of 6.2 does not show them)
+    nob("Paragraph ~Number...", "", &[f(F::DateOutline), c('p')]),
+    nob("Def~ine...", "", &[f(F::DateOutline), c('d')]),
 ];
 // The Mark box of 6.x (Alt-F5) has other numbers: its letters are fed.
 const XREF62: &[Mi] = &[
@@ -2484,7 +2494,7 @@ mod tests {
         (false, "File > Setup > Initial Settings", "Setup: Initial Settings"),
         (false, "File > Setup > Keyboard Layout", "Setup: Keyboard Layout"),
         (false, "File > Setup > Location of Files", "Setup: Location of Files"),
-        (false, "File > Go to Shell", "1 Go to Shell; 2 Shell Command; 3 Save t"),
+        (false, "File > Go to Shell", "1 Go to Shell; Clipboard: 2 Save; 3 Appe"),
         (false, "File > Exit", "Save document? Yes (No)"),
         (false, "Edit > Move (Cut)", ""),
         (false, "Edit > Copy", "Move cursor; press Enter to retrieve."),
@@ -2668,9 +2678,6 @@ mod tests {
         (true, "Edit > Cut and Paste", ""),
         (true, "Edit > Copy and Paste", "Move cursor; press Enter to retrieve.   "),
         (true, "Edit > Block", "Block on"),
-        (true, "Edit > Select > Sentence", "═ Move ═"),
-        (true, "Edit > Select > Paragraph", "═ Move ═"),
-        (true, "Edit > Select > Page", "═ Move ═"),
         (true, "Edit > Convert Case > To Upper", ""),
         (true, "Edit > Convert Case > To Lower", ""),
         (true, "Edit > Search", "═ Search ═"),
@@ -2734,6 +2741,8 @@ mod tests {
         (true, "Tools > Outline > Copy Family", "ERROR: No paragraph number found"),
         (true, "Tools > Outline > Delete Family", "ERROR: No paragraph number found"),
         (true, "Tools > Outline > Outline Style", "═ Outline Style List ═"),
+        (true, "Tools > Outline > Paragraph Number", "═ Paragraph Level"),
+        (true, "Tools > Outline > Define", "Paragraph Number Definition"),
         (true, "Tools > Merge > Run", "═ Run Merge ═"),
         (true, "Tools > Merge > Define", "═ Merge Codes ═"),
         (true, "Tools > Index > Mark", "═ Index heading ═"),
@@ -2754,7 +2763,6 @@ mod tests {
         (true, "Tools > Sort", "═ Sort (Source and Destination) ═"),
         (true, "Tools > Date > Text", ""),
         (true, "Tools > Date > Code", "[Date:3 1, 4]"),
-        (true, "Tools > Date > Format", "═ Date Format ═"),
         (true, "Tools > Math > On", "[Math On]"),
         (true, "Tools > Math > Off", "[Math Off]"),
         (true, "Tools > Math > Define", "Math Definition           Use arrow keys"),
@@ -2800,6 +2808,54 @@ mod tests {
         (true, "Window > Switch", ""),
         (true, "Help > Contents", "═ Help ═"),
     ];
+
+    /// The items of 6.2 that feed no keys but took the place of ones that
+    /// did: what is blocked (`Block`) or the box they open.
+    const CALLED: &[(&str, &str)] = &[
+        ("Edit > Select > Sentence", "Two b. "),
+        ("Edit > Select > Paragraph", "One a. Two b. Three c.\n"),
+        ("Edit > Select > Page", "One a. Two b. Three c.\nNext."),
+        ("Tools > Date > Format", "═ Date Format ═"),
+    ];
+
+    #[test]
+    fn items_of_6_2_without_keys_do_what_they_name() {
+        for &(path, want) in CALLED {
+            for block in [false, true] {
+                let mut wp = fed(true, false, &[]);
+                wp.ed().doc.els.clear();
+                wp.ed().cursor = 0;
+                for ch in "One a. Two b. Three c.\nNext.".chars() {
+                    wp.input(if ch == '\n' { Input::Func(Func::Enter) } else { Input::Char(ch) });
+                }
+                wp.ed().cursor = 9;
+                wp.ed().block_anchor = block.then_some(8);
+                let before = screen(&wp);
+                assert_eq!(run_path(&mut wp, path), !block, "{path}");
+                if block {
+                    // (dim with Block on: nothing opens, the Block stays)
+                    assert!(!wp.has_screens() && screen(&wp) == before, "{path}");
+                    assert_eq!((wp.ed_ref().block_anchor, wp.ed_ref().cursor), (Some(8), 9), "{path}");
+                } else if want.starts_with('═') {
+                    assert!(screen(&wp).contains(want) && wp.screens.len() == 1, "{path}\n{}", screen(&wp));
+                } else {
+                    let e = wp.ed_ref();
+                    assert!(!wp.has_screens() && screen(&wp).contains("Block on"), "{path}");
+                    assert_eq!(e.doc.plain_text(e.block_anchor.unwrap(), e.cursor), want, "{path}");
+                }
+            }
+        }
+        // on the menu itself: with Block on the letter of a dim item opens nothing
+        let mut wp = fed(true, true, &[]);
+        let was = (wp.ed_ref().block_anchor, wp.ed_ref().cursor);
+        open(&mut wp, None);
+        for k in "ess".chars() {
+            wp.input(Input::Char(k));
+        }
+        assert!(wp.has_screens() && screen(&wp).contains("Sentence"), "{}", screen(&wp));
+        assert_eq!((wp.ed_ref().block_anchor, wp.ed_ref().cursor), was);
+        crate::dlg::set(false);
+    }
 
     /// Every item that feeds keys reaches what `REACH` says, in both
     /// interfaces; an item without a row fails (a new item gets a row:

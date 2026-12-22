@@ -2447,6 +2447,10 @@ pub fn write(doc: &Document) -> Vec<u8> {
 
 /// The file, and what could not be written into it (`merge codes ×3` …).
 pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
+    // (6.x has no [Ftn Opt] at a place of the text that its notes take
+    // their formatting from: it goes into the notes, as for Word)
+    let noted = crate::notes::for_export(doc);
+    let doc = noted.as_ref().unwrap_or(doc);
     // styles and paragraph numbers as the codes and text they stand for
     let flat = crate::styles::flat_document(doc);
     let els = flat.as_ref().map_or(&doc.els, |d| &d.els);

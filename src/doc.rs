@@ -1078,7 +1078,13 @@ impl Document {
                 i += 1;
             }
             // Drop off-codes whose attr is not on, and duplicate on-codes.
+            // (a note behind `[BOLD][Ftn Opt][bold]` starts with it on)
             let mut state = AttrSet::default();
+            for e in &self.nest_start {
+                if let El::Code(Code::AttrOn(a)) = e {
+                    state.set(*a, true);
+                }
+            }
             let mut j = 0;
             while j < self.els.len() {
                 if let Some((at, on)) = self.els[j].code().and_then(|c| c.attr()) {

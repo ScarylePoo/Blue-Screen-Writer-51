@@ -312,9 +312,9 @@ pub fn draw_list_focus(wp: &Wp, g: &mut Grid, title: &str, head: &str, rows: &[S
             }
             None => {
                 if let Some(f) = &first {
-                    g.text_mn(0, fr - 1, f, st, wp.theme.bold);
+                    g.text_menu(0, fr - 1, f, st, wp.theme.bold);
                 }
-                let c = g.text_mn(0, fr, &format!("{last}: "), st, wp.theme.bold);
+                let c = g.text_menu(0, fr, &format!("{last}: "), st, wp.theme.bold);
                 let c = g.text(c, fr, "0", st);
                 g.cursor = Some((c - 1, fr));
             }

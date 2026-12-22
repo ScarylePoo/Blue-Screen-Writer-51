@@ -166,7 +166,7 @@ impl Screen for Revisions {
             wp.hit(3 + r - self.top, 0, g.cols, crate::ui::HitAction::Select(r));
         }
         let row = g.rows - 1;
-        let c = g.text_mn(0, row, "1 ~Look; 2 ~Retrieve as new document; 3 ~Compare with current; 4 Re~store: ", st, wp.theme.bold);
+        let c = g.text_menu(0, row, "1 ~Look; 2 ~Retrieve as new document; 3 ~Compare with current; 4 Re~store: ", st, wp.theme.bold);
         g.text(c, row, "1", st);
         g.cursor = Some((c, row));
     }

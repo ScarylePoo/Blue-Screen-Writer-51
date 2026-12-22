@@ -106,6 +106,7 @@ A double-click on a code opens the menu that sets it, so you do not have to reme
 | [Tbl Def], [Row], [Cell] and the other table codes (cell format, number type, formula, table name, [Tbl Off]) | Table Edit |
 | A floating cell | The `Floating cell formula:` prompt |
 | [Header], [Footer], [Watermark], [Footnote], [Endnote], [Comment] | The text of the code, for editing; leave with **F7** |
+| A special character (any beyond the plain letters, digits and signs; under the cursor it shows its number, as `[ä:1,31]`) | The table of characters, with this character selected. **Enter** on another one, or a double-click on it, puts that one in its place; **Esc** leaves the text as it was |
 | [Delay] | The codes that wait in it, on the Delay Codes screen; leave with **F7** |
 
 A single click only puts the cursor on the code.

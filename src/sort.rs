@@ -1189,7 +1189,7 @@ impl Screen for SortScreen {
                 let mut c = g.text(0, row, pre, st);
                 for (k, it) in items.iter().enumerate() {
                     let c0 = c;
-                    c = g.text(c, row, &format!("{} ", k + 1), st);
+                    c = g.text(c, row, &format!("{} ", k + 1), hi);
                     c = g.text_mn(c, row, it, st, hi);
                     wp.hit(row, c0, c, HitAction::Input(Input::Char((b'1' + k as u8) as char)));
                     if k + 1 < items.len() {
@@ -1205,7 +1205,7 @@ impl Screen for SortScreen {
                 let mut c = 0;
                 for (k, it) in items.iter().enumerate() {
                     let c0 = c;
-                    c = g.text(c, row, &format!("{} ", k + 1), st);
+                    c = g.text(c, row, &format!("{} ", k + 1), hi);
                     c = g.text_mn(c, row, it, st, hi);
                     wp.hit(row, c0, c, HitAction::Input(Input::Char((b'1' + k as u8) as char)));
                     if k + 1 < items.len() {

@@ -405,7 +405,7 @@ impl Screen for Menu {
             let _ = l;
             let l = ["~Create", "~Edit", "~Delete", "~Jump", "~Return", "~Next", "~Previous", "~Active"][k.min(7)];
             let c0 = c;
-            c = g.text(c, row, &format!("{n} "), st);
+            c = g.text(c, row, &format!("{n} "), wp.theme.bold);
             c = g.text_mn(c, row, l, st, wp.theme.bold);
             wp.hit(row, c0, c, HitAction::Input(Input::Char(n)));
             c = g.text(c, row, "; ", st);

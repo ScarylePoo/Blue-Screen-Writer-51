@@ -251,6 +251,13 @@ impl Screen for OkCancel {
     fn closing(&mut self, wp: &mut Wp) {
         self.after(wp, Outcome::Close);
     }
+    fn takes_file(&self) -> bool {
+        self.form.takes_file()
+    }
+    fn take_file(&mut self, wp: &mut Wp, path: &str, select: bool) -> Outcome {
+        self.begin(wp);
+        self.form.take_file(wp, path, select)
+    }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         self.form.draw(wp, g)
     }

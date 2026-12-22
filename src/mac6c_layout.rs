@@ -328,10 +328,18 @@ fn setting(wp: &mut Wp, f: impl FnOnce(&mut crate::settings::Settings)) -> R {
 }
 
 fn smart_quotes(wp: &mut Wp, a: &Args) -> R {
-    // (one switch for single and double quotes here; the quote characters
-    // follow the language of the text)
+    // (the quote characters follow the language of the text, or the box)
     let on = a.on(0, true);
-    setting(wp, |s| s.ext.smart_quotes = on)
+    setting(wp, |s| {
+        let single = s.ext.qc.single_on(s.ext.smart_quotes);
+        s.ext.smart_quotes = on;
+        s.ext.qc.set_single(single, on);
+    })
+}
+
+fn single_quotes(wp: &mut Wp, a: &Args) -> R {
+    let on = a.on(0, true);
+    setting(wp, |s| s.ext.qc.set_single(on, s.ext.smart_quotes))
 }
 
 /// One display character: empty (or a space) shows nothing.
@@ -774,7 +782,7 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     // ---- settings
     ("DoubleSmartQuote", smart_quotes),
-    ("SingleSmartQuote", smart_quotes),
+    ("SingleSmartQuote", single_quotes),
     ("HardReturnDisplayCharacter", |wp, a| {
         let c = display_char(a);
         setting(wp, |s| s.env.hard_return_char = c)
@@ -1120,6 +1128,8 @@ mod tests {
         start(&mut w, "HardReturnDisplayCharacter(\"<\") SpaceDisplayCharacter(\"·\") DoubleSmartQuote(Off!)");
         assert_eq!((w.settings.env.hard_return_char.as_str(), w.settings.env.space_char.as_str(), w.settings.ext.smart_quotes), ("<", "·", false));
         start(&mut w, "HardReturnDisplayCharacter(\"\") SingleSmartQuote(On!)");
-        assert_eq!((w.settings.env.hard_return_char.as_str(), w.settings.ext.smart_quotes), ("", true));
+        // (the two kinds are switched each for itself)
+        let double = w.settings.ext.smart_quotes;
+        assert_eq!((w.settings.env.hard_return_char.as_str(), double, w.settings.ext.qc.single_on(double)), ("", false, true));
     }
 }

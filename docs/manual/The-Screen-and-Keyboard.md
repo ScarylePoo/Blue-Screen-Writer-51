@@ -60,9 +60,9 @@ The letters are large and clear, like the old full-screen DOS mode: 80 columns f
 | Key | Effect |
 |---|---|
 | **Ctrl + Shift + minus** | Smaller letters. You see more of the line; the page gets margins and is centred. |
-| **Ctrl + =** | Larger letters again. |
+| **Ctrl + =** | Larger letters again. When they fill the window, the window gets larger. |
 | **Ctrl + 0** | Back to normal (automatic size). |
-| **Ctrl + mouse wheel** | The same as these keys. |
+| **Ctrl + mouse wheel** | The same as these keys, but the window keeps its size. |
 
 (Plain **Ctrl + minus** is not a zoom key: it types a soft hyphen, as in 5.1.)
 
@@ -71,8 +71,12 @@ To choose a fixed screen size, go to **Shift-F1**, **2** Display, **5** Screen S
 1. Automatic (large letters) — the standard;
 2. Whole page — the screen grows with the window and shows the full width of the page;
 3. Classic 80 columns;
-4. Larger text;
-5. Smaller text.
+4. Larger text (when the letters already fill the window, the window gets larger);
+5. Smaller text;
+6. Smallest text;
+7. Keep proportions… (Yes: the window keeps its shape when you resize it with the mouse).
+
+Another font for the screen: see [Screen font](Setup#screen-font-shift-f1-2-2-3).
 
 **Shift-F1**, **2**, **3** Text Screen Type (*6.2 interface: **Shift-F1**, **2**, **2**, **1** Screen Type*) chooses how many lines the classic screen has: 80x25, 80x43 or 80x50, and switches to the classic screen (choice 3 above) if another one was in use. (If you edit `settings.txt` by hand: `rows=43` only counts together with `screen_mode=classic`.) When you choose 43 or 50 lines, the window takes the shape of that screen, so the letters keep their natural proportions (they are not squeezed as on old graphics cards).
 
@@ -148,10 +152,10 @@ You can also load your own keyboard file (`.WPK`) in **Shift-F1**, **5** Keyboar
 Most function keys show a **menu line** at the bottom of the screen, for example Ctrl-F5:
 
 ```
-1 Dos Text; 2 Password; 3 Save As; 4 Comment; 5 Spreadsheet; 6 Revisions; 7 Document Info; 8 Link/Bookmark: 0
+1 DOS Text; 2 Password; 3 Save As; 4 Comment; 5 Spreadsheet; 6 Revisions; 7 Document Info; 8 Link/Bookmark: 0
 ```
 
-- Press the **number**, or the **highlighted letter** (the "mnemonic", shown in bold), to choose.
+- Press the **number**, or the **highlighted letter** (the "mnemonic"), to choose. As in 5.1, both are shown in bold (in the bold colour of your colour set), in the menu lines and in the full-screen menus; the lists of values at the bottom of a Setup or Format screen have letters too.
 - Press **Esc** (Cancel) to go back one step, or **0**, **Enter** or the **Space bar** to leave the menu.
 - As in 5.1, any other key that is not a choice of the menu leaves it too, and does nothing else: the Space bar, a letter, an arrow key, and the function key that opened the menu (press **Ctrl-F4** again to leave the Move menu, **Alt-F9** again to leave Graphics). A menu that was opened from another menu goes back to that one where 5.1 does: Shift-F5, 4 Outline and 6 Define go back to the Shift-F5 menu, the screens of Alt-F8 Styles back to the list of styles, the screens of Shift-F8 Format back to Format. The search prompt works the same way: **F2** or **Shift-F2** pressed again while nothing is typed leaves it, and the cursor stays where it was.
 - Where 5.1 gives such a key a task of its own, it keeps it: Space at the Para Num prompt (Shift-F5, 5) puts in an automatic paragraph number as Enter does; **Shift-F9** at the Field and Input prompts of Merge Codes puts the code in as Enter does, and Shift-F9 on the Merge Codes line opens the list of all merge codes (as 6 More); **Ctrl-F7** in a footnote or endnote puts the note's number in; **Alt-F9** on the Definition screen of a graphics box asks for another kind of box (Figure, Table Box, Text Box, User Box, Equation); at a prompt for a file name, Space before anything is typed leaves the prompt, and at *Input file to sort: (Screen)* it takes (Screen) as Enter does. At prompts where text is typed, Space is a space.
@@ -267,8 +271,11 @@ The Help menu of the menu bar (**Alt-=**, Help) also has **How Do I**, a list of
 **Ctrl-F1** (Shell) offers:
 
 1. **Go to Shell** — opens a Windows command prompt in the current folder. Type `EXIT` there to close it.
-2. **Shell Command** — runs one command and shows what it printed. Press any key to return to your document.
+2. **Save** (Clipboard) — puts the Block, or without a Block the whole document, on the clipboard of your system.
+3. **Append** (Clipboard) — puts it behind what the clipboard holds.
+4. **Retrieve** (Clipboard) — pastes the clipboard at the cursor.
+5. **DOS Command** — runs one command and shows what it printed. Press any key to return to your document.
 
-*6.2 interface: **Ctrl-F1**, **1** Go to Shell, **6** Shell Command.*
+These are the numbers WordPerfect 5.1 shows when it runs under its Shell, so macros written for it press the right choice. (Up to version 2.0.11 the command was 2, and Save, Append and Retrieve were 3, 4 and 5: a macro recorded here that uses this menu needs the new numbers.) With the extras hidden the menu is that of 5.1 without the Shell: **1** Go to Shell and **2** DOS Command, and **5** is DOS Command there too. There is one clipboard, that of your system; documents are not mailed from here.
 
-The menu has three more choices, from the Shell of WordPerfect 6 (hidden with the extras): **3** Save to Clipboard puts the Block, or without a Block the whole document, on the clipboard of your system; **4** Append to Clipboard puts it behind what the clipboard holds; **5** Retrieve Clipboard pastes at the cursor (the same numbers in the 6.2 Shell box). There is one clipboard, that of your system; documents are not mailed from here.
+*6.2 interface: **Ctrl-F1**, **1** Go to Shell, **3** Save to Clipboard, **4** Append to Clipboard, **5** Retrieve Clipboard, **6** Shell Command.*

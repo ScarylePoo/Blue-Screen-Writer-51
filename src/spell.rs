@@ -765,7 +765,12 @@ pub(crate) fn draw_doc(wp: &Wp, g: &mut Grid, n: usize, focus: usize, hl: &[usiz
 pub(crate) fn bottom(wp: &Wp, g: &mut Grid, text: &str) -> usize {
     let row = g.rows - 1;
     g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
-    g.text_mn(0, row, text, wp.theme.normal, wp.theme.bold)
+    // (a line of choices with their numbers bold; not a prompt or a message)
+    if text.contains("; ") {
+        g.text_menu(0, row, text, wp.theme.normal, wp.theme.bold)
+    } else {
+        g.text_mn(0, row, text, wp.theme.normal, wp.theme.bold)
+    }
 }
 
 pub(crate) fn truncate(s: &str, n: usize) -> String {
@@ -1456,9 +1461,12 @@ impl Screen for Spell {
                 if !show_list {
                     g.fill_row(rows - 2, 0, g.cols, ' ', st);
                     let name = l.shown();
-                    let t = format!("Language: {name}  (7 Change Language{})", if crate::dlg::extras() { "; G Grammar; S Setup; E Edit Sup." } else { "" });
-                    let t = self.msg.clone().unwrap_or(t);
-                    g.text(0, rows - 2, &t, st);
+                    let t = format!("Language: {name}  (7 Change Language{})", if crate::dlg::extras() { "; G ~Grammar; S ~Setup; E ~Edit Sup." } else { "" });
+                    // (a message may hold a file name with `~`)
+                    match &self.msg {
+                        Some(m) => g.text(0, rows - 2, m, st),
+                        None => g.text_menu(0, rows - 2, &t, st, th.bold),
+                    };
                 }
                 "Check: 1 ~Word; 2 ~Page; 3 ~Document; 4 ~New Sup. Dictionary; 5 ~Look Up; 6 ~Count: 0".into()
             }
@@ -1802,7 +1810,8 @@ impl Screen for Thes {
                             self.active -= 1;
                         }
                         self.fix_first();
-                        if self.cols.is_empty() {
+                        // (5.1 stays at the line of choices)
+                        if self.cols.is_empty() && crate::dlg::on() {
                             self.st = TSt::Ask(String::new());
                         }
                     }
@@ -1854,6 +1863,11 @@ impl Screen for Thes {
                 self.st = TSt::Main;
             }
             TSt::Ask(mut t) => match i {
+                // 5.1 (measured): Space, Enter, F7 or Cancel at the empty
+                // `Word:` brings the line of choices; there the same keys
+                // go back to the document.  (5.1 takes Space for Enter after
+                // a word too; the word lists here have entries of two words.)
+                Input::Char(' ') if t.is_empty() && !crate::dlg::on() => self.st = TSt::Main,
                 Input::Char(c) => {
                     t.push(*c);
                     self.st = TSt::Ask(t);
@@ -1864,18 +1878,19 @@ impl Screen for Thes {
                 }
                 Input::Func(Func::Enter) => {
                     if t.trim().is_empty() {
-                        if self.cols.is_empty() {
+                        if self.cols.is_empty() && crate::dlg::on() {
                             return Outcome::Close;
                         }
                         self.st = TSt::Main;
-                    } else if self.add(t.trim()) {
+                    } else if self.add(t.trim()) || !crate::dlg::on() {
+                        // (5.1: a word not found brings the choices as well)
                         self.st = TSt::Main;
                     } else {
                         self.st = TSt::Ask(String::new());
                     }
                 }
                 _ if is_quit(i) => {
-                    if self.cols.is_empty() {
+                    if self.cols.is_empty() && crate::dlg::on() {
                         return Outcome::Close;
                     }
                     self.st = TSt::Main;
@@ -1886,6 +1901,8 @@ impl Screen for Thes {
                 Input::Func(Func::Left | Func::Right | Func::Up | Func::Down | Func::PgUp | Func::PgDn | Func::WordLeft | Func::WordRight | Func::Home | Func::End | Func::ScreenUp | Func::ScreenDown) => {
                     wp.edit_input(i.clone());
                 }
+                // (5.1: a letter or Space does nothing there)
+                Input::Char(_) if !crate::dlg::on() => {}
                 _ => self.st = TSt::Main,
             },
         }
@@ -1958,11 +1975,11 @@ impl Screen for Thes {
             TSt::Ask(t) => format!("Word: {t}"),
             TSt::History(_) => self.draw_history51(wp, g),
             // (5 History is an extra)
-            _ if crate::dlg::extras() => self.msg.clone().unwrap_or_else(|| "1 Replace Word; 2 View Doc; 3 Look Up Word; 4 Clear Column; 5 History: 0".into()),
-            _ => self.msg.clone().unwrap_or_else(|| "1 Replace Word; 2 View Doc; 3 Look Up Word; 4 Clear Column: 0".into()),
+            _ if crate::dlg::extras() => "1 Replace Word; 2 View Doc; 3 Look Up Word; 4 Clear Column; 5 History: 0".into(),
+            _ => "1 Replace Word; 2 View Doc; 3 Look Up Word; 4 Clear Column: 0".into(),
         };
         let mut c = bottom(wp, g, &text);
-        if let (Some(m), TSt::Ask(_)) = (&self.msg, &self.st) {
+        if let (Some(m), TSt::Ask(_) | TSt::Main) = (&self.msg, &self.st) {
             g.fill_row(row - 1, 0, g.cols, ' ', st);
             g.text(0, row - 1, m, st);
         }

@@ -202,7 +202,7 @@ impl Screen for DocInfo {
 
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match i {
-            Input::Char('1') => Outcome::Push(Prompt::new("Price per standard line:", &wp.settings.ext.line_rate.clone(), |wp, s| {
+            Input::Char('1' | 'p' | 'P') => Outcome::Push(Prompt::new("Price per standard line:", &wp.settings.ext.line_rate.clone(), |wp, s| {
                 if let Some(s) = s {
                     let mut st = wp.settings.clone();
                     st.ext.line_rate = s.trim().to_string();
@@ -211,7 +211,7 @@ impl Screen for DocInfo {
                 }
                 None
             })),
-            Input::Char('2') => Outcome::Push(Prompt::new("Characters per standard line:", &wp.settings.ext.line_chars.to_string(), |wp, s| {
+            Input::Char('2' | 'c' | 'C') => Outcome::Push(Prompt::new("Characters per standard line:", &wp.settings.ext.line_chars.to_string(), |wp, s| {
                 if let Some(n) = s.and_then(|s| s.trim().parse::<u32>().ok()) {
                     let mut st = wp.settings.clone();
                     st.ext.line_chars = n.clamp(20, 200);
@@ -220,7 +220,7 @@ impl Screen for DocInfo {
                 }
                 None
             })),
-            Input::Char('3') => {
+            Input::Char('3' | 'y' | 'Y') => {
                 let t = self.as_text(wp);
                 match crate::clipboard::set_text(&t) {
                     Ok(()) => wp.flash("Figures copied to the clipboard"),
@@ -268,11 +268,11 @@ impl Screen for DocInfo {
             }
         }
         let fr = g.rows - 1;
-        let items = ["1 Price per Line", "2 Characters per Line", "3 Copy to Clipboard"];
+        let items = ["1 ~Price per Line", "2 ~Characters per Line", "3 Cop~y to Clipboard"];
         let mut c = 0;
         for (k, it) in items.iter().enumerate() {
             let c0 = c;
-            c = g.text(c, fr, it, st);
+            c = g.text_menu(c, fr, it, st, hi);
             wp.hit(fr, c0, c, crate::ui::HitAction::Input(Input::Char(char::from(b'1' + k as u8))));
             c = g.text(c, fr, "; ", st);
         }

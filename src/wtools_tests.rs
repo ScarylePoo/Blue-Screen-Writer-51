@@ -193,7 +193,7 @@ fn the_quickcorrect_box_keeps_its_choices_with_ok_only() {
     wp.input(Input::Func(F::Thesaurus));
     keys(&mut wp, "6");
     let s = screen(&wp);
-    for w in ["QuickCorrect", "1. [ ] Capitalize First Letter", "2. [X] Correct TWo IRregular CApitals", "4. (•) None", "7. [X] Turn on Smart Quotes", "9. [X] Replace Words as You Type", "L. Replacement Word List...", "OK", "Cancel"] {
+    for w in ["QuickCorrect", "1. [ ] Capitalize First Letter", "2. [X] Correct TWo IRregular CApitals", "4. (■) None", "7. [X] Turn on Single Quotes", "8. [X] Turn on Double Quotes", "R. [X] Replace Words as You Type", "Replacement Word List... F5", "OK", "Cancel"] {
         assert!(s.contains(w), "no {w}\n{s}");
     }
     keys(&mut wp, "1");

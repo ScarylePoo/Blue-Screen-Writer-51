@@ -426,6 +426,9 @@ pub struct Wp {
     /// Clickable areas of the last drawn screen.
     pub hits: std::cell::RefCell<Vec<Hit>>,
     drag_from: Option<usize>,
+    /// The cell of the last click in Reveal Codes and what stood there (the
+    /// codes are drawn anew around the cursor before a second click).
+    reveal_click: Option<(usize, usize, HitAction)>,
     /// Ctrl-F3, 1 Window: lines in the top (Doc 1) window when split.
     pub split: Option<usize>,
     /// Window, Tile / Cascade (6.x): 1 = every open document in a window
@@ -692,6 +695,7 @@ impl Wp {
             timers: Default::default(),
             hits: Default::default(),
             drag_from: None,
+            reveal_click: None,
             split: None,
             tile_mode: 0,
             last_key: None,
@@ -900,19 +904,24 @@ impl Wp {
     }
 
     /// A flashed message goes away by itself, as in 5.1: after about four
-    /// seconds, an error after seven, "* Not found *" after three (5.1
-    /// about two; issue 33 asked for two to four).  The window calls this
+    /// seconds, an error after seven, "* Not found *" after 14 ticks (0.77
+    /// seconds, measured on 5.1; issue 33), in the 6.2 interface after three
+    /// seconds (6.2 waits for a key there).  The window calls this
     /// on its timer tick (headless runs never do); true when the screen
     /// changed.
     pub fn expire_message(&mut self, now: std::time::Instant) -> bool {
         let Some((m, t)) = self.passing_message() else { return false };
-        let secs = message_secs(m);
-        if now.saturating_duration_since(*t) < std::time::Duration::from_secs(secs) {
+        if now.saturating_duration_since(*t) < message_time(m) {
             return false;
         }
         self.message = None;
         self.flashed = None;
         true
+    }
+
+    /// When the flashed message is to go (the window wakes for it).
+    pub fn message_due(&self) -> Option<std::time::Instant> {
+        self.passing_message().map(|(m, t)| *t + message_time(m))
     }
 
     pub fn push(&mut self, s: Box<dyn Screen>) {
@@ -1006,8 +1015,10 @@ impl Wp {
         // (Table Edit of 6.2 shows the table from the top of the screen)
         crate::tables::table62::hold_view(self);
         // keep the view in place after anything (a retrieved file, a closed
-        // screen, a font change…), not just after typing
-        if self.screens.is_empty() {
+        // screen, a font change…), not just after typing; the same in a
+        // footnote, header or other text open in its editor with no menu
+        // over it (Block, Shift-F3, 1 Uppercase showed only at the next key)
+        if self.screens.is_empty() || self.screens.last().is_some_and(|s| s.sub_edit().is_some()) {
             let rows = self.doc_rows();
             let cols = self.doc_cols() as i32;
             let e = self.ed();
@@ -2322,7 +2333,7 @@ impl Wp {
             return crate::move62::open(self); // (the boxes Move and Move Block of 6.2)
         }
         if self.ed_ref().block_anchor.is_some() {
-            let m = MenuLine::new(&["~Block", "~Tabular Column", "~Rectangle"], |wp, k| {
+            let m = MenuLine::new(&["~Block", "Tabular ~Column", "~Rectangle"], |wp, k| {
                 if k != 0 {
                     return crate::colmove::menu(wp, if k == 1 { crate::colmove::Shape::Column } else { crate::colmove::Shape::Rect });
                 }
@@ -2364,7 +2375,7 @@ impl Wp {
             // (5.1 marks the a of Page, measured)
             let m = MenuLine::new(&["~Sentence", "~Paragraph", "P~age", "~Retrieve"], |wp, k| {
                 if k == 3 {
-                    return Some(MenuLine::new(&["~Block", "~Tabular Column", "~Rectangle"], |wp, k| {
+                    return Some(MenuLine::new(&["~Block", "Tabular ~Column", "~Rectangle"], |wp, k| {
                         match k {
                             0 => {
                                 if let Some(c) = crate::carry::block_for(wp) {
@@ -3045,8 +3056,7 @@ impl Screen for Undelete {
         let row = g.rows - 1;
         g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
         let mut c = g.text(0, row, "Undelete: ", wp.theme.normal);
-        c = g.text(c, row, "1 ", wp.theme.normal);
-        c = g.text_mn(c, row, "~Restore; 2 ~Previous Deletion: ", wp.theme.normal, wp.theme.bold);
+        c = g.text_menu(c, row, "1 ~Restore; 2 ~Previous Deletion: ", wp.theme.normal, wp.theme.bold);
         g.text(c, row, "0", wp.theme.normal);
         g.cursor = Some((c, row));
     }
@@ -3218,6 +3228,11 @@ impl Wp {
         self.mouse_inner(kind, col, row);
         // (Table Edit of 6.2 keeps its own view of the table)
         crate::tables::table62::hold_view(self);
+        // (a choice clicked in a menu over a footnote or header changed
+        // its text: shown at once, as after a key)
+        if self.screens.last().is_some_and(|s| s.sub_edit().is_some()) {
+            self.ed().ensure_layout();
+        }
     }
 
     fn mouse_inner(&mut self, kind: MouseKind, col: usize, row: usize) {
@@ -3258,7 +3273,18 @@ impl Wp {
         if crate::gfxmouse::mouse(self, kind.simple(), col, row) {
             return;
         }
-        let hit = self.hits.borrow().iter().rev().find(|h| h.row == row && col >= h.c0 && col < h.c1).cloned();
+        let mut hit = self.hits.borrow().iter().rev().find(|h| h.row == row && col >= h.c0 && col < h.c1).cloned();
+        // Reveal Codes: a double-click is on what its first click was on
+        if matches!(kind, MouseKind::Down | MouseKind::Double) {
+            let before = self.reveal_click.take().filter(|c| kind == MouseKind::Double && (c.0, c.1) == (col, row));
+            if self.screens.is_empty() {
+                if let Some((.., action)) = before {
+                    hit = Some(Hit { row, c0: col, c1: col + 1, action });
+                } else if let Some(h) = hit.as_ref().filter(|h| matches!(h.action, HitAction::Cursor(_) | HitAction::Code(_))) {
+                    self.reveal_click = Some((col, row, h.action.clone()));
+                }
+            }
+        }
         match (kind, hit) {
             (MouseKind::Down | MouseKind::Double | MouseKind::Triple | MouseKind::Quad, Some(Hit { action: HitAction::Input(i), .. })) => {
                 if kind.simple() == MouseKind::Down {
@@ -3288,6 +3314,10 @@ impl Wp {
             }
             (_, Some(Hit { action: HitAction::Cursor(i), .. })) if self.screens.is_empty() => {
                 self.click_cursor(i, kind);
+            }
+            // Reveal Codes, a character shown with its number: the table of characters
+            (MouseKind::Double, Some(Hit { action: HitAction::Code(i), .. })) if self.screens.is_empty() && crate::charswap::takes(self, i) => {
+                crate::charswap::open(self, i);
             }
             (MouseKind::Double, Some(Hit { action: HitAction::Code(i), .. })) if self.screens.is_empty() => {
                 self.edit_code_at(i);
@@ -4129,7 +4159,8 @@ impl Wp {
                 let c0 = c;
                 c = g.text(c, top + r, &t.text, st);
                 if let Some(i) = t.idx {
-                    let code = matches!(e.doc.els.get(i), Some(El::Code(_)));
+                    // (what a double-click opens: a code, a character shown with its number)
+                    let code = matches!(e.doc.els.get(i), Some(El::Code(_))) || crate::charswap::takes(self, i);
                     self.hit(top + r, c0, c, if code { HitAction::Code(i) } else { HitAction::Cursor(i) });
                 }
             }
@@ -4284,13 +4315,14 @@ mod flash_tests {
     }
 }
 
-/// How many seconds a flashed message `m` stays on the screen.
-pub(crate) fn message_secs(m: &str) -> u64 {
-    if m.starts_with("ERROR") {
-        7
+/// How long a flashed message `m` stays on the screen.
+pub(crate) fn message_time(m: &str) -> std::time::Duration {
+    std::time::Duration::from_millis(if m.starts_with("ERROR") {
+        7000
     } else if m.starts_with("* Not found *") {
-        3
+        // (14 of the 18.2 ticks a second)
+        if crate::dlg::on() { 3000 } else { 770 }
     } else {
-        4
-    }
+        4000
+    })
 }

@@ -971,6 +971,8 @@ impl Screen for ColDefScreen {
                 };
             }
             Input::Func(Func::Cancel | Func::Esc) => return Outcome::Close,
+            // (5.1, measured: Alt-F7 or another key that is no choice as Space)
+            _ if crate::screens::leaves_51(i) => return self.input(wp, &Input::Char(' ')),
             _ => {}
         }
         Outcome::Keep
@@ -984,7 +986,7 @@ impl Screen for ColDefScreen {
         let items = [(2, '1', "~Type"), (4, '2', "~Number of Columns"), (6, '3', "~Distance Between Columns"), (8, '4', "~Margins")];
         let extra = [(9, 'B', "Column ~Borders")];
         for (row, key, label) in items.into_iter().chain(extra.into_iter().filter(|_| crate::dlg::extras() && self.cols.len() <= 12)) {
-            g.text(5, row, &format!("{key} - "), st);
+            g.text_key(5, row, key, st, hi);
             let end = g.text_mn(9, row, label, st, hi);
             wp.hit(row, 5, end.max(60), crate::ui::HitAction::Input(Input::Char(key)));
         }
@@ -1035,7 +1037,7 @@ impl Screen for ColDefScreen {
             let mut c = c;
             let opts: &[&str] = if crate::dlg::extras() { &["~Newspaper", "~Parallel", "Parallel with ~Block Protect", "B~alanced"] } else { &["~Newspaper", "~Parallel", "Parallel with ~Block Protect"] };
             for (n, o) in opts.iter().enumerate() {
-                c = g.text(c, fr, &format!("{} ", n + 1), st);
+                c = g.text(c, fr, &format!("{} ", n + 1), hi);
                 c = g.text_mn(c, fr, o, st, hi);
                 if n + 1 < opts.len() {
                     c = g.text(c, fr, "; ", st);

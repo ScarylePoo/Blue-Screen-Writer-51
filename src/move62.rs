@@ -191,6 +191,19 @@ pub fn handle_key(wp: &mut Wp, code: u16) -> bool {
     true
 }
 
+/// Edit, Select of the 6.2 menu bar: Block on over the sentence (0),
+/// paragraph (1) or page (2) at the cursor.
+pub fn select(wp: &mut Wp, k: usize) {
+    let e = wp.ed();
+    let (s, t) = match k {
+        0 => crate::ui::sentence_bounds(e),
+        1 => crate::ui::para_bounds(e),
+        _ => crate::ui::page_bounds(e),
+    };
+    e.block_anchor = Some(s);
+    e.cursor = t;
+}
+
 impl MoveBox {
     fn places(&self, wp: &Wp) -> Vec<Place> {
         if self.block {
@@ -228,14 +241,7 @@ impl MoveBox {
 
     /// Move: a choice of Select blocks the sentence, paragraph or page.
     fn choose(&mut self, wp: &mut Wp, k: usize) {
-        let e = wp.ed();
-        let (s, t) = match k {
-            0 => crate::ui::sentence_bounds(e),
-            1 => crate::ui::para_bounds(e),
-            _ => crate::ui::page_bounds(e),
-        };
-        e.block_anchor = Some(s);
-        e.cursor = t;
+        select(wp, k);
         (self.chosen, self.row, self.focus) = (Some(k), k, Place::Action);
     }
 

@@ -978,6 +978,9 @@ fn build(doc: &Document) -> Pieces {
     // counters and file names as the text they show (no fields here)
     let counted = crate::counters::as_text(doc, true);
     let doc = counted.as_ref().unwrap_or(doc);
+    // (notes behind a [Ftn Opt] in the text: its formatting in the note)
+    let noted = crate::notes::for_export(doc);
+    let doc = noted.as_ref().unwrap_or(doc);
     let baked = crate::tables::tblx::for_export(doc);
     let doc = &*baked;
     // paragraph numbers become lists: the styles that bring them as their

@@ -700,7 +700,7 @@ impl FmSetup {
             ("6 - Save as ~Defaults", String::new()),
         ];
         for (k, (label, value)) in rows.iter().enumerate() {
-            g.text_mn(5, 2 + 2 * k, label, st, hi);
+            g.text_menu(5, 2 + 2 * k, label, st, hi);
             g.text(42, 2 + 2 * k, value, st);
             wp.hit(2 + 2 * k, 5, g.cols, HitAction::Input(Input::Char((b'1' + k as u8) as char)));
         }
@@ -718,7 +718,7 @@ impl FmSetup {
         let mut c = g.text(0, row, if self.group == 1 { "" } else { "Display: " }, st);
         for (k, l) in labels.iter().enumerate() {
             let a = c;
-            c = g.text_mn(c, row, &format!("{} {l}", k + 1), st, hi);
+            c = g.text_menu(c, row, &format!("{} {l}", k + 1), st, hi);
             wp.hit(row, a, c, HitAction::Input(Input::Char((b'1' + k as u8) as char)));
             c = g.text(c, row, if k + 1 < labels.len() { "; " } else { ": " }, st);
         }
@@ -894,12 +894,12 @@ impl Look {
         }
         let row = g.rows - 1;
         if self.more.showing {
-            let c = g.text_mn(0, row, "Look Doc Summ: 1 ~Next; 2 ~Prev; 3 ~Look at Text; 4 Pr~int Summ; 5 ~Save to File: ", st, wp.theme.bold);
+            let c = g.text_menu(0, row, "Look Doc Summ: 1 ~Next; 2 ~Prev; 3 ~Look at Text; 4 Pr~int Summ; 5 ~Save to File: ", st, wp.theme.bold);
             g.text(c, row, "0", st);
         } else {
             let p = self.more.pic.as_ref().unwrap();
             let dims = p.dims.map(|(w, h, _)| format!(" {w} x {h}")).unwrap_or_default();
-            let c = g.text(0, row, "Look: 1 Next Doc; 2 Prev Doc: 0", st);
+            let c = g.text_menu(0, row, "Look: 1 ~Next Doc; 2 ~Prev Doc: 0", st, wp.theme.bold);
             let t = format!("{}{dims}", p.kind);
             if c + t.len() + 2 < g.cols {
                 g.text(g.cols - t.len() - 1, row, &t, st);
@@ -915,7 +915,7 @@ impl Look {
         }
         let (row, st) = (g.rows - 1, wp.theme.normal);
         g.fill_row(row, 0, g.cols, ' ', st);
-        let c = g.text_mn(0, row, "Look: 1 Next Doc; 2 Prev Doc; 3 Look at ~Summary: ", st, wp.theme.bold);
+        let c = g.text_menu(0, row, "Look: 1 ~Next Doc; 2 ~Prev Doc; 3 Look at ~Summary: ", st, wp.theme.bold);
         g.text(c, row, "0", st);
     }
 

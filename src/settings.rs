@@ -83,6 +83,15 @@ pub struct Settings {
     /// Character cell height in pixels in "fit" mode (0 = automatic: as
     /// large as possible while a whole page fits).
     pub zoom_px: u32,
+    /// The window was made larger (or, a fixed screen, smaller) for letters
+    /// of this height by Screen Size, Larger or Smaller text: it opens that
+    /// size (0: the usual size).
+    pub window_text: u32,
+    /// The window keeps its proportions while it is resized with the mouse.
+    pub keep_proportions: bool,
+    /// The font of the text screen: a family installed on the system or a
+    /// font file (empty: the built-in one).
+    pub screen_font: String,
     /// Room between the text and the window's edge, in pixels for letters
     /// 18 pixels high (it grows with the letters); 0: none.
     pub window_margin: u32,
@@ -156,6 +165,8 @@ pub struct Settings {
     pub print_graphically: bool,
     pub print_collate: bool,
     pub preview_bar: bool,
+    /// View Document / Print Preview: the view it was left in (`preview::Mode`).
+    pub preview_view: String,
     /// Document Summary Setup, and the author and typist typed last.
     pub summary: crate::summary62::Setup,
     /// Display characters, Cursor Speed, double-click interval, Delimited Text Options.
@@ -210,6 +221,9 @@ impl Default for Settings {
             screen_mode: "fit".into(),
             interface: "51".into(),
             zoom_px: 0,
+            window_text: 0,
+            keep_proportions: false,
+            screen_font: String::new(),
             window_margin: 4,
             window_start: "normal".into(),
             screen_view: "text".into(),
@@ -245,6 +259,7 @@ impl Default for Settings {
             print_graphically: false,
             print_collate: true,
             preview_bar: true,
+            preview_view: "full".into(),
             summary: Default::default(),
             env: Default::default(),
             speller: Default::default(),
@@ -257,7 +272,17 @@ impl Default for Settings {
 /// Set by `--config <dir>` (portable installs, tests).
 pub static CONFIG_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+#[cfg(test)]
+thread_local! {
+    /// A settings folder of one test's own, not the one all tests share.
+    pub static TEST_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 pub fn config_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Some(p) = TEST_DIR.with(|d| d.borrow().clone()) {
+        return p;
+    }
     if let Some(p) = CONFIG_OVERRIDE.get() {
         return p.clone();
     }
@@ -355,6 +380,10 @@ impl Settings {
 
     pub fn load() -> Settings {
         match std::fs::read_to_string(Self::path()) {
+            // (tests at the same time share one file: each starts in Full Page)
+            #[cfg(test)]
+            Ok(text) => Settings { preview_view: "full".into(), ..Self::parse(&text) },
+            #[cfg(not(test))]
             Ok(text) => Self::parse(&text),
             Err(_) => Settings::default(),
         }
@@ -415,6 +444,9 @@ impl Settings {
                 "screen_mode" => s.screen_mode = v.to_string(),
                 "interface" => s.interface = if v == "62" { "62".into() } else { "51".into() },
                 "zoom_px" => s.zoom_px = v.parse().unwrap_or(0),
+                "window_text" => s.window_text = v.parse().unwrap_or(0).min(crate::setup::MAX_ZOOM_PX),
+                "keep_proportions" => s.keep_proportions = v == "yes",
+                "screen_font" => s.screen_font = v.trim().to_string(),
                 "window_margin" => s.window_margin = v.parse().unwrap_or(4).min(MAX_MARGIN),
                 "window_start" => s.window_start = (if v == "maximized" || v == "full" { v } else { "normal" }).into(),
                 "screen_view" => s.screen_view = if matches!(v, "page" | "graphics") { v.to_string() } else { "text".into() },
@@ -451,6 +483,7 @@ impl Settings {
                 "print_graphically" => s.print_graphically = v == "yes",
                 "print_collate" => s.print_collate = v == "yes",
                 "preview_bar" => s.preview_bar = v == "yes",
+                "preview_view" => s.preview_view = v.to_string(),
                 k => {
                     if !s.env.load_kv(k, v) && !s.font.load_kv(k, v) && !s.bars.load_kv(k, v) && !s.speller.load_kv(k, v) && !s.summary.load_kv(k, v) && !s.custom.load_kv(k, v) && !s.grammar.load_kv(k, v) {
                         s.ext.load_kv(k, v);
@@ -539,6 +572,9 @@ impl Settings {
         t.push_str(&format!("screen_mode={}\n", self.screen_mode));
         t.push_str(&format!("interface={interface}\n"));
         t.push_str(&format!("zoom_px={}\n", self.zoom_px));
+        t.push_str(&format!("window_text={}\n", self.window_text));
+        t.push_str(&format!("keep_proportions={}\n", yes(self.keep_proportions)));
+        t.push_str(&format!("screen_font={}\n", self.screen_font));
         t.push_str(&format!("window_margin={}\n", self.window_margin));
         t.push_str(&format!("window_start={}\n", self.window_start));
         t.push_str(&format!("screen_view={}\n", self.screen_view));
@@ -582,6 +618,7 @@ impl Settings {
         t.push_str(&format!("print_graphically={}\n", yes(self.print_graphically)));
         t.push_str(&format!("print_collate={}\n", yes(self.print_collate)));
         t.push_str(&format!("preview_bar={}\n", yes(self.preview_bar)));
+        t.push_str(&format!("preview_view={}\n", self.preview_view));
         t.push_str(&self.custom.save_kv());
         t.push_str(&self.bars.save_kv());
         t

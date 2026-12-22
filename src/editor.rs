@@ -1197,7 +1197,11 @@ impl Editor {
                 _ => break,
             }
         }
-        if self.doc.attrs_at(self.cursor).has(a) {
+        // (a note that starts with the attribute on, behind
+        // `[BOLD][Ftn Opt][bold]`: on until a code of the note says
+        // otherwise; 5.1 puts `[bold]…[BOLD]` in there, measured, FAb1)
+        let from_start = self.doc.nest_start.contains(&El::Code(Code::AttrOn(a))) && !self.doc.els[..self.cursor.min(self.doc.els.len())].iter().any(|e| matches!(e.code().and_then(|c| c.attr()), Some((x, _)) if x == a));
+        if self.doc.attrs_at(self.cursor).has(a) || from_start {
             // inside attributed text: insert an off/on pair
             self.snapshot();
             self.doc.els.insert(self.cursor, El::Code(Code::AttrOff(a)));

@@ -1008,7 +1008,7 @@ pub fn quicklist(back: Option<Box<dyn Screen>>, ctx: PathBuf) -> Box<dyn Screen>
 const FINDER_MENU: &str = "1 ~Search; 2 ~Create; 3 ~Edit; 4 ~Update; 5 Re~generate; 6 ~Delete: ";
 /// (5.1 interface: 7 is the search screen, which the 6.2 interface opens first)
 const FINDER_MENU_51: &str = "1 ~Search; 2 ~Create; 3 ~Edit; 4 ~Update; 5 Re~generate; 6 ~Delete; 7 ~Find Files: ";
-const QUICK_MENU: &str = "1 ~Select; 2 ~Create; 3 ~Edit; 4 ~Delete; 5 ~Use as Pattern; ~N Name Search: ";
+const QUICK_MENU: &str = "1 ~Select; 2 ~Create; 3 ~Edit; 4 ~Delete; 5 ~Use as Pattern; N ~Name Search: ";
 
 impl Pick {
     fn new(kind: Kind, back: Option<Box<dyn Screen>>, ctx: PathBuf) -> Pick {
@@ -1266,7 +1266,7 @@ fn edit_menu(def: Def, back: Option<Box<dyn Screen>>, ctx: PathBuf) -> Box<dyn S
             .keep_text()),
         }
     })
-    .prefix(&format!("Index {}: ", d2.name.replace('~', "-")));
+    .prefix(&format!("Index {}: ", d2.name));
     m.on_cancel = Some(Box::new(move |_wp: &mut Wp| {
         let back = back2.borrow_mut().take();
         Some(Pick::new(Kind::Finder, back, ctx2).named(&d2.name).with_msg("After a change: 4 Update"))
@@ -1405,7 +1405,7 @@ impl Screen for Pick {
             g.cursor = Some((c, menu_row));
             return;
         }
-        let c = g.text_mn(x, menu_row, menu, st, hi);
+        let c = g.text_menu(x, menu_row, menu, st, hi);
         let mut hx = x;
         for part in menu.trim_end_matches(": ").split("; ") {
             let pw = crate::dlg::width(part);

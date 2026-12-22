@@ -198,14 +198,14 @@ The switch holds **for that session only**. Nothing of it is written to the sett
 How to make the two icons:
 
 - **Windows:** make two shortcuts to `bsw51.exe` (right-click, **Show more options**, **Send to**, **Desktop (create shortcut)**). Right-click one, choose **Properties**, and at the end of **Target** add a space and `--like 62`. Name it as you like.
-- **Linux:** two launchers, one with `--like 62` after the program name.
+- **Linux:** `./install.sh --with-62` makes a second menu entry, *Blue Screen Writer 51 (6.2 interface)*, with its own icon, and the command `bsw62` (see [Installing on Linux](Installation-and-Starting#installing-on-linux)). By hand: two launchers, one with `--like 62` after the program name.
 - **macOS:** a copy of the app whose name ends in **62**, for example *Blue Screen Writer 62*, starts like 6.2 by itself. On every system a copy of the program file named `bsw62` does the same. A `--like` switch, if given, wins over the name.
 
 There is an icon with **62** on it for the second one:
 
 - **Windows:** in the shortcut's **Properties**, click **Change Icon…**. The program file has two icons; pick the one with 62. (`bsw62.ico` in the program folder is the same icon.)
 - **macOS:** right-click the app, **Show Package Contents**, open *Contents → Resources* and open `bsw62.icns` in Preview. Press ⌘A and ⌘C. Then select your 62 copy in the Finder, press ⌘I (Get Info), click the small icon at the top left of the Info window and press ⌘V. The Dock shows the usual icon while the program runs.
-- **Linux:** `bsw62.png` in the program folder, for the `Icon=` line of the second launcher.
+- **Linux:** `install.sh --with-62` uses it by itself. By hand: `bsw62.png` in the program folder, for the `Icon=` line of the second launcher.
 
 Documents you open by double click go to the copy that is registered with your system (see [Installation and Starting](Installation-and-Starting)); a second copy or shortcut does not change that.
 

@@ -2140,7 +2140,7 @@ impl TableEdit {
                 // (the block ends with the menu; the cell settings work on it)
                 let from = self.block.take();
                 wp.ed().block_anchor = None;
-                return Outcome::Push(MenuLine::new(&["~Cell", "C~olumn", "~Row Height"], move |_wp, scope| {
+                return Outcome::Push(MenuLine::new(&["~Cell", crate::dlg::by_ui("Co~lumn", "C~olumn"), "~Row Height"], move |_wp, scope| {
                     if scope == 2 {
                         return Some(tblui::row_height51(from));
                     }
@@ -2150,7 +2150,7 @@ impl TableEdit {
                     let extras = crate::dlg::extras();
                     let items: &[&str] = match (scope, extras) {
                         (_, false) => &["~Left", "~Center", "~Right", "~Full", "~Attributes"],
-                        (0, _) => &["~Left", "~Center", "~Right", "~Full", "~Number Type", "Loc~k", "~Ignore When Calculating", "~Vertical Alignment", "~Attributes"],
+                        (0, _) => &["~Left", "~Center", "~Right", "~Full", crate::dlg::by_ui("Number ~Type", "~Number Type"), "Loc~k", "~Ignore When Calculating", "~Vertical Alignment", "~Attributes"],
                         _ => &["~Left", "~Center", "~Right", "~Full", "~Number Type", "~Attributes", "~Decimal Align", "Decimal ~Position", "Fi~xed Width"],
                     };
                     Some(MenuLine::new(items, move |wp, k| match k {
@@ -2201,7 +2201,7 @@ impl TableEdit {
                     };
                     if k == 7 {
                         // (behind them: a fill with colours, a pattern or a gradient)
-                        let items: &[&str] = if boxes { &["~On", "O~ff", "~Gray Shading (% of black)", "~Fill Style..."] } else { &["~On", "O~ff", "~Fill Style..."] };
+                        let items: &[&str] = if boxes { &["~On", "O~ff", "~Gray Shading (% of black)", "~Fill Style..."] } else { &["~On", "O~ff", "Fill ~Style..."] };
                         return Some(MenuLine::new(items, move |wp, on| {
                             if on == if boxes { 3 } else { 2 } {
                                 let cur = tblx::cur_info(wp).and_then(|(n, r, c)| n.look(r, c).fill).unwrap_or(crate::linefill::Fill::gray(cur_opt(wp).gray));
@@ -2304,7 +2304,7 @@ impl TableEdit {
             if status_row + 2 >= rows {
                 g.text(g.cols.saturating_sub(addr.len() + 1), rows - 2, &addr, st);
             }
-            let c = g.text_mn(0, rows - 1, "1 ~Size; 2 ~Format; 3 ~Lines; 4 ~Header; 5 ~Math; 6 ~Options; 7 ~Join; 8 S~plit: ", st, wp.theme.bold);
+            let c = g.text_menu(0, rows - 1, "1 ~Size; 2 ~Format; 3 ~Lines; 4 ~Header; 5 ~Math; 6 ~Options; 7 ~Join; 8 S~plit: ", st, wp.theme.bold);
             g.text(c, rows - 1, "0", st);
         }
     }

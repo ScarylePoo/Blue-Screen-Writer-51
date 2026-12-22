@@ -143,7 +143,7 @@ pub fn convert_to_text(wp: &mut Wp) {
 
 /// Ctrl-F5, 4: `Comment: 1 Create; 2 Edit; 3 Convert to Text: 0`.
 pub fn menu() -> Box<dyn Screen> {
-    MenuLine::new(&["~Create", "~Edit", "Con~vert to Text"], |wp, k| {
+    MenuLine::new(&["~Create", "~Edit", crate::dlg::by_ui("Convert to ~Text", "Con~vert to Text")], |wp, k| {
         match k {
             0 => create(wp),
             1 => edit(wp),

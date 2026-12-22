@@ -444,8 +444,8 @@ impl Screen for KeyboardList {
         }
         let r = g.rows - 1;
         let hi = wp.mnemonic_style();
-        g.text_mn(0, r - 1, "1 ~Select; 2 ~Delete; 3 ~Rename; 4 ~Create; 5 Cop~y; 6 ~Original;", st, hi);
-        let c = g.text_mn(0, r, "7 ~Edit; 8 ~Map; ~A Alternate (built in); ~N Name search: ", st, hi);
+        g.text_menu(0, r - 1, "1 ~Select; 2 ~Delete; 3 ~Rename; 4 ~Create; 5 Cop~y; 6 ~Original;", st, hi);
+        let c = g.text_menu(0, r, "7 ~Edit; 8 ~Map; A ~Alternate (built in); N ~Name search: ", st, hi);
         g.text(c, r, "1", st);
         g.cursor = Some((c, r));
     }
@@ -807,7 +807,7 @@ impl Screen for KbEdit {
         }
         let r = g.rows - 1;
         let hi = wp.mnemonic_style();
-        let c = g.text_mn(0, r, "1 ~Action; 2 ~Dscrptn; 3 ~Original; 4 ~Create; 5 ~Move; Macro: 6 ~Save; 7 ~Retrieve: ", st, hi);
+        let c = g.text_menu(0, r, "1 ~Action; 2 ~Dscrptn; 3 ~Original; 4 ~Create; 5 ~Move; Macro: 6 ~Save; 7 ~Retrieve: ", st, hi);
         g.text(c, r, "0", st);
         g.cursor = Some((c, r));
     }
@@ -1058,7 +1058,7 @@ impl Screen for KbMap {
         }
         let r = g.rows - 1;
         let mh = wp.mnemonic_style();
-        let c = g.text_mn(0, r, "1 ~Key; 2 ~Macro; 3 ~Description; 4 ~Original; 5 ~Compose: ", st, mh);
+        let c = g.text_menu(0, r, "1 ~Key; 2 ~Macro; 3 ~Description; 4 ~Original; 5 ~Compose: ", st, mh);
         g.text(c, r, "0", st);
         g.cursor = Some((c, r));
     }

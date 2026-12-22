@@ -202,7 +202,7 @@ fn menu_boxes_have_the_numbers_of_6_2() {
     keys(&mut wp, "note");
     wp.input(Input::Func(F::Exit));
     assert!(has(&wp, |c| matches!(c, Code::Note { kind: crate::doc::NoteKind::End, .. })), "{}", codes(&wp));
-    shows(F::DateOutline, "", &["Date", "1. Insert Date Text", "2. Insert Date Code", "3. Date Format...", "O. Outline", "P. Para Num", "D. Define"]);
+    shows(F::DateOutline, "", &["Date", "1. Insert Date Text", "2. Insert Date Code", "3. Date Format...", "OK", "Cancel"]);
     let wp = open(true, F::DateOutline, "2");
     assert!(has(&wp, |c| matches!(c, Code::DateCode(_))), "{}", codes(&wp));
     let wp = open(true, F::DateOutline, "o1");
@@ -316,7 +316,7 @@ fn the_5_1_menus_keep_their_numbers() {
     look(F::MarkText, "", &["1 Cross-Ref; 2 Subdoc; 3 Index; 4 ToA Short Form; 5 Define; 6 Generate;", "8 Bookmark/Link: 0"]);
     look(F::MarkText, "6", &["Mark Text: Generate", "5 - Generate Tables"]);
     look(F::MergeSort, "", &["1 Merge; 2 Sort; 3 Convert Old Merge Codes: 0"]);
-    look(F::Shell, "", &["1 Go to Shell; 2 Shell Command; 3 Save to Clipboard; 4 Append to Clipboard;", "5 Retrieve Clipboard: 0"]);
+    look(F::Shell, "", &["1 Go to Shell; Clipboard: 2 Save; 3 Append; 4 Retrieve; 5 DOS Command: 0"]);
     look(F::Print, "", &["Print", "4 - Control Printer", "5 - Multiple Pages", "6 - View Document"]);
     // and they still do what they did
     let wp = open(false, F::DateOutline, "41");
@@ -1013,7 +1013,7 @@ fn zoom_goes_down_to_the_smallest_letters() {
     let lines: Vec<&str> = s.lines().collect();
     let top = lines.iter().position(|l| l.contains("Zoom (Screen Size) ═")).unwrap();
     let first = lines.iter().position(|l| l.contains("1. Automatic")).unwrap();
-    let last = lines.iter().position(|l| l.contains("6. Smallest text")).unwrap();
+    let last = lines.iter().position(|l| l.contains("7. Keep proportions")).unwrap();
     assert_eq!((first, lines[last + 2].contains('╚')), (top + 2, true), "{s}");
     keys(&mut wp, "6");
     assert_eq!((wp.settings.zoom_px, wp.settings.screen_mode.as_str()), (crate::setup::MIN_ZOOM_PX, "fit"));

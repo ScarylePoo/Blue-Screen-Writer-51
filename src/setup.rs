@@ -174,6 +174,7 @@ pub(crate) fn display() -> Box<dyn Screen> {
 pub(crate) fn text_mode62() -> Box<dyn Screen> {
     let mut items = pick(display_items(), &[('3', '1', "Screen ~Type"), ('2', 'F', "Screen ~Font Attributes"), ('D', 'B', "~Bold on Screen")]);
     items.insert(1, item('2', "~Color Schemes...", |wp| vec![crate::schemes::name_in_use(&wp.settings)], Edit::Sub(Rc::new(|_| crate::schemes::open_list()))));
+    items.insert(2, item('3', "Scree~n Font...", |wp| vec![crate::screenfont::name_shown(&wp.settings.screen_font)], Edit::Sub(Rc::new(|wp| crate::screenfont::list(wp)))));
     Form::new("Text Mode Screen Type/Colors", items)
 }
 
@@ -207,12 +208,12 @@ pub(crate) fn screen_setup62() -> Box<dyn Screen> {
                     let cur = if wp.settings.page_zoom == 0 { 100 } else { wp.settings.page_zoom };
                     wp.push(crate::screens::Prompt::new("Zoom in percent:", &cur.to_string(), |wp, s| {
                         if let Some(n) = s.and_then(|s| s.trim().trim_end_matches('%').parse::<u32>().ok()).filter(|&n| n > 0) {
-                            crate::pagemode::set_zoom(wp, n);
+                            page_zoom(wp, n);
                         }
                         None
                     }));
                 }
-                2 => crate::pagemode::set_zoom(wp, 0),
+                2 => page_zoom(wp, 0),
                 _ => wp.flash("Only Page Width or a percentage: Page Mode and Graphics Mode show the page that way"),
             }),
         ),
@@ -389,7 +390,17 @@ fn display_items() -> Vec<Item> {
             '2',
             "~Screen Font Attributes",
             |wp| vec![if wp.settings.typographic { "Real bold/italic/underline".into() } else { "Colours only (DOS)".into() }],
-            Edit::Choice(vec!["Real bold/italic/underline", "Colours only"], Rc::new(|wp, k| set(wp, |s| s.typographic = k == 0))),
+            Edit::Choice(
+                // (not in 5.1 or 6.2: the font itself)
+                if crate::dlg::extras() { vec!["Real bold/italic/underline", "Colours only", "Screen ~Font..."] } else { vec!["Real bold/italic/underline", "Colours only"] },
+                Rc::new(|wp, k| match k {
+                    2 => {
+                        let s = crate::screenfont::list(wp);
+                        wp.push(s);
+                    }
+                    _ => set(wp, |s| s.typographic = k == 0),
+                }),
+            ),
         ),
         // not in 5.1 or 6.2: bold by its colour (as on the DOS screen) or also in heavy letters
         item(
@@ -407,7 +418,8 @@ fn display_items() -> Vec<Item> {
                     s.rows = [25, 43, 50][k];
                     // the choice only shows on the fixed text screen
                     s.screen_mode = "classic".into();
-                })
+                });
+                crate::winsize::leave_ss(wp);
             })),
         ),
         item('4', "~Menu Options", |_| vec![], Edit::Sub(Rc::new(|_| menu_options()))),
@@ -447,7 +459,9 @@ fn display_items() -> Vec<Item> {
             '5',
             "Screen Si~ze",
             |wp| {
-                vec![if wp.settings.screen_mode == "classic" {
+                vec![if let Some((rows, cols)) = wp.screen_size {
+                    format!("{cols}x{rows} (/ss switch)")
+                } else if wp.settings.screen_mode == "classic" {
                     "Classic 80 columns (magnified)".into()
                 } else if wp.settings.screen_mode == "page" {
                     "Grow with window — whole page".into()
@@ -458,35 +472,33 @@ fn display_items() -> Vec<Item> {
                 }]
             },
             Edit::Choice(
-                vec!["Automatic (large letters)", "Whole page", "Classic 80 columns", "Larger text", "Smaller text", "Smallest text"],
+                vec!["Automatic (large letters)", "Whole page", "Classic 80 columns", "Larger text", "Smaller text", "Smallest text", "Keep ~proportions..."],
                 Rc::new(|wp, k| {
-                    // (from the letters as they are now on the screen)
-                    let now = |s: &crate::settings::Settings| if s.zoom_px > 0 { s.zoom_px } else { crate::help_topics::cell_height().map_or(18, |h| h as u32) };
+                    use crate::winsize::{Step, step};
+                    match k {
+                        // (from the letters as they are now on the screen; the window
+                        // grows when they have no room in it)
+                        3 => return step(wp, Step::Larger, true),
+                        4 => return step(wp, Step::Smaller, true),
+                        // as small as the screen draws letters (and as a
+                        // window made small with the mouse shows them)
+                        5 => return step(wp, Step::Smallest, true),
+                        6 => return keep_proportions(wp),
+                        _ => {}
+                    }
                     set(wp, |s| match k {
                         0 => {
                             s.screen_mode = "fit".into();
                             s.zoom_px = 0;
+                            s.window_text = 0;
                         }
                         1 => {
                             s.screen_mode = "page".into();
                             s.zoom_px = 0;
                         }
-                        2 => s.screen_mode = "classic".into(),
-                        3 => {
-                            s.zoom_px = (now(s) + 4).clamp(MIN_ZOOM_PX, MAX_ZOOM_PX);
-                            s.screen_mode = "fit".into();
-                        }
-                        4 => {
-                            s.zoom_px = now(s).saturating_sub(4).clamp(MIN_ZOOM_PX, MAX_ZOOM_PX);
-                            s.screen_mode = "fit".into();
-                        }
-                        // as small as the screen draws letters (and as a
-                        // window made small with the mouse shows them)
-                        _ => {
-                            s.zoom_px = MIN_ZOOM_PX;
-                            s.screen_mode = "fit".into();
-                        }
-                    })
+                        _ => s.screen_mode = "classic".into(),
+                    });
+                    crate::winsize::leave_ss(wp);
                 }),
             ),
         ),
@@ -532,6 +544,23 @@ fn display_items() -> Vec<Item> {
             Edit::Choice(WINDOW_START.iter().map(|w| w.0).collect(), Rc::new(|wp, k| set(wp, |s| s.window_start = WINDOW_START[k].1.into()))),
         ),
     ]
+}
+
+/// Screen Size, Keep proportions: not in 5.1 or 6.2.
+fn keep_proportions(wp: &mut Wp) {
+    let now = wp.settings.keep_proportions;
+    wp.push(crate::screens::YesNo::new("Keep the proportions of the window when it is resized?", now, |wp, y| {
+        set(wp, |s| s.keep_proportions = y);
+        None
+    }));
+}
+
+/// Screen Setup, Zoom: it counts for the pages of Page Mode and Graphics Mode.
+fn page_zoom(wp: &mut Wp, percent: u32) {
+    crate::pagemode::set_zoom(wp, percent);
+    if !crate::pagemode::active(wp) {
+        wp.flash("NOTE: This zoom shows in Page Mode and Graphics Mode (here: Display, Zoom)");
+    }
 }
 
 /// The smallest and the largest letters of Zoom (cell height in pixels):
@@ -647,7 +676,7 @@ pub(crate) fn environment_extras() -> Box<dyn Screen> {
 /// hyphenation prompt comes up, when a search finds nothing.
 pub(crate) fn beep_options() -> Box<dyn Screen> {
     let row = |key, label, k: usize| item(key, label, move |wp| vec![yn(wp.settings.beep[k])], Edit::YesNo(Rc::new(move |wp, y| set(wp, |s| s.beep[k] = y))));
-    let items = vec![row('1', "Beep on ~Error", 0), row('2', "Beep on ~Hyphenation", 1), row('3', "Beep on ~Search Failure", 2)];
+    let items = vec![row('1', "Beep on ~Error", 0), row('2', crate::dlg::by_ui("Beep on H~yphenation", "Beep on ~Hyphenation"), 1), row('3', "Beep on ~Search Failure", 2)];
     Form::new(if crate::dlg::on() { "Beep Options" } else { "Setup: Beep Options" }, items)
 }
 
@@ -761,7 +790,7 @@ fn initial_settings() -> Box<dyn Screen> {
         ),
         item(
             '5',
-            "~Initial Codes",
+            crate::dlg::by_ui("Initial ~Codes", "~Initial Codes"),
             |wp| vec![format!("{} code(s)", wp.settings.initial_code_els().len())],
             Edit::Sub(Rc::new(|wp| crate::subedit::as_screen(wp, edit_initial_codes))),
         ),
@@ -870,9 +899,19 @@ pub(crate) fn locations() -> Box<dyn Screen> {
         sub_at(8, sub('9', "~QuickFinder Files...", || crate::qfbox::locations_box("QuickFinder Files")), &mut items);
         sub_at(10, off('R', "WP.D~RS File and *.WFW Files:"), &mut items);
         sub_at(11, off('F', "Graphics ~Fonts Data Files..."), &mut items);
-        return crate::fmtbox62::ok_cancel_settings(Form::new("Location of Files", items));
+        return directories("Location of Files", items, &['1', '7', 'T'], None);
     }
     Form::new("Setup: Location of Files", items)
+}
+
+/// A box of 6.2 where directories are typed (the first line of the items
+/// `keys`): Directory Tree F8 and QuickList F6, OK and Cancel, the values
+/// at column `col`.
+fn directories(title: &str, items: Vec<Item>, keys: &[char], col: Option<usize>) -> Box<dyn Screen> {
+    let mut f = Form::new(title, items);
+    f.dirs = keys.iter().map(|&k| (k, 0)).collect();
+    f.value_col62 = col;
+    crate::fmtbox62::ok_cancel_settings(f)
 }
 
 fn locations_items() -> Vec<Item> {
@@ -1005,14 +1044,15 @@ fn macro_paths() -> Box<dyn Screen> {
             })
         }))
     };
-    Form::new("Macros/Keyboards/Button Bar", vec![item('1', "~Personal Path:", at(0), put(0)), item('2', "~Shared Path:", at(1), put(1))])
+    let items = vec![item('1', "~Personal Path:", at(0), put(0)), item('2', "~Shared Path:", at(1), put(1))];
+    directories("Macros/Keyboards/Button Bar", items, &['1', '2'], Some(28))
 }
 
 /// Location of Files, 3 (6.2: the folders of the Speller and the
 /// Thesaurus): here the LanguageTool the grammar checking uses, and its port.
 fn writing_tools_paths() -> Box<dyn Screen> {
     let Some(it) = pick(locations_items(), &[('G', '1', "~Grammar Checker (LanguageTool):")]).pop() else { unreachable!() };
-    Form::new("Writing Tools", vec![it])
+    directories("Writing Tools", vec![it], &['1'], Some(38))
 }
 
 /// Location of Files, 5 (6.2): the folder of the styles, the personal
@@ -1025,7 +1065,7 @@ fn style_paths() -> Box<dyn Screen> {
             it.labels.push("Shared Library Filename:");
         }
     }
-    Form::new("Style Files", items)
+    directories("Style Files", items, &['1'], Some(33))
 }
 
 // ------------------------------------------------------ keyboard layouts
@@ -1054,7 +1094,7 @@ fn menu_options() -> Box<dyn Screen> {
     let items = vec![
         item(
             '1',
-            "Menu ~Letter Display",
+            crate::dlg::by_ui("~Menu Letter Display", "Menu ~Letter Display"),
             |wp| {
                 let k = LETTERS.iter().position(|l| *l == wp.settings.menu_letters).unwrap_or(0);
                 vec![["Bold", "Underline", "Reverse", "Normal"][k].into()]
@@ -1070,7 +1110,7 @@ fn menu_options() -> Box<dyn Screen> {
         alt_menu_item('4', "~Alt Key Selects Pull-Down Menu"),
         item(
             '8',
-            "Menu ~Bar Remains Visible",
+            crate::dlg::by_ui("Menu Bar Remains ~Visible", "Menu ~Bar Remains Visible"),
             |wp| vec![yn(wp.settings.menu_bar_visible)],
             Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.menu_bar_visible = y))),
         ),

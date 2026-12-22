@@ -24,7 +24,7 @@ pub fn font_menu(wp: &mut Wp) {
     let items: &[&str] = if block {
         &["~Size", "~Appearance", "~Hidden Text"]
     } else {
-        &["~Size", "~Appearance", "~Normal", "~Base Font", "Print ~Color", "~Other"]
+        &["~Size", "~Appearance", "~Normal", "Base ~Font", "Print ~Color", "~Other"]
     };
     wp.push(MenuLine::new(items, move |wp, k| match k {
         0 => Some(size_menu()),
@@ -54,7 +54,7 @@ pub(crate) fn apply_attr(wp: &mut Wp, a: Attr) {
 
 fn size_menu() -> Box<dyn Screen> {
     let mut m = MenuLine::new(
-        &["Sup~rscpt", "~Subscpt", "~Fine", "S~mall", "~Large", "~Vry Large", "~Ext Large"],
+        &["Su~prscpt", "Su~bscpt", "~Fine", "~Small", "~Large", "~Vry Large", "~Ext Large"],
         |wp, k| {
             let a = [Attr::Superscript, Attr::Subscript, Attr::Fine, Attr::Small, Attr::Large, Attr::VeryLarge, Attr::ExtraLarge][k];
             apply_attr(wp, a);
@@ -67,7 +67,7 @@ fn size_menu() -> Box<dyn Screen> {
 
 fn appearance_menu() -> Box<dyn Screen> {
     MenuLine::new(
-        &["~Bold", "~Undln", "~Dbl Und", "~Italc", "~Outln", "Shado~w", "Sm ~Cap", "~Redln", "~Stkout"],
+        &["~Bold", "~Undln", "~Dbl Und", "~Italc", "~Outln", "Sh~adw", "Sm ~Cap", "~Redln", "~Stkout"],
         |wp, k| {
             let a = [
                 Attr::Bold,
@@ -195,13 +195,20 @@ pub struct Form {
     /// leaving as Space (the screens of this program's own that put their
     /// settings in when they are left: a stray key would put them in).
     pub strays_kept: bool,
+    /// The 6.x box: the values that are directories (item, line of it).
+    /// With any the box has the buttons `Directory Tree... F8` and
+    /// `QuickList... F6`, as 6.2's boxes under Location of Files.
+    pub dirs: Vec<(char, usize)>,
+    /// These two buttons were drawn (a narrow screen has no room for
+    /// them): only then they are places of the focus.
+    dirs_drawn: std::cell::Cell<bool>,
 }
 
 impl Form {
     pub fn new(title: &str, items: Vec<Item>) -> Box<Form> {
         // Setup, Display: the 5.1 menus without the choices from 6.x
         let items: Vec<Item> = items.into_iter().filter(|it| !crate::dlg::hidden(title, it.key)).collect();
-        Box::new(Form { title: title.into(), items, editing: None, caret: None, choice: None, footer: "Selection: 0".into(), value_col: 44, headings: false, focus: usize::MAX, choice_focus: 0, cancel: None, inline: Vec::new(), open: None, inline_edit: None, spin: Vec::new(), inline_typed: false, checks: Vec::new(), buttons: Vec::new(), cancelled: false, value_col62: None, strays_kept: false })
+        Box::new(Form { title: title.into(), items, editing: None, caret: None, choice: None, footer: "Selection: 0".into(), value_col: 44, headings: false, focus: usize::MAX, choice_focus: 0, cancel: None, inline: Vec::new(), open: None, inline_edit: None, spin: Vec::new(), inline_typed: false, checks: Vec::new(), buttons: Vec::new(), cancelled: false, value_col62: None, strays_kept: false, dirs: Vec::new(), dirs_drawn: std::cell::Cell::new(true) })
     }
 }
 
@@ -210,6 +217,24 @@ impl Form {
     /// click on the button)?
     pub fn cancelled(&self) -> bool {
         self.cancelled
+    }
+
+    /// The item a key (in lower case) takes: its number or letter, else the
+    /// mnemonic: the letter after `~`, or the first letter of a label
+    /// without one.
+    fn item_for(&self, lc: char) -> Option<usize> {
+        self.items.iter().position(|it| it.key.to_ascii_lowercase() == lc).or_else(|| {
+            self.items.iter().position(|it| {
+                it.labels
+                    .first()
+                    .and_then(|l| match l.split_once('~') {
+                        Some((_, rest)) => rest.chars().next(),
+                        None => l.chars().find(|c| c.is_alphabetic()),
+                    })
+                    .map(|c| c.to_ascii_lowercase())
+                    == Some(lc)
+            })
+        })
     }
 
     /// The 6.x box: would values typed for item `k` change nothing?  They
@@ -247,6 +272,48 @@ impl Form {
         self.editing.is_some() || self.choice.is_some() || self.inline_edit.is_some()
     }
 
+    /// The directory F8 and F6 are for: the one being typed, else that of
+    /// the item with the focus, else the first; typing in it starts.
+    fn dir_field(&mut self, wp: &mut Wp) -> Option<(usize, usize)> {
+        if let Some((k, s, _, _)) = &self.editing {
+            return Some((*k, *s)).filter(|&(k, s)| self.dirs.contains(&(self.items[k].key, s)));
+        }
+        let key = self.items.get(self.focus).map(|it| it.key);
+        let &(key, s) = self.dirs.iter().find(|d| Some(d.0) == key).or(self.dirs.first())?;
+        let k = self.items.iter().position(|it| it.key == key)?;
+        self.choose(wp, k);
+        let (_, at, _, _) = self.editing.as_mut()?;
+        *at = s;
+        Some((k, s))
+    }
+
+    /// F8 (`tree`) or F6 in a box with directories: what is chosen there
+    /// comes back with `take_file`.
+    fn pick_dir(&mut self, wp: &mut Wp, tree: bool) -> Outcome {
+        let Some((_, s)) = self.dir_field(wp) else { return Outcome::Keep };
+        let typed = self.editing.as_ref().map(|e| e.2[s].clone()).unwrap_or_default();
+        let dir = crate::setup::typed_dir(wp, &typed).filter(|p| p.is_dir()).unwrap_or_else(|| wp.cwd.clone());
+        if !tree {
+            return Outcome::Push(crate::quickfinder::quicklist(None, dir));
+        }
+        Outcome::Push(crate::dirtree::open(
+            &dir,
+            Box::new(|wp, pick| {
+                match pick {
+                    crate::dirtree::Pick::Cancel => {}
+                    crate::dirtree::Pick::Select(d) => _ = crate::fileprompt::give(wp, &d.display().to_string(), true),
+                    crate::dirtree::Pick::Pattern(d) => _ = crate::fileprompt::give(wp, &d.display().to_string(), false),
+                }
+                Outcome::Close
+            }),
+        ))
+    }
+
+    /// The focus is on OK or Close.
+    fn on_ok(&self) -> bool {
+        self.focus >= self.items.len() && ![CANCEL_FOCUS, TREE_FOCUS, QUICK_FOCUS].contains(&self.focus)
+    }
+
     /// The step of the spinner of item `k`, if it has one.
     fn spin_of(&self, k: usize) -> Option<f64> {
         self.spin.iter().find(|s| s.0 == self.items[k].key).map(|s| s.1)
@@ -274,6 +341,46 @@ const SPIN_HIT: usize = 1 << 19;
 pub fn choice_by_letter(opts: &[&str], c: char) -> Option<usize> {
     let lc = c.to_ascii_lowercase();
     opts.iter().position(|o| crate::dlg::mnemonic(o) == Some(lc)).or_else(|| opts.iter().position(|o| o.chars().find(|&ch| ch != '~').map(|f| f.to_ascii_lowercase()) == Some(lc)))
+}
+
+/// The options of a choice on the bottom line of the 5.1 interface, each
+/// with `~` before the letter that takes it: its first letter, the letter
+/// marked in it, or the first one still free (first letters of words, then
+/// any; none in a word that starts with a digit, as `80x25`, and none where
+/// `~` stands before a sign that is no letter, `~2-inch Line`).
+pub fn choice_letters(opts: &[&str]) -> Vec<String> {
+    let plain: Vec<Vec<char>> = opts.iter().map(|o| o.chars().filter(|&c| c != '~').collect()).collect();
+    let marked: Vec<Option<usize>> = opts.iter().map(|o| o.chars().position(|c| c == '~')).collect();
+    let mut at: Vec<Option<usize>> = vec![None; opts.len()];
+    let mut taken: Vec<char> = Vec::new();
+    for pass in 0..3 {
+        for (k, p) in plain.iter().enumerate() {
+            if at[k].is_some() {
+                continue;
+            }
+            // (is the word around place `n` one that starts with a letter?)
+            let word = |n: usize| (0..=n).rev().take_while(|&i| p[i].is_alphanumeric()).last().is_some_and(|i| p[i].is_alphabetic());
+            let places: Vec<usize> = match pass {
+                0 => Some(0).filter(|_| marked[k].is_none_or(|m| m == 0)).into_iter().collect(),
+                1 => marked[k].into_iter().collect(),
+                _ if marked[k].is_some_and(|m| p.get(m).is_some_and(|c| !c.is_alphabetic())) => Vec::new(),
+                _ => (0..p.len()).filter(|&n| n == 0 || !p[n - 1].is_alphanumeric()).chain(0..p.len()).filter(|&n| word(n)).collect(),
+            };
+            let free = |n: &usize| p.get(*n).is_some_and(|c| c.is_alphabetic() && !taken.contains(&c.to_ascii_lowercase()));
+            if let Some(n) = places.into_iter().find(free) {
+                taken.push(p[n].to_ascii_lowercase());
+                at[k] = Some(n);
+            }
+        }
+    }
+    plain.iter().zip(at).map(|(p, a)| p.iter().enumerate().flat_map(|(n, &c)| (a == Some(n)).then_some('~').into_iter().chain([c])).collect()).collect()
+}
+
+/// The option a letter takes in the 5.1 interface (`choice_letters`; else
+/// the first one that starts with it).
+pub fn choice_51(opts: &[&str], c: char) -> Option<usize> {
+    let lc = c.to_ascii_lowercase();
+    choice_letters(opts).iter().position(|o| crate::dlg::mnemonic(o) == Some(lc)).or_else(|| opts.iter().position(|o| o.trim_start_matches('~').to_ascii_lowercase().starts_with(lc)))
 }
 
 /// The 6.x numbering of a menu: `pairs` gives old key → new key; items
@@ -348,7 +455,7 @@ impl Form {
         let vw = full.min(max_w.saturating_sub(lw + 6 + gap));
         let w = (lw + vw + 5 + gap).max(dlg::width(&self.title) + 8).max(24).min(max_w.max(24));
         // (values where 6.2 has them: the box as wide as 6.2's)
-        let col62 = self.value_col62.filter(|&c| !tight && c + vw + 5 <= max_w);
+        let col62 = self.value_col62.filter(|&c| (!tight && c + vw + 5 <= max_w) || (!self.dirs.is_empty() && c + 20 <= max_w));
         let w = col62.map_or(w, |c| (c + vw + 5).max(lw + 4).max(dlg::width(&self.title) + 8).min(max_w.max(24)));
         // (6.2: a blank line above and below the items, and between them
         // when the box has room for it)
@@ -358,6 +465,8 @@ impl Form {
         // items move in by two columns, the box grows by four)
         let groups = sp.frame_lines(&self.title, &keys);
         let ind = if groups.is_empty() { 0 } else { 2 };
+        // (room for the two buttons of directories, as wide as 6.2's boxes)
+        let w = if self.dirs.is_empty() { w } else { w.max(74).min(max_w) };
         let w = (w + 2 * ind).min(g.cols);
         let h = sp.height().min(g.rows.saturating_sub(1)).max(4);
         let (x, y) = dlg::place(g, w, h);
@@ -424,12 +533,22 @@ impl Form {
         let by = y + h - 2;
         if self.cancel.is_some() {
             // OK and Cancel (the focus on OK, where Enter takes it)
-            dlg::ok_cancel(wp, g, x, w, by, self.focus >= self.items.len() && self.focus != CANCEL_FOCUS, self.focus == CANCEL_FOCUS, Input::Func(crate::keys::Func::Exit));
+            dlg::ok_cancel(wp, g, x, w, by, self.on_ok(), self.focus == CANCEL_FOCUS, Input::Func(crate::keys::Func::Exit));
         } else {
             dlg::button(wp, g, x + w - 10, by, "Close", self.focus >= self.items.len(), Input::Func(crate::keys::Func::Exit));
         }
         if let Some(f) = self.draw_buttons(wp, g, x, by, true) {
             focus_at = Some(f);
+        }
+        self.dirs_drawn.set(w >= 66);
+        if !self.dirs.is_empty() && w >= 66 {
+            let mut bx = x + 2;
+            for (l, key, at) in [("Directory Tree... F8", Func::Underline, TREE_FOCUS), ("QuickList... F6", Func::Bold, QUICK_FOCUS)] {
+                if self.focus == at {
+                    focus_at = Some((bx + 1, by));
+                }
+                bx = crate::fileprompt::key_button_focus(wp, g, bx, by, l, Some(Input::Func(key)), self.focus == at) + 2;
+            }
         }
         g.cursor = cursor.or(focus_at).or(Some((x + w - 9, by)));
         self.draw_choice(wp, g, &under);
@@ -520,7 +639,11 @@ impl Form {
             }
             let c0 = g.text(x, r, if on == Some(n) { "(■) " } else { "( ) " }, dlg::BOX);
             let lit = if is_open { n == self.choice_focus } else { self.focus == k && self.open.is_none() && on.map_or(n == 0, |a| a == n) };
-            dlg::label(g, c0, r, o, lit);
+            if lit || is_open {
+                dlg::label(g, c0, r, o, lit);
+            } else {
+                g.text_mn(c0, r, o, dlg::BOX, dlg::BOX);
+            }
             if lit {
                 focus = Some((x + 1, r));
             }
@@ -686,7 +809,7 @@ impl Form {
                 Part::Frame(t, _) => dlg::group(g, px, py, p.w, p.h, t),
                 Part::Group(c, t, subs) => {
                     let Some(k) = find(c) else { continue };
-                    dlg::group(g, px, py, p.w, p.h, &numbered(c, t));
+                    dlg::group(g, px, py, p.w, p.h, &numbered(c, &dlg::marked(t, self.items[k].labels[0])));
                     if k == self.focus && open.is_none() {
                         dlg::label(g, px + 5, py, t, true);
                         focus_at = Some((px + 5, py));
@@ -785,7 +908,7 @@ impl Form {
                     let Some(k) = radio(c) else { continue };
                     let Edit::Choice(opts, _) = &self.items[k].edit else { continue };
                     radios.push(c);
-                    dlg::group(g, px, py, p.w, p.h, &numbered(c, t));
+                    dlg::group(g, px, py, p.w, p.h, &numbered(c, &dlg::marked(t, self.items[k].labels[0])));
                     let on = self.radio_at(wp, k);
                     // (the list open on it: its bar on the choice with the focus)
                     let is_open = self.choice == Some(k);
@@ -799,7 +922,8 @@ impl Form {
                         let x0 = if two { px + 5 + (n / rows.max(1)) * cw } else { px + 6 - usize::from(self.title == "Screen Setup") };
                         let c0 = g.text(x0, r, if on == Some(n) { "(■) " } else { "( ) " }, dlg::BOX);
                         let lit = if is_open { n == self.choice_focus } else { self.focus == k && open.is_none() && on.map_or(n == 0, |a| a == n) };
-                        let e = dlg::label(g, c0, r, o, lit);
+                        // (6.2 marks the letters of the choices while they are open)
+                        let e = if lit || is_open { dlg::label(g, c0, r, o, lit) } else { g.text_mn(c0, r, o, dlg::BOX, dlg::BOX) };
                         if lit {
                             focus_at = Some((x0 + 1, r));
                         }
@@ -1026,6 +1150,9 @@ fn char_byte(s: &str, k: usize) -> usize {
 
 /// `Form::focus` on the Cancel button (of a box with OK and Cancel).
 const CANCEL_FOCUS: usize = usize::MAX - 1;
+/// The focus on Directory Tree and QuickList (`Form::dirs`).
+const QUICK_FOCUS: usize = usize::MAX - 2;
+const TREE_FOCUS: usize = usize::MAX - 3;
 
 impl Form {
     /// The 6.x box: move the focus to the next item that does something
@@ -1033,6 +1160,9 @@ impl Form {
     fn move_focus(&mut self, fwd: bool) {
         // (an item a box in bands does not show takes no focus)
         let mut places: Vec<usize> = (0..self.items.len()).filter(|&k| !matches!(self.items[k].edit, Edit::None) && (crate::dlg::shows(&self.title, self.items[k].key) || self.buttons.iter().any(|b| b.0 == self.items[k].key))).collect();
+        if !self.dirs.is_empty() && self.dirs_drawn.get() {
+            places.extend([TREE_FOCUS, QUICK_FOCUS]);
+        }
         places.push(usize::MAX);
         // (OK and Cancel: Cancel after OK)
         if self.cancel.is_some() {
@@ -1143,6 +1273,28 @@ impl Screen for Form {
         crate::dlg::on()
     }
 
+    fn takes_file(&self) -> bool {
+        crate::dlg::on() && !self.dirs.is_empty()
+    }
+    /// A directory chosen in the tree or in QuickList (of a file: its
+    /// directory): Select takes it, Use as Pattern puts it into the field.
+    fn take_file(&mut self, wp: &mut Wp, path: &str, select: bool) -> Outcome {
+        let p = crate::filelist::normalize(&wp.resolve_path(path));
+        let p = if p.is_file() { p.parent().map(|d| d.to_path_buf()).unwrap_or(p) } else { crate::filelist::split_pattern(&p).0 };
+        let Some((_, s, bufs, fresh)) = &mut self.editing else { return Outcome::Keep };
+        bufs[*s] = p.display().to_string();
+        *fresh = false;
+        self.caret = None;
+        // (one that is not there stays in the field)
+        if select && p.is_dir() {
+            self.input(wp, &Input::Func(Func::Enter));
+            if self.editing.is_none() {
+                self.focus = usize::MAX;
+            }
+        }
+        Outcome::Keep
+    }
+
     /// A click on a radio button of the 6.x box (`draw_bands`): that choice.
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, _double: bool) -> Outcome {
         // (a button of the bottom row: what is typed is kept, then the button)
@@ -1237,8 +1389,7 @@ impl Screen for Form {
                         self.choice = None;
                     }
                     Input::Char(c) => {
-                        let lc = c.to_ascii_lowercase();
-                        let found = if crate::dlg::on() { choice_by_letter(opts, *c) } else { opts.iter().position(|o| o.to_ascii_lowercase().starts_with(lc)) };
+                        let found = if crate::dlg::on() { choice_by_letter(opts, *c) } else { choice_51(opts, *c) };
                         if let Some(k) = found {
                             let f = f.clone();
                             f(wp, k);
@@ -1250,6 +1401,16 @@ impl Screen for Form {
                 }
             }
             return Outcome::Keep;
+        }
+        // (6.2, directories: F8 and F6, or their buttons)
+        if crate::dlg::on() && !self.dirs.is_empty() {
+            let press = matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) && self.editing.is_none();
+            if *i == Input::Func(Func::Underline) || press && self.focus == TREE_FOCUS {
+                return self.pick_dir(wp, true);
+            }
+            if *i == Input::Func(Func::Bold) || press && self.focus == QUICK_FOCUS {
+                return self.pick_dir(wp, false);
+            }
         }
         // (a spinner being typed: Up and Down one step more or less)
         if let Some((k, _, _, _)) = &self.editing {
@@ -1473,21 +1634,7 @@ impl Screen for Form {
             }
             Input::Char(c) => {
                 let lc = c.to_ascii_lowercase();
-                let idx = self.items.iter().position(|it| it.key.to_ascii_lowercase() == lc).or_else(|| {
-                    // mnemonic: the highlighted letter (after '~'), or the
-                    // first letter of a label without one
-                    self.items.iter().position(|it| {
-                        it.labels
-                            .first()
-                            .and_then(|l| match l.split_once('~') {
-                                Some((_, rest)) => rest.chars().next(),
-                                None => l.chars().find(|c| c.is_alphabetic()),
-                            })
-                            .map(|c| c.to_ascii_lowercase())
-                            == Some(lc)
-                    })
-                });
-                match idx {
+                match self.item_for(lc) {
                     Some(k) => self.choose(wp, k),
                     // (5.1: a key that is no choice goes back as Space)
                     None if !self.strays_kept && crate::screens::leaves_51(i) => Outcome::Close,
@@ -1549,8 +1696,14 @@ impl Screen for Form {
             let vals = (it.value)(wp);
             for (s, label) in it.labels.iter().enumerate() {
                 if s == 0 {
-                    g.text(5, row, &format!("{} - ", it.key), st);
+                    g.text_key(5, row, it.key, st, hi);
+                    // (a label without a marked letter: its first one, when it takes the item)
+                    let first = label.chars().position(|c| c.is_alphabetic()).filter(|_| !label.contains('~'));
+                    let first = first.filter(|&n| label.chars().nth(n).is_some_and(|c| self.item_for(c.to_ascii_lowercase()) == Some(k)));
                     let end = g.text_mn(9, row, label, st, hi);
+                    if let Some(n) = first {
+                        g.text(9 + n, row, &label.chars().skip(n).take(1).collect::<String>(), hi);
+                    }
                     wp.hit(row, 5, end.max(60), crate::ui::HitAction::Input(Input::Char(it.key)));
                 } else {
                     g.text_mn(9, row, label, st, hi);
@@ -1602,15 +1755,14 @@ impl Screen for Form {
                 let mut row = if total > g.cols && fr > 0 { fr - 1 } else { fr };
                 g.fill_row(row, 0, g.cols, ' ', st);
                 let mut c = 0;
-                for (n, o) in opts.iter().enumerate() {
-                    if c + len(&o) + 3 > g.cols && row < fr {
+                for (n, o) in choice_letters(opts).iter().enumerate() {
+                    if c + len(&o.as_str()) + 3 > g.cols && row < fr {
                         row += 1;
                         g.fill_row(row, 0, g.cols, ' ', st);
                         c = 0;
                     }
-                    c = g.text(c, row, &format!("{} ", n + 1), st);
-                    // (a `~` marks the letter of the 6.2 box; the 5.1 line has numbers only)
-                    c = g.text(c, row, &o.replace('~', ""), st);
+                    c = g.text(c, row, &format!("{} ", n + 1), hi);
+                    c = g.text_mn(c, row, o, st, hi);
                     if n + 1 < opts.len() {
                         c = g.text(c, row, "; ", st);
                     }
@@ -1626,7 +1778,7 @@ impl Screen for Form {
                 c = g.text(0, (fr + 1 + k).saturating_sub(n), l, st);
             }
             // (an error, as a path that is not there, on the bottom line as 5.1 has it)
-            if let Some(m) = wp.message.as_deref().filter(|m| m.starts_with("ERROR")) {
+            if let Some(m) = wp.message.as_deref().filter(|m| m.starts_with("ERROR") || m.starts_with("NOTE: ")) {
                 g.fill_row(fr, 0, g.cols, ' ', st);
                 c = g.text(0, fr, m, st) + 1;
             }
@@ -1739,7 +1891,7 @@ impl Screen for FormatOverview {
         ];
         let mut row = 2;
         for (k, name, subs) in groups {
-            g.text(5, row, &format!("{k} - "), st);
+            g.text_key(5, row, k, st, hi);
             let end = g.text_mn(9, row, name, st, hi);
             wp.hit(row, 5, end.max(40), crate::ui::HitAction::Input(Input::Char(k.chars().next().unwrap())));
             row += 1;
@@ -1765,7 +1917,7 @@ impl Screen for FormatOverview {
         let xr = row.min(fr.saturating_sub(1));
         // (the two choices from 6.x, unless Setup hides them)
         for (col, key, name) in [(5, 'M', "~Make It Fit"), (39, 'Q', "~QuickFormat")].into_iter().filter(|_| crate::dlg::extras()) {
-            g.text(col, xr, &format!("{key} - "), st);
+            g.text_key(col, xr, key, st, hi);
             let end = g.text_mn(col + 4, xr, name, st, hi);
             wp.hit(xr, col, end, crate::ui::HitAction::Input(Input::Char(key)));
         }
@@ -1799,11 +1951,11 @@ pub(crate) fn summary_form() -> Box<dyn Screen> {
         })),
     };
     let items = vec![
-        field('1', "~Descriptive Name", |s| &s.descriptive_name, |s, v| s.descriptive_name = v),
+        field('1', crate::dlg::by_ui("Descriptive ~Name", "~Descriptive Name"), |s| &s.descriptive_name, |s, v| s.descriptive_name = v),
         field('2', "~Subject/Account", |s| &s.subject, |s, v| s.subject = v),
-        field('3', "~Author", |s| &s.author, |s, v| s.author = v),
-        field('4', "~Typist", |s| &s.typist, |s, v| s.typist = v),
-        field('5', "~Comments", |s| &s.comments, |s, v| s.comments = v),
+        field('3', crate::dlg::by_ui("Au~thor", "~Author"), |s| &s.author, |s, v| s.author = v),
+        field('4', crate::dlg::by_ui("Typ~ist", "~Typist"), |s| &s.typist, |s, v| s.typist = v),
+        field('5', crate::dlg::by_ui("Co~mments", "~Comments"), |s| &s.comments, |s, v| s.comments = v),
     ];
     Form::new("Document Summary", items)
 }
@@ -1875,60 +2027,62 @@ pub fn format_date_of(fmt: &str, german: bool, (y, mo, d, h, mi, wd): (i64, u32,
 }
 
 pub fn date_menu(wp: &mut Wp) {
+    if crate::dlg::on() {
+        wp.push(crate::datebox62::open());
+        return;
+    }
     wp.push(date_menu_line());
 }
 
-/// The menu of Shift-F5 (5.1: Outline, Define and Date Format come back
-/// to it).
+/// The prompt for the date format of the 6.x interface.
+pub fn date_format_prompt(wp: &Wp) -> Box<dyn Screen> {
+    let cur = wp.date_format();
+    Prompt::new("Date Format:", &cur, |wp, s| {
+        if let Some(s) = s {
+            wp.set_date_format(&s);
+        }
+        None
+    }).keep_text()
+}
+
+/// Choice `k` of Shift-F5: 0 Date Text, 1 Date Code, 2 Date Format,
+/// 3 Outline, 4 Para Num, 5 Define.
+pub fn date_choice(wp: &mut Wp, k: usize) -> Option<Box<dyn Screen>> {
+    match k {
+        0 => {
+            let s = format_date(&wp.date_format(), crate::fmtmenu::german_dates(wp));
+            for c in s.chars() {
+                wp.ed().insert_char(c);
+            }
+            wp.after_edit();
+            None
+        }
+        1 => {
+            let f = wp.date_format();
+            wp.ed().insert_code(Code::DateCode(f));
+            wp.after_edit();
+            None
+        }
+        // 5.1: the screen of the date format characters
+        2 if !crate::dlg::on() => Some(crate::datefmt51::screen(wp)),
+        2 => Some(date_format_prompt(wp)),
+        // (5.1: a key that is no choice of Outline goes back to this menu)
+        3 => {
+            let mut m = crate::styles_ui::outline_menu_line();
+            if !crate::dlg::on() {
+                m.on_cancel = Some(Box::new(|_| Some(date_menu_line() as Box<dyn Screen>)));
+            }
+            Some(m as Box<dyn Screen>)
+        }
+        4 => Some(crate::styles_ui::para_num_prompt()),
+        _ => Some(crate::styles_ui::define_screen_51(wp)),
+    }
+}
+
+/// The menu of Shift-F5 in the 5.1 interface (Outline, Define and Date
+/// Format come back to it).
 pub fn date_menu_line() -> Box<MenuLine> {
-    // 6.x: the Date box has 1 to 3; what it has on Ctrl-F5 (Outline) keeps a letter
-    let items: [&str; 6] = if crate::dlg::on() {
-        ["Insert Date ~Text", "Insert Date ~Code", "Date ~Format...", "~Outline", "~Para Num", "~Define"]
-    } else {
-        ["Date ~Text", "Date ~Code", "Date ~Format", "~Outline", "~Para Num", "~Define"]
-    };
-    MenuLine::new(
-        &items,
-        |wp, k| match k {
-            0 => {
-                let s = format_date(&wp.date_format(), crate::fmtmenu::german_dates(wp));
-                for c in s.chars() {
-                    wp.ed().insert_char(c);
-                }
-                wp.after_edit();
-                None
-            }
-            1 => {
-                let f = wp.date_format();
-                wp.ed().insert_code(Code::DateCode(f));
-                wp.after_edit();
-                None
-            }
-            // 5.1: the screen of the date format characters
-            2 if !crate::dlg::on() => Some(crate::datefmt51::screen(wp)),
-            2 => {
-                let cur = wp.date_format();
-                Some(Prompt::new("Date Format:", &cur, |wp, s| {
-                    if let Some(s) = s {
-                        wp.set_date_format(&s);
-                    }
-                    None
-                }).keep_text() as Box<dyn Screen>)
-            }
-            // (5.1: a key that is no choice of Outline goes back to this menu)
-            3 => {
-                let mut m = crate::styles_ui::outline_menu_line();
-                if !crate::dlg::on() {
-                    m.on_cancel = Some(Box::new(|_| Some(date_menu_line() as Box<dyn Screen>)));
-                }
-                Some(m as Box<dyn Screen>)
-            }
-            4 => Some(crate::styles_ui::para_num_prompt()),
-            _ => Some(crate::styles_ui::define_screen_51(wp)),
-        },
-    )
-    .title62("Date")
-    .keys62("123   ")
+    MenuLine::new(&["Date ~Text", "Date ~Code", "Date ~Format", "~Outline", "~Para Num", "~Define"], date_choice)
 }
 
 /// Alt-F1 in the 6.x interface: the Writing Tools box (5.1: the Thesaurus).
@@ -2179,13 +2333,13 @@ pub fn text_in_out(wp: &mut Wp) {
 }
 
 fn text_in_out_menu() -> Box<dyn Screen> {
-    MenuLine::new(&["~Dos Text", "~Password", "Save ~As", "~Comment", "~Spreadsheet", "~Revisions", "Document ~Info", "~Link/Bookmark"], |wp, k| match k {
+    MenuLine::new(&[crate::dlg::by_ui("DOS ~Text", "~Dos Text"), "~Password", "Save ~As", "~Comment", "~Spreadsheet", "~Revisions", "Document ~Info", "~Link/Bookmark"], |wp, k| match k {
         5 => {
             crate::revisions::open(wp);
             None
         }
         1 => Some(crate::password::menu()),
-        0 => Some(MenuLine::new(&["~Save", "~Retrieve (CR/LF to [HRt])", "Retrieve (CR/LF to [SRt] in HZone)"], |wp, k| {
+        0 => Some(MenuLine::new(&["~Save", "~Retrieve (CR/LF to [HRt])", "R~etrieve (CR/LF to [SRt] in HZone)"], |wp, k| {
             if k == 0 {
                 let label = wp.doc_label();
                 let label = std::path::Path::new(&label).with_extension("txt").display().to_string();

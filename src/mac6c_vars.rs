@@ -558,7 +558,7 @@ pub const VARS: &[(&str, SV)] = &[
     ("Framed", |wp| n(wp.tile_mode != 0)),
     ("QuickCorrect", |wp| n(wp.settings.ext.autocorrect)),
     ("DoubleSmartQuote", |wp| n(wp.settings.ext.smart_quotes)),
-    ("SingleSmartQuote", |wp| n(wp.settings.ext.smart_quotes)),
+    ("SingleSmartQuote", |wp| n(wp.settings.ext.qc.single_on(wp.settings.ext.smart_quotes))),
     // ---- the environment
     ("Units", |wp| s(&wp.settings.unit_entry.to_string())),
     // (one less than the number of columns and lines: the count starts at 0)

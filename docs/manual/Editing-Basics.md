@@ -398,7 +398,7 @@ With the Ctrl-letter keys of 6.2 switched on (Work Like row **C**), Ctrl-V is Pa
 | Interface | Keys |
 |---|---|
 | 5.1 | **Ctrl-V**, **Ctrl-V** (Compose pressed twice) |
-| 6.2 | **Ctrl-V** or **Ctrl-2** (once), or **Font**, **Characters...** |
+| 6.2 | **Ctrl-V** or **Ctrl-2** (once; **Ctrl-W** with the Ctrl-letter keys of 6.2), or **Font**, **Characters...** |
 
 A table of all WordPerfect characters, set by set, for when you do not know the two keys of a character. After the WordPerfect sets the list goes on with Unicode blocks (not in 6.2): Latin-1 Supplement, Latin Extended-A and -B, Latin Extended Additional (Ṣ, Ṯ and the other letters with dots and lines below), Greek, Cyrillic, Armenian, Hebrew, Arabic, punctuation, currency, arrows, mathematical operators, box drawing, shapes, dingbats, Hiragana, Katakana and more: 31 blocks in all.
 
@@ -408,7 +408,14 @@ A table of all WordPerfect characters, set by set, for when you do not know the 
 
 The box opens where it was left last, until the program ends. In a Unicode block, places that Unicode leaves unassigned are blank and insert nothing. A combining accent is shown on a dotted circle (◌́); it goes on the letter before it in the text. A character the screen font cannot draw is shown as the font draws it elsewhere, often as an empty box; it is still the right character, and Word shows it.
 
-In the 6.2 interface the box opens with the cursor in Number: two characters or a number typed there work as at `Key =`, and **Tab** goes to the table. The QuickMenu has the same box under **Characters...**.
+The steps above are those of the 5.1 interface. In the 6.2 interface the box is laid out as in 6.2, and opens with the cursor in Number:
+
+- **1 Number**: type a set and number such as `4,23` (two characters work too, as at `Key =`); **Enter** inserts the character, **Tab** shows it in the table. The field right of it (not in 6.2; key **U**) has the Unicode number, such as `U,1E62`, and takes one the same way.
+- **2 Set**: **Enter** or **S** drops the list of sets down, with the name first and the number behind it. The marked letter of a set takes it at once; the arrows move the bar, and **Enter** or **Tab** takes the set and goes to its characters. **Esc** closes only the list. The Unicode blocks follow the sets, below a line `Unicode`.
+- **3 Characters**: the arrows move in the table, **PgUp** and **PgDn** by a page of it. **Enter** or a double-click inserts the character.
+- **Tab** goes on through Insert, Cancel and Help. The numbers 1, 2 and 3 show, and choose, while the cursor is on Set or on a button.
+
+The QuickMenu has the same box under **Characters...**.
 
 **Limits:** with the extras hidden (**Shift-F1**, **2**, **X**) the second Ctrl-V does nothing special. The box shows no character names. The Unicode blocks are the common ones; any other character can be typed by its number at `Key =`. Saved as `.wp5` or `.wpd`, a character that the WordPerfect sets do not have is written as `?` and the save names it under "not kept" (`characters (written as ?)`); `.docx` keeps every character.
 
@@ -418,7 +425,7 @@ In the 6.2 interface the box opens with the cursor in Number: two characters or 
 2. Type the text after `-> Srch:`. The last search text is offered; just start typing to replace it. While the extras from WordPerfect 6 are shown, the right end of the line names their keys: `(Shift-F1 Options; F5 Codes; Shift-F5 Specific)`.
 3. Press **F2** again (or **Esc**) to start the search.
 
-The cursor stops just after the text found (searching forward) or at its start (searching backward). If nothing is found, `* Not found *` is shown for three seconds (or until the next key). To find the next occurrence, press **F2**, **F2**. With Block on, the Block is extended to the text found, as in 5.1.
+The cursor stops just after the text found (searching forward) or at its start (searching backward). If nothing is found, `* Not found *` is shown for a moment, as in 5.1 (three quarters of a second; 6.2 interface: three seconds), or until the next key. To find the next occurrence, press **F2**, **F2**. With Block on, the Block is extended to the text found, as in 5.1.
 
 - **Lowercase** letters find both lower- and uppercase. **Uppercase** letters find only uppercase.
 - **Codes** can be searched for by pressing their keys at the prompt: **Enter** gives [HRt], **Tab** [Tab], **F6** [BOLD] (press again for [bold]), **F8** [UND], **F4** [→Indent], **Shift-F6** [Center], **Ctrl-Enter** [HPg]. You can also type a code name in brackets, for example `[HRt]`.

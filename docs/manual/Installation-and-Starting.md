@@ -21,15 +21,62 @@ You now have a folder called *Blue Screen Writer 51*.
 
 Blue Screen Writer 51 is made for Windows first. The Releases page also has packages for Linux and for the Mac.
 
-**Linux** (64-bit PC; Ubuntu 22.04, Debian 12, Fedora 36 or newer, and similar; X11 or Wayland):
+**Linux:** see [Installing on Linux](#installing-on-linux) just below.
 
-1. Download `BlueScreenWriter51-…-linux-x64.tar.gz` and unpack it anywhere.
-2. In the folder *Blue Screen Writer 51*, run `./bsw51` (or `./bsw51 "My Letter.docx"` to open a document).
-3. For a menu entry, edit the included `bsw51.desktop` (put the full path of the folder into the `Exec=` and `Icon=` lines) and copy it to `~/.local/share/applications/`.
+**Mac:** see [macOS](#macos).
+
+### Installing on Linux
+
+You need a 64-bit PC with Ubuntu 22.04, Debian 12, Fedora 36 or newer, or something similar (Kubuntu, Lubuntu, Linux Mint …), with X11 or Wayland.
+
+Download `BlueScreenWriter51-…-linux-x64.tar.gz`, open a terminal in the folder it was saved in, and type these three lines:
+
+```
+tar -xzf BlueScreenWriter51-*-linux-x64.tar.gz
+cd "Blue Screen Writer 51"
+./install.sh
+```
+
+(If older downloads are in the same folder, type the full name of the new file in the first line.)
+
+It asks two questions: whether you want a second menu entry that starts in the 6.2 interface, and whether you want an icon on the desktop. Then *Blue Screen Writer 51* is in the menu under **Office**, and `bsw51` starts it in a terminal. If the entry is not there yet, log out and in again. You can delete the folder you unpacked.
+
+No administrator rights are needed: the program goes into your home folder, to `~/.local/opt/bsw51`. If you prefer the usual place for everybody on the computer, `/opt`, type this instead of the last line:
+
+```
+sudo ./install.sh --system
+```
+
+It then tells you the one line to type for an icon on your own desktop. If you have installed the program for yourself before, your own menu entry hides the new one; the installer says so, and how to remove it.
+
+| You want | Type |
+|---|---|
+| The 6.2 menu entry without being asked | `./install.sh --with-62` |
+| The 6.2 menu entry, its command and its desktop icon taken away again | `./install.sh --no-62` |
+| The desktop icon without being asked | `./install.sh --desktop` |
+| No desktop icon (one that is there already stays; delete it yourself) | `./install.sh --no-desktop` |
+| The program offered for Word, OpenDocument, RTF and text files too (it is always offered for WordPerfect files; your desktop may then open these files with it by a double click) | `./install.sh --documents` |
+| All the choices | `./install.sh --help` |
+| To update | Unpack the new version and run its `install.sh` again, with the same options |
+| To remove it | `~/.local/opt/bsw51/uninstall.sh`, or `sudo /opt/bsw51/uninstall.sh` |
+
+Your settings and documents are never touched, neither by installing nor by removing. Your own macros and keyboards belong in `~/.config/blue-screen-writer-51/WPM` once the program is installed; new ones you record go there by themselves.
+
+**Without installing**, just run `./bsw51` in the unpacked folder (or `./bsw51 "My Letter.docx"` to open a document).
+
+**Making the menu entry by hand.** If you would rather leave the program where you unpacked it:
+
+1. Open `bsw51.desktop` in a text editor. In the lines `Exec=` and `Icon=`, replace `/path/to/Blue Screen Writer 51` with the real folder, and save.
+2. Copy the file to `~/.local/share/applications/`.
+3. Make the copy executable: in the file's *Properties*, *Permissions*, or with `chmod +x ~/.local/share/applications/bsw51.desktop`.
+4. Type `update-desktop-database ~/.local/share/applications/` (if your system does not have this command, log out and in again).
+5. For an icon on the desktop, copy the same file to your desktop folder, and check that this copy is executable too. If the desktop asks whether you trust the file, say yes; on Ubuntu, right-click the icon and choose **Allow Launching**.
 
 If your desktop uses a function key or an Alt key for itself (for example Alt-F4 to close a window), switch that shortcut off in the desktop's keyboard settings.
 
-**macOS 11 or newer** (Apple Silicon and Intel):
+### macOS
+
+For macOS 11 or newer (Apple Silicon and Intel):
 
 1. Download `BlueScreenWriter51-…-macos-universal.zip` and open it.
 2. Drag *Blue Screen Writer 51.app* into *Applications*.
@@ -40,7 +87,7 @@ If you opened it before doing step 3 and macOS refused it, *System Settings → 
 
 On a Mac the **Option** key is Alt, and the function keys need the **fn** key unless you switch on "Use F1, F2, etc. keys as standard function keys". Some function keys are used by macOS itself (Mission Control, Show Desktop); switch those shortcuts off in *System Settings → Keyboard → Keyboard Shortcuts* if you need the keys in the program.
 
-What differs from Windows:
+### What differs from Windows
 
 | | Linux | Mac |
 |---|---|---|
@@ -48,13 +95,13 @@ What differs from Windows:
 | PDF files | Made by the program itself | Made by macOS |
 | Registering as the program for documents (Setup 7) | Not available | Not available |
 | Settings, revisions, recovery copies | `~/.config/blue-screen-writer-51` | `~/Library/Application Support/Blue Screen Writer 51` (a folder from an earlier version in `~/.config` is moved there at the first start) |
-| Your macros and keyboards | The `WPM` folder next to the program | The `WPM` folder inside the settings folder |
+| Your macros and keyboards | `~/.config/blue-screen-writer-51/WPM` when installed with `install.sh`; the `WPM` folder next to the program when not | The `WPM` folder inside the settings folder |
 
 On a Mac, a document dropped on the app's icon (or opened with "Open With") is not opened yet; drop it on the program's window instead.
 
 See [Printing, View Document and PDF](Printing-View-Document-and-PDF) for printing on Linux and on a Mac.
 
-**Not tested:** the Linux and Mac versions are built and checked by automatic tests on those systems. Printing on Linux has never been run on a real print queue, and the Mac version has not been tried on a real Mac.
+**Not tested:** the Linux and Mac versions are built and checked by automatic tests on those systems. We have not tried `install.sh` on real desktops (Ubuntu, Kubuntu, Lubuntu …) yet; please report anything odd. Printing on Linux has never been run on a real print queue, and the Mac version has not been tried on a real Mac.
 
 ## What is in the folder
 
@@ -162,6 +209,8 @@ Your documents are kept wherever you save them.
 
 ## Updating to a new version
 
+On Linux with `install.sh`, see [Installing on Linux](#installing-on-linux). On Windows:
+
 1. Download the new zip file from the Releases page.
 2. Unzip it over the old folder (or into a new folder).
 3. If you put your own macros or keyboards into the `WPM` folder, make sure they are still there.
@@ -169,6 +218,8 @@ Your documents are kept wherever you save them.
 Your settings and revision history are in `%APPDATA%\Blue Screen Writer 51` and are not touched by an update.
 
 ## Uninstalling
+
+On Linux with `install.sh`, see [Installing on Linux](#installing-on-linux). On Windows:
 
 1. If you registered the program for documents, start it and press **Shift-F1**, **7**, **2** (Remove registration).
 2. Close the program and delete the *Blue Screen Writer 51* folder.

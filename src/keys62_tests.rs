@@ -123,7 +123,7 @@ fn the_5_1_interface_keeps_its_keys() {
     let wp = press(false, key(K::F(3), false, false, false));
     assert!(wp.message.as_deref().unwrap_or("").contains("Repeat Value"), "{:?}", wp.message);
     let wp = press(false, key(K::F(5), false, true, false));
-    assert!(screen(&wp).contains("Dos Text"), "{}", screen(&wp));
+    assert!(screen(&wp).contains("DOS Text"), "{}", screen(&wp));
     let wp = press(false, key(K::F(10), false, false, false));
     assert!(screen(&wp).contains("Document to be saved:"), "{}", screen(&wp));
 }

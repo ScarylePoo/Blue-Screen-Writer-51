@@ -212,7 +212,7 @@ fn prev_visible(els: &[El], idx: usize) -> Option<&El> {
 pub fn opens_at(els: &[El], idx: usize) -> bool {
     match prev_visible(els, idx) {
         None => true,
-        Some(El::Ch(c)) => c.is_whitespace() || "([{<-–—/„‚«‹“‘\u{a0}".contains(*c),
+        Some(El::Ch(c)) => c.is_whitespace() || "([{<-–—/„‚«‹“‘‛‟❛❝〝\u{a0}".contains(*c),
         Some(El::Code(Code::HRt | Code::HPg | Code::Tab | Code::Indent | Code::DblIndent | Code::HardSpace | Code::MarRel)) => true,
         Some(_) => false,
     }
@@ -240,6 +240,28 @@ pub fn smart_quote(lang: &str, els: &[El], idx: usize, c: char) -> Vec<El> {
             }
         }
         _ => vec![El::Ch(q)],
+    }
+}
+
+/// The marks the language at the cursor gives: open and close single,
+/// open and close double.
+pub fn language_marks(wp: &Wp) -> [char; 4] {
+    let (od, cd, os, cs, _) = quote_style(&quote_lang_at(wp, wp.ed_ref().cursor));
+    [os, cs, od, cd]
+}
+
+/// Is a typed `c` (`'` or `"`) made a smart quote?
+fn quotes_on(ext: &Ext, c: char) -> bool {
+    if c == '\'' { ext.qc.single_on(ext.smart_quotes) } else { ext.smart_quotes }
+}
+
+/// `smart_quote` with the marks chosen in the QuickCorrect box, where one is.
+fn chosen_quote(ext: &Ext, lang: &str, els: &[El], idx: usize, c: char) -> Vec<El> {
+    // (an apostrophe is a closing mark: a letter stands before it)
+    let k = if c == '\'' { 0 } else { 2 } + usize::from(!opens_at(els, idx));
+    match ext.qc.marks[k] {
+        Some(m) => vec![El::Ch(m)],
+        None => smart_quote(lang, els, idx, c),
     }
 }
 
@@ -579,7 +601,7 @@ pub fn autocorrect_now(wp: &mut Wp) -> bool {
 pub(crate) fn macro_quote(wp: &Wp, c: char) -> Option<Vec<El>> {
     let ext = &wp.settings.ext;
     let e = wp.ed_ref();
-    if !matches!(c, '"' | '\'') || !ext.smart_quotes || e.typeover || e.doc.track {
+    if !matches!(c, '"' | '\'') || !quotes_on(ext, c) || e.typeover || e.doc.track {
         return None;
     }
     if matches!(prev_visible(&e.doc.els, e.cursor), Some(El::Ch(d)) if d.is_ascii_digit()) {
@@ -587,11 +609,11 @@ pub(crate) fn macro_quote(wp: &Wp, c: char) -> Option<Vec<El>> {
     }
     // (behind a slash a closing mark, as the real 6.2 types `/"`)
     let at = e.cursor;
-    let mut els = smart_quote(&quote_lang_at(wp, at), &e.doc.els, at, c);
+    let mut els = chosen_quote(ext, &quote_lang_at(wp, at), &e.doc.els, at, c);
     if matches!(prev_visible(&e.doc.els, at), Some(El::Ch('/'))) {
         let mut tail = e.doc.els[..at].to_vec();
         tail.push(El::Ch('x'));
-        els = smart_quote(&quote_lang_at(wp, at), &tail, tail.len(), c);
+        els = chosen_quote(ext, &quote_lang_at(wp, at), &tail, tail.len(), c);
     }
     Some(els)
 }
@@ -622,10 +644,10 @@ pub fn before_input(wp: &mut Wp, i: Input) -> Option<Input> {
     if let Input::Char(c @ ('"' | '\'')) = i {
         // (QuickCorrect, Use Regular Quotes with Numbers: 5' 10")
         let numbers = ext.qc.regular_numbers && matches!(prev_visible(&wp.ed_ref().doc.els, wp.ed_ref().cursor), Some(El::Ch(d)) if d.is_ascii_digit());
-        if ext.smart_quotes && !numbers {
+        if quotes_on(&ext, c) && !numbers {
             let cur = wp.ed_ref().cursor;
             let lang = quote_lang_at(wp, cur);
-            let els = smart_quote(&lang, &wp.ed_ref().doc.els, cur, c);
+            let els = chosen_quote(&ext, &lang, &wp.ed_ref().doc.els, cur, c);
             if tracked {
                 for el in els {
                     crate::track::insert_tracked(wp.ed(), el);
@@ -882,6 +904,27 @@ fn yn(b: bool) -> Vec<String> {
     vec![if b { "Yes".into() } else { "No".into() }]
 }
 
+/// The value of Smart Quotes: which kinds are on, and the marks where the
+/// QuickCorrect box of 6.2 has set others than those of the language.
+fn quotes_text(wp: &Wp) -> String {
+    let x = &wp.settings.ext;
+    let (single, double) = (x.qc.single_on(x.smart_quotes), x.smart_quotes);
+    let mut t = String::from(match (single, double) {
+        (true, true) => "Yes",
+        (false, false) => "No",
+        (false, true) => "Double only",
+        (true, false) => "Single only",
+    });
+    let auto = language_marks(wp);
+    for (on, k) in [(single, 0), (double, 2)] {
+        if on && x.qc.marks[k..k + 2].iter().any(|m| m.is_some()) {
+            let m = |k: usize| x.qc.marks[k].unwrap_or(auto[k]);
+            t.push_str(&format!("  {}…{}", m(k), m(k + 1)));
+        }
+    }
+    t
+}
+
 const QLANGS: [&str; 8] = ["AUTO", "DE", "FR", "IT", "ES", "RU", "US", "UK"];
 
 /// Setup → Environment → Typing Aids.
@@ -890,8 +933,28 @@ pub fn setup_screen() -> Box<dyn Screen> {
         Item {
             key: '1',
             labels: vec!["~Smart Quotes"],
-            value: Rc::new(|wp| yn(wp.settings.ext.smart_quotes)),
-            edit: Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.smart_quotes = y))),
+            value: Rc::new(|wp| vec![quotes_text(wp)]),
+            // (the one switch here is for both kinds, with the marks of the
+            // language; Enter: on while one of them is.  Only an answer
+            // that changes something does: the present state confirmed
+            // keeps the marks chosen in the QuickCorrect box, and with one
+            // kind on only a typed Y or N answers)
+            edit: Edit::Sub(Rc::new(|wp| {
+                let x = &wp.settings.ext;
+                let (single, double) = (x.qc.single_on(x.smart_quotes), x.smart_quotes);
+                let mut q = YesNo::new("Smart Quotes", single || double, move |wp, y| {
+                    if single != y || double != y {
+                        set(wp, |s| {
+                            s.smart_quotes = y;
+                            s.qc.single = None;
+                            s.qc.marks = [None; 4];
+                        });
+                    }
+                    None
+                });
+                q.typed_only = single != double;
+                q
+            })),
         },
         Item {
             key: '2',

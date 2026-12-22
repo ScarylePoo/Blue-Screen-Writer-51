@@ -53,6 +53,12 @@ impl Screen for Then {
     fn full_screen(&self) -> bool {
         self.form.full_screen()
     }
+    fn takes_file(&self) -> bool {
+        self.form.takes_file()
+    }
+    fn take_file(&mut self, wp: &mut Wp, path: &str, select: bool) -> Outcome {
+        self.form.take_file(wp, path, select)
+    }
     #[cfg(test)]
     fn is_form(&self) -> bool {
         true
@@ -730,6 +736,8 @@ pub fn locations_box(title: &str) -> Box<dyn Screen> {
         item('2', "~Shared Path:", |_| vec![qf::shared_dir().map(|p| p.display().to_string()).unwrap_or_default()], Edit::Fields(Rc::new(|wp, s| set_path(wp, true, &s[0])))),
     ];
     let mut f = Form::new(title, items);
+    f.dirs = vec![('1', 0), ('2', 0)];
+    f.value_col62 = Some(28);
     let old = qf::locations();
     f.cancel = Some(Rc::new(move |wp| {
         if let Err(e) = restore_locations(&old) {

@@ -892,6 +892,8 @@ impl Screen for ControlPrinter {
             Input::Char(' ') if !crate::dlg::on() => return Outcome::Close,
             Input::Func(Func::Exit | Func::Cancel | Func::Esc | Func::Enter) | Input::Char('0') => return Outcome::Close,
             Input::Char(c) => c.to_ascii_lowercase(),
+            // (5.1, measured: Shift-F7 or another key that is no choice as Space)
+            _ if crate::screens::leaves_51(i) => return Outcome::Close,
             _ => return Outcome::Keep,
         };
         let ids = self.targets();
@@ -940,6 +942,7 @@ impl Screen for ControlPrinter {
                 let all: Vec<u32> = self.jobs.borrow().iter().map(|j| j.id).collect();
                 if all.iter().all(|i| self.marked.contains(i)) { self.marked.clear() } else { self.marked = all.into_iter().collect() }
             }
+            _ if crate::screens::leaves_51(i) => return Outcome::Close,
             _ => {}
         }
         Outcome::Keep
@@ -1013,7 +1016,7 @@ impl Screen for ControlPrinter {
         if let Some(m) = &wp.message {
             g.text(0, g.rows - 3, m, st);
         }
-        let c = g.text_mn(0, g.rows - 1, "1 ~Cancel Job(s); 2 ~Rush Job; 3 ~Display Jobs; 4 ~Go (start printer); 5 ~Stop: ", st, hi);
+        let c = g.text_menu(0, g.rows - 1, "1 ~Cancel Job(s); 2 ~Rush Job; 3 ~Display Jobs; 4 ~Go (start printer); 5 ~Stop: ", st, hi);
         g.text(c, g.rows - 1, "0", st);
         g.cursor = Some((c, g.rows - 1));
     }

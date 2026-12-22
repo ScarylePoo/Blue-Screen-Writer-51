@@ -145,7 +145,7 @@ Suppress (this page only):
 | Initial Base Font | 3 | 3 Initial Font: 1 Current Document Only, 2 All New Documents, 3 Standard Font for New Documents |
 | Summary | 5 | 4 |
 | Summary: Setup / Extract / Print / Save / Delete | Shift-F1 or U / Shift-F10 or X / Shift-F7 or P / F10 or F / Del | Shift-F1 / Shift-F10 / Shift-F7 / F10 / F9 |
-| Summary: Descriptive Type, Account, Keywords | Y, O, K | fields of the box |
+| Summary: Descriptive Type, Account, Keywords | Y, C, K | fields of the box |
 | Redline Method | 4 (Right is an extra) | 5 |
 | Redline Character | 4, asked after Left, Alternating or Right | 6 |
 | Display Pitch | 1 | 7, typed; below it the radio buttons Automatic and Manual (P, then 1 or 2) |
@@ -246,6 +246,7 @@ In 6.2, Display has **1** Graphics Mode Screen Type/Colors and **2** Text Mode S
 | Text Screen Type | 3 | 2, 1 Screen Type |
 | Colors | 1 | 2, 2 Color Schemes |
 | Screen Font Attributes | 2 | 2, F |
+| Screen Font (not in 5.1 or 6.2) | 2, 3 | 2, 3 |
 | Bold on Screen | D | 2, B |
 | Ribbon | N | 3, 1, 4 |
 | Outline Bar | O | 3, 1, 5 |
@@ -327,6 +328,8 @@ Backup Options:
 
 As in 6.2 there are also 4 Printer Files, 6 Graphics Files, 8 Spreadsheet Files, R WP.DRS File and *.WFW Files and F Graphics Fonts Data Files; this program has no such files, and they are shown dim. 9 is QuickFinder Files. OK keeps what was changed, Cancel puts it back.
 
+In the 6.2 interface these boxes have the buttons **Directory Tree... F8** and **QuickList... F6**, as in 6.2: they pick the directory for the path being typed (with none being typed, for the item with the focus or the first path).
+
 ## Print (Shift-F7)
 
 The box is called Print (6.2 calls it Print/Fax; there is no fax here).
@@ -403,9 +406,11 @@ Without a block the box is **Move**: *Select* (**1** Sentence, **2** Paragraph, 
 | Choice | 5.1 keys | 6.2 keys |
 |---|---|---|
 | Date Text, Date Code, Date Format | Shift-F5, 1 / 2 / 3 | Shift-F5, 1 / 2 / 3 |
-| Outline | Shift-F5, 4 | Shift-F5, O, or Ctrl-F5 |
-| Paragraph Number | Shift-F5, 5 | Shift-F5, P |
-| Define | Shift-F5, 6 | Shift-F5, D |
+| Outline | Shift-F5, 4 | Ctrl-F5 (or Shift-F5, O or 4) |
+| Paragraph Number | Shift-F5, 5 | Tools, Outline, Paragraph Number (or Shift-F5, P or 5) |
+| Define | Shift-F5, 6 | Tools, Outline, Define (or Shift-F5, D or 6) |
+
+The Date box of the 6.2 interface shows what 6.2 shows: the three choices, and under Date Format today's date in the format in use. The letters O, P and D work there but are not shown.
 
 ### Columns/Tables (Alt-F7)
 
@@ -852,8 +857,8 @@ With Block on, Alt-F5 offers the same choices in both interfaces: 1 ToC, 2 List,
 | Data table with field names | Shift-F9, 8 | Shift-F9, 1 (table data file) |
 | Display of Merge Codes | Shift-F9, 9 | Shift-F9, 6 (form), 4 (text data), 8 (table data) |
 | Change File Type (form, data) | (not needed) | Shift-F9, T |
-| Shell Command | Ctrl-F1, 2 | Ctrl-F1, 6 |
-| Save to / Append to / Retrieve Clipboard | Ctrl-F1, 3 / 4 / 5 | Ctrl-F1, 3 / 4 / 5 |
+| Shell Command (5.1: DOS Command) | Ctrl-F1, 5 | Ctrl-F1, 6 |
+| Save to / Append to / Retrieve Clipboard | Ctrl-F1, 2 / 3 / 4 | Ctrl-F1, 3 / 4 / 5 |
 | Line Draw | Ctrl-F3, 2 | Ctrl-F3, 5 |
 | Rewrite | Ctrl-F3, 3 (or Ctrl-F3 twice) | Ctrl-F3, R (or Ctrl-F3 twice) |
 | Page Mode / Text Mode | Ctrl-F3, 4 | Ctrl-F3, 4 / 2 |
@@ -889,7 +894,7 @@ See [Editing Basics](Editing-Basics#search-f2-shift-f2).
 ### Convert Case, Characters, QuickMenu
 
 - **Shift-F3** with Block on: the box Convert Case with 1 Uppercase, 2 Lowercase, 3 Initial Caps.
-- **Ctrl-V**, **Ctrl-2** (and **Ctrl-W** with the Ctrl-letter keys of 6.2): the box **WordPerfect Characters** with 1 Set, 2 Number, 3 Characters. In the 5.1 interface press the Compose key twice.
+- **Ctrl-V**, **Ctrl-2** (and **Ctrl-W** with the Ctrl-letter keys of 6.2): the box **WordPerfect Characters** with 1 Number (and beside it the Unicode number, U, which 6.2 does not have), 2 Set and 3 Characters, laid out as in 6.2. In the 5.1 interface press the Compose key twice.
 - The right mouse button opens the menu bar, or a QuickMenu when **Shift-F1**, **O**, **R** says so (in both interfaces). This choice does not depend on the interface.
 
 ## The menu bar
@@ -899,7 +904,7 @@ With the 6.2 interface the bar has the ten menus of 6.2. Each item does what the
 | Menu | Items |
 |---|---|
 | **File** | New, Open, Retrieve, Open as Copy, Template, Close, Save, Save As; File Manager, Master Document (Expand, Condense, Subdocument), Compare Documents (Add Markings, Remove Markings, Compare with Disk Document, Accept All Changes, Reject All Changes, Revisions, Track Changes), Summary; Setup (Mouse, Display, Environment, Keyboard Layout, Location of Files, Color Printing Palette, Initial Settings, Work Like), Print, Print Preview; Go to Shell, Exit, Exit All Docs (Home,F7: as in 6.2, Home and F7 leave all documents, asking about each one that is not saved) |
-| **Edit** | Undo, Redo, Undelete, Repeat; Cut and Paste (Ctrl+Del), Copy and Paste (Ctrl+Ins), Cut, Copy, Paste, Append (To File, To Clipboard); Block, Select (Sentence, Paragraph, Page), Convert Case (To Upper, To Lower; dim without a Block, as in 6.2); Search, Replace; Bookmark, Go to (Set QuickMark and Find QuickMark are buttons of the box Bookmark, and Ctrl+Q, Ctrl+F) |
+| **Edit** | Undo, Redo, Undelete, Repeat; Cut and Paste (Ctrl+Del), Copy and Paste (Ctrl+Ins), Cut, Copy, Paste, Append (To File, To Clipboard); Block, Select (Sentence, Paragraph, Page: only blocks the text, as in 6.2; the Move box is Ctrl-F4), Convert Case (To Upper, To Lower; dim without a Block, as in 6.2); Search, Replace; Bookmark, Go to (Set QuickMark and Find QuickMark are buttons of the box Bookmark, and Ctrl+Q, Ctrl+F) |
 | **View** | Text Mode, Graphics Mode, Page Mode (the one in use has a check mark); Reveal Codes, Ribbon, Ruler, Outline Bar, Pull-Down Menus; Button Bar, Button Bar Setup (Edit, Select, Options); Zoom (Automatic, Whole Page Width, Classic 80 Columns, Larger Text, Smaller Text, Smallest Text; in Text Mode Ctrl+= and Ctrl+Shift+- do the last two, in Page and Graphics Mode they zoom the page), Split Window, Print Preview; Horizontal Scroll Bar, Vertical Scroll Bar; Screen Setup |
 | **Layout** | Character, Line, Page, Document, Columns; Envelope, Make It Fit, Other; Margins, Justification (Left, Center, Right, Full, Full, All Lines), Tab Set, Alignment (`Indent ->`, `Indent -><-`, `Margin Rel <-`, Center, Flush Right, Tab Align, Hard Page); Header/Footer/Watermark, Footnote and Endnote (Create, Edit, New Number, Options; Endnote also Placement), Comment (Create, Edit, Convert to Text); Styles, QuickFormat |
 | **Tools** | Writing Tools (the Writing Tools box, as Alt-F1); Macro (Play, Record, Control; Stop and Edit), Outline (On, Off, Move Family, Copy Family, Delete Family, Outline Style; Edit Outline, Show Levels, Hide/Show Body Text, Hide Family, Show Family, Change to Body Text / Outline Level), Merge (Run, Define), Sort, Date (Text, Code, Format); Index (Mark, Define), Table of Contents (Mark, Define), List (Mark, Define), Cross-Reference (Reference, Target, Both), Table of Authorities (Mark Short, Mark Full, Short Form, Define), Generate; Math (On, Off, Define, Calculate, Floating Cell), Spreadsheet; Hypertext |

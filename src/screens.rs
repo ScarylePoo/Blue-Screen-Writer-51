@@ -296,11 +296,14 @@ pub struct YesNo {
     /// The 5.1 interface: Space answers as the default (measured at
     /// Ctrl-F7, 3 Endnote Placement).
     pub space_answers: bool,
+    /// Only a typed Y or N answers; Enter (or another key) on the default
+    /// leaves the question with nothing done.
+    pub typed_only: bool,
 }
 
 impl YesNo {
     pub fn new(question: &str, default_yes: bool, f: impl FnOnce(&mut Wp, bool) -> Next + 'static) -> Box<YesNo> {
-        Box::new(YesNo { question: question.into(), default_yes, on_done: Some(Box::new(f)), on_cancel: None, note: String::new(), focus_yes: default_yes, space_answers: false })
+        Box::new(YesNo { question: question.into(), default_yes, on_done: Some(Box::new(f)), on_cancel: None, note: String::new(), focus_yes: default_yes, space_answers: false, typed_only: false })
     }
     /// The 5.1 interface: Space answers as the default here.
     pub fn space_answers(mut self: Box<Self>) -> Box<Self> {
@@ -353,7 +356,9 @@ impl Screen for YesNo {
             _ if crate::dlg::on() => None,
             _ => Some(self.default_yes),
         };
+        let typed = matches!(i, Input::Char(c) if matches!(c.to_ascii_lowercase(), 'y' | 'j' | 'n'));
         match ans {
+            Some(a) if self.typed_only && !typed && a == self.default_yes => Outcome::Close,
             Some(a) => {
                 let cb = self.on_done.take().unwrap();
                 match cb(wp, a) {
@@ -440,6 +445,14 @@ pub struct MenuLine {
     /// The 6.x box in bands: the group of this key opens with the focus
     /// on this entry (6.2's Columns/Tables in a table: Tables on Edit).
     start_in: Option<(char, usize)>,
+    /// The 5.1 line: a word before an item (5.1's Shell menu: `Clipboard:`
+    /// before 2 Save).
+    word: Option<(usize, &'static str)>,
+    /// The 5.1 line: a key that takes an item though it is not shown (5.1
+    /// without the Shell: 5 is DOS Command as well as 2).
+    also: Option<(char, usize)>,
+    /// `prefix` holds a choice with its letter marked (`~`), not plain text.
+    prefix_menu: bool,
 }
 
 impl MenuLine {
@@ -453,19 +466,20 @@ impl MenuLine {
         // 5.1 choice.
         // The rules: how many choices 5.1 has, the last one, and the first
         // one behind it (so that only that very menu is cut).
-        const LAST_OF_51: [(usize, &str, &str); 13] = [
+        const LAST_OF_51: [(usize, &str, &str); 14] = [
             (4, "~Calculate", "Floating Ce~ll"),        // Alt-F7, Math: 5 Floating Cell
             (5, "Print ~Color", "~Other"),              // Ctrl-F8: 6 Other
             (2, "~Appearance", "~Hidden Text"),         // Ctrl-F8 with Block: 3 Hidden Text
             (7, "~Track Changes", "~Bookmark/Link"),    // Alt-F5: 8 Bookmark/Link
             (6, "~Equation", "B~orders"),               // Alt-F9: 7 Borders
             (3, "~Rewrite", "~Page Mode"),              // Ctrl-F3: 4 Page Mode (the way back, Text Mode, stays)
-            (6, "*", "F~unctions"),                     // Table Edit, Math: 7 Functions, 8 Names, 9 Fill
+            (6, "~*", "F~unctions"),                     // Table Edit, Math: 7 Functions, 8 Names, 9 Fill
             (4, "~Full", "~Number Type"),               // Table Edit, Format: 5 Number Type and the cell options
+            (4, "~Full", "Number ~Type"),               // the same for a cell
             (6, "~More", "Field N~ames"),               // Shift-F9: 7 Field Names, 8 Data Table, 9 Display of Codes
             (2, "~Columns", "~Join with Next Table"),   // Table Edit, Size: 3 Join, 4 Split (whole tables)
             (7, "~Extra Thick", "~More..."),            // Table Edit, Lines: 8 More (every style, colours)
-            (2, "O~ff", "~Fill Style..."),              // Table Edit, Lines, Shade: 3 Fill Style
+            (2, "O~ff", "Fill ~Style..."),              // Table Edit, Lines, Shade: 3 Fill Style
             (4, "~Reset", "~Decimal Align"),            // Table Edit, Format, Cell, Attributes: 5 Decimal Align
         ];
         let mut items = items;
@@ -488,11 +502,24 @@ impl MenuLine {
             focus: usize::MAX,
             open: None,
             start_in: None,
+            word: None,
+            also: None,
+            prefix_menu: false,
         })
     }
     /// The box of the 6.x interface: its title.
     pub fn title62(mut self: Box<Self>, t: &str) -> Box<Self> {
         self.title62 = t.into();
+        self
+    }
+    /// The 5.1 line: `w` stands before item `k`.
+    pub fn word_before(mut self: Box<Self>, k: usize, w: &'static str) -> Box<Self> {
+        self.word = Some((k, w));
+        self
+    }
+    /// The 5.1 line: `key` takes item `k` too.
+    pub fn also_key(mut self: Box<Self>, key: char, k: usize) -> Box<Self> {
+        self.also = Some((key, k));
         self
     }
     /// The box of the 6.x interface in bands: the group of `key` opens
@@ -530,6 +557,11 @@ impl MenuLine {
     pub fn prefix(mut self: Box<Self>, p: &str) -> Box<Self> {
         self.prefix = p.into();
         self
+    }
+    /// A prefix that is a choice itself: its key and its letter are bold.
+    pub fn prefix_menu(mut self: Box<Self>, p: &str) -> Box<Self> {
+        self.prefix_menu = true;
+        self.prefix(p)
     }
     #[allow(dead_code)] // builder kept for menus with a non-zero default
     pub fn default_choice(mut self: Box<Self>, d: &str) -> Box<Self> {
@@ -655,7 +687,7 @@ impl MenuLine {
                 Part::Frame(t, _) => dlg::group(g, px, py, p.w, p.h, t),
                 Part::Group(c, t, subs) => {
                     let Some(k) = find(c) else { continue };
-                    dlg::group(g, px, py, p.w, p.h, &if open.is_none() { format!("{c}. {t}") } else { dlg::unnumbered(t) });
+                    dlg::group(g, px, py, p.w, p.h, &if open.is_none() { format!("{c}. {}", dlg::marked(t, &self.items[k])) } else { dlg::unnumbered(t) });
                     // (the focus: on the title of the frame)
                     if k == self.focus && open.is_none() {
                         dlg::label(g, px + 5, py, t, true);
@@ -814,13 +846,7 @@ impl MenuLine {
     }
 
     fn mnemonic(item: &str) -> Option<char> {
-        let mut it = item.chars();
-        while let Some(c) = it.next() {
-            if c == '~' {
-                return it.next().map(|c| c.to_ascii_lowercase());
-            }
-        }
-        None
+        crate::grid::marked(item)
     }
 }
 
@@ -995,6 +1021,7 @@ impl Screen for MenuLine {
                         .or_else(|| if lc.is_ascii_digit() { None } else { self.items.iter().position(|it| Self::mnemonic(it) == Some(lc)) })
                 }
             }
+            Input::Char(c) if !crate::dlg::on() && self.also.is_some_and(|a| a.0 == *c) => self.also.map(|a| a.1),
             Input::Char(c) => {
                 if let Some(d) = c.to_digit(10) {
                     if d >= 1 && (d as usize) <= self.items.len() {
@@ -1093,21 +1120,26 @@ impl Screen for MenuLine {
             return;
         }
         // a menu longer than the screen is wide continues on a second line
-        let len = |it: &String| it.chars().filter(|&c| c != '~').count() + 4;
-        let total = self.prefix.chars().count() + self.items.iter().map(len).sum::<usize>() + 3;
+        let len = |it: &String| crate::grid::width(it) + 4;
+        let total = self.prefix.chars().count() + self.items.iter().map(len).sum::<usize>() + self.word.map_or(0, |w| w.1.len() + 1) + 3;
         let mut row = if total > g.cols { g.rows - 2 } else { g.rows - 1 };
         let st = wp.theme.normal;
         let hi = wp.mnemonic_style();
         g.fill_row(row, 0, g.cols, ' ', st);
-        let mut c = g.text(0, row, &self.prefix, st);
+        // (a prefix may hold a name, as LETTER~1.DOC: as it is; the one with a
+        // choice in it, `R ~Run Merge; `, with its letters)
+        let mut c = if self.prefix_menu { g.text_menu(0, row, &self.prefix, st, wp.theme.bold) } else { g.text(0, row, &self.prefix, st) };
         for (k, it) in self.items.iter().enumerate() {
             if c + len(it) + 4 > g.cols && row + 1 < g.rows {
                 row += 1;
                 g.fill_row(row, 0, g.cols, ' ', st);
                 c = 0;
             }
+            if let Some((_, w)) = self.word.filter(|w| w.0 == k) {
+                c = g.text(c, row, &format!("{w} "), wp.theme.bold);
+            }
             let c0 = c;
-            c = g.text(c, row, &format!("{} ", k + 1), st);
+            c = g.text(c, row, &format!("{} ", k + 1), wp.theme.bold);
             c = g.text_mn(c, row, it, st, hi);
             let key = char::from_digit((k + 1) as u32 % 10, 10).unwrap_or('0');
             wp.hit(row, c0, c, crate::ui::HitAction::Input(Input::Char(key)));

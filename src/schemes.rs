@@ -399,7 +399,7 @@ impl Screen for SchemeList {
             let mut c = 0;
             for (n, (key, label)) in CHOICES.iter().enumerate() {
                 let c0 = c;
-                c = g.text(c, fr, &format!("{key} {}", label.replace('~', "").trim_end_matches("...")), st);
+                c = g.text_menu(c, fr, &format!("{key} {}", label.trim_end_matches("...")), st, wp.theme.bold);
                 wp.hit(fr, c0, c, HitAction::Input(Input::Char(key.to_ascii_lowercase())));
                 c = g.text(c, fr, if n + 1 < CHOICES.len() { "; " } else { ": 1" }, st);
             }

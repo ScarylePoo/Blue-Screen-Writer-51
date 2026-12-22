@@ -152,7 +152,7 @@ Press **Shift-F5** (Date/Outline):
 
 Choices 1 to 3 are described in [Formatting](Formatting#date-shift-f5).
 
-*6.2 interface: **Shift-F5** opens the Date box. Outline is **O**, Para Num is **P** and Define is **D**; the choices below them have the same numbers as in 5.1. Outline is also under **Tools**, **Outline** on the menu bar.*
+*6.2 interface: **Shift-F5** opens the Date box. Outline is **O**, Para Num is **P** and Define is **D** (these letters work there but are not shown; **Ctrl-F5** opens Outline too, and Paragraph Number and Define are under **Tools**, **Outline**); the choices below them have the same numbers as in 5.1. Outline is also under **Tools**, **Outline** on the menu bar.*
 
 ### 4 Outline
 

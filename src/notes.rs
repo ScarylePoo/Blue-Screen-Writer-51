@@ -471,20 +471,36 @@ pub fn print_document(doc: &Document, layout: &Layout, place: bool) -> Option<Do
     };
     let mut cur: [Option<El>; 3] = start.clone();
     let mut pending: Vec<usize> = vec![];
+    // (an endnote behind an [End Opt] in the text: the margins, font and
+    // attributes in force at that code, as 5.1 prints it: H4d10, H4e1,
+    // H4e2; `layout::Starts`)
+    let starts = crate::layout::Starts::new(doc);
     let emit = |out: &mut Vec<El>, pending: &mut Vec<usize>, spacing: u32, height: Option<i32>, cur: &[Option<El>; 3]| {
         let last = pending.len().saturating_sub(1);
         let back = !pending.is_empty();
-        if back {
-            out.extend(start.iter().zip(cur).filter(|(s, c)| s != c).filter_map(|(s, _)| s.clone()));
-        }
+        let mut now: [Option<El>; 3] = cur.clone();
         for (k, i) in pending.drain(..).enumerate() {
             let Some(El::Code(Code::Note { els, .. })) = doc.els.get(i) else { continue };
             let o = ctx.end(i);
             let n = layout.note_nums.get(&i).copied().unwrap_or(0);
+            let own = starts.opt_before(i, true).unwrap_or(&[]);
+            let mut want = start.clone();
+            for e in own {
+                match e {
+                    El::Code(Code::LRMargin { .. }) => want[0] = Some(e.clone()),
+                    El::Code(Code::Font(_)) => want[1] = Some(e.clone()),
+                    _ => {}
+                }
+            }
+            out.extend(want.iter().zip(&now).filter(|(w, c)| w != c).filter_map(|(w, _)| w.clone()));
+            now = want;
             if o.within != spacing {
                 out.push(El::Code(Code::LineSpacing(o.within)));
             }
+            let attrs: Vec<&El> = own.iter().filter(|e| matches!(e, El::Code(Code::AttrOn(_)))).collect();
+            out.extend(attrs.iter().map(|e| (*e).clone()));
             out.extend(with_number(o, &o.label(n), els));
+            out.extend(attrs.iter().rev().filter_map(|e| if let El::Code(Code::AttrOn(a)) = e { Some(El::Code(Code::AttrOff(*a))) } else { None }));
             // an empty line as high as the space between two notes (a
             // line height counts from the line after its code)
             let gap = o.between > 0 && k < last;
@@ -501,7 +517,7 @@ pub fn print_document(doc: &Document, layout: &Layout, place: bool) -> Option<Do
             }
         }
         if back {
-            out.extend(start.iter().zip(cur).filter(|(s, c)| s != c).filter_map(|(_, c)| c.clone()));
+            out.extend(now.iter().zip(cur).filter(|(s, c)| s != c).filter_map(|(_, c)| c.clone()));
         }
     };
     for (i, e) in doc.els.iter().enumerate() {
@@ -535,6 +551,29 @@ pub fn print_document(doc: &Document, layout: &Layout, place: bool) -> Option<Do
     Some(d)
 }
 
+/// For the files of other programs (Word, OpenDocument, RTF), which have
+/// no `[Ftn Opt]` at a place of the text: the document with the
+/// formatting a note takes from the options code in front of it
+/// (`layout::Starts`: margins, font, attributes) written into the note
+/// itself.  None: no note of the document has any.
+pub fn for_export(doc: &Document) -> Option<Document> {
+    // (also one that only a style brings: as `layout::Starts` and print)
+    if !crate::layout::has_note_opt(doc) {
+        return None;
+    }
+    let starts = crate::layout::Starts::new(doc);
+    let mut out: Option<Document> = None;
+    for (i, e) in doc.els.iter().enumerate() {
+        let El::Code(Code::Note { kind, els }) = e else { continue };
+        let Some(own) = starts.opt_before(i, *kind == NoteKind::End).filter(|o| !o.is_empty()) else { continue };
+        let mut v: Vec<El> = own.to_vec();
+        v.extend(els.iter().cloned());
+        v.extend(own.iter().rev().filter_map(|e| if let El::Code(Code::AttrOn(a)) = e { Some(El::Code(Code::AttrOff(*a))) } else { None }));
+        out.get_or_insert_with(|| doc.clone()).els[i] = El::Code(Code::Note { kind: *kind, els: v });
+    }
+    out
+}
+
 // ================================================================ menus
 
 fn yn(b: bool) -> String {
@@ -563,7 +602,8 @@ pub fn new_number(kind: NoteKind) -> Box<dyn Screen> {
 
 /// Ctrl-F7, 1 Footnote or 2 Endnote, 4 Options: the settings in effect at
 /// the cursor; leaving the screen puts one `[Ftn Opt]` / `[End Opt]` code
-/// there if something was changed.
+/// there if something was changed, or (5.1 interface) if no such code
+/// stands in front of the cursor yet.
 pub fn options(wp: &Wp, kind: NoteKind) -> Box<dyn Screen> {
     let end = kind == NoteKind::End;
     let was = opts_at(&wp.ed_ref().doc, wp.ed_ref().cursor, end);
@@ -619,7 +659,7 @@ pub fn options(wp: &Wp, kind: NoteKind) -> Box<dyn Screen> {
             Rc::new(|o| vec![fmt_inches(o.keep)]),
             fields(|o, v| o.keep = parse_measure(&v[0]).filter(|k| *k >= 0).unwrap_or(o.keep)),
         ),
-        item('3', vec![if end { "S~tyle for Numbers in Text" } else { "S~tyle for Number in Text" }], Rc::new(|o| vec![o.text_style.clone()]), style_edit(&st, false)),
+        item('3', vec![if end { crate::dlg::by_ui("Style for Numbers in ~Text", "S~tyle for Numbers in Text") } else { crate::dlg::by_ui("Style for Number in ~Text", "S~tyle for Number in Text") }], Rc::new(|o| vec![o.text_style.clone()]), style_edit(&st, false)),
         item('4', vec![if end { "Style for Numbers in ~Note" } else { "Style for Number in ~Note" }], Rc::new(|o| vec![o.note_style.clone()]), style_edit(&st, true)),
         item(
             '5',
@@ -634,7 +674,8 @@ pub fn options(wp: &Wp, kind: NoteKind) -> Box<dyn Screen> {
             '7',
             vec!["~Line Separating Text and Footnotes"],
             Rc::new(|o| vec![LINES[o.line.min(2) as usize].into()]),
-            Edit::Choice(LINES.to_vec(), Rc::new(move |_, k| s7.borrow_mut().line = k as u8)),
+            // (5.1: no letter for 2-inch Line)
+            Edit::Choice(if crate::dlg::on() { LINES.to_vec() } else { vec![LINES[0], "~2-inch Line", LINES[2]] }, Rc::new(move |_, k| s7.borrow_mut().line = k as u8)),
         ));
         items.push(item('8', vec!["Print ~Continued Message"], Rc::new(|o| vec![yn(o.continued)]), yes_no(|o, y| o.continued = y)));
         items.push(item('9', vec!["Footnotes at ~Bottom of Page"], Rc::new(|o| vec![yn(o.bottom)]), yes_no(|o, y| o.bottom = y)));
@@ -692,7 +733,16 @@ pub fn options(wp: &Wp, kind: NoteKind) -> Box<dyn Screen> {
     let st2 = st.clone();
     FormOnClose::new(form, move |wp| {
         let now = st2.borrow().clone();
-        if now != was {
+        // (5.1 puts a code in every time the screen is left; here, in
+        // the 5.1 interface, the first one also when nothing was changed
+        // — the notes behind it take the formatting in force at the code,
+        // `layout::Starts` — and a further one only for a change; Esc
+        // or a key that is no choice backs out and leaves none for nothing)
+        // (not with Block on, where the code would go into the block,
+        // and not in Initial Codes, where a code does nothing of the kind)
+        let e = wp.ed_ref();
+        let first = !crate::dlg::on() && crate::fmtmenu::left_by_exit() && e.block_anchor.is_none() && !crate::subedit::ignores_in_initial_codes(wp) && !e.doc.els[..e.cursor.min(e.doc.els.len())].iter().any(|x| matches!(x, El::Code(Code::Fmt(Fmt::NoteOpt(o))) if o.end == end));
+        if now != was || first {
             wp.ed().insert_format(Code::Fmt(Fmt::NoteOpt(Box::new(now))));
         }
     })

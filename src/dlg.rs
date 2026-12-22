@@ -18,6 +18,12 @@ pub fn on() -> bool {
     ON.with(|c| c.get())
 }
 
+/// A label whose letter (`~`) is not the same in the two interfaces: the
+/// one of the real 5.1, else the one of 6.2.
+pub fn by_ui(l51: &'static str, l62: &'static str) -> &'static str {
+    if on() { l62 } else { l51 }
+}
+
 pub fn set(on: bool) {
     ON.with(|c| c.set(on));
 }
@@ -344,7 +350,7 @@ pub fn choice_off(g: &mut Grid, x: usize, y: usize, key: char, label: &str) -> u
 
 /// The width of a label without its mnemonic mark.
 pub fn width(s: &str) -> usize {
-    s.chars().filter(|&c| c != '~').count()
+    crate::grid::width(s)
 }
 
 /// A single-line box inside a dialog (a list or a group), its title in the top line.
@@ -908,6 +914,17 @@ impl Open {
     }
 }
 
+/// The title `t` of a group with `~` before its letter: the one marked in
+/// `label`, the label of the item the group stands for (`~Screen
+/// Options...`), as 6.2 marks it in the frame.
+pub fn marked(t: &str, label: &str) -> String {
+    let Some(m) = mnemonic(label).filter(|_| !t.contains('~')) else { return t.to_string() };
+    let is = |c: char| c.to_ascii_lowercase() == m;
+    let there = label.chars().position(|c| c == '~').filter(|&k| t.chars().nth(k).is_some_and(is));
+    let Some(k) = there.or_else(|| t.chars().position(is)) else { return t.to_string() };
+    t.chars().enumerate().flat_map(|(n, c)| (n == k).then_some('~').into_iter().chain([c])).collect()
+}
+
 /// The title of a group's frame while a group is open: its number
 /// hidden (`┌────Comment`), as 6.2 shows it.
 pub fn unnumbered(title: &str) -> String {
@@ -1096,7 +1113,7 @@ impl Spacing {
 
 /// The letter after `~` in a label, in lower case.
 pub fn mnemonic(label: &str) -> Option<char> {
-    label.split_once('~').and_then(|(_, r)| r.chars().next()).map(|m| m.to_ascii_lowercase())
+    crate::grid::marked(label)
 }
 
 // ------------------------------------------------------------ the focus
@@ -1396,7 +1413,8 @@ mod tests {
         let mut wp = wp62();
         let n = wp.ed_ref().doc.els.len();
         key(&mut wp, F::DateOutline);
-        assert_eq!(at(&draw(&wp), "Cancel").bg, SEL.bg);
+        assert_eq!(at(&draw(&wp), " OK ").bg, SEL.bg);
+        key(&mut wp, F::Down);
         key(&mut wp, F::Down);
         assert_eq!(at(&draw(&wp), "Insert Date Text").bg, SEL.bg, "{}", text(&draw(&wp)));
         key(&mut wp, F::Enter);
@@ -1446,6 +1464,9 @@ mod tests {
         assert_eq!(at(&draw(&wp), " OK ").bg, SEL.bg);
         key(&mut wp, F::Tab);
         assert_eq!(at(&draw(&wp), " Cancel ").bg, SEL.bg);
+        key(&mut wp, F::Enter);
+        // (back in the Date box, as in 6.2)
+        assert!(wp.has_screens());
         key(&mut wp, F::Enter);
         assert!(!wp.has_screens());
         assert_eq!(wp.date_format(), before, "Cancel keeps the format");

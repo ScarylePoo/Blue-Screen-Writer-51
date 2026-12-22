@@ -64,7 +64,9 @@ pub fn menu(wp: &mut Wp) {
     }
     entries.push(("Personal Information".into(), Entry::Personal));
     if entries.len() <= 9 {
-        let refs: Vec<&str> = entries.iter().map(|e| e.0.as_str()).collect();
+        // (`~~`: a `~` of a file name, as LETTER~1)
+        let names: Vec<String> = entries.iter().map(|e| e.0.replace('~', "~~")).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let picks: Vec<Entry> = entries.iter().map(|e| e.1.clone()).collect();
         let mut m = MenuLine::new(&refs, move |wp, k| {
             choose(wp, &picks[k]);

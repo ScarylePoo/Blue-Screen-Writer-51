@@ -561,6 +561,8 @@ impl PrintScreen {
             Input::Char(' ' | '0') if !crate::dlg::on() => return Outcome::Close,
             Input::Char(c) => c.to_ascii_lowercase(),
             Input::Func(Func::Exit) | Input::Func(Func::Cancel) | Input::Func(Func::Enter) => return Outcome::Close,
+            // (5.1, measured: Shift-F7 again, or any key that is no choice, leaves)
+            _ if crate::screens::leaves_51(i) => return Outcome::Close,
             _ => return Outcome::Keep,
         };
         // the Print box of 6.x: 4 Multiple Pages, 6 Control Printer,
@@ -639,7 +641,7 @@ impl PrintScreen {
                 Outcome::Keep
             }
             'u' => Outcome::Push(
-                MenuLine::new(&["~Blue Screen Writer 51", "~Printer"], |wp, k| {
+                MenuLine::new(&[crate::dlg::by_ui("Blue Screen ~Writer 51", "~Blue Screen Writer 51"), "~Printer"], |wp, k| {
                     if k == 1 && !PRINTER_OPTIONS {
                         wp.flash(&format!("{OS} printing takes no number of copies: the program makes the copies"));
                         return None;
@@ -670,9 +672,10 @@ impl PrintScreen {
             }
             '4' | 'c' => Outcome::Push(Box::new(crate::printx::ControlPrinter::new(wp))),
             // Binding Offset, Booklet (from 6.x: not when Setup hides the extras)
-            'o' if !crate::dlg::extras() => Outcome::Keep,
+            'o' if !crate::dlg::extras() => Outcome::Close,
             c => match crate::pagex::print_key(wp, c) {
                 Some(Some(s)) => Outcome::Push(s),
+                None if crate::screens::leaves_51(i) => Outcome::Close,
                 _ => Outcome::Keep,
             },
         }
@@ -696,7 +699,7 @@ impl PrintScreen {
             "7 - ~Initialize Printer",
         ];
         for (k, it) in items.iter().enumerate() {
-            let end = g.text_mn(5, 2 + k, it, st, hi);
+            let end = g.text_menu(5, 2 + k, it, st, hi);
             wp.hit(2 + k, 5, end, crate::ui::HitAction::Input(Input::Char((b'1' + k as u8) as char)));
         }
         g.text(0, 11, "Options", st);
@@ -717,7 +720,7 @@ impl PrintScreen {
         // (Booklet and the last three come from 6.x: not listed when Setup hides the extras)
         let opts: Vec<(&str, String)> = opts.into_iter().filter(|o| crate::dlg::extras() || !["O - ", "J - ", "L - ", "R - "].iter().any(|k| o.0.starts_with(k))).collect();
         for (k, (l, v)) in opts.iter().enumerate() {
-            let end = g.text_mn(5, 13 + k, l, st, hi);
+            let end = g.text_menu(5, 13 + k, l, st, hi);
             let key = l.chars().next().unwrap_or(' ').to_ascii_lowercase();
             wp.hit(13 + k, 5, end, crate::ui::HitAction::Input(Input::Char(key)));
             g.text(44, 13 + k, v, st);
@@ -829,7 +832,7 @@ impl Screen for SelectPrinter {
         if self.names.is_empty() {
             g.text(2, 2, &format!("No printers are installed in {OS}."), st);
         }
-        let c = g.text_mn(0, g.rows - 1, "1 ~Select: ", st, wp.theme.bold);
+        let c = g.text_menu(0, g.rows - 1, "1 ~Select: ", st, wp.theme.bold);
         g.text(c, g.rows - 1, "1", st);
     }
 }

@@ -45,7 +45,7 @@ Options
 
 O, J, L and R come from WordPerfect 6. They are not shown when the WordPerfect 6 extras are hidden (**Shift-F1**, **2**, **X**).
 
-**Space**, **0**, **Enter** or **F1** (Cancel) leaves the Print screen; on the screens and prompts it opens (Select Printer, Control Printer, Number of Copies …) they go back to the Print screen. **F7** (Exit) goes straight back to the document from any of them.
+**Space**, **0**, **Enter** or **F1** (Cancel) leaves the Print screen, and so do **Shift-F7** again and any other key that is no choice, as in 5.1; on the screens and prompts it opens (Select Printer, Control Printer, Number of Copies …) they go back to the Print screen. **F7** (Exit) goes straight back to the document from any of them.
 
 *6.2 interface: **Shift-F7** opens the box **Print**. Four choices have other numbers: **4** Multiple Pages, **6** Control Printer, **7** Print Preview (this is View Document), **8** Initialize Printer. **O** is Output Options there; Booklet is in the Multiple Pages box. There is no L and no R: both are in Output Options. 1, 2, 3 and the other letters are the same.*
 
@@ -287,13 +287,15 @@ The bottom line shows:
 
 *Pg* is the page number of the document, as on the status line of 5.1: when the numbering starts at 30 (Format: Page Numbering, New Page Number), the first page shows `Pg 30`. **Ctrl-Home** (Go to page) takes these numbers too. If no page has the number typed, the program goes to that page counted from the start (for example, 2 goes to the second page).
 
+**It opens as you left it.** View Document remembers the view (100%, 200%, Full Page, Facing Pages, also a zoom of your own or thumbnails) for the next time, also after the program was closed, as 5.1 does. An enlarged page opens at the part you were working on: the line at the top of the editing screen stands at the top, and the line of the cursor is always in view. When the page starts on the editing screen, you see its top. *6.2 interface: the view is remembered too; the page opens at its top, as in 6.2.*
+
 **When you leave** (**F7**, or **Esc** back to the Print screen) after going to another page, the cursor in the document is on the first line of the page you were looking at. On an enlarged page that you scrolled down, the cursor is on the first line at the top of the part you were looking at (also on the page you started on). As in 5.1, the editing screen then shows the cursor's line on its third row, with the two lines before it above. If you never went to another page and did not scroll down the page, the cursor does not move; in the 5.1 interface its line is shown on the third row too, as 5.1 does. A page that begins inside a table: the cursor is in the first cell of the page's first row (Go To with a page number and PgDn do the same). Opened from a footnote, endnote, header or other text of its own, View Document leaves the cursor where it was in that text.
 
 | Key | Effect |
 |---|---|
 | **1** | 100% (actual size) |
 | **2** | 200% (enlarged) |
-| **3** | Full page (the standard) |
+| **3** | Full page (the view the first time) |
 | **4** | Facing pages (two pages side by side, as in a book: even pages on the left) |
 | **5** | Thumbnails: many small pages at once. Then **1**, **2**, **4**, **8**, **3** (32 pages) or **O** Other (type a number up to 255). |
 | **6** | Zoom: **1** In, **2** Out, **3** Area, **4** Select Area, **5** Reset. On this line **Up** zooms in and **Down** zooms out, one step for each press, and the line stays open. The zoom in use is shown on the right. Choose another item, for example **5** Reset, or press **Esc** to finish. |

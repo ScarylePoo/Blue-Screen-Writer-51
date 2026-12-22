@@ -577,8 +577,10 @@ impl Screen for FontList {
                 Input::Func(Func::PgDn) | Input::Func(Func::ScreenDown) => self.sel = (self.sel + vis).min(n - 1),
                 Input::Func(Func::PgUp) | Input::Func(Func::ScreenUp) => self.sel = self.sel.saturating_sub(vis),
                 Input::Char('1') | Input::Func(Func::Enter) => return self.choose(wp),
+                // (5.1, measured: S Select too)
+                Input::Char('s' | 'S') if !crate::dlg::on() => return self.choose(wp),
                 Input::Func(Func::SearchFwd) => self.search = Some(String::new()),
-                // (5.1: N Name search, then the name; no other letter does
+                // (5.1: N Name search, then the name; no further letter does
                 // anything there, as in real 5.1)
                 Input::Char('n' | 'N') if !crate::dlg::on() => self.search = Some(String::new()),
                 Input::Func(Func::Exit) | Input::Func(Func::Cancel) | Input::Char('0') => return Outcome::Close,
@@ -643,7 +645,7 @@ impl Screen for FontList {
                 g.text(0, fr, &format!("(Name Search; Enter or arrows to Exit) {s}"), st);
             }
         } else {
-            let c = g.text_mn(0, fr, "1 ~Select; ~N Name search: ", st, wp.theme.bold);
+            let c = g.text_menu(0, fr, "1 ~Select; N ~Name search: ", st, wp.theme.bold);
             g.text(c, fr, "1", st);
             g.cursor = Some((c, fr));
         }
@@ -891,7 +893,8 @@ mod tests {
 
     /// Second review of 2.0.10, findings 4 and 5, measured on real 5.1
     /// (Ctrl-F8 4, the font list with Times New Roman current at 12pt):
-    /// a letter other than N does nothing; N, the name, Enter ends Name
+    /// a letter other than N and S (1 Select, measured in 2.0.12: "times"
+    /// asks for the size at its s) does nothing; N, the name, Enter ends Name
     /// Search, then "14" is 1 Select and 4 for the size: 4pt; at "Point
     /// size: 12" the first character typed replaces the size ("14": 14pt),
     /// Backspace then 4 puts the 4 in front (412pt), Del takes the 1 (2pt),
@@ -905,7 +908,8 @@ mod tests {
         };
         let times = |cpt| FontSpec { name: "Times New Roman".into(), size_cpt: cpt };
         // letters do nothing; Enter selects the font of the bar
-        assert_eq!(size("times\n14\n"), (vec![times(1400)], false));
+        assert_eq!(size("time\n14\n"), (vec![times(1400)], false));
+        assert_eq!(size("times\n"), (vec![times(1200)], false));
         assert_eq!(size("xyz\n\n"), (vec![times(1200)], false));
         // N, the name, Enter, then 14 Enter
         assert_eq!(size("ntimes\n14\n"), (vec![times(400)], false));

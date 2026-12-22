@@ -339,6 +339,12 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
         }
     }
     let mut attrs = AttrSet::default();
+    // (a note behind `[SMALL][Ftn Opt][small]` starts with the attribute)
+    for e in &doc.nest_start {
+        if let El::Code(Code::AttrOn(a)) = e {
+            attrs.set(*a, true);
+        }
+    }
     let mut scan = 0usize; // next element whose code effects are applied
     // Format codes of fmt.rs (underline mode, justification limits, …)
     let infos = crate::fmt::page_infos(doc, layout);
@@ -980,6 +986,17 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     // right below the text of the page
                     y = y.min(text_end + crate::layout::NOTE_SEP);
                 }
+                // (behind a [Ftn Opt] in the text: the margins in force at
+                // that code, as the page's first note has them; 5.1, H4a8)
+                let (note_left, note_right) = starts
+                    .opt_before(notes[0].el, false)
+                    .and_then(|v| {
+                        v.iter().find_map(|e| match e {
+                            El::Code(Code::LRMargin { left, right }) => Some((*left, *right)),
+                            _ => None,
+                        })
+                    })
+                    .unwrap_or((note_left, note_right));
                 let sep = [0, 2400, p.width - note_left - note_right][first.line.min(2) as usize];
                 if sep > 0 {
                     p.rules.push((note_left, y - crate::layout::NOTE_SEP / 2, sep, 8));

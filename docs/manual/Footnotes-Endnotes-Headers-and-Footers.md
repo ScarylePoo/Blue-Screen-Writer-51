@@ -129,7 +129,7 @@ Footnote Options
 
 The first press of an attribute key puts the code that turns it on, the second the code that turns it off. Press **Enter** to keep the style, **F1** or **Esc** to leave it as it was. A style must hold [Note Num]. The style is used for the number in the text and in the note, on screen, in View Document, in print and in a PDF. Line spacing and margins with values cannot go into a style.
 
-Press **F7** when done. If you changed something, one code **[Ftn Opt]** is placed at the cursor; it holds all nine settings and applies to the footnotes from there on. Put it at the top of the document (or in Initial Codes) for the whole document: in the Initial Codes screen (**Shift-F8**, **3**, **2**, or for all new documents **Shift-F1**, **4**, **5**) press **Ctrl-F7**, **1** Footnote (or **2** Endnote), **4** Options, as in 5.1. New Number and Endnote Placement work there too; Create and Edit do nothing there. The separator line and choice 9 are taken from the options in effect at the first footnote of a page. To change the options later, put the cursor behind the code and open the screen again, or delete the code to return to the standard settings.
+Press **F7** when done. One code **[Ftn Opt]** is placed at the cursor if you changed something, and, in the 5.1 interface, also without a change when no **[Ftn Opt]** stands in the text in front of the cursor yet (5.1 itself puts a code in every time the screen is left; here the first one, and then only for a change, so that the text does not fill with them; with Block on, and in the Initial Codes screens, a code goes in only for a change). **F1** leaves the screen without a code, **Esc** or a key that is no choice without a code for nothing. The code holds all nine settings and applies to the footnotes from there on; in the text it also gives the footnotes behind it their margins, font and size, see *What a note starts with* below. Put it at the top of the document (or in Initial Codes) for the whole document: in the Initial Codes screen (**Shift-F8**, **3**, **2**, or for all new documents **Shift-F1**, **4**, **5**) press **Ctrl-F7**, **1** Footnote (or **2** Endnote), **4** Options, as in 5.1. New Number and Endnote Placement work there too; Create and Edit do nothing there. The separator line and choice 9 are taken from the options in effect at the first footnote of a page. To change the options later, put the cursor behind the code and open the screen again, or delete the code to return to the standard settings.
 
 **Ctrl-F7**, **2**, **4** shows the *Endnote Options* with the first five choices (code **[End Opt]**). Endnotes start with `1.` in front of the text and no extra room between them.
 
@@ -139,7 +139,7 @@ The settings this program starts with (footnote number behind a tab, 0.05" betwe
 
 ### What a note starts with
 
-As in 5.1, a footnote or endnote does not follow the format codes in the text of the document. It starts with:
+As in 5.1, a footnote or endnote does not follow the format codes in the text of the document where it is called. It starts with:
 
 | | A footnote or endnote takes it from |
 |---|---|
@@ -151,7 +151,20 @@ As in 5.1, a footnote or endnote does not follow the format codes in the text of
 
 Initial Codes of Setup (**Shift-F1**, **4**, **5**) are copied into every new document's Initial Codes, so they reach its notes too. The line above the footnotes starts at the same left margin as the notes.
 
-So a document whose text and notes should have different margins gets the margins of the notes in Initial Codes and the margins of the text as a code at the top of the document. One note can have its own: press **Shift-F8**, **1**, **7** on its editing screen, behind the number.
+**Behind a [Ftn Opt] in the text.** As measured on 5.1, a footnote that stands behind a **[Ftn Opt]** code in the text of the document takes three things from the place of that code instead: the **left and right margins**, the **font** and the **attributes** (size and appearance) in force there. The code of Initial Codes does not do this, and neither does one behind the note. So:
+
+- `[SMALL][Ftn Opt][small]` makes all footnotes behind it small and leaves the text as it is: put the code in (**Ctrl-F7**, **1**, **4**, **F7**), turn on Reveal Codes (**Alt-F3**), press **Left** so that the cursor stands on the code, then **Alt-F4**, **Right** and **Ctrl-F8**, **1**, **4**. The same works with Fine, Large, Bold, Italic, Underline and the others.
+- `[L/R Mar:2",2"][Ftn Opt]` gives the footnotes 2" margins; a margin code behind the **[Ftn Opt]** changes the text only. The line above the footnotes starts at the left margin of the first footnote of the page.
+- `[Font:…][Ftn Opt][Font:…]` gives the footnotes the first font and the text the second.
+- With several **[Ftn Opt]** codes each footnote follows the nearest one in front of it; a footnote in front of the first one starts as the table above says.
+- Justification and line spacing in front of the code do not reach the notes (as in 5.1); the tab settings stay those of Initial Codes.
+- In a note that starts bold in this way **F6** turns bold off for what you type next and a second **F6** turns it on again (the note then holds `[bold]…[BOLD]`), as in 5.1; the same for underline and the Ctrl-F8 attributes.
+- Endnotes follow **[End Opt]** in the same way; a **[Ftn Opt]** does nothing to endnotes and an **[End Opt]** nothing to footnotes.
+- What a style brings counts like codes in the text (measured on 5.1): with an open style that holds `[L/R Mar:2",2"]` turned on in front of the **[Ftn Opt]**, the footnotes behind it have 2" margins; a paired style around the code gives them its attributes. The number of pages on the screen, the note's editing screen, View Document, print and the files of other programs agree on this.
+
+The editing screen of the note, View Document, print and PDF all show it. A Word, OpenDocument, RTF or WordPerfect 6.x file has no such code at a place of the text: there each note is written with its margins, font and attributes itself. (A note that starts with a margin code, as such a file read again gives it, has its number behind that code: its first line is indented like the rest.) With *Work Like*, **H** Headers and Footers Start with set to 6.2, notes start with the Initial Codes only and the place of the code means nothing.
+
+So a document whose text and notes should have different margins gets the margins of the notes in Initial Codes and the margins of the text as a code at the top of the document, or the notes' margins in front of a **[Ftn Opt]** and the text's behind it. One note can have its own: press **Shift-F8**, **1**, **7** on its editing screen, behind the number.
 
 The editing screen of a note shows it between the margins and in the font it prints with.
 
@@ -201,7 +214,7 @@ In the 6.2 interface headers, footers and watermarks have a box of their own, **
 | Discontinue | **1** | **F** Off |
 | Edit | **5** | **E** |
 
-The 6.2 Page box (**Shift-F8**, **3**) has them too, as **H** Headers, **O** Footers and **W** Watermarks.
+In the 6.2 interface they are in the Header/Footer/Watermark box (**Shift-F8**, **5**).
 
 ### Creating a header or footer
 

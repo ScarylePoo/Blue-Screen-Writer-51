@@ -20,6 +20,9 @@ struct Glyph {
 
 pub struct Renderer {
     fonts: [Font; 4],
+    /// The font chosen in Setup (Display, Screen Font); what it lacks comes
+    /// from the built-in one.
+    own: Option<crate::screenfont::Faces>,
     /// Windows fonts for characters the screen font lacks (Hebrew, …),
     /// loaded on first need.
     fallback: Option<Vec<Font>>,
@@ -31,6 +34,9 @@ pub struct Renderer {
     /// Pixels kept free at each edge of the window (see `margin_px`).
     pub margin: usize,
     px: f32,
+    /// The size of the built-in font (that of `px`, unless a font is chosen
+    /// whose letters are narrower).
+    px_built_in: f32,
     ascent: f32,
     /// Draw bold/italic/underline as real typography (true) or only as
     /// colours like DOS text mode (false).
@@ -52,6 +58,7 @@ impl Renderer {
         let load = |b: &[u8]| Font::from_bytes(b, FontSettings::default()).expect("font");
         Renderer {
             fonts: [load(FONT_REGULAR), load(FONT_BOLD), load(FONT_ITALIC), load(FONT_BOLD_ITALIC)],
+            own: None,
             fallback: None,
             cache: HashMap::new(),
             cell_w: 9,
@@ -60,6 +67,7 @@ impl Renderer {
             off_y: 0,
             margin: 0,
             px: 14.0,
+            px_built_in: 14.0,
             ascent: 12.0,
             typographic: true,
             bold_heavy: false,
@@ -75,11 +83,28 @@ impl Renderer {
         self.typographic && flags & F_BOLD != 0 && (self.bold_heavy || (self.mono && dark_on_light))
     }
 
+    /// The screen font: a family installed on the system or a font file
+    /// (empty: the built-in font).  With an error the built-in one is used.
+    pub fn set_font(&mut self, name: &str) -> Result<(), String> {
+        self.cache.clear();
+        self.own = None;
+        if !name.trim().is_empty() {
+            self.own = Some(crate::screenfont::load(name)?);
+        }
+        Ok(())
+    }
+
+    /// The font whose measures the cells have.
+    fn main(&self) -> &Font {
+        self.own.as_ref().map_or(&self.fonts[0], |o| &o.faces[0])
+    }
+
     /// Width/height ratio of a character cell for the screen font.
     pub fn cell_aspect(&self) -> f32 {
-        let lm = self.fonts[0].horizontal_line_metrics(1.0).unwrap();
+        let font = self.main();
+        let lm = font.horizontal_line_metrics(1.0).unwrap();
         let line = (lm.ascent - lm.descent) * 1.05;
-        let adv = self.fonts[0].metrics('M', 1.0).advance_width;
+        let adv = font.metrics('M', 1.0).advance_width;
         adv / line
     }
 
@@ -89,9 +114,9 @@ impl Renderer {
         let m = self.margin.min(w / 8).min(h / 8);
         let (w, h) = (w - 2 * m, h - 2 * m);
         let ch = (h / rows).max(8);
-        let lm = self.fonts[0].horizontal_line_metrics(1.0).unwrap();
+        let lm = self.main().horizontal_line_metrics(1.0).unwrap();
         let line = lm.ascent - lm.descent;
-        let adv = self.fonts[0].metrics('M', 1.0).advance_width;
+        let adv = self.main().metrics('M', 1.0).advance_width;
         // A fixed text screen in a window much wider than it (maximized,
         // or over the whole screen): the cells keep their shape and the
         // screen stands in the middle, instead of letters spaced far apart.
@@ -104,9 +129,11 @@ impl Renderer {
             self.cache.clear();
         }
         self.px = px;
+        // (wider letters than the chosen font's would run into the next cell)
+        self.px_built_in = if self.own.is_some() { px.min(cw as f32 / self.fonts[0].metrics('M', 1.0).advance_width) } else { px };
         self.cell_w = cw;
         self.cell_h = ch;
-        let lm = self.fonts[0].horizontal_line_metrics(px).unwrap();
+        let lm = self.main().horizontal_line_metrics(px).unwrap();
         let used = lm.ascent - lm.descent;
         self.ascent = lm.ascent + ((ch as f32 - used) / 2.0).max(0.0);
         self.off_x = m + w.saturating_sub(cw * cols) / 2;
@@ -137,12 +164,16 @@ impl Renderer {
         let jp = face & 4 != 0;
         let face = face & 3;
         let key = (ch, face | if jp { 4 } else { 0 }, self.px.to_bits());
+        if let Some(own) = self.own.as_ref().filter(|o| !self.cache.contains_key(&key) && o.faces[0].lookup_glyph_index(ch) != 0) {
+            let (w, h, xmin, ymin, bitmap) = own.draw(ch, face, self.px);
+            self.cache.insert(key, Glyph { w, h, xmin, ymin, bitmap });
+        }
         if !self.cache.contains_key(&key) {
             let mut font = &self.fonts[face as usize];
             if font.lookup_glyph_index(ch) == 0 && face != 0 {
                 font = &self.fonts[0];
             }
-            let mut px = self.px;
+            let mut px = self.px_built_in;
             if font.lookup_glyph_index(ch) == 0 && crate::cjk::is_cjk(ch) {
                 if let Some(f) = cjk_font(ch, jp) {
                     font = f;

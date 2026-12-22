@@ -65,6 +65,18 @@ impl FormOnClose {
     }
 }
 
+thread_local! {
+    /// `left_by_exit`.
+    static BY_EXIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// For what a `FormOnClose` does on closing: was the form left by one of
+/// its own keys (Exit, Enter, 0, Space), not backed out of with Esc or
+/// by a key that is no choice?
+pub fn left_by_exit() -> bool {
+    BY_EXIT.with(|c| c.get())
+}
+
 impl FormOnClose {
     /// The form closed (`out`) other than by Cancel: what it does on closing.
     fn after(&mut self, wp: &mut Wp, out: Outcome, cancel: bool) -> Outcome {
@@ -88,7 +100,10 @@ impl Screen for FormOnClose {
         // (6.x, a box with Cancel: Esc is Cancel too; and Enter or Space on
         // the Cancel button: the form says how it was left)
         let cancel = matches!(i, Input::Func(Func::Cancel)) || (matches!(i, Input::Func(Func::Esc)) && crate::dlg::on() && self.form.cancel.is_some());
-        self.after(wp, out, cancel)
+        BY_EXIT.with(|c| c.set(matches!(i, Input::Func(Func::Exit | Func::Enter) | Input::Char('0' | ' '))));
+        let out = self.after(wp, out, cancel);
+        BY_EXIT.with(|c| c.set(false));
+        out
     }
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
         let out = self.form.mouse_select(wp, n, double);
@@ -421,7 +436,7 @@ pub(crate) fn line_numbering(wp: &Wp) -> Box<dyn Screen> {
     let s5 = st.clone();
     let items = vec![
         item('1', "~Count Blank Lines", get(|n| yn(n.count_blank)), Edit::YesNo(Rc::new(move |_, y| s1.borrow_mut().count_blank = y))),
-        item('2', "Number ~Every n Lines, where n is", get(|n| n.every.to_string()), set(&st, |n, v| n.every = v.trim().parse().unwrap_or(n.every).max(1))),
+        item('2', crate::dlg::by_ui("~Number Every n Lines, where n is", "Number ~Every n Lines, where n is"), get(|n| n.every.to_string()), set(&st, |n, v| n.every = v.trim().parse().unwrap_or(n.every).max(1))),
         item('3', "~Position of Number from Left Edge", get(|n| fmt_inches(n.pos)), set(&st, |n, v| n.pos = parse_measure(v).unwrap_or(n.pos).max(0))),
         item('4', "~Starting Number", get(|n| n.start.to_string()), set(&st, |n, v| n.start = v.trim().parse().unwrap_or(n.start))),
         item('5', "~Restart Numbering on Each Page", get(|n| yn(n.restart)), Edit::YesNo(Rc::new(move |_, y| s5.borrow_mut().restart = y))),
@@ -496,9 +511,9 @@ pub fn format_page() -> Box<dyn Screen> {
                 }
             })),
         ),
-        item('2', "~Force Odd/Even Page", |_| vec![], Edit::Choice(vec!["Odd", "Even"], Rc::new(|wp, k| ins(wp, Fmt::Force { odd: k == 0 })))),
+        item('2', crate::dlg::by_ui("F~orce Odd/Even Page", "~Force Odd/Even Page"), |_| vec![], Edit::Choice(vec!["Odd", "Even"], Rc::new(|wp, k| ins(wp, Fmt::Force { odd: k == 0 })))),
         item('3', "~Headers", |wp| vec![headfoot_state(wp, 0)], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(0)))),
-        item('4', "F~ooters", |wp| vec![headfoot_state(wp, 2)], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(2)))),
+        item('4', "~Footers", |wp| vec![headfoot_state(wp, 2)], Edit::Sub(Rc::new(|_| crate::subedit::headfoot_menu(2)))),
         item2(
             '5',
             vec!["~Margins - Top", "            Bottom"],
@@ -515,7 +530,7 @@ pub fn format_page() -> Box<dyn Screen> {
                 }
             }),
         ),
-        item('6', "~Page Numbering", |_| vec![], Edit::Sub(Rc::new(|_| page_numbering()))),
+        item('6', "Page ~Numbering", |_| vec![], Edit::Sub(Rc::new(|_| page_numbering()))),
         item2(
             '7',
             vec!["Paper ~Size", "      Type"],
@@ -845,8 +860,8 @@ impl Screen for PagePos {
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match i {
-            Input::Char(c @ '1'..='9') => {
-                let d = c.to_digit(10).unwrap() as u8;
+            Input::Char(c @ ('1'..='9' | 'n' | 'N')) => {
+                let d = c.to_digit(10).unwrap_or(9) as u8;
                 wp.ed().insert_format(Code::PageNumberPos(if d == 9 { 0 } else { d }));
                 wp.after_edit();
                 Outcome::Close
@@ -877,11 +892,17 @@ impl Screen for PagePos {
             "     └───────────┘        └───────────┘ └───────────┘",
             "",
             "",
-            "     9 - No Page Numbers",
         ];
+        // (the numbers bold, as 5.1 has them)
+        let hi = wp.theme.bold;
         for (r, t) in rows.iter().enumerate() {
             g.text(0, r, t, st);
+            for (c, ch) in t.chars().enumerate().filter(|x| x.1.is_ascii_digit()) {
+                g.put(c, r, ch, hi);
+            }
         }
+        let c = g.text_key(5, 15, '9', st, hi);
+        g.text_mn(c, 15, "~No Page Numbers", st, hi);
         for (d, c, r) in [('1', 7, 5), ('2', 11, 5), ('3', 15, 5), ('4', 27, 5), ('5', 7, 11), ('6', 11, 11), ('7', 15, 11), ('8', 27, 11), ('9', 5, 15)] {
             wp.hit(r, c, c + 1, crate::ui::HitAction::Input(Input::Char(d)));
         }
@@ -1156,7 +1177,7 @@ impl Screen for PaperList {
             g.text(0, top + r, &s, if k == self.sel { wp.theme.block } else { st });
             wp.hit(top + r, 0, g.cols, crate::ui::HitAction::Select(k));
         }
-        let c = g.text_mn(0, g.rows - 1, "1 ~Select; 2 ~Add; 3 ~Copy; 4 ~Delete; 5 ~Edit; ~N Name Search: ", st, wp.theme.bold);
+        let c = g.text_menu(0, g.rows - 1, "1 ~Select; 2 ~Add; 3 ~Copy; 4 ~Delete; 5 ~Edit; N ~Name Search: ", st, wp.theme.bold);
         g.text(c, g.rows - 1, "1", st);
         g.cursor = Some((c, g.rows - 1));
     }
@@ -1173,6 +1194,16 @@ struct PickList {
     pick: Option<usize>,
 }
 
+impl PickList {
+    /// The rows with `~` before their letter (5.1).
+    fn letters(&self) -> Vec<String> {
+        // (a size: the letter from its name, not from the measures behind it)
+        let name = |t: &'_ str| t.find("  ").unwrap_or(t.len());
+        let t: Vec<&str> = self.rows.iter().map(|r| &r.1[..name(&r.1)]).collect();
+        crate::menus::choice_letters(&t).into_iter().zip(&self.rows).map(|(l, r)| l + &r.1[name(&r.1)..]).collect()
+    }
+}
+
 impl Screen for PickList {
     fn full_screen(&self) -> bool {
         !crate::dlg::on()
@@ -1186,7 +1217,7 @@ impl Screen for PickList {
         match i {
             Input::Char(c) => {
                 let lc = c.to_ascii_lowercase();
-                if let Some(k) = self.rows.iter().position(|r| r.0 == lc) {
+                if let Some(k) = self.rows.iter().position(|r| r.0 == lc).or_else(|| self.letters().iter().position(|l| !crate::dlg::on() && crate::dlg::mnemonic(l) == Some(lc))) {
                     let f = self.on_pick.clone();
                     return match f(wp, k) {
                         Some(n) => Outcome::Replace(n),
@@ -1211,12 +1242,14 @@ impl Screen for PickList {
         let st = wp.theme.normal;
         g.clear(st);
         g.text(0, 0, &self.title, st);
-        for (k, (key, t)) in self.rows.iter().enumerate() {
+        let letters = self.letters();
+        for (k, (key, _)) in self.rows.iter().enumerate() {
             let r = 2 + 2 * k;
             if r + 2 >= g.rows {
                 break;
             }
-            g.text(5, r, &format!("{key} - {t}"), st);
+            let c = g.text_key(5, r, key.to_ascii_uppercase(), st, wp.theme.bold);
+            g.text_mn(c, r, &letters[k], st, wp.theme.bold);
             wp.hit(r, 5, 60, crate::ui::HitAction::Input(Input::Char(*key)));
         }
         let c = g.text(0, g.rows - 1, "Selection: ", st);
@@ -1227,8 +1260,18 @@ impl Screen for PickList {
 
 const PAPER_TYPES: [&str; 9] = ["Standard", "Bond", "Letterhead", "Labels", "Envelope", "Transparency", "Cardstock", "[ALL OTHERS]", "Other"];
 
+/// The types with the letters 5.1 has for them where they are not the
+/// first ones (measured).
+fn paper_types() -> [&'static str; 9] {
+    let mut t = PAPER_TYPES;
+    if !crate::dlg::on() {
+        (t[2], t[7]) = ("Letter~head", "[~ALL OTHERS]");
+    }
+    t
+}
+
 fn paper_type_pick(then: TyNext) -> Box<dyn Screen> {
-    let rows = PAPER_TYPES.iter().enumerate().map(|(k, t)| ((b'1' + k as u8) as char, t.to_string())).collect();
+    let rows = paper_types().iter().enumerate().map(|(k, t)| ((b'1' + k as u8) as char, t.to_string())).collect();
     Box::new(PickList {
         title: "Format: Paper Type".into(),
         rows,
@@ -1332,7 +1375,7 @@ fn paper_edit(k: usize) -> Box<dyn Screen> {
             "Paper ~Type",
             move |_| vec![d3.borrow().paper.ty.clone()],
             Edit::Choice(
-                PAPER_TYPES[..8].to_vec(),
+                paper_types()[..8].to_vec(),
                 Rc::new(move |_, k| {
                     d4.borrow_mut().paper.ty = PAPER_TYPES[k].into();
                 }),
@@ -1340,7 +1383,7 @@ fn paper_edit(k: usize) -> Box<dyn Screen> {
         ),
         item(
             '8',
-            "~Labels",
+            crate::dlg::by_ui("L~abels", "~Labels"),
             move |_| vec![yn(d5.borrow().paper.labels.is_some())],
             Edit::Sub(Rc::new(move |_| {
                 let d = d6.clone();
@@ -1397,8 +1440,8 @@ fn paper_edit(k: usize) -> Box<dyn Screen> {
 fn feed_items(feed: &Rc<RefCell<crate::labeldefs::Handling>>) -> [Item; 2] {
     let (a, b, c) = (feed.clone(), feed.clone(), feed.clone());
     [
-        item('4', "~Prompt to Load", move |_| vec![yn(a.borrow().prompt)], Edit::YesNo(Rc::new(move |_, y| b.borrow_mut().prompt = y))),
-        item('5', "L~ocation", move |_| vec![c.borrow().location_text()], Edit::Sub(Rc::new({
+        item('4', crate::dlg::by_ui("P~rompt to Load", "~Prompt to Load"), move |_| vec![yn(a.borrow().prompt)], Edit::YesNo(Rc::new(move |_, y| b.borrow_mut().prompt = y))),
+        item('5', crate::dlg::by_ui("~Location", "L~ocation"), move |_| vec![c.borrow().location_text()], Edit::Sub(Rc::new({
             let f = feed.clone();
             move |_| location_pick(f.clone())
         }))),
@@ -1480,7 +1523,7 @@ fn labels_form_with(def: Rc<RefCell<PaperDef>>, extra: Vec<Item>) -> Box<dyn Scr
         ),
         mk(
             '3',
-            vec!["~Top Left Corner", "               Top", "               Left"],
+            vec![crate::dlg::by_ui("Top Left ~Corner", "~Top Left Corner"), "               Top", "               Left"],
             |l| vec![String::new(), fmt_inches(l.top), fmt_inches(l.left)],
             |l, v| {
                 l.top = v.get(1).and_then(|s| parse_measure(s)).unwrap_or(l.top);
@@ -1535,7 +1578,7 @@ pub fn format_document() -> Box<dyn Screen> {
     let items = vec![
         item2(
             '1',
-            vec!["Display ~Pitch - Automatic", "                Width"],
+            vec!["~Display Pitch - Automatic", "                Width"],
             |wp| {
                 let o = &wp.ed_ref().doc.opts;
                 vec![yn(o.pitch_auto), fmt_inches(o.pitch)]
@@ -1549,7 +1592,7 @@ pub fn format_document() -> Box<dyn Screen> {
                 e.modified = true;
             }),
         ),
-        item('2', "~Initial Codes", |_| vec![], Edit::Sub(Rc::new(|wp| crate::subedit::as_screen(wp, crate::subedit::edit_initial_codes)))),
+        item('2', "Initial ~Codes", |_| vec![], Edit::Sub(Rc::new(|wp| crate::subedit::as_screen(wp, crate::subedit::edit_initial_codes)))),
         item(
             '3',
             "Initial Base ~Font",

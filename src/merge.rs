@@ -743,7 +743,7 @@ pub fn merge_sort_menu(wp: &mut Wp) {
     if boxes || !crate::dlg::extras() {
         wp.push(m);
     } else {
-        wp.push(Box::new(MergeSortLine(m.prefix("R Run Merge; "))));
+        wp.push(Box::new(MergeSortLine(m.prefix_menu("R ~Run Merge; "))));
     }
 }
 

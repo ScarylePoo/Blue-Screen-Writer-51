@@ -151,7 +151,7 @@ pub fn draw(wp: &crate::ui::Wp, g: &mut crate::grid::Grid, level: u8) {
             c = 0;
         }
         let c0 = c;
-        c = g.text(c, row, &format!("{} ", k + 1), hi);
+        c = g.text(c, row, &format!("{} ", k + 1), wp.theme.bold);
         c = g.text_mn(c, row, it.0, st, hi);
         wp.hit(row, c0, c, HitAction::Input(Input::Char(char::from_digit(k as u32 + 1, 10).unwrap_or('0'))));
         if k + 1 < l.items.len() {

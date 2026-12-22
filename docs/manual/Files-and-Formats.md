@@ -400,13 +400,13 @@ A Markdown file opens as a normal document and is saved back as Markdown:
 Press **Ctrl-F5**:
 
 ```
-1 Dos Text; 2 Password; 3 Save As; 4 Comment; 5 Spreadsheet; 6 Revisions;
+1 DOS Text; 2 Password; 3 Save As; 4 Comment; 5 Spreadsheet; 6 Revisions;
 7 Document Info; 8 Link/Bookmark: 0
 ```
 
 *6.2 interface: **Ctrl-F5** opens the same choices as the box Text In/Out, with the same numbers.*
 
-### 1 Dos Text
+### 1 DOS Text
 
 1. **Save** — saves the document as plain text (Windows line ends), without any formatting. You are asked for the name; the current name with `.txt` is offered.
 2. **Retrieve (CR/LF to [HRt])** — inserts a plain text file at the cursor; every line end becomes a hard return.

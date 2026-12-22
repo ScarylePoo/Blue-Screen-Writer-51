@@ -881,7 +881,7 @@ impl Screen for ChoiceScreen {
         g.text(0, 0, &self.title, st);
         for (k, it) in self.items.iter().enumerate() {
             let row = 2 + k * self.spacing;
-            g.text(5, row, &format!("{} - ", k + 1), st);
+            g.text_key(5, row, k + 1, st, wp.theme.bold);
             let end = g.text_mn(9, row, it, st, wp.theme.bold);
             wp.hit(row, 5, end, HitAction::Input(Input::Char(char::from_digit((k + 1) as u32 % 10, 10).unwrap_or('0'))));
         }
@@ -973,7 +973,7 @@ impl Screen for TocDef {
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match i {
-            Input::Char('1') => {
+            Input::Char('1' | 'n' | 'N') => {
                 let st = self.st.clone();
                 let cur = st.borrow().0.to_string();
                 Outcome::Push(Prompt::new("Number of Levels (1-5):", &cur, move |_wp, s| {
@@ -987,7 +987,7 @@ impl Screen for TocDef {
                     None
                 }))
             }
-            Input::Char('2') => {
+            Input::Char('2' | 'd' | 'D') => {
                 if self.st.borrow().0 < 2 {
                     return Outcome::Keep;
                 }
@@ -1003,7 +1003,7 @@ impl Screen for TocDef {
                     None
                 }))
             }
-            Input::Char('3') => Outcome::Push(level_style_menu(self.st.clone(), 1)),
+            Input::Char('3' | 'p' | 'P') => Outcome::Push(level_style_menu(self.st.clone(), 1)),
             // (5.1: Space as 0)
             Input::Char(' ') if !crate::dlg::on() => self.input(wp, &Input::Char('0')),
             Input::Func(Func::Exit) | Input::Func(Func::Enter) | Input::Char('0') => {
@@ -1020,9 +1020,9 @@ impl Screen for TocDef {
         let (levels, wrap, styles) = *self.st.borrow();
         g.clear(st);
         g.text(0, 0, "Table of Contents Definition", st);
-        let rows: [(usize, &str, char); 3] = [(2, "Number of Levels", '1'), (4, "Display Last Level in", '2'), (7, "Page Numbering - Level 1", '3')];
+        let rows: [(usize, &str, char); 3] = [(2, "~Number of Levels", '1'), (4, "~Display Last Level in", '2'), (7, "~Page Numbering - Level 1", '3')];
         for (row, label, key) in rows {
-            g.text(5, row, &format!("{key} - "), st);
+            g.text_key(5, row, key, st, wp.theme.bold);
             let end = g.text_mn(9, row, label, st, wp.theme.bold);
             wp.hit(row, 5, end, HitAction::Input(Input::Char(key)));
         }
@@ -1057,8 +1057,13 @@ impl Screen for ToADef {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let labels = ["Dot Leaders?", "Underlining Allowed?", "Blank Line Between Authorities?"];
         match i {
-            Input::Char(c @ '1'..='3') => {
-                let k = *c as usize - '1' as usize;
+            // (its number or its letter)
+            Input::Char('1'..='3' | 'd' | 'u' | 'b' | 'D' | 'U' | 'B') => {
+                let k = match i {
+                    Input::Char('1' | 'd' | 'D') => 0,
+                    Input::Char('2' | 'u' | 'U') => 1,
+                    _ => 2,
+                };
                 let st = self.st.clone();
                 let cur = { let b = st.borrow(); [b.0, b.1, b.2][k] };
                 Outcome::Push(YesNo::new(labels[k], cur, move |_wp, y| {
@@ -1089,7 +1094,7 @@ impl Screen for ToADef {
         g.text(0, 0, &format!("Definition for Table of Authorities {}", self.section), st);
         for (k, (label, v)) in [("~Dot Leaders", a), ("~Underlining Allowed", b), ("~Blank Line Between Authorities", c)].iter().enumerate() {
             let row = 2 + k * 2;
-            g.text(5, row, &format!("{} - ", k + 1), st);
+            g.text_key(5, row, k + 1, st, wp.theme.bold);
             let end = g.text_mn(9, row, label, st, wp.theme.bold);
             wp.hit(row, 5, end, HitAction::Input(Input::Char((b'1' + k as u8) as char)));
             g.text(44, row, if *v { "Yes" } else { "No" }, st);
@@ -1260,7 +1265,7 @@ fn generate_screen() -> Box<dyn Screen> {
             "~Compare Screen and Disk Documents and Add Redline and Strikeout",
             "~Expand Master Document",
             "C~ondense Master Document",
-            "~Generate Tables, Indexes, Automatic References, etc.",
+            "~Generate Tables, Indexes, Cross-References, etc.",
         ],
         generate_pick,
     )

@@ -197,7 +197,7 @@ The *Mark Text: Generate* screen offers:
 2. **Compare Screen and Disk Documents and Add Redline and Strikeout**: type the name of the other document at `Other Document:` (the current file name is offered). Differences are marked as tracked changes, which you can accept or reject with **Alt-F5**, **7**. See [Track Changes and Comments](Track-Changes-and-Comments).
 3. **Expand Master Document**: see above.
 4. **Condense Master Document**: see above.
-5. **Generate Tables, Indexes, Automatic References, etc.**: asks `Existing tables, lists, and indexes will be replaced.  Continue? Yes (No)`. Press **Y**.
+5. **Generate Tables, Indexes, Cross-References, etc.**: asks `Existing tables, lists, and indexes will be replaced.  Continue? Yes (No)`. Press **Y**.
 
 *6.2 interface: there is no Generate screen with five choices. **Alt-F5**, **4** Generate asks the question of choice 5 at once; choice 1 is **Alt-F5**, **9** Remove Markings; choice 2 is **Alt-F5**, **8** Add Markings; Expand and Condense are **Alt-F5**, **3**, **1** and **2**.*
 

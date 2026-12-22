@@ -438,10 +438,10 @@ pub fn menu_do(wp: &mut Wp, k: usize) -> Next {
 // ----------------------------------------------------------- the prompt
 
 const SIZE: [(&str, &str, Attr); 7] = [
-    ("Sup~rscpt", "Superscript", Attr::Superscript),
-    ("~Subscpt", "Subscript", Attr::Subscript),
+    ("Su~prscpt", "Superscript", Attr::Superscript),
+    ("Su~bscpt", "Subscript", Attr::Subscript),
     ("~Fine", "Fine", Attr::Fine),
-    ("S~mall", "Small", Attr::Small),
+    ("~Small", "Small", Attr::Small),
     ("~Large", "Large", Attr::Large),
     ("~Vry Large", "Very Large", Attr::VeryLarge),
     ("~Ext Large", "Extra Large", Attr::ExtraLarge),
@@ -452,7 +452,7 @@ const APPEAR: [(&str, &str, Attr); 9] = [
     ("~Dbl Und", "Double Underline", Attr::DblUnderline),
     ("~Italc", "Italic", Attr::Italic),
     ("~Outln", "Outline", Attr::Outline),
-    ("Shado~w", "Shadow", Attr::Shadow),
+    ("Sh~adw", "Shadow", Attr::Shadow),
     ("Sm ~Cap", "Small Capitals", Attr::SmallCaps),
     ("~Redln", "Redline", Attr::Redline),
     ("~Stkout", "Strikeout", Attr::Strikeout),
@@ -798,7 +798,7 @@ impl Screen for OvrPrompt {
             let mut c = 0;
             for (k, it) in list.iter().enumerate() {
                 let c0 = c;
-                c = g.text(c, row, &format!("{} ", k + 1), st);
+                c = g.text(c, row, &format!("{} ", k + 1), wp.theme.bold);
                 c = g.text_mn(c, row, it, st, hi);
                 wp.hit(row, c0, c, HitAction::Input(Input::Char(char::from_digit(k as u32 + 1, 10).unwrap_or('0'))));
                 if k + 1 < list.len() {

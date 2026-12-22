@@ -254,7 +254,7 @@ impl Screen for PaletteList {
         let is_std = self.sel == 0;
         if self.search.is_none() {
             match i {
-                Input::Char('1') | Input::Func(Func::Enter) => {
+                Input::Char('1' | 's' | 'S') | Input::Func(Func::Enter) => {
                     set_palette(wp, &cur);
                     wp.flash(&format!("Color printing palette: {cur}"));
                     return Outcome::Keep;

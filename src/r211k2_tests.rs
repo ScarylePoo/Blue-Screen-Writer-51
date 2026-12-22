@@ -322,13 +322,16 @@ fn space_leaves_tree_and_sort_setup() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Issue 33: "* Not found *" goes after three seconds (5.1 about two; the
-/// reporters asked for two to four); other messages as before.
+/// Issue 33: "* Not found *" goes after 14 ticks (measured on 5.1), in
+/// the 6.2 interface after three seconds; other messages as before.
 #[test]
-fn not_found_stays_three_seconds() {
-    assert_eq!(crate::ui::message_secs("* Not found *"), 3);
-    assert_eq!(crate::ui::message_secs("ERROR: File not found"), 7);
-    assert_eq!(crate::ui::message_secs("* Please wait *"), 4);
+fn not_found_goes_after_14_ticks() {
+    crate::dlg::set(true);
+    assert_eq!(crate::ui::message_time("* Not found *").as_millis(), 3000);
+    crate::dlg::set(false);
+    assert_eq!(crate::ui::message_time("* Not found *").as_millis(), 770);
+    assert_eq!(crate::ui::message_time("ERROR: File not found").as_secs(), 7);
+    assert_eq!(crate::ui::message_time("* Please wait *").as_secs(), 4);
     let mut wp = fresh();
     typed(&mut wp, "abc");
     wp.input(Input::Func(F::SearchFwd));
@@ -336,8 +339,8 @@ fn not_found_stays_three_seconds() {
     wp.input(Input::Func(F::SearchFwd));
     assert_eq!(wp.message.as_deref(), Some("* Not found *"));
     let t = std::time::Instant::now();
-    assert!(!wp.expire_message(t + std::time::Duration::from_millis(2500)));
-    assert!(wp.expire_message(t + std::time::Duration::from_millis(3100)));
+    assert!(!wp.expire_message(t + std::time::Duration::from_millis(500)));
+    assert!(wp.expire_message(t + std::time::Duration::from_millis(800)));
     assert_eq!(wp.message, None);
 }
 

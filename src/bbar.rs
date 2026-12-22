@@ -503,7 +503,7 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, rows: &[String], k: usize, choi
         let mut c = 0;
         for (n, (key, label)) in choices.iter().enumerate() {
             let c0 = c;
-            c = g.text(c, fr, &format!("{key} {}", label.replace('~', "").trim_end_matches("...")), st);
+            c = g.text_menu(c, fr, &format!("{key} {}", label.trim_end_matches("...")), st, wp.theme.bold);
             wp.hit(fr, c0, c, HitAction::Input(Input::Char(key.to_ascii_lowercase())));
             c = g.text(c, fr, if n + 1 < choices.len() { "; " } else { footer }, st);
         }

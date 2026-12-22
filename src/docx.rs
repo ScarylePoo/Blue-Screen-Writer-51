@@ -412,6 +412,9 @@ fn place_watermarks(parts: &mut Parts) {
 }
 
 pub fn document_xml(doc: &Document, parts: &mut Parts) -> String {
+    // (notes behind a [Ftn Opt] in the text: its formatting in the note)
+    let noted = crate::notes::for_export(doc);
+    let doc = noted.as_ref().unwrap_or(doc);
     // (a list of Word says where it starts: a definition whose numbers go
     // on where they are gets the number that comes next)
     let started = crate::styles::explicit_starts_with(doc);

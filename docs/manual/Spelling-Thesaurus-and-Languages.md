@@ -196,12 +196,14 @@ The thesaurus shows the word's meanings with synonyms (and antonyms where availa
 
 (**5 History** is an extra of this program; with the extras hidden the line ends at 4 Clear Column, as in 5.1.) **0**, the **Space bar**, **Enter**, **F7** or **Esc** leave the thesaurus.
 
+When the cursor is on no word, or the word is not found, the bottom line asks for one: `Word:`. **Enter** or the **Space bar** without a word brings the line of choices, and pressed once more they go back to the document, as in 5.1.
+
 | Choice | What it does |
 |---|---|
 | **1 Replace Word** | Then press the letter of a word to put it into the document in place of the word at the cursor. |
 | **2 View Doc** | Lets you look at the document (move with the arrow keys); F7 returns to the thesaurus. |
 | **3 Look Up Word** | Type another word to look up. |
-| **4 Clear Column** | Removes a column of results. If it was the only column, you are asked for a new word (`Word:`). |
+| **4 Clear Column** | Removes a column of results. If it was the only column, **3** looks up a new word (6.2 interface: you are asked for it at once). |
 | **5 History** | The list of all words looked up since the program was started, each with a letter. Press the letter (or Up/Down and Enter) to look that word up again; F7 returns without one. |
 | a letter | Looks up the words for that entry (a new column appears). |
 | **Left/Right arrow** | Move between columns. |
@@ -343,7 +345,7 @@ Hyphenation patterns are included for German, English, French, Italian, Spanish 
 
 | Option | What it does |
 |---|---|
-| **1 Smart Quotes** | Typing `"` or `'` gives the correct quotation marks for the language: „German“, “English”, « French » (with spaces), «Italian», «Spanish», «Russian». Standard: Yes. |
+| **1 Smart Quotes** | Typing `"` or `'` gives the correct quotation marks for the language: „German“, “English”, « French » (with spaces), «Italian», «Spanish», «Russian». Standard: Yes. The line shows `Double only` or `Single only` when the QuickCorrect box of the 6.2 interface or a macro has switched only one kind on, and the marks when others were chosen there; **1**, then **Y** or **N**, switches both kinds and goes back to the marks of the language. |
 | **2 Quote Style Language** | Auto (follows the language of the paragraph, the standard; the screen shows it as *Same as spelling language*), or always Deutsch, Français, Italiano, Español, Russian, US English or UK English. A [Lang] code in the text always wins. |
 | **3 Spell Check As You Type** | The red underline. Standard: Yes. |
 | **4 Autocorrect Typing Errors** | Fixes common typing errors when you finish a word (for example "teh" becomes "the", "wich" becomes "which"). A small list is built in for each language. Standard: Yes. |
@@ -363,12 +365,15 @@ Smart quotes and autocorrect are not applied in Typeover mode or while a Block i
 | **2 Correct TWo IRregular CApitals** | `THe` becomes `The` (a word of three letters or more with two capitals and then small letters). | On (as before: with Replace Words) |
 | **3 Double Space to Single Space** | A second space between two words of a sentence is left out. | Off |
 | **4 None**, **5 Single Space to Two Spaces**, **6 Two Spaces to Single Space** | The spaces after the end of a sentence: as typed; one space becomes two when the next sentence begins; a second space is left out. | None |
-| **7 Turn on Smart Quotes** | The same setting as 1 Smart Quotes of Typing Aids. | On |
-| **8 Use Regular Quotes with Numbers** | After a digit `'` and `"` stay straight (5' 10") when you type them. (A macro of 6.x that types a quotation mark behind a digit always gets the straight mark, as in 6.2.) | Off |
-| **9 Replace Words as You Type** | The list below. The same setting as 4 Autocorrect Typing Errors of Typing Aids. | On |
-| **L Replacement Word List...** | The list: the built-in slips of the spelling language and your own entries, the word and its replacement. **A** Add Entry asks for the word and the replacement, **E** Edit Entry (or Enter) changes the entry with the bar, **D** Delete Entry (or Del) takes it off. A built-in entry you delete or change stays so (the file gets a line `!word`). | |
+| **7 Turn on Single Quotes** | `'` typed gives a typographic mark. The fields Open and Close show which. | On |
+| **8 Turn on Double Quotes** | The same for `"`. (1 Smart Quotes of Typing Aids switches both kinds together.) | On |
+| **9 Use Regular Quotes with Numbers** | After a digit `'` and `"` stay straight (5' 10") when you type them. (A macro of 6.x that types a quotation mark behind a digit always gets the straight mark, as in 6.2.) | Off |
+| **R Replace Words as You Type** | The list below. The same setting as 4 Autocorrect Typing Errors of Typing Aids. | On |
+| **Replacement Word List... F5** | The list: the built-in slips of the spelling language and your own entries, the word and its replacement. **A** Add Entry asks for the word and the replacement, **E** Edit Entry (or Enter) changes the entry with the bar, **D** Delete Entry (or Del) takes it off. A built-in entry you delete or change stays so (the file gets a line `!word`). | |
 
-The list is the file `autocorrect.txt` described above; the options are kept in `settings.txt` (`qc_capitalize`, `qc_two_caps`, `qc_double_space`, `qc_sentence_spaces`, `qc_regular_quotes_numbers`). In the 5.1 interface the same list is set with Typing Aids.
+Switching 7 or 8 on puts the cursor in its field **Open**; **Enter** or **Tab** goes on to **Close**. In these fields **F5** is **List Quotes...**: the marks of 6.2 (Typographic, Inverted Typographic, Heavy Dingbat, Neutral) and, first, **By the Language of the Text**, which is the standard and gives „German“, “English” and so on as before. A character typed there becomes the mark (the numbers and letters of the box work again when you have left the field with Tab); one made with Compose (**Ctrl-2**) is taken too. A mark chosen here is used in every language.
+
+The list is the file `autocorrect.txt` described above; the options are kept in `settings.txt` (`qc_single_quotes`, `qc_open_single`, `qc_close_single`, `qc_open_double`, `qc_close_double`, `qc_capitalize`, `qc_two_caps`, `qc_double_space`, `qc_sentence_spaces`, `qc_regular_quotes_numbers`). In the 5.1 interface the same list is set with Typing Aids.
 
 ### Disable Speller/Grammar
 

@@ -591,11 +591,11 @@ impl Screen for Counters {
                     None
                 }));
             }
-            '6' | 'i' | '7' | '8' | 'p' => {
+            '6' | 'i' | '7' | 'r' | '8' | 'p' => {
                 let Some(r) = row else { return Self::no_counter(wp) };
                 let which = match key {
                     '6' | 'i' => 0,
-                    '7' => 1,
+                    '7' | 'r' => 1,
                     _ => 2,
                 };
                 if !boxed {
@@ -673,7 +673,7 @@ impl Screen for Counters {
             if pm.is_some() || pv.is_some() {
                 g.text(1, y - 1, &format!("To be set with the next choice: method {}, value {}", METHODS[(meth as usize).min(4)], val), st);
             }
-            let c = g.text_mn(0, y, "~1 ~Create; ~2 ~Edit; ~3 ~Delete; ~4 Set ~Method; ~5 Set ~Value; ~6 ~Increment; ~7 Decrement;", st, wp.theme.bold);
+            let c = g.text_mn(0, y, "~1 ~Create; ~2 ~Edit; ~3 ~Delete; ~4 Set ~Method; ~5 Set ~Value; ~6 ~Increment; ~7 Dec~rement;", st, wp.theme.bold);
             let _ = c;
             g.text_mn(0, y + 1, "~8 Dis~play in Document; ~System Counters; ~Name Search; F8 Increment & Display: ", st, wp.theme.bold);
             let e = g.text(78.min(g.cols.saturating_sub(2)), y + 1, "0", wp.theme.bold);
@@ -727,7 +727,7 @@ impl Screen for Counters {
         g.text(c + 2, y + 8, &format!("[{:<13}↕]", METHODS[(meth as usize).min(4)]), dlg::BOX);
         let c = value_choice(g, y + 9, '5', "Set ~Value");
         g.text(c + 4, y + 9, &val.to_string(), dlg::BOX);
-        for (r, (key, l, on)) in [('6', "~Increment", self.inc), ('7', "Decrement", self.dec), ('8', "Dis~play in Document", self.disp)].into_iter().enumerate() {
+        for (r, (key, l, on)) in [('6', "~Increment", self.inc), ('7', "Dec~rement", self.dec), ('8', "Dis~play in Document", self.disp)].into_iter().enumerate() {
             let row = y + 10 + r;
             let (st, mn) = if none { (dlg::dim(), dlg::dim()) } else { (dlg::BOX, dlg::MN) };
             let c = g.text(rx + 2, row, &format!("{key}."), mn);

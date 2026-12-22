@@ -207,7 +207,7 @@ impl Screen for LineDraw {
             Mode::Char(c) => c,
             _ => '*',
         };
-        let c = g.text(0, row, &format!("1 │; 2 ║; 3 {star}; 4 Change; 5 Erase; 6 Move: "), st);
+        let c = g.text_menu(0, row, &format!("1 │; 2 ║; 3 {star}; 4 ~Change; 5 ~Erase; 6 ~Move: "), st, wp.theme.bold);
         let cur = match self.mode {
             Mode::Single => "1",
             Mode::Double => "2",

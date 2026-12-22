@@ -324,7 +324,7 @@ pub fn open_note(wp: &mut Wp, kind: NoteKind, at: usize, n: u32, els: Vec<El>, o
     let (shown, cursor) = crate::notes::for_editing(&o, &els);
     let title = if kind == NoteKind::Foot { "Footnote" } else { "Endnote" };
     let label = o.label(n);
-    let start = crate::layout::start_at(&wp.ed_ref().doc, at, false);
+    let start = crate::layout::note_start_at(&wp.ed_ref().doc, at, kind == NoteKind::End);
     open_at(wp, title, shown, false, Some(label), cursor, SubKind::Note, move |wp, els| on_done(wp, crate::notes::after_editing(&o, els)));
     starts_with(wp, start);
 }
@@ -360,7 +360,7 @@ fn start_of(wp: &Wp, title: &str, kind: SubKind, els: &[El]) -> Vec<El> {
         _ => false,
     };
     let at = e.doc.els.iter().enumerate().filter(|(_, x)| own(x)).map(|x| x.0).min_by_key(|i| (i + 1).abs_diff(e.cursor)).unwrap_or(e.cursor);
-    crate::layout::start_at(&e.doc, at, header)
+    if header { crate::layout::start_at(&e.doc, at, true) } else { crate::layout::note_start_at(&e.doc, at, title.starts_with("Endnote")) }
 }
 
 /// `layout::start_at` for header or footer `which` whose code is, or goes
@@ -664,7 +664,7 @@ pub fn headfoot_menu(which_base: u8) -> Box<dyn Screen> {
         let items: [&str; 5] = if crate::dlg::on() {
             ["O~ff", "~All Pages", "~Odd Pages", "~Even Pages", "~Edit"]
         } else {
-            ["~Discontinue", "Every ~Page", "~Odd Pages", "~Even Pages", "Edi~t"]
+            ["~Discontinue", "Every ~Page", "~Odd Pages", "E~ven Pages", "~Edit"]
         };
         Some(MenuLine::new(&items, move |wp, k| {
             let occ = match k {

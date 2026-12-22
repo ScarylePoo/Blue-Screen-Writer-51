@@ -12,6 +12,53 @@ In one paragraph: the last gaps against WordPerfect 5.1 were closed. Nearly ever
 
 Unless a line says otherwise, the keys on this page are those of the 5.1 interface. The 6.2 keys are on the page that is linked, and all together in [The 6.2 Interface](The-6.2-Interface).
 
+## New in 2.0.12
+
+Eleven new reports and five follow-ups: the numbers and letters of the 5.1 menus are bold as in 5.1, the window can be sized from the menu and can have a font of your choice, footnotes follow a Footnote Options code as 5.1 does, View Document remembers its view, several boxes of the 6.2 interface are laid out as 6.2, and Linux has an installer.
+
+**Three things to know before you update**
+
+- **Ctrl-F1 in the 5.1 interface** has the numbers of 5.1: 1 Go to Shell; Clipboard: 2 Save; 3 Append; 4 Retrieve; 5 DOS Command. Before, 2 was the command and 3, 4, 5 were the clipboard. A keystroke macro recorded in this program that presses these numbers has to be recorded again; a macro from WordPerfect 5.1 now presses the right ones.
+- **Letters of the 5.1 menus** were held against the real 5.1, menu by menu, and the ones that differed were put right (the table is below). The numbers are untouched. A keystroke macro recorded in this program that presses one of the old letters has to be recorded again; a macro from WordPerfect 5.1 now presses the right choice.
+- **Documents with a `[Ftn Opt]` or `[End Opt]` code in the text** that has a margin code, a font code or an open attribute in front of it can look different: the notes behind the code now take these from the place of the code, as in 5.1 (see below). Every other document is laid out as in 2.0.11.
+
+**Both interfaces**
+
+- **Footnotes behind a Footnote Options code** take the left and right margins, the font and the attributes in force where that code stands, as in 5.1 (measured by printing from the real program): `[SMALL][Ftn Opt][small]` makes every footnote behind it small while the text stays as it is; margins set in front of the code are the footnotes' margins, a margin code behind it changes the text only. With several codes each footnote follows the nearest one in front of it. Line spacing, justification and tabs do not come along (in 5.1 neither), a code in Initial Codes does not do this, and a footnote in front of the first code, or a document without the code, is as before. Endnotes follow `[End Opt]` in the same way, and a style in front of the code counts like codes typed there. Inside a note that starts bold in this way, F6 turns bold off and on again as in 5.1. It shows on the note's editing screen, in View Document, in print and PDF; saved as Word, OpenDocument or RTF each such note carries its margins, font and attributes itself ([Footnotes, Endnotes, Headers and Footers](Footnotes-Endnotes-Headers-and-Footers)).
+- **Block operations inside a footnote, endnote, header or footer** show at once: Uppercase and Lowercase (Shift-F3) and the other choices made from a menu there used to show only after the next cursor key.
+- **View Document remembers its view:** Shift-F7, 6 opens at 100%, 200%, Full Page or Facing Pages as it was left, also after the program was closed, as in 5.1.
+- **Double-click on a special character in Reveal Codes** opens the table of characters with that character selected; choosing another replaces it, Cancel leaves it. A double-click in Reveal Codes now always counts for what its first click was on.
+- **Screen Size** (Setup, Display) works in every state: **Larger text** makes the window larger when the letters have no room in it, up to the monitor; **Smaller** and **Smallest** show more text in the same window; with the `/ss` switch the choices size the window and keep its lines and columns. When a choice can change nothing (a maximized window, the edge of the monitor), a note on the screen says why ([Setup](Setup)).
+- **Keep proportions** (Screen Size, 7): the window keeps the shape of its text screen while it is resized, so the letters grow and shrink with it. It is No at first.
+- **Screen Font** (Setup, Display, 2 Colors/Fonts/Attributes, 3): any monospaced font installed on the computer, or a font file, in place of the built-in one. Characters the font does not have come from the built-in font; a font that is not monospaced is refused.
+
+**5.1 interface**
+
+- **The number and the letter of every choice are bold,** as in 5.1, in the menus on the bottom line, the full-screen menus and the screens the program draws itself. The number was in normal text everywhere, and some menus marked no letter at all. Lists of values on the bottom line have letters too.
+- **Letters where only the number worked:** Table of Contents Definition (N, D, P), Table of Authorities (D, U, B), Page Number Position (N for No Page Numbers), Envelope (O Options, C Create), Graphics Line and others. In the Base Font list **S** selects and **N** is Name search, as in 5.1.
+- **Letters put right against the real 5.1** (before → now). Format: Line Numbering, Number Every n Lines E → N. Format: Page: Force Odd/Even Page F → O, Footers O → F, Page Numbering P → N. Paper Type list: Letterhead L → H, Labels A → L, [ALL OTHERS] H → A. Edit Paper Definition: Prompt to Load P → R, Location O → L, Labels L → A. Format: Document: Display Pitch P → D, Initial Codes I → C. Document Summary: Descriptive Name D → N, Author A → T (this program's own Typist is I, Comments M, Account C). Font: Base Font B → F; Size: Suprscpt R → P, Subscpt S → B, Small M → S; Appearance: Shadw W → A (and spelled as in 5.1) (the same in Table Edit and in the Font key of the Overstrike and note number prompts). Table Edit: Format, Column O → L; Row Height, Single Auto A → T, Multi-line Auto U → A; Cell, Type N → T; the signs + = * of Math are bold. Move: Tabular Column T → C. Text In/Out: DOS Text D → T; Comment, Convert to Text V → T; Spreadsheet, Type Y → T with Table T → A and Text X → E. Outline Styles: Select S → L. Headers and Footers: Even Pages E → V, Edit T → E. Graphics box Size: Set Width W; box numbering: Off F. Print Color: Orange E. Setup: Menu Letter Display L → M, Menu Bar Remains Visible B → V, Beep on Hyphenation H → Y, Initial Codes I → C. Letters that now choose something else than before, and so matter most for a recorded macro: F and O in Format: Page, L in the paper definition, S in Size, A in Row Height, T on the spreadsheet Type line, T and C in Document Summary, L, A and H in the Paper Type list, E on the header and footer line.
+- **Wording as 5.1:** `DOS Text` in Text In/Out, `Cross-References` in Mark Text, Generate.
+- **Smart Quotes** in Setup, Typing Aids shows `Yes`, `No`, `Double only` or `Single only`, since the 6.2 QuickCorrect box can turn the two kinds on separately.
+- **A `~` in a file name** shows on the menu lines that name a file (`LETTER~1.DOC exists:`).
+- **Footnote Options and Endnote Options left without a change** put one `[Ftn Opt]` (`[End Opt]`) code into the text when none stands in front of the cursor, so the code is there to put a size or margins in front of; with one already there, no further code. 5.1 puts a code in every time.
+- **Shift-F7 in the Print screen,** or a key that is no choice, returns to the document, as in 5.1; the same in Control Printer (back to Print), Text Column Definition and Document Summary.
+- **An enlarged page in View Document** opens at the part of the page that was on the editing screen.
+- **Thesaurus** (Alt-F1) on no word: `Word:` appears; Space, Enter, F7 or Cancel brings the line of choices and the same keys return to the document, as in 5.1.
+- **`* Not found *`** stays three quarters of a second, as in 5.1 (measured), and a key clears it at once. In the 6.2 interface it stays three seconds.
+
+**6.2 interface**
+
+- **WordPerfect Characters** (Ctrl-W) is laid out as in 6.2: Number, Set under it, the characters in a frame with a scroll bar, Help, Insert and Cancel. The list of sets drops down in a frame, name first and number in parentheses; Enter or Tab takes a set, Esc closes the list only. The Unicode field stands to the right of Number.
+- **Date** (Shift-F5) is the box of 6.2: Insert Date Text, Insert Date Code, Date Format, with today's date in the current format. Outline, Para Num and Define are no longer shown there (their letters O, P, D still work; they are on Ctrl-F5 and under Tools, Outline).
+- **Location of Files:** Directory Tree (F8) and QuickList (F6) in the box and in the boxes one level down.
+- **Edit, Select, Sentence / Paragraph / Page** only selects; the Move box no longer opens.
+- **QuickCorrect** (Alt-F1, 6) as in 6.2: single and double quotes are turned on separately, each with an Open and a Close character, and F5 in such a field lists the kinds of quotes. The macro commands `SingleSmartQuote` and `DoubleSmartQuote` switch separately now.
+- **Titles of groups in boxes** (Screen Setup, Mark and others) show their number and letter highlighted.
+
+**Linux**
+
+- **An installer in the package:** unpack, `cd "Blue Screen Writer 51"`, `./install.sh`. The program is then in the menu under Office, with an icon on the desktop if wanted and, if wanted, a second entry that starts in the 6.2 interface. No administrator rights are needed; `sudo ./install.sh --system` installs under `/opt/bsw51` for everybody. `uninstall.sh` removes it again and leaves settings, macros and documents ([Installation and Starting](Installation-and-Starting)).
+
 ## New in 2.0.11
 
 Sixteen reports, most of them about small keys that 5.1 has and this program did not, each measured on the real program first; notes and headers that take their margins and font as 5.1 gives them; numbered lists to and from other programs; and converting documents without a window.

@@ -16,6 +16,8 @@ use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{Window, WindowId};
 
 pub const BLINK: Duration = Duration::from_millis(530);
+/// The smallest window (logical pixels).
+const MIN_WINDOW: (f64, f64) = (400.0, 250.0);
 
 struct App {
     wp: Wp,
@@ -41,6 +43,16 @@ struct App {
     shaped: Option<(usize, usize)>,
     /// The Window at Start setting the window was last given.
     win_start: String,
+    /// The Screen Font setting the renderer was last given.
+    font: String,
+    /// Keep Proportions: as last seen, the shape and the size of the window
+    /// as last drawn, whether this redraw has asked for another size, and
+    /// (not on Windows) the resizing under way.
+    keeps: bool,
+    shape: Option<crate::winsize::Shape>,
+    drawn: (u32, u32),
+    sized: bool,
+    settle: crate::winsize::Settle,
 }
 
 /// Translate a winit key event into our key model.
@@ -161,6 +173,14 @@ pub(crate) fn pad_zoom_delta(ki: &KeyIn) -> Option<i32> {
 
 impl App {
     fn redraw(&mut self) {
+        self.sized = false;
+        self.screen_font();
+        if self.window.as_ref().is_some_and(|w| w.inner_size().width > 0) {
+            if let Some(ask) = crate::winsize::take_ask() {
+                self.window_start();
+                self.fit_letters(ask);
+            }
+        }
         let Some(size) = self.window.as_ref().map(|w| w.inner_size()) else { return };
         let (wd, ht) = (size.width as usize, size.height as usize);
         if wd == 0 || ht == 0 {
@@ -168,8 +188,9 @@ impl App {
         }
         self.window_start();
         // grid size: classic 80×25(+) or "fit" (grows with the window)
-        let (cols, rows) = self.grid_size(wd, ht);
-        self.renderer.margin = self.margin(wd, ht);
+        let geo = self.geo();
+        let (cols, rows) = geo.grid(wd, ht);
+        self.renderer.margin = geo.margin(wd, ht);
         if self.window.is_none() || self.surface.is_none() {
             return;
         }
@@ -193,6 +214,7 @@ impl App {
         if self.grid.rows != self.wp.rows || self.grid.cols != self.wp.cols {
             self.grid = Grid::new(self.wp.cols, self.wp.rows, self.wp.theme.normal);
         }
+        self.keep_shape(wd, ht);
         self.renderer.typographic = self.wp.settings.typographic;
         self.renderer.bold_heavy = crate::render::bold_heavy(&self.wp);
         self.renderer.palette = self.wp.palette();
@@ -218,7 +240,17 @@ impl App {
         w.set_title(&title);
     }
 
-    /// How many columns/rows the window shows.
+    /// Setup, Display, Screen Font: read when it was chosen (or at the start).
+    fn screen_font(&mut self) {
+        if self.font == self.wp.settings.screen_font {
+            return;
+        }
+        self.font = self.wp.settings.screen_font.clone();
+        if let Err(e) = self.renderer.set_font(&self.font) {
+            self.wp.flash(&format!("ERROR: {e}; the built-in font is used"));
+        }
+    }
+
     /// Show the IME composition at the cursor (underlined) and put the
     /// candidate window right below it.
     fn draw_preedit(&mut self) {
@@ -265,8 +297,8 @@ impl App {
 
     /// Resize the window to `cols`×`rows` cells of natural proportions,
     /// keeping its width where the monitor allows.
-    fn shape_window(&self, cols: usize, rows: usize) {
-        let Some(w) = &self.window else { return };
+    fn shape_window(&mut self, cols: usize, rows: usize) {
+        let Some(w) = self.window.clone() else { return };
         // (a maximized window, or one over the whole screen, keeps its size)
         if w.is_maximized() || w.fullscreen().is_some() {
             return;
@@ -275,79 +307,135 @@ impl App {
         let aspect = self.renderer.cell_aspect().max(0.3);
         let mut cw = size.width as f32 / cols as f32;
         let mut ch = cw / aspect;
-        let (mw, mh) = w.current_monitor().map(|m| (m.size().width as f32 * 0.95, m.size().height as f32 * 0.85)).unwrap_or((f32::MAX, f32::MAX));
+        let (mw, mh) = Self::largest(&w);
+        let (mw, mh) = (mw as f32, mh as f32);
         let scale = (mh / (ch * rows as f32)).min(mw / (cw * cols as f32)).min(1.0);
         cw *= scale;
         ch *= scale;
         // (and the margin around)
         let m = 2.0 * crate::render::margin_px(self.wp.settings.window_margin, ch) as f32;
-        let want = winit::dpi::PhysicalSize::new((cw * cols as f32 + m).round().max(320.0) as u32, (ch * rows as f32 + m).round().max(200.0) as u32);
-        let _ = w.request_inner_size(want);
+        self.resize_window(&w, ((cw * cols as f32 + m).round().max(320.0) as u32, (ch * rows as f32 + m).round().max(200.0) as u32));
+    }
+
+    /// What the columns and rows of the window follow from.
+    fn geo(&self) -> crate::winsize::Geo {
+        crate::winsize::Geo::of(&self.wp, self.renderer.cell_aspect())
+    }
+
+    /// The largest window the monitor has room for (no monitor known: as
+    /// large as it is).
+    fn largest(w: &Window) -> (u32, u32) {
+        let monitor = w.current_monitor().or_else(|| w.primary_monitor()).or_else(|| w.available_monitors().next());
+        let now = w.inner_size();
+        monitor.map_or((now.width, now.height), |m| ((m.size().width as f32 * 0.95) as u32, (m.size().height as f32 * 0.85) as u32))
+    }
+
+    /// Screen Size, Larger and Smaller text (`winsize::step`): the window
+    /// gets larger where the letters have no room in it.
+    fn fit_letters(&mut self, ask: crate::winsize::Ask) {
+        use crate::winsize::{Plan, Room, limit_message, on_monitor, plan};
+        let Some(w) = self.window.clone() else { return };
+        let geo = self.geo();
+        let size = w.inner_size();
+        let sf = w.scale_factor();
+        // (at the start the window may not say yet that it is maximized)
+        let free = !w.is_maximized() && w.fullscreen().is_none() && !(ask.start && self.wp.settings.window_start != "normal");
+        let min = LogicalSize::new(MIN_WINDOW.0, MIN_WINDOW.1).to_physical::<u32>(sf);
+        let room = Room { now: (size.width, size.height), min: (min.width, min.height), max: Self::largest(&w), free };
+        let plan = plan(&geo, ask, &room);
+        // letters that just fill the window: Automatic, which is the same
+        // (a line wider than 80 columns, Chinese: the height as chosen)
+        let automatic = geo.fixed.is_none() && geo.wide <= 80 && !ask.start;
+        match plan {
+            Plan::Keep => return,
+            Plan::Limit => {
+                if ask.start {
+                    return;
+                }
+                if automatic {
+                    self.wp.settings.zoom_px = 0;
+                    let _ = self.wp.settings.save();
+                }
+                self.wp.flash(limit_message(&geo, ask));
+            }
+            Plan::Resize((iw, ih), px) => {
+                let outer = w.outer_size();
+                let framed = (iw + outer.width.saturating_sub(size.width), ih + outer.height.saturating_sub(size.height));
+                self.resize_window(&w, (iw, ih));
+                // (some systems do not tell or take a place: it stays)
+                if let (Ok(p), Some(m)) = (w.outer_position(), w.current_monitor()) {
+                    if let Some((x, y)) = on_monitor((p.x, p.y), framed, (m.position().x, m.position().y), (m.size().width, m.size().height)) {
+                        w.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+                    }
+                }
+                if geo.fixed.is_some() {
+                    self.shaped = geo.fixed;
+                }
+                if !ask.start {
+                    self.wp.settings.window_text = px;
+                    if automatic {
+                        self.wp.settings.zoom_px = 0;
+                    }
+                    let _ = self.wp.settings.save();
+                }
+            }
+        }
+    }
+
+    fn resize_window(&mut self, w: &Window, to: (u32, u32)) {
+        self.sized = true;
+        self.settle.requested(to, None);
+        let _ = w.request_inner_size(winit::dpi::PhysicalSize::new(to.0, to.1));
         w.request_redraw();
     }
 
-    /// The margin at the edges of a window `w`×`h` (pixels).
-    fn margin(&self, w: usize, h: usize) -> usize {
-        let s = &self.wp.settings;
-        if s.window_margin == 0 {
-            return 0;
+    /// Setup, Display, Screen Size, Keep proportions: the shape the window
+    /// has now, for the next time it is resized; turned on, the window
+    /// takes the shape of its text screen at once (not at the start of the
+    /// program, nor when this redraw has asked for a size already).
+    fn keep_shape(&mut self, wd: usize, ht: usize) {
+        let Some(w) = self.window.clone() else { return };
+        let on = self.wp.settings.keep_proportions && !w.is_maximized() && w.fullscreen().is_none();
+        let shape = on.then(|| crate::winsize::Shape { geo: self.geo(), cols: self.wp.cols, rows: self.wp.rows });
+        self.shape = shape;
+        self.drawn = (wd as u32, ht as u32);
+        #[cfg(windows)]
+        {
+            let min = LogicalSize::new(MIN_WINDOW.0, MIN_WINDOW.1).to_physical::<u32>(w.scale_factor());
+            crate::winsize::hook::set(shape, (min.width, min.height));
         }
-        let ch = match self.wp.screen_size {
-            Some((rows, _)) => h as f32 / rows as f32,
-            None if s.screen_mode == "classic" => h as f32 / s.rows.max(25) as f32,
-            None => self.cell_h(w, h),
-        };
-        crate::render::margin_px(s.window_margin, ch).min(w / 8).min(h / 8)
+        let was = std::mem::replace(&mut self.keeps, self.wp.settings.keep_proportions);
+        if let Some(s) = shape.filter(|_| !was && !self.sized) {
+            if let Some(to) = s.correct(self.drawn, self.drawn, Self::largest(&w)) {
+                self.resize_window(&w, to);
+            }
+        }
     }
 
-    fn grid_size(&self, w: usize, h: usize) -> (usize, usize) {
-        if let Some((rows, cols)) = self.wp.screen_size {
-            return (cols, rows);
+    /// The window was resized.  Windows keeps its shape while the mouse
+    /// drags the frame (`winsize::hook`); elsewhere it is put right when
+    /// the dragging has come to rest.
+    fn resized(&mut self, to: (u32, u32)) {
+        if !cfg!(windows) {
+            self.settle.resized(to, self.shape, self.drawn, Instant::now());
         }
-        let s = &self.wp.settings;
-        if s.screen_mode == "classic" {
-            return (80, s.rows.max(25));
-        }
-        // the window less the margin
-        let m = 2 * self.margin(w, h);
-        let (w, h) = (w.saturating_sub(m).max(1), h.saturating_sub(m).max(1));
-        let aspect = self.renderer.cell_aspect().max(0.3);
-        let cell_h = self.cell_h(w, h);
-        let cell_w = (cell_h * aspect).max(4.0);
-        let cols = ((w as f32 / cell_w) as usize).max(80).min(400);
-        let rows = ((h as f32 / cell_h) as usize).max(25).min(200);
-        (cols, rows)
     }
 
-    /// The height of a cell in "fit" mode for a window `w`×`h`.
-    fn cell_h(&self, w: usize, h: usize) -> f32 {
-        let s = &self.wp.settings;
-        let aspect = self.renderer.cell_aspect().max(0.3);
-        let cell_h = if s.zoom_px > 0 {
-            s.zoom_px as f32
-        } else if s.screen_mode == "page" {
-            // as large as possible while a whole page (plus status lines) fits,
-            // but never smaller than readable and at least 80 columns wide
-            let need_rows = (self.wp.page_lines() + 3).max(25) as f32;
-            let by_height = h as f32 / need_rows;
-            let by_width = w as f32 / (80.0 * aspect);
-            by_height.max(15.0).min(by_width)
-        } else {
-            // large letters like the classic screen: 80 columns fill the
-            // window width (and at least 25 lines fit).  Chinese/Japanese
-            // lines are wider on screen than on paper (two columns per
-            // character): then just enough columns for the widest line.
-            let wide = self.wp.ed_ref().layout.wide_cols;
-            let want = if wide > 80 { (wide + 2).min(130) as f32 } else { 80.0 };
-            let by_width = w as f32 / (want * aspect);
-            let by_height = h as f32 / 25.0;
-            by_width.min(by_height)
-        };
-        cell_h.max(8.0)
+    fn settled(&mut self, now: Instant) {
+        if self.settle.due().is_none_or(|at| now < at) {
+            return;
+        }
+        let Some(w) = &self.window else { return };
+        let free = self.wp.settings.keep_proportions && !w.is_maximized() && w.fullscreen().is_none();
+        let size = w.inner_size();
+        if let Some(to) = self.settle.over((size.width, size.height), Self::largest(w), free) {
+            let _ = w.request_inner_size(winit::dpi::PhysicalSize::new(to.0, to.1));
+            w.request_redraw();
+        }
     }
 
     /// Zoom in/out (Ctrl+wheel, Ctrl+=, Ctrl+0 = automatic).
-    fn zoom(&mut self, delta: i32) {
+    fn zoom(&mut self, delta: i32, wheel: bool) {
         // (Print Preview zooms its pages; the letters keep their size)
         if self.wp.screen_zoom(delta) {
             if let Some(w) = &self.window {
@@ -362,20 +450,20 @@ impl App {
             }
             return;
         }
-        let cur = if self.wp.settings.zoom_px > 0 { self.wp.settings.zoom_px as i32 } else { self.renderer.cell_h as i32 };
-        let nz = if delta == 0 { 0 } else { (cur + delta * 2).clamp(crate::setup::MIN_ZOOM_PX as i32, crate::setup::MAX_ZOOM_PX as i32) as u32 };
-        let mut s = self.wp.settings.clone();
-        s.zoom_px = nz;
-        if s.screen_mode != "fit" {
-            s.screen_mode = "fit".into();
-        }
-        let _ = s.save();
-        self.wp.settings = s;
-        self.wp.flash(if nz == 0 {
-            "Zoom: large letters (automatic)"
+        if delta != 0 {
+            self.wp.flash("Zoom: Ctrl+=  Ctrl+Shift+-  Ctrl+0");
+            crate::winsize::step(&mut self.wp, crate::winsize::Step::By(delta * 2), !wheel);
+        } else if self.wp.screen_size.is_some() {
+            self.wp.flash(crate::winsize::SS_STAYS);
         } else {
-            "Zoom: Ctrl+=  Ctrl+Shift+-  Ctrl+0"
-        });
+            let mut s = self.wp.settings.clone();
+            s.zoom_px = 0;
+            s.window_text = 0;
+            s.screen_mode = "fit".into();
+            let _ = s.save();
+            self.wp.settings = s;
+            self.wp.flash("Zoom: large letters (automatic)");
+        }
         if let Some(w) = &self.window {
             w.request_redraw();
         }
@@ -424,12 +512,18 @@ impl ApplicationHandler for App {
         let attrs = Window::default_attributes()
             .with_title("Blue Screen Writer 51")
             .with_inner_size(LogicalSize::new(1040.0, 650.0))
-            .with_min_inner_size(LogicalSize::new(400.0, 250.0))
+            .with_min_inner_size(LogicalSize::new(MIN_WINDOW.0, MIN_WINDOW.1))
             .with_window_icon(winit::window::Icon::from_rgba(crate::register::icon_rgba(64), 64, 64).ok());
+        // the name of the menu entry (bsw51.desktop), Wayland and X11 alike:
+        // the task bar shows its icon and groups the windows under it
+        #[cfg(target_os = "linux")]
+        let attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, "bsw51", "bsw51");
         let w = Rc::new(el.create_window(attrs).expect("create window"));
         // Chinese/Japanese/Korean input methods (and the Windows emoji panel)
         w.set_ime_allowed(true);
         let surface = crate::present::Presenter::new(w.clone());
+        #[cfg(windows)]
+        crate::winsize::hook::install(&w);
         self.window = Some(w);
         self.surface = Some(surface);
         el.set_control_flow(ControlFlow::WaitUntil(self.next_blink));
@@ -517,7 +611,7 @@ impl ApplicationHandler for App {
                     if let Some(ki) = convert(&event, self.mods) {
                         // zoom keys (not used by the classic keyboard)
                         if let Some(d) = zoom_delta(&ki) {
-                            self.zoom(d);
+                            self.zoom(d, false);
                             return;
                         }
                         // Ctrl with the grey + and - of the number pad: Print
@@ -551,6 +645,9 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                if let WindowEvent::Resized(s) = &event {
+                    self.resized((s.width, s.height));
+                }
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }
@@ -609,7 +706,7 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::PixelDelta(p) => (p.y / 40.0).round() as i32,
                 };
                 if n != 0 && self.mods.control_key() {
-                    self.zoom(n.signum());
+                    self.zoom(n.signum(), true);
                     return;
                 }
                 if n != 0 {
@@ -646,6 +743,7 @@ impl ApplicationHandler for App {
                 w.request_redraw();
             }
         }
+        self.settled(now);
         self.wp.maybe_backup();
         // a flashed message goes away by itself after a few seconds
         // (the blink tick wakes the loop often enough)
@@ -668,13 +766,21 @@ impl ApplicationHandler for App {
             Some(t) if t < self.next_blink => t,
             _ => self.next_blink,
         };
+        let wake = self.settle.due().map_or(wake, |t| wake.min(t));
+        // (a flashed message goes on time, not at the next blink)
+        let wake = self.wp.message_due().map_or(wake, |t| wake.min(t));
         el.set_control_flow(ControlFlow::WaitUntil(wake));
     }
 }
 
 pub fn run(wp: Wp) {
+    // (the window as large as Larger text made it last time)
+    if wp.settings.window_text > 0 {
+        crate::winsize::ask(crate::winsize::Ask { px: wp.settings.window_text, grow: true, start: true });
+    }
     let el = EventLoop::new().expect("event loop");
     let grid = Grid::new(wp.cols, wp.rows, wp.theme.normal);
+    let keeps = wp.settings.keep_proportions;
     let mut app = App {
         wp,
         window: None,
@@ -690,6 +796,12 @@ pub fn run(wp: Wp) {
         ignore_next_f4: false,
         shaped: None,
         win_start: "normal".into(),
+        font: String::new(),
+        keeps,
+        shape: None,
+        drawn: (0, 0),
+        sized: false,
+        settle: Default::default(),
         mouse_px: (0.0, 0.0),
         mouse_down: false,
         last_click: None,

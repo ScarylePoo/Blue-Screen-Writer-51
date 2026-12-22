@@ -60,7 +60,7 @@ Ends all attributes and sizes at the cursor: the text you type next is plain.
 Shows the list of all TrueType and OpenType fonts installed on the computer (Times New Roman, Arial, Garamond and so on). The font in use has a `*`. Fonts you hid in [Font Setup](#font-setup) are not in the list.
 
 1. Move to a font with the arrow keys or the mouse (or press **N** and type the start of its name; **Enter** or an arrow key ends the name search, as in 5.1; other letters do nothing in this list, as in 5.1 — in the 6.2 interface typing a name searches at once). The list opens with the font in use on its last row, and the cursor stands at the start of the chosen row. As in 5.1, **Home**, **Home**, **Up** / **Down** goes to the first / last font, **Home**, **Up** / **Down** to the first / last font on the screen and, pressed again, a screen further. A double click on a name takes it.
-2. Press **1** (Select) or **Enter**.
+2. Press **1** or **S** (Select), or **Enter**.
 3. Type the size in points at `Point size:` and press **Enter** or **F7**. The cursor stands on the first digit of the size in use, and the first character typed replaces the whole size; after **Backspace**, **Del** or an arrow key, what you type is put in at the cursor (as in 5.1: **Backspace** then **4** makes 412 of 12, **Del** makes 2). Something that is not a number, or a size above 999, goes back to the list with nothing changed. The list of fonts stays on the screen while the size is asked, as in 5.1; after **Enter** you are back where you came from (the document, Format: Document or Setup). **Esc** (Cancel) at `Point size:` goes back to the list, and nothing is changed. From Format: Document the list is titled *Document: Initial Font*.
 
 The code **[Font:Name size pt]** is inserted at the cursor. To change the font of the whole document, use **Shift-F8**, **3** Document, **3** Initial Base Font instead.
@@ -326,7 +326,7 @@ Month and day names are in English, or in German when chosen in **Shift-F1**, **
 
 Options 4 to 6 (outlines and paragraph numbers) are described in [Styles and Outlines](Styles-and-Outlines).
 
-*6.2 interface: **Shift-F5** opens the Date box. **1**, **2** and **3** are the same; Outline, Para Num and Define are **O**, **P** and **D**.*
+*6.2 interface: **Shift-F5** opens the Date box. **1**, **2** and **3** are the same, and the box shows today's date in the format in use; after 3 Date Format it comes back with the new one, and **OK** closes it. Outline is **Ctrl-F5**; Paragraph Number and Define are on the menu bar under **Tools**, **Outline** (the letters **O**, **P** and **D** still work in the Date box, but are not shown).*
 
 ## Format (Shift-F8)
 

@@ -19,6 +19,41 @@ pub enum Mode {
     Thumbs(u32),
 }
 
+impl Mode {
+    /// As the settings keep it (`preview_view`): the view the preview was
+    /// left in is the one it opens in (5.1 and 6.2, measured; 5.1 keeps it
+    /// for the next start of the program too).
+    fn text(self) -> String {
+        match self {
+            Mode::Zoom(p) => format!("zoom {p}"),
+            Mode::Full => "full".into(),
+            Mode::Facing => "facing".into(),
+            Mode::Thumbs(n) => format!("thumbs {n}"),
+        }
+    }
+
+    fn parse(s: &str) -> Mode {
+        let mut w = s.split_whitespace();
+        let (name, n) = (w.next().unwrap_or(""), w.next().and_then(|n| n.parse::<u32>().ok()));
+        match (name, n) {
+            ("zoom", Some(p)) => Mode::Zoom(p.clamp(10, 1000)),
+            ("facing", _) => Mode::Facing,
+            ("thumbs", Some(n)) => Mode::Thumbs(n.clamp(1, 255)),
+            _ => Mode::Full,
+        }
+    }
+}
+
+/// Where a zoomed page is shown first (5.1): WPU from the top of the page.
+#[derive(Clone, Copy, Debug)]
+struct Aim {
+    /// the line at the top of the editing window (None: the page starts
+    /// in the window)
+    top: Option<i32>,
+    /// the line of the cursor: its top and bottom
+    cur: (i32, i32),
+}
+
 /// What a key, a menu item or a button asks for.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Cmd {
@@ -167,6 +202,11 @@ pub struct ViewDoc {
     /// the number of each page as the document numbers it (a New Page
     /// Number counts on from its number)
     nums: Vec<u32>,
+    /// not scrolled yet: the part of the page to show (the size of the
+    /// window is known only when it is drawn)
+    aim: Option<Aim>,
+    /// where the page stood when it was opened scrolled down
+    home_y: i32,
 }
 
 impl ViewDoc {
@@ -185,7 +225,55 @@ impl ViewDoc {
             let last = infos[infos.len() - 1].num;
             v.nums = (0..v.pages.len()).map(|k| infos.get(k).map_or(last + (k + 1 - infos.len()) as u32, |i| i.num)).collect();
         }
+        v.mode = Mode::parse(&wp.settings.preview_view);
+        // (6.2, measured: always the top of the page)
+        if !booklet && !crate::dlg::on() {
+            v.aim = Self::aim_of(wp, v.pages.len());
+        }
         v
+    }
+
+    /// 5.1 (measured): an enlarged page opens with the line at the top of
+    /// the editing window at its top, a page that starts in the window
+    /// with its own top.  None where the page shown is not that of the
+    /// cursor (a note, sheets of labels).
+    fn aim_of(wp: &mut Wp, sheets: usize) -> Option<Aim> {
+        if wp.in_sub_editor() {
+            return None;
+        }
+        let e = wp.ed();
+        e.ensure_layout();
+        let l = &e.layout;
+        if sheets < l.pages as usize {
+            return None;
+        }
+        let cur = l.lines.get(l.line_of(e.cursor))?;
+        let first = l.lines.iter().position(|x| x.page == cur.page)?;
+        let top = (first..l.lines.len()).find(|&li| l.drow_of_line(li) >= e.top_row)?;
+        let top = (top > first && l.lines[top].page == cur.page).then(|| l.lines[top].y);
+        Some(Aim { top, cur: (cur.y, cur.y + cur.height) })
+    }
+
+    /// The scroll `aim` asks for at this scale, in a window `ah` high: as
+    /// 5.1, but always with the line of the cursor in view (5.1 leaves it
+    /// below the window when 200% shows fewer lines than the text screen).
+    fn aimed(a: Aim, scale: f64, ah: i32) -> i32 {
+        let px = |v: i32| PAD + (v as f64 * scale) as i32;
+        let y = a.top.map_or(0, px).max(px(a.cur.1) + PAD - ah);
+        y.min(px(a.cur.0)).max(0)
+    }
+
+    /// The first key or click: from here on the page scrolls from where it
+    /// was shown.
+    fn take_aim(&mut self, wp: &Wp) {
+        let Some(a) = self.aim.filter(|_| matches!(self.mode, Mode::Zoom(_))) else {
+            self.aim = None;
+            return;
+        };
+        let l = self.lay(self.geom.get(), self.top_rows(wp));
+        self.scroll_y = Self::aimed(a, l.scale, l.ah).min(self.max_scroll_y(wp));
+        self.home_y = self.scroll_y;
+        self.aim = None;
     }
 
     /// The number of page `k` as the document numbers it.
@@ -204,12 +292,19 @@ impl ViewDoc {
     /// or other sub-editor nothing moves: the pages are those of the
     /// document, the cursor is in the note's text.
     fn leave(&self, wp: &mut Wp) {
+        let view = self.mode.text();
+        if wp.settings.preview_view != view {
+            wp.settings.preview_view = view;
+            let _ = wp.settings.save();
+        }
         if self.booklet || wp.in_sub_editor() {
             return;
         }
         let (from, top_seen, _) = self.part_seen(wp);
         let rows = wp.doc_rows().max(1);
-        let same = self.page == self.start && top_seen;
+        // (opened scrolled down: not scrolled since)
+        let stands = if self.home_y > 0 { self.scroll_y.clamp(0, self.max_scroll_y(wp)) == self.home_y } else { top_seen };
+        let same = self.page == self.start && stands;
         if same && crate::dlg::on() {
             return;
         }
@@ -244,10 +339,22 @@ impl ViewDoc {
         ((a as f64 / l.scale.max(1e-9)) as i32, a == 0, l.ah - y >= ph)
     }
 
+    /// Tests: the view, and the part of the page in view (WPU).
+    #[cfg(test)]
+    pub(crate) fn view_name(&self) -> String {
+        self.mode.text()
+    }
+    #[cfg(test)]
+    pub(crate) fn range_seen(&self, wp: &Wp) -> (i32, i32) {
+        let l = self.lay(self.geom.get(), self.top_rows(wp));
+        let y = l.pages.first().map_or(0, |p| p.2);
+        (((-y).max(0) as f64 / l.scale) as i32, ((l.ah - y) as f64 / l.scale) as i32)
+    }
+
     fn of(pages: Vec<Page>, page: usize, booklet: bool, cols: usize, rows: usize) -> ViewDoc {
         let geom = Cell::new(Geom { w: cols * 13, h: rows * 26, ch: 26, cols, rows });
         let nums = pages.iter().map(|p| p.number).collect();
-        ViewDoc { pages, page, mode: Mode::Full, scroll_y: 0, scroll_x: 0, booklet, sub: Sub::None, black_white: false, note: None, geom, home: 0, start: page, nums }
+        ViewDoc { pages, page, mode: Mode::Full, scroll_y: 0, scroll_x: 0, booklet, sub: Sub::None, black_white: false, note: None, geom, home: 0, start: page, nums, aim: None, home_y: 0 }
     }
 
     /// The rows the menu bar and the Button Bar take (6.x interface).
@@ -276,7 +383,8 @@ impl ViewDoc {
                 l.scale = p as f64 / 100.0 * P100;
                 let (pw, ph) = size(page, l.scale);
                 let x = if pw + 2 * PAD <= aw { (aw - pw) / 2 } else { PAD - self.scroll_x.clamp(0, pw + 2 * PAD - aw) };
-                let y = PAD - self.scroll_y.clamp(0, (ph + 2 * PAD - ah).max(0));
+                let scroll_y = self.aim.map_or(self.scroll_y, |a| Self::aimed(a, l.scale, ah));
+                let y = PAD - scroll_y.clamp(0, (ph + 2 * PAD - ah).max(0));
                 l.pages.push((self.page, x, y, pw, ph));
             }
             Mode::Facing => {
@@ -331,12 +439,14 @@ impl ViewDoc {
     fn go(&mut self, page: usize) {
         self.page = page.min(self.pages.len().saturating_sub(1));
         self.scroll_y = 0;
+        self.home_y = 0;
     }
 
     fn set_mode(&mut self, m: Mode) {
         self.mode = m;
         self.scroll_x = 0;
         self.scroll_y = 0;
+        self.home_y = 0;
     }
 
     /// The window of a zoom of `pct` percent, in WPU.
@@ -708,6 +818,7 @@ impl Screen for ViewDoc {
         true
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        self.take_aim(wp);
         let out = self.input_here(wp, i);
         if matches!(out, Outcome::Close | Outcome::CloseAll) {
             self.leave(wp);
@@ -715,6 +826,7 @@ impl Screen for ViewDoc {
         out
     }
     fn zoom(&mut self, wp: &mut Wp, delta: i32) -> bool {
+        self.take_aim(wp);
         let keep = self.sub == Sub::Zoom;
         if matches!(self.sub, Sub::None | Sub::Zoom) {
             self.note = None;
@@ -727,6 +839,7 @@ impl Screen for ViewDoc {
         true
     }
     fn wheel(&mut self, wp: &mut Wp, n: i32) -> bool {
+        self.take_aim(wp);
         if self.sub == Sub::Zoom {
             for _ in 0..n.unsigned_abs().min(10) {
                 self.zoom_step(wp, n.signum());
@@ -750,6 +863,7 @@ impl Screen for ViewDoc {
         true
     }
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
+        self.take_aim(wp);
         if n < CELL {
             // a thumbnail (or one of the facing pages)
             self.go(n);
@@ -796,7 +910,7 @@ impl Screen for ViewDoc {
                 g.text(c, row, "0", st)
             }
             Sub::Zoom => {
-                let c = g.text_mn(0, row, "Zoom: 1 ~In; 2 ~Out; 3 ~Area; 4 ~Select Area; 5 ~Reset: ", st, wp.theme.bold);
+                let c = g.text_menu(0, row, "Zoom: 1 ~In; 2 ~Out; 3 ~Area; 4 ~Select Area; 5 ~Reset: ", st, wp.theme.bold);
                 cursor = Some(c);
                 g.text(c, row, "0", st)
             }

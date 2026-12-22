@@ -828,7 +828,7 @@ impl StylesList {
         let mut c = 0;
         for (k, it) in MENU.iter().enumerate() {
             let c0 = c;
-            c = g.text(c, fr, &format!("{} ", k + 1), st);
+            c = g.text(c, fr, &format!("{} ", k + 1), hi);
             c = g.text_mn(c, fr, it, st, hi);
             wp.hit(fr, c0, c, HitAction::Input(Input::Char(char::from_digit(k as u32 + 1, 10).unwrap())));
             if k + 1 < MENU.len() {
@@ -1148,9 +1148,9 @@ impl Screen for StyleEdit {
                 let labels: &[&str] = if crate::dlg::on() {
                     &["Insert a ~Hard Return", "Style O~ff", "Off, Then ~On Again", "Off, Then ~Link to..."]
                 } else if crate::dlg::extras() {
-                    &["~Hrt", "O~ff", "~Off/On", "~Link"]
+                    &["~Hrt", "O~ff", "Off/~On", "~Link"]
                 } else {
-                    &["~Hrt", "O~ff", "~Off/On"]
+                    &["~Hrt", "O~ff", "Off/~On"]
                 };
                 return Outcome::Push(
                     MenuLine::new(labels, move |wp, k| {
@@ -1202,7 +1202,7 @@ impl Screen for StyleEdit {
         let mut cursor = None;
         for (k, (key, label, val)) in rows.iter().enumerate() {
             let row = 2 + 2 * k;
-            g.text(5, row, &format!("{key} - "), st);
+            g.text_key(5, row, key, st, hi);
             let end = g.text_mn(9, row, label, st, hi);
             wp.hit(row, 5, end.max(VAL_COL), HitAction::Input(Input::Char(*key)));
             let mut v = val.clone();
@@ -1473,7 +1473,7 @@ impl Screen for Define {
             None => g.text(0, 0, "Paragraph Number Definition", st),
         };
         let item = |g: &mut Grid, row: usize, key: char, label: &str| {
-            g.text(5, row, &format!("{key} - "), st);
+            g.text_key(5, row, key, st, hi);
             let end = g.text_mn(9, row, label, st, hi);
             wp.hit(row, 5, end.max(30), HitAction::Input(Input::Char(key)));
         };
@@ -1656,7 +1656,7 @@ impl Screen for OutlineList {
             Input::Func(Func::Exit | Func::Cancel | Func::Esc) | Input::Char('0' | ' ') => return Outcome::Close,
             Input::Char(c) => {
                 let lc = c.to_ascii_lowercase();
-                if let Some(k) = OUTLINE_KEYS.iter().position(|(key, l)| *key == lc || crate::dlg::mnemonic(l) == Some(lc)) {
+                if let Some(k) = OUTLINE_KEYS.iter().position(|(key, l)| *key == lc || crate::dlg::mnemonic(if *key == '1' { crate::dlg::by_ui("Se~lect", l) } else { l }) == Some(lc)) {
                     return self.act(wp, k);
                 }
             }
@@ -1723,7 +1723,8 @@ impl Screen for OutlineList {
             wp.hit(3 + r, 0, g.cols, HitAction::Select(k));
         }
         let fr = g.rows - 1;
-        let c = g.text(0, fr, "* Predefined;  1 Select; 2 Create; 3 Edit; 4 Delete: 1", st);
+        let line = format!("* Predefined;  1 {}; 2 ~Create; 3 ~Edit; 4 ~Delete: 1", crate::dlg::by_ui("Se~lect", "~Select"));
+        let c = g.text_menu(0, fr, &line, st, wp.theme.bold);
         g.cursor = Some((c - 1, fr));
     }
 }

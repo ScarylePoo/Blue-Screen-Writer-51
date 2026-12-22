@@ -312,7 +312,7 @@ impl Screen for ColorSetup {
                 });
             }
             // 1: the RGB value of one of the 16 colours
-            Input::Char('1') => {
+            Input::Char('1' | 'r' | 'R') => {
                 let cur = letter(self.current(wp)).to_string();
                 return Outcome::Push(Prompt::new("Color to change (A-P):", &cur, |wp, s| {
                     let c = s?.trim().chars().next()?.to_ascii_uppercase();
@@ -320,7 +320,7 @@ impl Screen for ColorSetup {
                 }));
             }
             // 2: start again from one of the built-in sets
-            Input::Char('2') => {
+            Input::Char('2' | 's' | 'S') => {
                 return Outcome::Push(
                     MenuLine::new(&["~Standard colours", "~Classic blue", "~Black & White"], |wp, k| {
                         let t = [Theme::hers(), Theme::wp_blue(), Theme::mono()][k];
@@ -381,9 +381,9 @@ impl Screen for ColorSetup {
         }
         let fr = g.rows - 1;
         let mut c = g.text(0, fr, "Type a letter A-P for a color;  ", st);
-        for (key, label) in [('1', "1 RGB of a Color"), ('2', "2 Reset")] {
+        for (key, label) in [('1', "1 ~RGB of a Color"), ('2', "2 Re~set")] {
             let c0 = c;
-            c = g.text(c, fr, label, st);
+            c = g.text_menu(c, fr, label, st, th.bold);
             wp.hit(fr, c0, c, HitAction::Input(Input::Char(key)));
             c = g.text(c, fr, if key == '1' { "; " } else { ": 0" }, st);
         }

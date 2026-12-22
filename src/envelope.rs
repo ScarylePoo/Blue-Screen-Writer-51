@@ -424,8 +424,10 @@ fn envelope_box(wp: &Wp) -> Box<dyn Screen> {
 /// Envelope Size: the sizes, and Create for one of one's own.
 fn size_list(wp: &mut Wp) -> Box<dyn Screen> {
     let all = sizes(wp);
-    let mut names: Vec<&str> = all.iter().map(|s| s.0.as_str()).collect();
-    names.push("Create");
+    // (`~~`: a `~` of a name)
+    let plain: Vec<String> = all.iter().map(|s| s.0.replace('~', "~~")).collect();
+    let mut names: Vec<&str> = plain.iter().map(String::as_str).collect();
+    names.push("~Create");
     let n = all.len();
     let mut m = MenuLine::new(&names, move |_, k| {
         if k == n {
@@ -654,9 +656,11 @@ pub fn menu(wp: &mut Wp) {
     }
     // 5.1: the sizes on a line, then the two addresses; the box as an extra
     let all = sizes(wp);
-    let mut names: Vec<&str> = all.iter().map(|s| s.0.as_str()).collect();
+    // (`~~`: a `~` of a name)
+    let plain: Vec<String> = all.iter().map(|s| s.0.replace('~', "~~")).collect();
+    let mut names: Vec<&str> = plain.iter().map(String::as_str).collect();
     if crate::dlg::extras() {
-        names.push("Options");
+        names.push("~Options");
     }
     let dims: Vec<(i32, i32)> = all.iter().map(|s| (s.1, s.2)).collect();
     let mut m = MenuLine::new(&names, move |wp, k| {

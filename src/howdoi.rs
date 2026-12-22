@@ -50,7 +50,7 @@ const TASKS: &[Task] = &[
     ("Set tabs", "Shift-F8, Line, Tab Set|Ctrl-F11", &[f(F::Format), c('1'), c('t')], &[f(F::Other(crate::keys::K62_TAB_SET))]),
     ("Change the left and right margins", "Shift-F8, Line, Margins|Shift-F8, Margins", &[f(F::Format), c('1'), c('7')], &[f(F::Format), c('m')]),
     ("Change the top and bottom margins", "Shift-F8, Page, Margins|Shift-F8, Margins", &[f(F::Format), c('2'), c('5')], &[f(F::Format), c('m')]),
-    ("Number the pages", "Shift-F8, Page, Page Numbering", &[f(F::Format), c('2'), c('p')], &[f(F::Format), c('p'), c('1')]),
+    ("Number the pages", "Shift-F8, Page, Page Numbering", &[f(F::Format), c('2'), c('n')], &[f(F::Format), c('p'), c('1')]),
     ("Add a header or footer", "Shift-F8, Page, Headers|Shift-F8, Header/Footer/Watermark", &[f(F::Format), c('2'), c('h')], &[f(F::Format), c('h')]),
     ("Add a watermark", "Shift-F8, Page, Watermarks|Shift-F8, Header/Footer/Watermark, 3", &[f(F::Format), c('2'), c('w')], &[f(F::Format), c('h'), c('w')]),
     ("Make an envelope", "Shift-F8, Page, Envelope|Alt-F12", &[f(F::Format), c('2'), c('e')], &[f(F::Other(crate::keys::K62_ENVELOPE))]),

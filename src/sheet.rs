@@ -559,9 +559,14 @@ impl Screen for SsForm {
             return Outcome::Push(crate::fileprompt::select_list(wp, &spec));
         }
         if self.choosing {
+            let six = crate::dlg::on();
             match i {
-                Input::Char('1') | Input::Char('t') | Input::Char('T') => self.table = true,
-                Input::Char('2') | Input::Char('x') | Input::Char('X') => self.table = false,
+                Input::Char('1') => self.table = true,
+                Input::Char('2') => self.table = false,
+                Input::Char('t' | 'T') if six => self.table = true,
+                Input::Char('x' | 'X') if six => self.table = false,
+                Input::Char('a' | 'A') if !six => self.table = true,
+                Input::Char('e' | 'E') if !six => self.table = false,
                 _ => {}
             }
             self.choosing = false;
@@ -591,7 +596,9 @@ impl Screen for SsForm {
         match i {
             Input::Char('1') | Input::Char('f') | Input::Char('F') => self.editing = Some((0, self.file.chars().collect())),
             Input::Char('2') | Input::Char('r') | Input::Char('R') => self.editing = Some((1, self.range.chars().collect())),
-            Input::Char('3') | Input::Char('y') | Input::Char('Y') => self.choosing = true,
+            Input::Char('3') => self.choosing = true,
+            Input::Char('y' | 'Y') if crate::dlg::on() => self.choosing = true,
+            Input::Char('t' | 'T') if !crate::dlg::on() => self.choosing = true,
             Input::Char('4') | Input::Char('p') | Input::Char('P') => {
                 return match self.perform(wp) {
                     Ok(()) => {
@@ -627,13 +634,13 @@ impl Screen for SsForm {
         let items: [(&str, String); 4] = [
             ("~Filename", self.file.clone()),
             ("~Range", range_shown),
-            ("T~ype", if self.table { "Table".into() } else { "Text".into() }),
+            (crate::dlg::by_ui("~Type", "T~ype"), if self.table { "Table".into() } else { "Text".into() }),
             (perform, String::new()),
         ];
         let mut cursor = None;
         for (k, (label, val)) in items.iter().enumerate() {
             let row = 2 + 2 * k;
-            g.text(5, row, &format!("{} - ", k + 1), st);
+            g.text_key(5, row, k + 1, st, hi);
             let end = g.text_mn(9, row, label, st, hi);
             wp.hit(row, 5, end.max(60), HitAction::Input(Input::Char((b'1' + k as u8) as char)));
             // (a long name: while typed its end, else without its middle)
@@ -650,7 +657,7 @@ impl Screen for SsForm {
         }
         let fr = g.rows - 1;
         if self.choosing {
-            let c = g.text_mn(0, fr, "Type: 1 ~Table; 2 Te~xt: ", st, hi);
+            let c = g.text_menu(0, fr, crate::dlg::by_ui("Type: 1 T~able; 2 T~ext: ", "Type: 1 ~Table; 2 Te~xt: "), st, hi);
             g.text(c, fr, "0", st);
             cursor = Some((c, fr));
         } else if let Some(e) = self.error.as_ref().filter(|_| cursor.is_none()) {

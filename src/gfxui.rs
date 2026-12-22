@@ -49,7 +49,8 @@ impl Ask {
                         return Some(None);
                     }
                     let lc = c.to_ascii_lowercase();
-                    items.iter().position(|s| s.chars().next().map(|f| f.to_ascii_lowercase()) == Some(lc)).map(|k| Some(Answer::Pick(k)))
+                    let opts: Vec<&str> = items.iter().map(String::as_str).collect();
+                    crate::menus::choice_51(&opts, lc).map(|k| Some(Answer::Pick(k)))
                 }
                 Input::Func(_) => Some(None),
             },
@@ -81,9 +82,10 @@ impl Ask {
         let mut c = g.text(0, row, &self.prompt, st);
         match &self.k {
             AskK::Choice(items) => {
-                for (k, it) in items.iter().enumerate() {
+                let opts: Vec<&str> = items.iter().map(String::as_str).collect();
+                for (k, it) in crate::menus::choice_letters(&opts).iter().enumerate() {
                     let c0 = c;
-                    c = g.text(c, row, &format!("{} {}", k + 1, it), st);
+                    c = g.text_menu(c, row, &format!("{} {}", k + 1, it), st, wp.theme.bold);
                     let key = char::from_digit((k + 1) as u32 % 10, 10).unwrap_or('0');
                     wp.hit(row, c0, c, HitAction::Input(Input::Char(key)));
                     if k + 1 < items.len() {
@@ -109,7 +111,7 @@ fn measure(s: &str, old: i32) -> i32 {
 
 fn item_row(wp: &Wp, g: &mut Grid, row: usize, key: char, label: &str, val: &str, vcol: usize) {
     let st = wp.theme.normal;
-    g.text(5, row, &format!("{key} - "), st);
+    g.text_key(5, row, key, st, wp.theme.bold);
     let end = g.text_mn(9, row, label, st, wp.theme.bold);
     wp.hit(row, 5, end.max(vcol + val.chars().count()), HitAction::Input(Input::Char(key)));
     g.text(vcol, row, val, st);
@@ -373,7 +375,7 @@ impl DefScreen {
                 let v = if let HPos::Set(v) = b.hpos { v } else { 1200 };
                 Ask::field(S_HSET, "Offset from left of page: ", &fmt_inches(v))
             }
-            S_SIZE => Ask::choice(S_SIZE, "", &["Set Width/Auto Height", "Set Height/Auto Width", "Set Both", "Auto Both"]),
+            S_SIZE => Ask::choice(S_SIZE, "", &["Set ~Width/Auto Height", "Set ~Height/Auto Width", "Set ~Both", "Auto Both"]),
             S_WIDTH => Ask::field(S_WIDTH, "Width = ", &fmt_inches(b.width)),
             S_HEIGHT => Ask::field(S_HEIGHT, "Height = ", &fmt_inches(b.height)),
             _ => Ask::choice(S_WRAP, "Wrap Text Around Box: ", &["Yes", "No"]),
@@ -674,7 +676,7 @@ impl Screen for DefScreen {
             ];
             for (k, (key, label, val)) in more.iter().enumerate() {
                 let (row, col) = (20 + k / 2, if k % 2 == 0 { 5 } else { 42 });
-                g.text(col, row, &format!("{key} - "), st);
+                g.text_key(col, row, *key, st, wp.theme.bold);
                 let end = g.text_mn(col + 4, row, label, st, wp.theme.bold);
                 let v: String = val.chars().take((if k % 2 == 0 { 41usize } else { g.cols }).saturating_sub(end + 2)).collect();
                 let e2 = g.text(end + 2, row, &v, st);
@@ -709,7 +711,7 @@ impl OptScreen {
             10..=13 => Ask::choice(step, "", &BORDERS),
             20..=23 => Ask::field(step, &format!("Outside Border Space - {}: ", sides[(step - 20) as usize]), &fmt_inches(o.outside[(step - 20) as usize])),
             30..=33 => Ask::field(step, &format!("Inside Border Space - {}: ", sides[(step - 30) as usize]), &fmt_inches(o.inside[(step - 30) as usize])),
-            4 | 5 => Ask::choice(step, "", &NUM_NAMES),
+            4 | 5 => Ask::choice(step, "", &["O~ff", NUM_NAMES[1], NUM_NAMES[2], NUM_NAMES[3]]),
             6 => Ask::field(6, "Caption Number Style: ", &o.cap_style),
             7 => Ask::choice(7, "Caption Position: ", &["Below Box", "Above Box"]),
             71 => Ask::choice(71, "Caption: ", &["Outside of Border", "Inside of Border"]),
@@ -851,7 +853,7 @@ impl Screen for OptScreen {
 // ------------------------------------------------------------ lines
 
 pub(crate) fn line_menu() -> Box<dyn Screen> {
-    MenuLine::new(&["~Horizontal", "~Vertical", "Edit Line: Horizontal", "Edit Line: Vertical"], |wp, k| {
+    MenuLine::new(&["~Horizontal", "~Vertical", "Edit Line: H~orizontal", "Edit Line: V~ertical"], |wp, k| {
         let vertical = k % 2 == 1;
         if k < 2 {
             let d = &wp.ed_ref().doc;
@@ -1247,7 +1249,7 @@ impl Screen for ImageEdit {
             None => {
                 let row = g.rows - 1;
                 let ex = crate::dlg::extras();
-                let c = g.text_mn(0, row, if ex { "1 ~Move; 2 ~Scale; 3 ~Rotate; 4 ~Invert; 5 ~B&W; 6 Bri~ght; 7 ~Contrast; 8 ~Fill: " } else { "1 ~Move; 2 ~Scale; 3 ~Rotate; 4 ~Invert; 5 ~B&W: " }, st, wp.theme.bold);
+                let c = g.text_menu(0, row, if ex { "1 ~Move; 2 ~Scale; 3 ~Rotate; 4 ~Invert; 5 ~B&W; 6 Bri~ght; 7 ~Contrast; 8 ~Fill: " } else { "1 ~Move; 2 ~Scale; 3 ~Rotate; 4 ~Invert; 5 ~B&W: " }, st, wp.theme.bold);
                 g.text(c, row, "0", st);
                 let im = &self.b.img;
                 let right = if ex && (im.bright != 0 || im.contrast != 0) { format!("{}/{} ({}%)", im.bright, im.contrast, self.step) } else { format!("({}%)", self.step) };

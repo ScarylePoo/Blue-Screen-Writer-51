@@ -1308,7 +1308,7 @@ fn names_menu(block: Option<(usize, usize)>) -> Box<dyn Screen> {
 /// Table Edit, 5 Math.  `block`: the cell where Block was switched on
 /// (for Names, Block and Fill).
 pub fn table_math_menu(block: Option<(usize, usize)>) -> Box<dyn Screen> {
-    MenuLine::new(&["~Calculate", "~Formula", "Co~py Formula", "+", "=", "*", "F~unctions", "~Names", "F~ill"], move |wp, k| table_math_pick(wp, k, block)).prefix("Math: ")
+    MenuLine::new(&["~Calculate", "~Formula", "Co~py Formula", crate::dlg::by_ui("~+", "+"), crate::dlg::by_ui("~=", "="), crate::dlg::by_ui("~*", "*"), "F~unctions", "~Names", "F~ill"], move |wp, k| table_math_pick(wp, k, block)).prefix("Math: ")
 }
 
 /// Choice `k` of Table Edit, 5 Math (0 Calculate … 8 Fill).  The 6.x

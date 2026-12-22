@@ -1025,19 +1025,19 @@ impl Screen for FitBox {
         g.text(0, 0, "Format: Make It Fit", st);
         g.text(9, 2, "Pages Now", st);
         g.text(44, 2, &self.now.to_string(), st);
-        g.text(5, 4, "1 - ", st);
+        g.text_key(5, 4, '1', st, hi);
         g.text_mn(9, 4, "~Pages Wanted", st, hi);
         let e = g.text(44, 4, &self.want, st);
         wp.hit(4, 5, 60, HitAction::Input(Input::Char('1')));
         g.text(9, 6, "May Be Changed", st);
         for (k, label) in FIT_ITEMS.iter().enumerate() {
             let row = 7 + k;
-            g.text(5, row, &format!("{} - ", key(k)), st);
+            g.text_key(5, row, key(k), st, hi);
             g.text_mn(9, row, label, st, hi);
             g.text(44, row, if self.items[k] { "Yes" } else { "No" }, st);
             wp.hit(row, 5, 60, HitAction::Input(Input::Char(key(k))));
         }
-        g.text(5, 14, "8 - ", st);
+        g.text_key(5, 14, '8', st, hi);
         g.text_mn(9, 14, "~Make It Fit", st, hi);
         wp.hit(14, 5, 60, HitAction::Input(Input::Char('8')));
         let fr = g.rows - 1;

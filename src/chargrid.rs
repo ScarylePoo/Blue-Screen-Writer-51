@@ -1,8 +1,7 @@
 //! The character sets as a table to pick from (6.x: Ctrl-W): 1 Set, 2
 //! Number, 3 Characters; Enter inserts the character under the cursor.
-//! In the 6.2 interface Compose (Ctrl-2, Ctrl-V, Ctrl-W) opens it with the
-//! cursor in Number, where two characters or `set,number` still compose;
-//! in the 5.1 interface the Compose key pressed again at `Key =` opens it.
+//! The 5.1 interface: the Compose key pressed again at `Key =` opens it.
+//! The 6.2 interface has a box of its own (`chars62.rs`) for the same sets.
 //! After the WordPerfect sets the list goes on with Unicode blocks (not in
 //! 6.2), and Number takes `U+1E62`, `u1e62` or `x1E62` as well.
 
@@ -79,14 +78,14 @@ impl Block {
     }
 
     /// The first code point of the table: rows before the first assigned one are left out.
-    fn origin(&self) -> u32 {
+    pub(crate) fn origin(&self) -> u32 {
         let first = self.assigned.first().map_or(self.first, |r| r.0);
         self.first + (first - self.first) / ACROSS as u32 * ACROSS as u32
     }
 }
 
 /// The block of the list (as a set number) that holds `u`.
-fn block_of(u: u32) -> Option<u8> {
+pub(crate) fn block_of(u: u32) -> Option<u8> {
     BLOCKS.iter().position(|b| (b.first..=b.last).contains(&u)).map(|k| (SETS.len() + k) as u8)
 }
 
@@ -144,12 +143,12 @@ fn set_name(set: u8) -> &'static str {
     }
 }
 
-fn block(set: u8) -> Option<&'static Block> {
+pub(crate) fn block(set: u8) -> Option<&'static Block> {
     (set as usize).checked_sub(SETS.len()).and_then(|k| BLOCKS.get(k))
 }
 
 /// What place `idx` of the table of `set` inserts (None: nothing).
-fn text_at(set: u8, idx: usize) -> Option<String> {
+pub(crate) fn text_at(set: u8, idx: usize) -> Option<String> {
     match block(set) {
         None => defined(set, idx as u16).then(|| crate::wpchars::wp_to_string(set, idx as u16)),
         Some(b) => {
@@ -177,14 +176,43 @@ pub struct CharGrid {
     focus: Focus,
     /// what is typed in Number (None: it shows where the cursor is)
     typed: Option<String>,
-    /// (6.2) the button with the focus: 0 Insert, 1 Close
-    btn: Option<u8>,
+}
+
+/// Where the table was left last.
+pub(crate) fn last() -> (u8, usize) {
+    LAST.with(|l| l.get())
+}
+
+pub(crate) fn set_last(set: u8, idx: usize) {
+    LAST.with(|l| l.set((set, idx)));
+}
+
+/// How many places the table of `set` (a set or a Unicode block) has.
+pub(crate) fn places(set: u8) -> usize {
+    match block(set) {
+        None => set_len(set).max(1),
+        Some(b) => (b.last - b.origin() + 1) as usize,
+    }
 }
 
 pub fn screen() -> Box<dyn Screen> {
-    // (the 6.2 box starts in Number, so that the keys of Compose work)
-    let (set, idx) = LAST.with(|l| l.get());
-    Box::new(CharGrid { set, idx, focus: if dlg::on() { Focus::Number } else { Focus::Chars }, typed: None, btn: None })
+    if dlg::on() {
+        return crate::chars62::screen();
+    }
+    let (set, idx) = last();
+    Box::new(CharGrid { set, idx, focus: Focus::Chars, typed: None })
+}
+
+/// The table opened on the character `c` (double-click in Reveal Codes).
+pub fn screen_at(_wp: &mut Wp, c: char) -> Box<dyn Screen> {
+    let place = match crate::wpchars::unicode_to_wp(c) {
+        Some((set, n)) if set > 0 && defined(set, n) => Some((set, n as usize)),
+        _ => block_of(c as u32).and_then(|s| Some((s, (c as u32).checked_sub(block(s)?.origin())? as usize))),
+    };
+    if let Some(p) = place {
+        LAST.with(|l| l.set(p));
+    }
+    if dlg::on() { crate::chars62::screen_in_table() } else { screen() }
 }
 
 /// The hint of the 5.1 prompt `Key =` (none with the extras hidden).
@@ -199,10 +227,7 @@ fn put(wp: &mut Wp, s: &str) {
 
 impl CharGrid {
     fn len(&self) -> usize {
-        match block(self.set) {
-            None => set_len(self.set).max(1),
-            Some(b) => (b.last - b.origin() + 1) as usize,
-        }
+        places(self.set)
     }
 
     fn to_set(&mut self, set: i32) {
@@ -270,16 +295,9 @@ impl CharGrid {
 
 /// Clicks on the list of sets: `LIST + set`.
 const LIST: usize = 100_000;
-/// A click on Insert (6.2): Enter where the focus is, never Close.
-const INSERT_HIT: usize = LIST - 1;
 
 impl Screen for CharGrid {
     fn mouse_select(&mut self, wp: &mut Wp, n: usize, double: bool) -> Outcome {
-        self.btn = None;
-        if n == INSERT_HIT {
-            // (as Enter was before the buttons had the focus)
-            return self.input(wp, &Input::Func(Func::Enter));
-        }
         if n >= LIST {
             if n - LIST < ALL {
                 self.to_set((n - LIST) as i32);
@@ -301,42 +319,6 @@ impl Screen for CharGrid {
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         if let Input::Func(Func::Cancel | Func::Esc | Func::Exit) = i {
             return self.close();
-        }
-        // 6.2: Tab goes Set, Number, Characters, Insert, Close and round;
-        // on the buttons the arrows move too, Enter or Space presses one
-        if dlg::on() {
-            if let Some(b) = self.btn {
-                if let Some(fwd) = dlg::focus_step(i) {
-                    match (b, fwd) {
-                        (0, true) => self.btn = Some(1),
-                        (1, false) => self.btn = Some(0),
-                        (_, true) => {
-                            self.btn = None;
-                            self.focus = Focus::Set;
-                        }
-                        _ => self.btn = None,
-                    }
-                    return Outcome::Keep;
-                }
-                if matches!(i, Input::Func(Func::Enter) | Input::Char(' ')) {
-                    return if b == 0 { self.done(wp) } else { self.close() };
-                }
-                // (any other key: the characters again)
-                self.btn = None;
-            } else {
-                match (self.focus, i) {
-                    (Focus::Chars, Input::Func(Func::Tab)) | (Focus::Set, Input::Func(Func::MarRel)) => {
-                        self.btn = Some(if self.focus == Focus::Chars { 0 } else { 1 });
-                        self.focus = Focus::Chars;
-                        return Outcome::Keep;
-                    }
-                    (Focus::Set, Input::Func(Func::Tab)) => {
-                        self.focus = Focus::Number;
-                        return Outcome::Keep;
-                    }
-                    _ => {}
-                }
-            }
         }
         match self.focus {
             Focus::Number => match i {
@@ -409,20 +391,15 @@ impl Screen for CharGrid {
     }
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
-        let boxed = dlg::on();
         let rows = self.len().div_ceil(ACROSS);
         let (w, h) = ((2 * ACROSS + 6).min(g.cols), (rows + 8).max(12).min(g.rows));
         let (x, y) = dlg::place(g, w, h);
-        let (st, hi, sel) = if boxed { (dlg::BOX, dlg::MN, dlg::SEL) } else { (wp.theme.normal, wp.theme.bold, wp.theme.normal.reverse()) };
-        if boxed {
-            dlg::frame(g, x, y, w, h, "WordPerfect Characters");
-        } else {
-            for r in y..y + h {
-                g.fill_row(r, x, x + w, ' ', st);
-            }
-            g.frame(x, y, x + w - 1, y + h - 1, st, true);
-            g.text(x + 3, y, " Characters ", hi);
+        let (st, hi, sel) = (wp.theme.normal, wp.theme.bold, wp.theme.normal.reverse());
+        for r in y..y + h {
+            g.fill_row(r, x, x + w, ' ', st);
         }
+        g.frame(x, y, x + w - 1, y + h - 1, st, true);
+        g.text(x + 3, y, " Characters ", hi);
         let label = |g: &mut Grid, cx: usize, key: char, l: &str| {
             let c = g.text(cx, y + 2, &format!("{key}"), hi);
             let e = g.text_mn(c + 1, y + 2, l, st, hi);
@@ -441,7 +418,7 @@ impl Screen for CharGrid {
             None => format!("{},{}", self.set, self.idx),
             Some(b) => format!("U,{:04X}", b.origin() + self.idx as u32),
         });
-        let ne = g.text(c, y + 2, &format!("{num:<9}"), if boxed { dlg::BTN } else { sel });
+        let ne = g.text(c, y + 2, &format!("{num:<9}"), sel);
         g.text_mn(x + 3, y + 3, "3 ~Characters", st, hi);
         g.text(x + 3, y + 3, "3", hi);
         let mut cursor = (ne, y + 2);
@@ -470,17 +447,8 @@ impl Screen for CharGrid {
         }
         let by = y + h - 2;
         let code = self.code();
-        if boxed {
-            g.text(x + 3, by, &code, st);
-            let b = dlg::button_hit(wp, g, x + w - 22, by, "Insert", self.btn == Some(0), Some(HitAction::Select(INSERT_HIT)));
-            dlg::button(wp, g, b + 2, by, "Close", self.btn == Some(1), Input::Func(Func::Cancel));
-            if let Some(k) = self.btn {
-                cursor = (if k == 0 { x + w - 21 } else { b + 3 }, by);
-            }
-        } else {
-            g.text(x + 3, by, "Enter Insert; PgUp/PgDn Set; Cancel leaves", st);
-            g.text(x + w - 3 - code.chars().count(), by, &code, st);
-        }
+        g.text(x + 3, by, "Enter Insert; PgUp/PgDn Set; Cancel leaves", st);
+        g.text(x + w - 3 - code.chars().count(), by, &code, st);
         // the list of sets drops down while it has the cursor
         if self.focus == Focus::Set {
             let (lx, ly, lw) = (sc, y + 3, 36);
@@ -809,7 +777,7 @@ mod tests {
         let mut wp = start(true);
         f(&mut wp, Func::Compose);
         let s = screen(&wp);
-        for want in ["WordPerfect Characters", "1 Set", "2 Number", "3 Characters", "Insert", "Close"] {
+        for want in ["WordPerfect Characters", "Number:", "Set:", "Characters", "Help", "Insert", "Cancel"] {
             assert!(s.contains(want), "no {want} in\n{s}");
         }
         // two characters, as at Key =
@@ -828,14 +796,14 @@ mod tests {
         keys(&mut wp, "u1e6e");
         f(&mut wp, Func::Enter);
         assert!(text(&wp).ends_with('Ṯ'));
-        // Tab to the characters, 1 the list of sets, a letter chooses, a click picks, a double click inserts
+        // Tab to Set, 2 the list of sets, a letter chooses, a click picks, a double click inserts
         f(&mut wp, Func::Compose);
         f(&mut wp, Func::Tab);
-        wp.input(Input::Char('1'));
+        f(&mut wp, Func::Tab);
+        wp.input(Input::Char('2'));
         f(&mut wp, Func::Home);
         wp.input(Input::Char('g'));
         assert!(screen(&wp).contains("Greek"));
-        f(&mut wp, Func::Enter);
         let mut top = wp.screens.pop().unwrap();
         top.mouse_select(&mut wp, 2, false);
         wp.screens.push(top);
@@ -873,39 +841,6 @@ mod tests {
         // .docx keeps them
         let x = crate::docx::read_docx(&crate::docx::write_docx(&d).unwrap()).unwrap();
         assert_eq!(x.plain_text(0, x.len()).trim_end(), "Ṣa Ṯ");
-    }
-
-    #[test]
-    fn the_box_of_6_2_has_a_focus_on_its_buttons() {
-        let mut wp = start(true);
-        f(&mut wp, Func::Compose);
-        // Number, Tab: the characters (the arrows their own), Tab: Insert
-        f(&mut wp, Func::Tab);
-        f(&mut wp, Func::Right);
-        let want = text_at(1, 24).unwrap();
-        f(&mut wp, Func::Tab);
-        let at = |wp: &Wp, w: &str| {
-            let mut g = Grid::new(wp.cols, wp.rows, wp.theme.normal);
-            wp.draw(&mut g);
-            let s = screen(wp);
-            let (row, l) = s.lines().enumerate().find(|(_, l)| l.contains(w)).unwrap();
-            g.cells[row * g.cols + l[..l.find(w).unwrap()].chars().count() + 1].bg
-        };
-        assert_eq!(at(&wp, " Insert "), dlg::SEL.bg);
-        // Right: Close; Left: Insert again; Enter inserts
-        f(&mut wp, Func::Right);
-        assert!(at(&wp, " Close ") == dlg::SEL.bg && at(&wp, " Insert ") != dlg::SEL.bg);
-        f(&mut wp, Func::Left);
-        f(&mut wp, Func::Enter);
-        assert!(!wp.has_screens() && text(&wp) == want, "{:?}", text(&wp));
-        // Shift-Tab from Number: Set, then Close; Enter closes
-        f(&mut wp, Func::Compose);
-        f(&mut wp, Func::MarRel);
-        f(&mut wp, Func::MarRel);
-        assert_eq!(at(&wp, " Close "), dlg::SEL.bg);
-        f(&mut wp, Func::Enter);
-        assert!(!wp.has_screens() && text(&wp) == want);
-        dlg::set(false);
     }
 
     fn screen_box() -> Box<dyn Screen> {

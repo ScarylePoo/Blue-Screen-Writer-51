@@ -125,6 +125,7 @@ jobs:
           cp LICENSE "$dir/LICENSE.txt"
           cp packaging/README-linux.txt "$dir/READ ME.txt"
           cp packaging/bsw51.desktop "$dir/"
+          install -m 755 packaging/install.sh packaging/uninstall.sh "$dir/"
           cp assets/bsw51-1024.png "$dir/bsw51.png"
           cp assets/bsw62-1024.png "$dir/bsw62.png"
           echo "Put your own macros (.WPM) and keyboard files (.WPK) in this folder." > "$dir/WPM/README.txt"
@@ -133,6 +134,19 @@ jobs:
           if [ -f "$tmp/GUIDE.docx" ]; then cp "$tmp/GUIDE.docx" "$dir/Guide - What Is New.docx"; else cp docs/GUIDE.md "$dir/Guide - What Is New.md"; fi
           mkdir -p out
           tar -C pkg -czf "out/BlueScreenWriter51-$V-linux-x64.tar.gz" "Blue Screen Writer 51"
+
+      - name: Try the installer (in a home folder of its own)
+        run: |
+          t="$RUNNER_TEMP/try it"; mkdir -p "$t/home/Desktop"
+          tar -C "$t" -xzf "out/BlueScreenWriter51-$V-linux-x64.tar.gz"
+          export HOME="$t/home" XDG_DATA_HOME="$t/home/.local/share"
+          "$t/Blue Screen Writer 51/install.sh" --with-62
+          "$t/Blue Screen Writer 51/install.sh"
+          test -x "$HOME/.local/opt/bsw51/bsw51"
+          test -f "$XDG_DATA_HOME/applications/bsw62.desktop"
+          "$HOME/.local/bin/bsw62" --icon-png "$t/icon.png" 48 62
+          "$HOME/.local/opt/bsw51/uninstall.sh"
+          test ! -e "$HOME/.local/opt/bsw51"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -234,7 +248,7 @@ jobs:
         run: |
           v="${VERSION#v}"
           ls -l out
-          notes="Downloads: **Windows** (zip: unzip and double-click bsw51.exe), **Linux** x64 (tar.gz: unpack and run ./bsw51), **macOS** Apple Silicon and Intel (zip with the app; it is not signed by Apple: before the first start open Terminal, type xattr -rc and a space, drag the app into the window and press Return, see the READ ME). Each package has a READ ME. New to the extras? Open *Guide - What Is New.docx*. Full manual: https://github.com/${GH_REPO}/wiki"
+          notes="Downloads: **Windows** (zip: unzip and double-click bsw51.exe), **Linux** x64 (tar.gz: unpack, open a terminal in the folder and run ./install.sh for a menu entry and a desktop icon, or start ./bsw51 without installing), **macOS** Apple Silicon and Intel (zip with the app; it is not signed by Apple: before the first start open Terminal, type xattr -rc and a space, drag the app into the window and press Return, see the READ ME). Each package has a READ ME. New to the extras? Open *Guide - What Is New.docx*. Full manual: https://github.com/${GH_REPO}/wiki"
           # a release made on the website already exists (that created the tag):
           # just attach the files to it; otherwise create the release
           if gh release view "v$v" >/dev/null 2>&1; then

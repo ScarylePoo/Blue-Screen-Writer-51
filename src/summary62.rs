@@ -296,9 +296,9 @@ fn form51() -> Box<Form> {
         edit: Edit::Fields(Rc::new(move |wp: &mut Wp, v: Vec<String>| set_field(wp, k, v[0].clone()))),
     };
     let act = |key: char, label: &'static str| Item { key, labels: vec![label], value: Rc::new(|_: &Wp| vec![]), edit: Edit::None };
-    let mut items = vec![fld('1', "~Descriptive Name", 0), fld('2', "~Subject/Account", 4), fld('3', "~Author", 2), fld('4', "~Typist", 3), fld('5', "~Comments", 7)];
+    let mut items = vec![fld('1', "Descriptive ~Name", 0), fld('2', "~Subject/Account", 4), fld('3', "Au~thor", 2), fld('4', "Typ~ist", 3), fld('5', "Co~mments", 7)];
     if crate::dlg::extras() {
-        items.extend([fld('Y', "Descriptive T~ype", 1), fld('O', "Acc~ount", 5), fld('K', "~Keywords", 6), act('X', "E~xtract from the Document"), act('P', "~Print the Summary"), act('F', "Save the Summary to a ~File")]);
+        items.extend([fld('Y', "Descriptive T~ype", 1), fld('C', "A~ccount", 5), fld('K', "~Keywords", 6), act('X', "E~xtract from the Document"), act('P', "~Print the Summary"), act('F', "Save the Summary to a ~File")]);
         items.push(Item { key: 'U', labels: vec!["Summary Set~up"], value: Rc::new(|_: &Wp| vec![]), edit: Edit::Sub(Rc::new(|_| setup_form())) });
     }
     let mut f = Form::new("Document Summary", items);
@@ -342,7 +342,12 @@ impl Screen for Sum51 {
                 _ => {}
             }
         }
-        self.form.input(wp, i)
+        // (5.1, measured: Space, Enter, F7, Shift-F8 or another key that is
+        // no choice goes to the document, Cancel back to Format: Document)
+        match self.form.input(wp, i) {
+            Outcome::Close if !matches!(i, Input::Func(Func::Cancel | Func::Esc)) => Outcome::CloseAll,
+            o => o,
+        }
     }
 }
 
@@ -719,7 +724,7 @@ mod tests {
     fn the_5_1_screen_keeps_its_five_and_the_extras_can_be_hidden() {
         let mut wp = summary(false);
         let s = screen(&wp);
-        for want in ["1 - Descriptive Name", "2 - Subject/Account", "3 - Author", "4 - Typist", "5 - Comments", "Y - Descriptive Type", "O - Account", "K - Keywords", "X - Extract", "P - Print", "F - Save", "U - Summary Setup", "Retrieve to capture; Del to remove summary"] {
+        for want in ["1 - Descriptive Name", "2 - Subject/Account", "3 - Author", "4 - Typist", "5 - Comments", "Y - Descriptive Type", "C - Account", "K - Keywords", "X - Extract", "P - Print", "F - Save", "U - Summary Setup", "Retrieve to capture; Del to remove summary"] {
             assert!(s.contains(want), "no {want} in\n{s}");
         }
         // the fields; author and typist are remembered for the next summary
@@ -740,8 +745,8 @@ mod tests {
         assert!(s.contains("5 - Comments") && !s.contains("Keywords") && !s.contains("Extract") && !s.contains("Setup"), "{s}");
         keys(&mut wp, "x");
         assert!(is_empty(&wp.ed_ref().doc.summary));
-        // (X is no choice then: as in 5.1 such a key leaves the screen, back to Format: Document)
-        assert!(screen(&wp).starts_with("Format: Document"), "{}", screen(&wp));
+        // (X is no choice then: as in 5.1, measured, such a key leaves for the document)
+        assert!(!wp.has_screens(), "{}", screen(&wp));
         let mut wp = summary(false);
         func(&mut wp, Func::Retrieve);
         assert_eq!(wp.ed_ref().doc.summary.subject, "The broken mill wheel");

@@ -257,7 +257,7 @@ WordPerfect 6 gives the summary more fields, and lets you fill it from the text,
 | Key | What it does |
 |---|---|
 | **Y** Descriptive Type | A word for the kind of document: Letter, Memo, Invoice. |
-| **O** Account | The account, apart from the subject. |
+| **C** Account | The account, apart from the subject. |
 | **K** Keywords | Words to find the document by. |
 | **X** Extract from the Document (or **Shift-F10**) | Fills the summary from the document. |
 | **P** Print the Summary (or **Shift-F7**) | Prints the summary. |

@@ -1075,9 +1075,9 @@ impl FileList {
                 None => "1 ~Retrieve; 2 ~Delete; 3 ~Move/Rename; 4 ~Print; 5 ~Short/Long Display; 6 ~Look;",
             };
             // (QuickList and QuickFinder come from 6.x: not listed when Setup hides the extras)
-            let items2 = if crate::dlg::extras() { "7 ~Other Directory; 8 ~Copy; 9 ~Find; ~N Name Search; ~QuickList; Quic~kFinder: " } else { "7 ~Other Directory; 8 ~Copy; 9 ~Find; ~N Name Search: " };
-            g.text_mn(0, row - 1, items, st, th.bold);
-            let c = g.text_mn(0, row, items2, st, th.bold);
+            let items2 = if crate::dlg::extras() { "7 ~Other Directory; 8 ~Copy; 9 ~Find; N ~Name Search; ~QuickList; Quic~kFinder: " } else { "7 ~Other Directory; 8 ~Copy; 9 ~Find; N ~Name Search: " };
+            g.text_menu(0, row - 1, items, st, th.bold);
+            let c = g.text_menu(0, row, items2, st, th.bold);
             // clickable menu items: the number, or the marked letter
             for (r, line) in [(row - 1, items), (row, items2)] {
                 let mut x = 0;
@@ -1221,7 +1221,7 @@ impl Screen for Look {
         for (r, l) in self.lines.iter().skip(self.top).take(g.rows.saturating_sub(3)).enumerate() {
             g.text(1, 2 + r, l, st);
         }
-        g.text(0, g.rows - 1, "Look: 1 Next Doc; 2 Prev Doc: 0", st);
+        g.text_menu(0, g.rows - 1, "Look: 1 ~Next Doc; 2 ~Prev Doc: 0", st, wp.theme.bold);
         self.more_foot(wp, g);
     }
 }

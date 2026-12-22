@@ -180,11 +180,37 @@ impl Grid {
                 hot = true;
                 continue;
             }
-            self.put(c, row, ch, if hot { hi } else { st });
+            // (`~~`: a `~` that belongs to a name)
+            self.put(c, row, ch, if hot && ch != '~' { hi } else { st });
             hot = false;
             c += 1;
         }
         c
+    }
+
+    /// The key of a choice of a full-screen 5.1 menu, `1 - `: the key in
+    /// `hi`, as 5.1 shows it, the dash in `st`.
+    pub fn text_key(&mut self, col: usize, row: usize, key: impl std::fmt::Display, st: Style, hi: Style) -> usize {
+        let c = self.text(col, row, &key.to_string(), hi);
+        self.text(c, row, " - ", st)
+    }
+
+    /// A line of numbered choices, `Zoom: 1 ~In; N ~Name Search: `: the
+    /// letters marked with `~` and the key of each choice (one digit or
+    /// capital letter at the start, after `;`, `:`, `(`, two blanks or
+    /// another key, before a blank) in `hi`, as 5.1 shows them.
+    pub fn text_menu(&mut self, col: usize, row: usize, s: &str, st: Style, hi: Style) -> usize {
+        let end = self.text_mn(col, row, s, st, hi);
+        let v = shown(s);
+        let mut last = usize::MAX;
+        for (k, &ch) in v.iter().enumerate() {
+            let starts = k == 0 || v[k - 1] == '(' || (v[k - 1] == ' ' && (k == 1 || matches!(v[k - 2], ';' | ':' | ' ') || (last == k - 2 && ch.is_ascii_digit())));
+            if starts && (ch.is_ascii_digit() || ch.is_ascii_uppercase()) && v.get(k + 1) == Some(&' ') {
+                self.put(col + k, row, ch, hi);
+                last = k;
+            }
+        }
+        end
     }
 
     pub fn fill_row(&mut self, row: usize, from: usize, to: usize, ch: char, st: Style) {
@@ -226,7 +252,37 @@ impl Grid {
 
 /// Number of display columns a string takes (one per char in text mode).
 pub fn width(s: &str) -> usize {
-    s.chars().filter(|&c| c != '~').count()
+    shown(s).len()
+}
+
+/// A label as `text_mn` puts it on the screen: without the `~` that marks
+/// a letter, `~~` one `~` (of a name).
+pub fn shown(s: &str) -> Vec<char> {
+    let mut v = vec![];
+    let mut hot = false;
+    for ch in s.chars() {
+        if ch == '~' && !hot {
+            hot = true;
+            continue;
+        }
+        v.push(ch);
+        hot = false;
+    }
+    v
+}
+
+/// The letter a label marks with `~`, in lower case (`~~` marks none).
+pub fn marked(s: &str) -> Option<char> {
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        if c == '~' {
+            match it.next()? {
+                '~' => {}
+                m => return Some(m.to_ascii_lowercase()),
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

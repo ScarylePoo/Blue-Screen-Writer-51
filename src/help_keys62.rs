@@ -156,6 +156,7 @@ pub const KEYS62: &[(&str, &str, &str)] = &[
     ("Rewrite the Screen", "Ctrl-F3,R", "=Rewrite"),
     ("Ribbon", "Shft-F1,2,3,1,4", "=Ribbon (Text)"),
     ("Ruler on Top", "Shft-F1,2,3,4,6", "=Ruler (Graphics)"),
+    ("Screen Font", "Shft-F1,2,2,3", "Font File"),
     ("Screen Size (Zoom)", "Shft-F1,2,4", "1. Automatic"),
     ("Scroll Bar, Vertical", "Shft-F1,2,3,4,5", "=Vert. Scroll Bar (Text)"),
     ("Shell Command", "Ctrl-F1,6", "Shell Command"),

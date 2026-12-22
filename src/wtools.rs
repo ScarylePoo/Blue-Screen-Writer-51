@@ -258,13 +258,22 @@ pub struct QcOpts {
     pub sentence: u8,
     /// Use Regular Quotes with Numbers (5' 10").
     pub regular_numbers: bool,
+    /// Turn on Single Quotes (None: as the double ones, `Ext::smart_quotes`,
+    /// which was the one switch for both before).
+    pub single: Option<bool>,
+    /// The marks chosen: open and close single, open and close double
+    /// (None: those of the language of the text).
+    pub marks: [Option<char>; 4],
 }
+
+/// The names of `marks` in settings.txt.
+const MARKS: [&str; 4] = ["qc_open_single", "qc_close_single", "qc_open_double", "qc_close_double"];
 
 /// All off, as the program typed before the option existed (the straight
 /// mark a macro's `Type` puts behind a digit is `aids::macro_quote`'s own).
 impl Default for QcOpts {
     fn default() -> Self {
-        QcOpts { capitalize: false, two: None, double_space: false, sentence: 0, regular_numbers: false }
+        QcOpts { capitalize: false, two: None, double_space: false, sentence: 0, regular_numbers: false, single: None, marks: [None; 4] }
     }
 }
 
@@ -273,14 +282,29 @@ impl QcOpts {
         self.two.unwrap_or(autocorrect)
     }
 
+    /// Are typed `'` made smart quotes (`double`: the double ones are)?
+    pub fn single_on(&self, double: bool) -> bool {
+        self.single.unwrap_or(double)
+    }
+
+    /// Single quotes on or off, the double ones being `double`.
+    pub fn set_single(&mut self, on: bool, double: bool) {
+        self.single = (on != double).then_some(on);
+    }
+
     pub fn load_kv(&mut self, k: &str, v: &str) -> bool {
         let yes = v == "yes";
+        if let Some(m) = MARKS.iter().position(|m| *m == k) {
+            self.marks[m] = crate::chargrid::hex_number(v).and_then(crate::chargrid::insertable);
+            return true;
+        }
         match k {
             "qc_capitalize" => self.capitalize = yes,
             "qc_two_caps" => self.two = Some(yes),
             "qc_double_space" => self.double_space = yes,
             "qc_sentence_spaces" => self.sentence = v.parse().unwrap_or(0).min(2),
             "qc_regular_quotes_numbers" => self.regular_numbers = yes,
+            "qc_single_quotes" => self.single = Some(yes),
             _ => return false,
         }
         true
@@ -304,6 +328,14 @@ impl QcOpts {
         }
         if self.regular_numbers != d.regular_numbers {
             t.push_str(&format!("qc_regular_quotes_numbers={}\n", yes(self.regular_numbers)));
+        }
+        if let Some(b) = self.single {
+            t.push_str(&format!("qc_single_quotes={}\n", yes(b)));
+        }
+        for (name, c) in MARKS.iter().zip(self.marks) {
+            if let Some(c) = c {
+                t.push_str(&format!("{name}=U+{:04X}\n", c as u32));
+            }
         }
         t
     }
@@ -402,34 +434,93 @@ pub fn spacing(wp: &mut Wp, i: &Input) -> bool {
 
 // --------------------------------------------------- the QuickCorrect box
 
-/// The places of the box: (key, label); `L` the list, then OK and Cancel.
-const QC: [(char, &str); 10] = [
+/// The choices of the box: key and label.
+const QC: [(char, &str); 11] = [
     ('1', "~Capitalize First Letter"),
     ('2', "Correct T~Wo IRregular CApitals"),
     ('3', "D~ouble Space to Single Space"),
     ('4', "~None"),
     ('5', "S~ingle Space to Two Spaces"),
     ('6', "~Two Spaces to Single Space"),
-    ('7', "Turn on ~Smart Quotes"),
-    ('8', "Use Regular ~Quotes with Numbers"),
-    ('9', "~Replace Words as You Type"),
+    ('7', "Turn on ~Single Quotes"),
+    ('8', "Turn on ~Double Quotes"),
+    ('9', "Use Regular ~Quotes with Numbers"),
+    ('R', "~Replace Words as You Type"),
     ('L', "Replacement Word ~List..."),
 ];
+const SINGLE: usize = 6;
+const DOUBLE: usize = 7;
+const LIST: usize = 10;
+
+/// A place of the box: a choice, one of the four marks, a button.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum At {
+    Item(usize),
+    Mark(usize),
+    Ok,
+    Cancel,
+}
+
+/// The way of Tab, as in 6.2.
+const PLACES: [At; 17] = [
+    At::Item(0),
+    At::Item(1),
+    At::Item(2),
+    At::Item(3),
+    At::Item(4),
+    At::Item(5),
+    At::Item(SINGLE),
+    At::Mark(0),
+    At::Mark(1),
+    At::Item(DOUBLE),
+    At::Mark(2),
+    At::Mark(3),
+    At::Item(8),
+    At::Item(9),
+    At::Item(LIST),
+    At::Ok,
+    At::Cancel,
+];
+
+/// Clicks on a mark.
+const MARK_HIT: usize = 100;
+
+/// The marks of List Quotes, for open single, close single, open double
+/// and close double quotes, with the names 6.2 gives them.
+const QUOTES: [&[(char, &str)]; 4] = [
+    &[('‘', "Typographic"), ('‛', "Inverted Typographic"), ('❛', "Heavy Dingbat"), ('\'', "Neutral")],
+    &[('’', "Typographic"), ('❜', "Heavy Dingbat"), ('\'', "Neutral")],
+    &[('“', "Typographic"), ('‟', "Inverted Typographic"), ('❝', "Heavy Dingbat"), ('〝', "Sharp Dingbat"), ('"', "Neutral")],
+    &[('”', "Typographic"), ('❞', "Heavy Dingbat"), ('〞', "Sharp Dingbat"), ('"', "Neutral")],
+];
+const QUOTE_TITLES: [&str; 4] = ["List Open Single Quotes", "List Close Single Quotes", "List Open Double Quotes", "List Close Double Quotes"];
+
+/// A mark and its number, `‘  4,29`.
+fn mark_text(c: char) -> String {
+    let n = crate::wpchars::unicode_to_wp(c).map_or_else(|| format!("U,{:04X}", c as u32), |(s, n)| format!("{s},{n}"));
+    format!("{c}  {n}")
+}
 
 /// The QuickCorrect box (Writing Tools, 6): its choices are kept when it
 /// is left with OK.
 pub fn quickcorrect(wp: &Wp) -> Box<dyn Screen> {
     let x = &wp.settings.ext;
-    Box::new(QuickCorrect { opts: x.qc.clone(), two: x.qc.two_caps(x.autocorrect), smart: x.smart_quotes, replace: x.autocorrect, focus: QC.len() })
+    let auto = crate::aids::language_marks(wp);
+    Box::new(QuickCorrect { opts: x.qc.clone(), two: x.qc.two_caps(x.autocorrect), single: x.qc.single_on(x.smart_quotes), double: x.smart_quotes, replace: x.autocorrect, auto, at: At::Ok, list: None })
 }
 
 struct QuickCorrect {
     opts: QcOpts,
     two: bool,
-    smart: bool,
+    single: bool,
+    double: bool,
     replace: bool,
-    /// The place with the focus: an item, QC.len() = OK, + 1 = Cancel.
-    focus: usize,
+    /// The marks of the language at the cursor.
+    auto: [char; 4],
+    at: At,
+    /// List Quotes open: the line with the bar (0: by the language), then
+    /// the buttons Select and Cancel.
+    list: Option<(usize, usize)>,
 }
 
 impl QuickCorrect {
@@ -439,39 +530,104 @@ impl QuickCorrect {
             1 => self.two,
             2 => self.opts.double_space,
             3..=5 => self.opts.sentence == (k - 3) as u8,
-            6 => self.smart,
-            7 => self.opts.regular_numbers,
-            8 => self.replace,
+            SINGLE => self.single,
+            DOUBLE => self.double,
+            8 => self.opts.regular_numbers,
+            9 => self.replace,
             _ => false,
         }
     }
 
-    fn act(&mut self, wp: &mut Wp, k: usize) -> Outcome {
+    fn act(&mut self, k: usize) -> Outcome {
         match k {
             0 => self.opts.capitalize ^= true,
             1 => self.two ^= true,
             2 => self.opts.double_space ^= true,
             3..=5 => self.opts.sentence = (k - 3) as u8,
-            6 => self.smart ^= true,
-            7 => self.opts.regular_numbers ^= true,
-            8 => self.replace ^= true,
-            9 => return Outcome::Push(Box::new(QcList::new())),
+            SINGLE => self.single ^= true,
+            DOUBLE => self.double ^= true,
+            8 => self.opts.regular_numbers ^= true,
+            9 => self.replace ^= true,
+            LIST => return Outcome::Push(Box::new(QcList::new())),
             _ => {}
         }
-        let _ = wp;
+        // (6.2: quotes turned on: the cursor goes to their open mark)
+        match k {
+            SINGLE if self.single => self.at = At::Mark(0),
+            DOUBLE if self.double => self.at = At::Mark(2),
+            _ => {}
+        }
         Outcome::Keep
     }
 
+    fn step(&mut self, fwd: bool) {
+        let k = PLACES.iter().position(|&p| p == self.at).unwrap_or(0);
+        self.at = PLACES[step(k, PLACES.len(), fwd)];
+    }
+
+    /// F5 at a mark: List Quotes, the bar on the mark chosen.
+    fn list_quotes(&mut self, m: usize) {
+        let k = self.opts.marks[m].and_then(|c| QUOTES[m].iter().position(|q| q.0 == c)).map_or(0, |k| k + 1);
+        self.list = Some((k, 0));
+    }
+
+    fn list_input(&mut self, i: &Input, m: usize, (sel, btn): (usize, usize)) {
+        let n = QUOTES[m].len() + 1;
+        self.list = match i {
+            Input::Func(Func::Up) => Some((step(sel, n, false), 0)),
+            Input::Func(Func::Down) => Some((step(sel, n, true), 0)),
+            Input::Func(Func::Home) => Some((0, 0)),
+            Input::Func(Func::End) => Some((n - 1, 0)),
+            Input::Func(Func::Tab | Func::MarRel | Func::Left | Func::Right) => Some((sel, 1 - btn)),
+            Input::Func(Func::Enter) | Input::Char(' ') if btn == 1 => None,
+            Input::Func(Func::Enter | Func::Exit) | Input::Char(' ' | 's' | 'S') => {
+                self.opts.marks[m] = sel.checked_sub(1).map(|k| QUOTES[m][k].0);
+                // (and on, as in 6.2)
+                self.step(true);
+                None
+            }
+            Input::Func(Func::Cancel | Func::Esc) => None,
+            _ => self.list,
+        };
+    }
+
     fn ok(&self, wp: &mut Wp) {
-        let (mut opts, two, smart, replace) = (self.opts.clone(), self.two, self.smart, self.replace);
+        let (mut opts, two, replace) = (self.opts.clone(), self.two, self.replace);
+        let (single, double) = (self.single, self.double);
         let x = &wp.settings.ext;
         // (TWo INitial CApitals keeps following the replacing while it is not set apart)
         opts.two = if opts.two.is_none() && two == replace && x.qc.two_caps(x.autocorrect) == x.autocorrect { None } else { Some(two) };
+        opts.set_single(single, double);
         crate::setup::change(wp, |s| {
             s.ext.qc = opts;
-            s.ext.smart_quotes = smart;
+            s.ext.smart_quotes = double;
             s.ext.autocorrect = replace;
         });
+    }
+
+    /// List Quotes over the box, where 6.2 has it.
+    fn draw_list(&self, wp: &Wp, g: &mut Grid, m: usize, (sel, btn): (usize, usize)) {
+        use crate::dlg::{self, BOX, SEL};
+        let n = QUOTES[m].len() + 1;
+        let (w, h) = (46.min(g.cols), (n + 5).min(g.rows));
+        let (x, y) = dlg::place(g, w, h);
+        dlg::frame(g, x, y, w, h, QUOTE_TITLES[m]);
+        dlg::inner(g, x + 2, y + 1, w.saturating_sub(4), n + 2, "");
+        for k in 0..n {
+            let r = y + 2 + k;
+            let t = match k.checked_sub(1) {
+                None => format!("{:<9} By the Language of the Text", mark_text(self.auto[m]).replacen("  ", " ", 1)),
+                Some(k) => format!("{:<9} {}", mark_text(QUOTES[m][k].0).replacen("  ", " ", 1), QUOTES[m][k].1),
+            };
+            let st = if k == sel { SEL } else { BOX };
+            g.fill_row(r, x + 3, (x + w).saturating_sub(3), ' ', st);
+            g.text(x + 4, r, &t, st);
+            wp.hit(r, x + 3, x + w - 3, HitAction::Select(k));
+        }
+        let by = (y + h).saturating_sub(2);
+        dlg::button_hit(wp, g, x + 24, by, "~Select", btn == 0, Some(HitAction::Input(Input::Func(Func::Exit))));
+        dlg::button(wp, g, x + 34, by, "Cancel", btn == 1, Input::Func(Func::Cancel));
+        g.cursor = Some(if btn == 1 { (x + 35, by) } else { (x + 4, y + 2 + sel) });
     }
 }
 
@@ -479,29 +635,68 @@ impl Screen for QuickCorrect {
     fn kind(&self) -> crate::ui::ScreenKind {
         crate::ui::ScreenKind::Menu(0)
     }
+    /// A character made with Compose at a mark: that mark.
+    fn take_text(&mut self, s: &str) -> bool {
+        if let (At::Mark(m), Some(c)) = (self.at, s.chars().next()) {
+            self.opts.marks[m] = Some(c);
+        }
+        true
+    }
+    fn mouse_select(&mut self, wp: &mut Wp, n: usize, _double: bool) -> Outcome {
+        if let (At::Mark(m), Some(_)) = (self.at, self.list) {
+            if n <= QUOTES[m].len() {
+                self.list_input(&Input::Func(Func::Enter), m, (n, 0));
+            }
+        } else if let Some(m) = n.checked_sub(MARK_HIT).filter(|&m| m < 4) {
+            self.at = At::Mark(m);
+        } else if n < QC.len() {
+            self.at = At::Item(n);
+            return self.act(n);
+        }
+        let _ = wp;
+        Outcome::Keep
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        if let Some(fwd) = step_key(i) {
-            self.focus = step(self.focus, QC.len() + 2, fwd);
+        if let (At::Mark(m), Some(l)) = (self.at, self.list) {
+            self.list_input(i, m, l);
             return Outcome::Keep;
         }
-        match i {
-            Input::Func(Func::Enter) if self.focus < QC.len() => self.act(wp, self.focus),
-            Input::Func(Func::Enter) if self.focus == QC.len() + 1 => Outcome::Close,
-            Input::Func(Func::Enter | Func::Exit) => {
+        if let Some(fwd) = step_key(i) {
+            self.step(fwd);
+            return Outcome::Keep;
+        }
+        match (i, self.at) {
+            (Input::Func(Func::Cancel | Func::Esc), _) => Outcome::Close,
+            (Input::Func(Func::Exit), _) | (Input::Func(Func::Enter) | Input::Char(' '), At::Ok) => {
                 self.ok(wp);
                 Outcome::Close
             }
-            Input::Func(Func::Cancel | Func::Esc) => Outcome::Close,
-            Input::Char(' ') if self.focus < QC.len() => self.act(wp, self.focus),
-            // (Space on a button presses it)
-            Input::Char(' ') if self.focus == QC.len() => self.input(wp, &Input::Func(Func::Exit)),
-            Input::Char(' ') => Outcome::Close,
-            Input::Char(c) => {
+            // F5: at a mark List Quotes, else the word list
+            (Input::Func(Func::List), At::Mark(m)) => {
+                self.list_quotes(m);
+                Outcome::Keep
+            }
+            (Input::Func(Func::List), _) => self.act(LIST),
+            (Input::Func(Func::Compose), At::Mark(_)) => Outcome::Push(crate::menus::compose()),
+            (Input::Func(Func::Enter), At::Mark(_)) => {
+                self.step(true);
+                Outcome::Keep
+            }
+            (Input::Func(Func::Enter) | Input::Char(' '), At::Item(k)) => self.act(k),
+            (Input::Func(Func::Enter) | Input::Char(' '), At::Cancel) => Outcome::Close,
+            // (6.2: a field of one character, no numbers or letters there)
+            (Input::Char(c), At::Mark(m)) => {
+                if let Some(c) = crate::chargrid::insertable(*c as u32).filter(|c| *c != ' ') {
+                    self.opts.marks[m] = Some(c);
+                }
+                Outcome::Keep
+            }
+            (Input::Char(c), _) => {
                 let lc = c.to_ascii_lowercase();
                 match QC.iter().position(|q| q.0.to_ascii_lowercase() == lc).or_else(|| QC.iter().position(|q| mnemonic(q.1) == Some(lc))) {
                     Some(k) => {
-                        self.focus = k;
-                        self.act(wp, k)
+                        self.at = At::Item(k);
+                        self.act(k)
                     }
                     None => Outcome::Keep,
                 }
@@ -510,45 +705,90 @@ impl Screen for QuickCorrect {
         }
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
-        use crate::dlg::{BOX, MN};
-        // (rows: headings before 1, 4 and 7, a blank line before the list)
-        let heads = [(0, "Sentence Corrections"), (3, "End of Sentence Corrections"), (6, "Quotes"), (8, "Replacement Words")];
-        let lines = QC.len() + heads.len();
-        let inner = QC.iter().map(|q| crate::dlg::width(q.1) + 4).max().unwrap_or(0) + 6;
-        let w = (inner + 4).max(44).min(g.cols);
-        let h = (lines + 6).min(g.rows.saturating_sub(1));
-        let (x, y) = crate::dlg::place(g, w, h);
-        crate::dlg::frame(g, x, y, w, h, "QuickCorrect");
-        let mut row = y + 2;
+        use crate::dlg::{self, BOX, MN};
+        #[cfg(test)]
+        dlg::note_answers("QuickCorrect", QC.iter().map(|q| dlg::answer(q.0, q.1)).collect(), vec!['L']);
+        let hits = wp.hits.borrow().len();
+        // (as 6.2 lays it out; without the blank lines, then without the
+        // frames on a screen with fewer lines)
+        let room = g.rows.saturating_sub(1);
+        let at: [usize; 10] = match room {
+            23.. => [3, 4, 5, 8, 9, 10, 13, 15, 17, 19],
+            18..=22 => [2, 3, 4, 7, 8, 9, 12, 13, 14, 15],
+            _ => [1, 2, 3, 4, 5, 6, 8, 9, 10, 11],
+        };
+        let h = match room {
+            23.. => 23,
+            18..=22 => 18,
+            _ => 14.min(g.rows),
+        };
+        let w = 71.min(g.cols);
+        let (x, y) = dlg::place(g, w, h);
+        dlg::frame(g, x, y, w, h, "QuickCorrect");
+        let by = (y + h).saturating_sub(2);
+        if room >= 18 {
+            dlg::group(g, x + 2, y + at[0] - 1, 41, 5, "Sentence Corrections");
+            dlg::group(g, x + 2, y + at[3] - 1, 41, 5, "End of Sentence Corrections");
+        }
+        // (6.2 shows no numbers while a mark is edited)
+        let numbers = !matches!(self.at, At::Mark(_));
+        let mn = if numbers { MN } else { BOX };
         let mut cursor = None;
-        for (k, q) in QC.iter().enumerate() {
-            if let Some(hd) = heads.iter().find(|hd| hd.0 == k) {
-                if row + 3 < y + h {
-                    g.text(x + 2, row, hd.1, BOX);
-                }
-                row += 1;
-            }
-            if row + 3 >= y + h {
-                row += 1;
+        for (k, q) in QC.iter().take(LIST).enumerate() {
+            let row = y + at[k];
+            if row >= by {
                 continue;
             }
-            let c = g.text(x + 4, row, &format!("{}. ", q.0), MN);
-            let mark = match k {
-                3..=5 => Some(if self.on(k) { "(•) " } else { "( ) " }),
-                9 => None,
-                _ => Some(check(self.on(k))),
-            };
-            let c = mark.map_or(c, |m| g.text(c, row, m, BOX));
-            label(g, c, row, q.1, self.focus == k);
-            if self.focus == k {
-                cursor = Some((c, row));
+            if numbers {
+                g.text(x + 4, row, &format!("{}. ", q.0), MN);
             }
-            wp.hit(row, x + 1, x + w - 1, HitAction::Input(Input::Char(q.0)));
-            row += 1;
+            let mark = match k {
+                3..=5 => if self.on(k) { "(■) " } else { "( ) " },
+                _ => check(self.on(k)),
+            };
+            let c = g.text(x + 7, row, mark, BOX);
+            if self.at == At::Item(k) {
+                label(g, c, row, q.1, true);
+                cursor = Some((c, row));
+            } else {
+                g.text_mn(c, row, q.1, BOX, mn);
+            }
+            wp.hit(row, x + 1, (x + 41).min((x + w).saturating_sub(1)), HitAction::Select(k));
         }
-        let by = y + h - 2;
-        crate::dlg::ok_cancel(wp, g, x, w, by, self.focus == QC.len(), self.focus == QC.len() + 1, Input::Func(Func::Exit));
-        g.cursor = cursor.or(Some((x + w - 18, by)));
+        // the marks of the quotes
+        let head = y + at[SINGLE] - 1;
+        for (m, (c, row)) in [(42, at[SINGLE]), (57, at[SINGLE]), (42, at[DOUBLE]), (57, at[DOUBLE])].into_iter().enumerate() {
+            let (cx, row) = (x + c, y + row);
+            if row >= by || cx + 9 > g.cols {
+                continue;
+            }
+            if m < 2 {
+                g.text(cx - 1 - m, head, ["Open", "Close"][m], BOX);
+            }
+            let st = if self.at == At::Mark(m) { dlg::SEL } else { BOX };
+            g.text(cx, row, &mark_text(self.opts.marks[m].unwrap_or(self.auto[m])), st);
+            if self.at == At::Mark(m) {
+                cursor = Some((cx, row));
+            }
+            wp.hit(row, cx, cx + 9, HitAction::Select(MARK_HIT + m));
+        }
+        // the word list, or at a mark List Quotes
+        let f5 = Input::Func(Func::List);
+        if numbers {
+            crate::fileprompt::key_button_focus(wp, g, x + 4, by, "Replacement Word ~List... F5", Some(f5), self.at == At::Item(LIST));
+            if self.at == At::Item(LIST) {
+                cursor = Some((x + 5, by));
+            }
+        } else {
+            crate::fileprompt::key_button(wp, g, x + 4, by, "List Quotes... F5", Some(f5));
+        }
+        dlg::ok_cancel(wp, g, x, w, by, self.at == At::Ok, self.at == At::Cancel, Input::Func(Func::Exit));
+        g.cursor = cursor.or(Some(((x + w).saturating_sub(if self.at == At::Cancel { 9 } else { 18 }), by)));
+        if let (At::Mark(m), Some(l)) = (self.at, self.list) {
+            // (the box behind the list takes no clicks)
+            wp.hits.borrow_mut().truncate(hits);
+            self.draw_list(wp, g, m, l);
+        }
     }
 }
 

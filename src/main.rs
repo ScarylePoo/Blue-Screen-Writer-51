@@ -112,6 +112,8 @@ mod r211s1_tests;
 mod search62_tests;
 mod dirtree;
 mod chargrid;
+mod chars62;
+mod charswap;
 mod quickmenu;
 mod dragblock;
 mod gfxmouse;
@@ -247,6 +249,7 @@ mod templates;
 mod tabset;
 mod track;
 mod chdir62;
+mod datebox62;
 mod doclist;
 mod revisions;
 mod ui;
@@ -336,6 +339,30 @@ mod r211fe_tests;
 mod r211ff_tests;
 #[cfg(test)]
 mod r211fg_tests;
+#[cfg(test)]
+mod r212h1_tests;
+#[cfg(test)]
+mod r212h2_tests;
+#[cfg(test)]
+mod r212h3_tests;
+#[cfg(test)]
+mod r212h4_tests;
+#[cfg(test)]
+mod r212fa_tests;
+#[cfg(test)]
+mod r212fb_tests;
+#[cfg(test)]
+mod r212fc_tests;
+#[cfg(test)]
+mod r212fd_tests;
+#[cfg(test)]
+mod r212fe_tests;
+#[cfg(test)]
+mod r212fg_tests;
+#[cfg(test)]
+mod r212h5_tests;
+mod screenfont;
+mod winsize;
 
 use keys::{Func, Input, K, KeyIn, Mods};
 use std::path::PathBuf;
@@ -855,6 +882,7 @@ fn main() {
         if let Some(p) = png_out {
             let (w, h) = (1040usize, 650usize);
             let mut r = render::Renderer::new();
+            let _ = r.set_font(&wp.settings.screen_font);
             r.margin = render::margin_px(wp.settings.window_margin, h as f32 / g.rows as f32);
             r.fit(w, h, g.cols, g.rows);
             r.palette = wp.palette();

@@ -884,7 +884,7 @@ pub fn layout(doc: &Document, m: &dyn Metrics) -> Layout {
         let hints = std::collections::HashMap::new();
         let mut l = layout_lines(&v.doc, m, &hints);
         crate::styles::remap_layout(&mut l, v);
-        paginate(doc, &mut l, m);
+        paginate(doc, &mut l, m, Some(v));
         crate::gfx::finish(&mut l);
         l
     };
@@ -923,7 +923,7 @@ fn layout_flat_once(doc: &Document, m: &dyn Metrics) -> Layout {
 
 fn layout_pass(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::HashMap<usize, usize>) -> Layout {
     let mut l = layout_lines(doc, m, col_hints);
-    paginate(doc, &mut l, m);
+    paginate(doc, &mut l, m, None);
     crate::gfx::finish(&mut l);
     l
 }
@@ -2241,7 +2241,9 @@ thread_local! {
 /// settings in force where its code stands, and the line spacing and
 /// justification of the document's Initial Codes; a footnote or endnote has
 /// the margins, font and justification of the Initial Codes (and Initial
-/// Base Font) and the tab settings in force where it is called.  6.2
+/// Base Font) and the tab settings in force where it is called — but
+/// behind a `[Ftn Opt]` (`[End Opt]`) in the text the margins, font and
+/// attributes in force at that code (`opts` below).  6.2
 /// starts them all with its initial codes alone ("Work Like", `headers`).
 /// (A note here keeps the tab settings of the Initial Codes: its number
 /// stands behind a `[Tab]`, 5.1's behind five spaces, and would move with
@@ -2249,37 +2251,122 @@ thread_local! {
 pub struct Starts {
     /// (element, 0 margins / 1 font / 2 tab settings)
     at: Vec<(usize, u8)>,
+    /// The `[Ftn Opt]` and `[End Opt]` codes in the text: (element,
+    /// endnotes, the formatting in force there).  5.1 (measured, runs
+    /// H4a2 … H4d12): a note behind such a code in the text starts with
+    /// the left and right margins, the font and the attributes
+    /// (`[SMALL][Ftn Opt][small]`) in force where the code stands, not
+    /// with those of the Initial Codes; the code of the note's own kind
+    /// nearest in front of it counts (a margin code behind it does not);
+    /// one in the Initial Codes does not; what an open or paired style
+    /// in front of the code brings counts like codes in the text (run
+    /// FAs1).  Justification and line spacing
+    /// in front of the code do not reach the note (H4d6), and its tab
+    /// settings are those in force where the note is called (H4d7; here
+    /// those of the Initial Codes, see above).
+    opts: Vec<(usize, bool, Vec<El>)>,
+}
+
+/// Does the text hold a `[Ftn Opt]` / `[End Opt]`, its own or one that a
+/// style in use brings?
+pub fn has_note_opt(doc: &Document) -> bool {
+    let is_opt = |e: &El| matches!(e, El::Code(Code::Fmt(crate::fmt::Fmt::NoteOpt(_))));
+    let styled = || doc.els.iter().any(|e| matches!(e, El::Code(Code::StyleOn(_) | Code::StyleOff(_) | Code::OpenStyle(_))));
+    doc.els.iter().any(is_opt) || (doc.styles.iter().any(|s| s.on.iter().chain(&s.off).any(is_opt)) && styled())
 }
 
 impl Starts {
     pub fn new(doc: &Document) -> Starts {
+        Starts::with(doc, None)
+    }
+
+    /// `new`; `given`: the document with its styles written out
+    /// (`styles::virtual_stream`), where the caller has it already.
+    pub fn with(doc: &Document, given: Option<&crate::styles::Virtual>) -> Starts {
         let mut at = vec![];
+        let mut opts = vec![];
         if !crate::compat::is62("headers") {
-            for (i, e) in doc.els.iter().enumerate() {
+            // (the last code of each kind and the attributes switched on)
+            let mut last: [Option<&El>; 2] = [None; 2];
+            let mut attrs: Vec<crate::doc::Attr> = vec![];
+            let noted = has_note_opt(doc);
+            // (the codes a style puts in front of an options code count,
+            // as they do in print, which lays out the document with its
+            // styles written out: the same answer on the screen, in the
+            // note's editing screen and in the files of other programs.
+            // `real`: the element is the document's own; what headers and
+            // footers start with stays as it was)
+            let own = if noted && given.is_none() { crate::styles::virtual_stream(doc) } else { None };
+            let v = if noted { given.or(own.as_ref()) } else { None };
+            let n = v.map_or(doc.els.len(), |v| v.doc.els.len());
+            for k in 0..n {
+                let (i, e, real) = match v {
+                    Some(v) => (v.src[k], &v.doc.els[k], v.real[k]),
+                    None => (k, &doc.els[k], true),
+                };
                 match e {
-                    El::Code(Code::LRMargin { .. }) => at.push((i, 0)),
-                    El::Code(Code::Font(_)) => at.push((i, 1)),
-                    El::Code(Code::TabSet(_)) => at.push((i, 2)),
+                    El::Code(Code::LRMargin { .. }) => {
+                        if real {
+                            at.push((i, 0));
+                        }
+                        last[0] = Some(e);
+                    }
+                    El::Code(Code::Font(_)) => {
+                        if real {
+                            at.push((i, 1));
+                        }
+                        last[1] = Some(e);
+                    }
+                    El::Code(Code::TabSet(_)) if real => at.push((i, 2)),
+                    El::Code(Code::AttrOn(a)) if noted && !attrs.contains(a) => attrs.push(*a),
+                    El::Code(Code::AttrOff(a)) if noted => attrs.retain(|x| x != a),
+                    El::Code(Code::Fmt(crate::fmt::Fmt::NoteOpt(o))) => {
+                        let mut v: Vec<El> = last.iter().flatten().map(|e| (*e).clone()).collect();
+                        v.extend(attrs.iter().map(|a| El::Code(Code::AttrOn(*a))));
+                        opts.push((i, o.end, v));
+                    }
                     _ => {}
                 }
             }
         }
-        Starts { at }
+        Starts { at, opts }
     }
 
     /// What the header or footer (`header`) or the note whose code is
     /// element `at` of `doc` starts with.
     pub fn codes(&self, doc: &Document, at: usize, header: bool) -> Vec<El> {
         if !header {
-            // (a note has the line spacing of its options, "Spacing
-            // Within Footnotes", not that of the Initial Codes: measured
-            // on 5.1, N1e2)
-            let spaced = doc.initial_codes.iter().any(|e| matches!(e, El::Code(Code::LineSpacing(_))));
-            return if spaced { vec![El::Code(Code::LineSpacing(doc.init.line_spacing))] } else { vec![] };
+            let end = matches!(doc.els.get(at), Some(El::Code(Code::Note { kind: crate::doc::NoteKind::End, .. })));
+            return self.note_codes(doc, at, end);
         }
         let before = &self.at[..self.at.partition_point(|x| x.0 < at)];
         (0..3u8).filter_map(|kind| before.iter().rev().find(|x| x.1 == kind).and_then(|x| doc.els.get(x.0).cloned())).collect()
     }
+
+    /// What a footnote, or an endnote (`end`), at element `at` of `doc`
+    /// starts with.
+    pub fn note_codes(&self, doc: &Document, at: usize, end: bool) -> Vec<El> {
+        // (a note has the line spacing of its options, "Spacing
+        // Within Footnotes", not that of the Initial Codes: measured
+        // on 5.1, N1e2)
+        let spaced = doc.initial_codes.iter().any(|e| matches!(e, El::Code(Code::LineSpacing(_))));
+        let mut v = if spaced { vec![El::Code(Code::LineSpacing(doc.init.line_spacing))] } else { vec![] };
+        if let Some(o) = self.opt_before(at, end) {
+            v.extend(o.iter().cloned());
+        }
+        v
+    }
+
+    /// The formatting in force at the options code of its kind in the
+    /// text that a note at element `at` stands behind, if there is one.
+    pub fn opt_before(&self, at: usize, end: bool) -> Option<&[El]> {
+        self.opts[..self.opts.partition_point(|x| x.0 < at)].iter().rev().find(|x| x.1 == end).map(|x| x.2.as_slice())
+    }
+}
+
+/// `Starts::note_codes` for one place.
+pub fn note_start_at(doc: &Document, at: usize, end: bool) -> Vec<El> {
+    Starts::new(doc).note_codes(doc, at, end)
 }
 
 thread_local! {
@@ -2754,15 +2841,18 @@ impl FootArea {
 
 /// Pass 2: assign pages and vertical positions (per visual row),
 /// honouring T/B margins, headers, footers and footnotes.
-fn paginate(doc: &Document, l: &mut Layout, m: &dyn Metrics) {
+fn paginate(doc: &Document, l: &mut Layout, m: &dyn Metrics, v: Option<&crate::styles::Virtual>) {
     // Widow/orphan protection, block protect and conditional end of page:
     // rows that must stay on the page of the row before them.  A pass that
     // would separate them reports where the page should break instead, and
     // pagination is redone with that break forced.
     let keep = crate::fmtlayout::keep_with_prev(doc, l);
     let mut forced: std::collections::HashSet<usize> = Default::default();
+    // (what headers, footers and notes start with: `Starts`; once for all
+    // passes, with the styles written out that `layout` already has)
+    let starts = Starts::with(doc, v);
     for _ in 0..l.vrows.len() + 1 {
-        match paginate_pass(doc, l, m, &keep, &forced) {
+        match paginate_pass(doc, l, m, &keep, &forced, &starts) {
             Some(b) if forced.insert(b) => {}
             _ => break,
         }
@@ -2833,7 +2923,7 @@ thread_local! {
     static NEST_PAGE: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
 }
 
-fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool], forced: &std::collections::HashSet<usize>) -> Option<usize> {
+fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool], forced: &std::collections::HashSet<usize>, starts: &Starts) -> Option<usize> {
     let init = &doc.init;
     let mut paper: Option<crate::fmt::Paper> = None;
     let mut top = init.top;
@@ -2860,10 +2950,10 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
     type Hf = [Option<(usize, Occurrence, i32)>; HF_KINDS];
     let mut hf: Hf = [None; HF_KINDS];
     let mut hf_cache: std::collections::HashMap<usize, i32> = Default::default();
-    // (what headers, footers and notes start with: `Starts`)
-    let starts = Starts::new(doc);
     let note_ctx = crate::notes::Ctx::new(doc);
-    let mut msg_cache: std::collections::HashMap<u32, i32> = Default::default();
+    // (the height of the continued message: by the line spacing and by
+    // the options code in the text the note stands behind, whose font it has)
+    let mut msg_cache: std::collections::HashMap<(u32, Option<usize>), i32> = Default::default();
     let mut foot = FootArea { pages: vec![vec![]], ..Default::default() };
     let mut page: u32 = 1;
     let mut page_hf: Vec<[Option<usize>; HF_KINDS]> = vec![];
@@ -3086,7 +3176,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                     // spacing) and the room up to the next note
                     foot.dims.entry(k).or_insert_with(|| {
                         let o = note_ctx.foot(k);
-                        let msg = if o.continued { *msg_cache.entry(o.within).or_insert_with(|| with_start(starts.codes(doc, k, false), || block_height(doc, &crate::notes::cont_block(o, false), m))) } else { 0 };
+                        let msg = if o.continued { *msg_cache.entry((o.within, starts.opt_before(k, false).map(|v| v.as_ptr() as usize))).or_insert_with(|| with_start(starts.codes(doc, k, false), || block_height(doc, &crate::notes::cont_block(o, false), m))) } else { 0 };
                         let lines = with_start(starts.codes(doc, k, false), || note_line_heights(doc, &crate::notes::foot_block(o, l.note_nums.get(&k).copied().unwrap_or(0), els), m, note_room(doc, k)));
                         NoteDim { lines, between: o.between, keep: o.keep, msg }
                     });
