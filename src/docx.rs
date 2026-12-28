@@ -239,6 +239,14 @@ pub struct Parts {
     pub list_share: bool,
     /// Pictures for word/media (gfxdocx.rs).
     pub media: crate::gfxdocx::Media,
+    /// The sections the pages ask for (docxpage.rs), the one being
+    /// written, and whether a `w:sectPr` was written for it already.
+    pub sect_plan: Vec<crate::docxpage::PageSect>,
+    pub sect_no: usize,
+    pub sect_used: bool,
+    /// Where the elements of the main text start (their address): the
+    /// text being written is the main text itself, not a cell of it.
+    pub sect_main: usize,
 }
 
 /// A Word bookmark name for a WP target name: letters, digits and `_`,
@@ -264,10 +272,47 @@ fn no_balance_xml(doc: &Document) -> &'static str {
 }
 
 /// `<w:sectPr>` with page size and margins (and newspaper columns).
-fn sect_pr(doc: &Document, refs: &str, continuous: bool, cols: Option<&[(i32, i32)]>, sep: &str) -> String {
+fn sect_pr(doc: &Document, refs: &str, parts: &mut Parts, cols: Option<&[(i32, i32)]>) -> String {
     let init = &doc.init;
+    let sep = parts.col_sep;
     let (pw, ph, orient) = crate::fmtdocx::page_size(doc);
-    let lnnum = crate::fmtdocx::ln_num_xml(doc) + &crate::fmtdocx::pg_num_xml(doc);
+    // what the pages of this section ask for (docxpage.rs): the first
+    // `w:sectPr` of a section that a [HPg] starts begins a page, and it
+    // alone holds what is for its first page
+    let px = if parts.sect_used { None } else { parts.sect_plan.get(parts.sect_no).copied() };
+    let center = parts.sect_plan.get(parts.sect_no).is_some_and(|s| s.center);
+    let continuous = parts.sections > 0 && (parts.sect_used || parts.sect_no == 0);
+    let first = parts.sections == 0;
+    parts.sect_used = true;
+    // (the number the document starts with: in its first section only,
+    // or every section would start with it again)
+    let (num, valign) = {
+        let x = crate::fmtdocx::pg_num_xml(doc);
+        let (n, v) = match x.find("<w:vAlign") {
+            Some(k) => (x[..k].to_string(), x[k..].to_string()),
+            None => (x, String::new()),
+        };
+        let n = if first {
+            n
+        } else {
+            let n = match (n.find(" w:start=\""), px.and_then(|s| s.number)) {
+                (Some(a), own) => {
+                    let b = n[a + 10..].find('"').map_or(n.len(), |q| a + 10 + q + 1);
+                    format!("{}{}{}", &n[..a], own.map_or(String::new(), |v| format!(" w:start=\"{v}\"")), &n[b..])
+                }
+                (None, Some(v)) if n.is_empty() => format!("<w:pgNumType w:start=\"{v}\"/>"),
+                (None, Some(v)) => n.replacen("/>", &format!(" w:start=\"{v}\"/>"), 1),
+                (None, None) => n,
+            };
+            if n == "<w:pgNumType/>" { String::new() } else { n }
+        };
+        (n, if center && v.is_empty() { String::from("<w:vAlign w:val=\"center\"/>") } else { v })
+    };
+    let (first_refs, title) = match px.map(|s| s.suppress).filter(|b| *b != 0) {
+        Some(b) => (crate::docxpage::first_mark(b), "<w:titlePg/>"),
+        None => (String::new(), ""),
+    };
+    let lnnum = crate::fmtdocx::ln_num_xml(doc) + &num;
     let pgb = crate::borders::pg_borders_xml(doc);
     let ty = if continuous { "<w:type w:val=\"continuous\"/>" } else { "" };
     let gutter = twips(crate::pagex::binding(doc));
@@ -286,7 +331,7 @@ fn sect_pr(doc: &Document, refs: &str, continuous: bool, cols: Option<&[(i32, i3
         }
     }
     format!(
-        "<w:sectPr>{refs}{ty}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"{gutter}\"/>{pgb}{c}{lnnum}</w:sectPr>",
+        "<w:sectPr>{refs}{first_refs}{ty}<w:pgSz w:w=\"{}\" w:h=\"{}\"{orient}/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"{gutter}\"/>{pgb}{lnnum}{c}{valign}{title}</w:sectPr>",
         pw,
         ph,
         twips(init.top),
@@ -301,13 +346,19 @@ fn sect_pr(doc: &Document, refs: &str, continuous: bool, cols: Option<&[(i32, i3
 /// A continuous section break ending the section before it (text columns
 /// on/off).  Word keeps it in the last paragraph of the section.
 fn section_break(body: &mut String, doc: &Document, parts: &mut Parts, cols: Option<&[(i32, i32)]>) {
-    let sect = sect_pr(doc, SECT_REFS, parts.sections > 0, cols, parts.col_sep);
+    let sect = sect_pr(doc, SECT_REFS, parts, cols);
     parts.sections += 1;
+    end_section(body, &sect);
+}
+
+/// `sect` into the last paragraph written (the section ends with it), or
+/// into a paragraph of its own.
+fn end_section(body: &mut String, sect: &str) {
     if body.ends_with("</w:p>") {
         if let Some(p) = body.rfind("<w:p><w:pPr>") {
             if !body[p..].contains("<w:tbl") && !body[p..].contains("<w:sectPr>") {
                 if let Some(q) = body[p..].find("</w:pPr>") {
-                    body.insert_str(p + q, &sect);
+                    body.insert_str(p + q, sect);
                     return;
                 }
             }
@@ -412,6 +463,9 @@ fn place_watermarks(parts: &mut Parts) {
 }
 
 pub fn document_xml(doc: &Document, parts: &mut Parts) -> String {
+    // (margins set at the top of the document: the margins of the page)
+    let set_up = crate::docxpage::page_setup(doc);
+    let doc = set_up.as_ref().unwrap_or(doc);
     // (notes behind a [Ftn Opt] in the text: its formatting in the note)
     let noted = crate::notes::for_export(doc);
     let doc = noted.as_ref().unwrap_or(doc);
@@ -428,18 +482,43 @@ pub fn document_xml(doc: &Document, parts: &mut Parts) -> String {
     // (attributes of table cells and columns: as run properties)
     let els = crate::tables::tblx::baked(&els).unwrap_or(els);
     parts.list_share = true;
+    parts.sect_plan = crate::docxpage::plan(&els);
+    (parts.sect_no, parts.sect_used, parts.sect_main) = (0, false, els.as_ptr() as usize);
     let body = body_xml(doc, &els, parts);
+    // (5.1 leaves 0.167" between a header and the text: an empty line)
+    for x in parts.hf.iter_mut().filter(|x| x.0 < 2 && !x.2.is_empty()) {
+        let line = crate::docxpage::empty_line(&x.2);
+        x.2.push_str(&line);
+    }
     place_watermarks(parts);
+    // [Pg Numbering]: a PAGE field in the headers or footers
+    let plain_hf = parts.hf.clone();
+    crate::docxpage::place_numbers(doc, &mut parts.hf);
+    // (odd and even pages differ: Word then shows a header or footer for
+    // all pages on odd pages only, so it gets a twin for the even pages)
+    if parts.hf.iter().any(|x| x.1 == Occurrence::Even) {
+        for base in [0u8, 2] {
+            let kind = |w: u8| (w < 2) == (base < 2);
+            if !parts.hf.iter().any(|x| kind(x.0) && x.1 == Occurrence::Even) {
+                if let Some(twin) = parts.hf.iter().find(|x| kind(x.0) && x.1 == Occurrence::Every).map(|x| x.2.clone()) {
+                    parts.hf.push((base + 1, Occurrence::Even, twin));
+                }
+            }
+        }
+    }
     let mut refs = String::new();
     for (k, (which, occ, _)) in parts.hf.iter().enumerate() {
         let tag = if *which < 2 { "headerReference" } else { "footerReference" };
         let ty = if *occ == Occurrence::Even { "even" } else { "default" };
         refs.push_str(&format!("<w:{tag} w:type=\"{ty}\" r:id=\"rIdHF{k}\"/>"));
     }
-    let sect = sect_pr(doc, &refs, parts.sections > 0, parts.final_cols.as_deref(), parts.col_sep);
-    let body = body.replace(SECT_REFS, &refs);
+    let final_cols = parts.final_cols.clone();
+    let sect = sect_pr(doc, &refs, parts, final_cols.as_deref());
+    let body = format!("{}{sect}", body.replace(SECT_REFS, &refs));
+    // (the header and footer of first pages with a [Suppress])
+    let body = crate::docxpage::resolve_first(doc, &body, &plain_hf, &mut parts.hf);
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document xmlns:w=\"{W_NS}\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" {}><w:body>{body}{sect}</w:body></w:document>",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document xmlns:w=\"{W_NS}\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" {}><w:body>{body}</w:body></w:document>",
         crate::gfxdocx::NS
     )
 }
@@ -545,7 +624,9 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
         if i < n {
             if let El::Code(Code::TblDef { .. }) = els[i] {
                 if let Some(t) = crate::tables::parse(els, i) {
-                    body.push_str(&table_xml(doc, els, &t, parts));
+                    // (what is in force where it starts holds in its cells)
+                    let lead: Vec<El> = [El::Code(Code::LineSpacing(pf.spacing)), El::Code(Code::Font(st_font.clone()))].into_iter().chain(attrs.iter().map(|a| El::Code(Code::AttrOn(a)))).collect();
+                    body.push_str(&table_xml(doc, els, &t, parts, (pf.just, pf.left, pf.right), &lead));
                     if share {
                         // (a definition in a cell holds behind the table)
                         cur_num = parts.list_cur;
@@ -770,6 +851,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                 body.push_str(&drop_cap_xml(&text, *lines, *margin, &opt, &rp, pf.spacing, &base_font));
             }
         }
+        let para_at = body.len();
         body.push_str("<w:p><w:pPr>");
         body.push_str(&ppr);
         body.push_str("</w:pPr>");
@@ -780,6 +862,7 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                 link_open = true;
             }
         }
+        let runs_at = body.len();
 
         // runs
         let mut text = String::new();
@@ -813,6 +896,14 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
             match &els[k] {
                 // (the drop cap went into its frame)
                 El::Ch(_) if drop_at.is_some_and(|d| (d.1..d.1 + drop_n).contains(&k)) => indent_skipping = false,
+                // ^B, the page number (in a header or footer, or in the
+                // text): Word's PAGE field
+                El::Ch('\u{2}') => {
+                    indent_skipping = false;
+                    flush(&mut body, &mut text, &cur, cur_rtl);
+                    let rp = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone(), color, noproof };
+                    body.push_str(&crate::docxpage::page_field(&rpr_xml(&rp, &base_font, gray)));
+                }
                 El::Ch(c) => {
                     indent_skipping = false;
                     let rp = RunProps { attrs, font: st_font.clone(), rev: rev.clone(), link: link.is_some(), rstyle: cstyle.clone(), color, noproof };
@@ -987,6 +1078,17 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
                                 }
                             }
                         }
+                        // [Insert Pg Num], [Pg Num Disp]: the format with a PAGE field
+                        Code::Fmt(crate::fmt::Fmt::InsertPgNum(style)) => {
+                            indent_skipping = false;
+                            flush(&mut body, &mut text, &cur, cur_rtl);
+                            body.push_str(&crate::docxpage::styled_number(if style.is_empty() { "\u{2}" } else { style }, &rpr_xml(&rp_now, &base_font, gray)));
+                        }
+                        Code::Fmt(crate::fmt::Fmt::PgNum { which: 0, op: crate::fmt::NumOp::Disp }) => {
+                            indent_skipping = false;
+                            flush(&mut body, &mut text, &cur, cur_rtl);
+                            body.push_str(&crate::docxpage::page_field(&rpr_xml(&rp_now, &base_font, gray)));
+                        }
                         // [Bar Code]: Word's POSTNET field, the digits as its result
                         Code::Fmt(crate::fmt::Fmt::BarCode(d)) => {
                             flush(&mut body, &mut text, &cur, cur_rtl);
@@ -1093,6 +1195,14 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
             k += 1;
         }
         flush(&mut body, &mut text, &cur, cur_rtl);
+        // codes alone in front of a table (`[HRt][SMALL][Tbl Def]`) are no
+        // line of their own in 5.1: no empty paragraph for them (but
+        // between two tables one stays: Word would join them)
+        if ends_at_table && body.len() == runs_at && !link_open && matches!(els[j], El::Code(Code::TblDef { .. })) && !body[..para_at].ends_with("</w:tbl>") && !body[..para_at].is_empty() {
+            body.truncate(para_at);
+            i = j;
+            continue;
+        }
         if link_open {
             body.push_str("</w:hyperlink>");
         }
@@ -1100,7 +1210,19 @@ fn body_xml(doc: &Document, els_in: &[El], parts: &mut Parts) -> String {
         if j < n && matches!(els[j], El::Code(Code::HPg)) {
             // in newspaper columns [HPg] is a column break
             let ty = if news_cols.is_some() { "column" } else { "page" };
-            body.push_str(&format!("<w:r><w:br w:type=\"{ty}\"/></w:r>"));
+            // (a page whose [Suppress] or [Center Pg] makes it a section
+            // of its own follows: the section break is the page break)
+            match parts.sect_plan.iter().position(|s| s.start == j + 1).filter(|_| top && news_cols.is_none() && els.as_ptr() as usize == parts.sect_main) {
+                Some(next) => {
+                    body.push_str("</w:p>");
+                    let sect = sect_pr(doc, SECT_REFS, parts, None);
+                    parts.sections += 1;
+                    (parts.sect_no, parts.sect_used) = (next, false);
+                    end_section(&mut body, &sect);
+                    body.truncate(body.len() - "</w:p>".len());
+                }
+                None => body.push_str(&format!("<w:r><w:br w:type=\"{ty}\"/></w:r>")),
+            }
         }
         body.push_str("</w:p>");
         if j >= n {
@@ -1210,7 +1332,16 @@ pub(crate) fn border_style(val: &str, sz: i32) -> LineStyle {
 /// differ gets all four in `w:tcBorders`.  Shading: `w:shd` with a gray
 /// fill.  Header rows: `w:tblHeader`.  Position: `w:jc`, `w:tblInd`, or a
 /// width of 100 % for Full.  Spacing: `w:tblCellMar`.
-fn table_xml(doc: &Document, els: &[El], t: &crate::tables::Table, parts: &mut Parts) -> String {
+///
+/// `at`: the justification and the left and right margin in force where
+/// the table starts.  A cell starts with the justification the text
+/// before it ended with (a `[Just]` holds until the next one, through the
+/// cells: so a 5.1 file gives every cell its own), and each cell is
+/// written by itself: it gets that justification in front.  The margins:
+/// a table stands between those in force, which are not those of the
+/// page when a `[L/R Mar]` further down changed them.
+/// `lead`: the line spacing, font and attributes in force there, as codes.
+fn table_xml(doc: &Document, els: &[El], t: &crate::tables::Table, parts: &mut Parts, at: (Justify, i32, i32), lead: &[El]) -> String {
     let opt = crate::tables::opt_at(els, t.def);
     let look = crate::fmt_build::table_look(els, t);
     let fill = crate::fmt_build::gray_hex(opt.gray);
@@ -1219,13 +1350,21 @@ fn table_xml(doc: &Document, els: &[El], t: &crate::tables::Table, parts: &mut P
     let pens = if fx.plain { vec![] } else { crate::tables::tblx::resolved(els, t, &fx) };
     let mut cols = t.cols.clone();
     let mut pr = String::from("<w:tblW w:w=\"0\" w:type=\"auto\"/>");
+    let (mut just, ml, mr) = at;
+    let moved = (ml, mr) != (doc.init.left, doc.init.right);
+    let ind = if ml != doc.init.left { format!("<w:tblInd w:w=\"{}\" w:type=\"dxa\"/>", twips(ml - doc.init.left)) } else { String::new() };
     match opt.pos {
-        TblPos::Left => {}
+        TblPos::Left => pr.push_str(&ind),
         TblPos::Right => pr.push_str("<w:jc w:val=\"right\"/>"),
         TblPos::Center => pr.push_str("<w:jc w:val=\"center\"/>"),
         TblPos::Full => {
-            pr = String::from("<w:tblW w:w=\"5000\" w:type=\"pct\"/>");
-            cols = crate::fmt_build::full_widths(&cols, doc.init.page_width - doc.init.left - doc.init.right);
+            cols = crate::fmt_build::full_widths(&cols, doc.init.page_width - ml - mr);
+            if moved {
+                // (between margins that are not the page's: its width, and where it starts)
+                pr = format!("<w:tblW w:w=\"{}\" w:type=\"dxa\"/>{ind}", twips(cols.iter().sum::<i32>()));
+            } else {
+                pr = String::from("<w:tblW w:w=\"5000\" w:type=\"pct\"/>");
+            }
         }
         TblPos::Set(x) => pr.push_str(&format!("<w:tblInd w:w=\"{}\" w:type=\"dxa\"/>", twips(x - doc.init.left))),
     }
@@ -1256,6 +1395,11 @@ fn table_xml(doc: &Document, els: &[El], t: &crate::tables::Table, parts: &mut P
         x.push_str(&if trpr.is_empty() { "<w:tr>".to_string() } else { format!("<w:tr><w:trPr>{trpr}</w:trPr>") });
         for (c, _) in row.iter().enumerate() {
             let (a, b) = t.cell_range(els, r, c);
+            // (the justification this cell starts with, and the one it leaves)
+            let cell_just = just;
+            if let Some(j) = els[a..b].iter().rev().find_map(|e| if let El::Code(Code::Just(j)) = e { Some(*j) } else { None }) {
+                just = j;
+            }
             let (span, merge) = match slots[r][c] {
                 Slot::Normal => (1, ""),
                 Slot::Anchor { cols, rows } => (cols, if rows > 1 { "<w:vMerge w:val=\"restart\"/>" } else { "" }),
@@ -1310,7 +1454,8 @@ fn table_xml(doc: &Document, els: &[El], t: &crate::tables::Table, parts: &mut P
                 continue;
             }
             parts.list_share = parts.nested == 0;
-            let inner = body_xml(doc, &els[a..b], parts);
+            let cell_els: Vec<El> = lead.iter().cloned().chain(std::iter::once(El::Code(Code::Just(cell_just)))).chain(els[a..b].iter().cloned()).collect();
+            let inner = body_xml(doc, &cell_els, parts);
             x.push_str(if inner.is_empty() { "<w:p/>" } else { &inner });
             x.push_str("</w:tc>");
         }
@@ -1554,6 +1699,11 @@ pub fn read_parts_with_media(read_part: &mut dyn FnMut(&str) -> Option<String>, 
     }
     let styles = read_part("word/styles.xml");
     let numbering = read_part("word/numbering.xml");
+    // (what the file says of its fonts chooses the substitute for one that
+    // is not installed)
+    if let Some(t) = read_part("word/fontTable.xml") {
+        crate::fonts::note_font_table(&t);
+    }
     // (the lists in notes, headers and footers: each kind counts for itself)
     let wnum = numbering.as_deref().map(crate::docx_styles::read_numbering).unwrap_or_default();
     let mut notes: std::collections::HashMap<(bool, String), Vec<El>> = Default::default();
@@ -1629,8 +1779,14 @@ pub fn read_parts_with_media(read_part: &mut dyn FnMut(&str) -> Option<String>, 
                 let hd = parse_nested_xml(&wrap_body(&x), styles.as_deref(), &wnum, &mut Default::default());
                 let mut els = hd.els;
                 resolve_links(&mut els, "");
-                while matches!(els.last(), Some(El::Code(Code::HRt))) {
-                    els.pop();
+                // (empty lines at the end go, also those in front of the
+                // codes that end attributes there: the empty line written
+                // below a header has the attributes of its last line)
+                while let Some(k) = els.iter().rposition(|e| !matches!(e, El::Code(Code::AttrOff(_)))) {
+                    if !matches!(els[k], El::Code(Code::HRt)) {
+                        break;
+                    }
+                    els.remove(k);
                 }
                 if els.is_empty() {
                     continue;
@@ -1691,6 +1847,10 @@ fn field_fmt(instr: &str) -> Option<crate::fmt::Fmt> {
         return Some(crate::fmt::Fmt::Ovrstk(o));
     }
     let t = instr.trim();
+    // (PAGE: the page number, as [Insert Pg Num] has it)
+    if t.split_whitespace().next().is_some_and(|h| h.eq_ignore_ascii_case("PAGE")) {
+        return Some(crate::fmt::Fmt::InsertPgNum("\u{2}".into()));
+    }
     if t.get(..8).is_some_and(|h| h.eq_ignore_ascii_case("FILENAME")) {
         return Some(crate::fmt::Fmt::FileName { path: t[8..].to_ascii_lowercase().contains("\\p") });
     }
@@ -3281,7 +3441,8 @@ pub(crate) mod tests {
         let body = document_xml(&d, &mut parts);
         assert!(!body.contains("DRAFT") && body.matches("headerReference").count() == 1, "{body}");
         let h = &parts.hf[0].2;
-        assert!(h.contains("behindDoc=\"1\"") && h.contains("<w:color w:val=\"BFBFBF\"/>") && h.matches("<w:p>").count() == 2, "{h}");
+        // (round 2.0.13: the header's line, the empty line below it, the one in the box)
+        assert!(h.contains("behindDoc=\"1\"") && h.contains("<w:color w:val=\"BFBFBF\"/>") && h.matches("<w:p>").count() == 3, "{h}");
         // without the private part: still a watermark, and the header as it was
         let x = via_xml(&d);
         assert_eq!(x.els[..2], [El::Code(Code::HeadFoot { which: 0, occ: Occurrence::Every, els: chars("Kopf") }), wm(4, Occurrence::Every, "DRAFT")]);

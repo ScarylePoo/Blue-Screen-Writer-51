@@ -789,7 +789,7 @@ impl FormatBox {
                 if self.scope == 2 {
                     tblx::table_cols(wp, |x| x.dec = k == 5);
                     if k < 5 {
-                        justify_cells(wp, 2, JUSTS[k]);
+                        justify_cells(wp, 2, None, JUSTS[k]);
                     }
                 } else {
                     tblui::pick_just(wp, self.scope, self.from, k);

@@ -472,7 +472,7 @@ fn display_items() -> Vec<Item> {
                 }]
             },
             Edit::Choice(
-                vec!["Automatic (large letters)", "Whole page", "Classic 80 columns", "Larger text", "Smaller text", "Smallest text", "Keep ~proportions..."],
+                vec!["~Automatic (large letters)", "~Whole page", "~Classic 80 columns", "~Larger text", "~Smaller text", "Smalles~t text", "~Keep proportions..."],
                 Rc::new(|wp, k| {
                     use crate::winsize::{Step, step};
                     match k {
@@ -544,6 +544,12 @@ fn display_items() -> Vec<Item> {
             Edit::Choice(WINDOW_START.iter().map(|w| w.0).collect(), Rc::new(|wp, k| set(wp, |s| s.window_start = WINDOW_START[k].1.into()))),
         ),
     ]
+}
+
+/// Screen Size: P took Keep proportions before 2.0.13 (now K); recorded
+/// macros still find it, though it is not shown.
+pub(crate) fn old_letter(opts: &[&str], c: char) -> Option<usize> {
+    if !c.eq_ignore_ascii_case(&'p') { None } else { opts.iter().position(|o| *o == "~Keep proportions...") }
 }
 
 /// Screen Size, Keep proportions: not in 5.1 or 6.2.

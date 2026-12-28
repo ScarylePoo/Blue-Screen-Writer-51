@@ -490,7 +490,7 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, rows: &[String], k: usize, choi
     if !dlg::on() {
         let st = wp.theme.normal;
         g.clear(st);
-        g.text(0, 0, title, st);
+        g.text(0, 0, title, wp.strong());
         let vis = g.rows.saturating_sub(5).max(1);
         let top = if k >= vis { k + 1 - vis } else { 0 };
         for (r, (i, row)) in rows.iter().enumerate().skip(top).take(vis).enumerate() {
@@ -505,7 +505,11 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, rows: &[String], k: usize, choi
             let c0 = c;
             c = g.text_menu(c, fr, &format!("{key} {}", label.trim_end_matches("...")), st, wp.theme.bold);
             wp.hit(fr, c0, c, HitAction::Input(Input::Char(key.to_ascii_lowercase())));
-            c = g.text(c, fr, if n + 1 < choices.len() { "; " } else { footer }, st);
+            c = match footer.strip_prefix(": ") {
+                _ if n + 1 < choices.len() => g.text(c, fr, "; ", st),
+                Some(d) => g.text_answer(c, fr, d, st, wp.strong()),
+                None => g.text(c, fr, footer, st),
+            };
         }
         g.cursor = Some((c.saturating_sub(1), fr));
         if let Some(s) = search {
@@ -1027,7 +1031,7 @@ impl Screen for Pick {
             (x + 3, y + 3, w - 6, h - 8)
         } else {
             g.clear(st);
-            g.text(0, 0, &format!("Button Bar Setup: {}", self.title), st);
+            g.text(0, 0, &format!("Button Bar Setup: {}", self.title), wp.strong());
             (1, 2, g.cols - 2, g.rows - 4)
         };
         let top = if self.sel >= h { self.sel + 1 - h } else { 0 };

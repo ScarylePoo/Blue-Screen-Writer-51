@@ -342,7 +342,7 @@ impl Screen for ColorSetup {
         let th = &wp.theme;
         let st = th.normal;
         g.clear(st);
-        g.text(0, 0, "Setup: Colors", st);
+        g.text(0, 0, "Setup: Colors", wp.strong());
         // the 16 colours, lettered
         for (i, c) in pal::ALL.iter().enumerate() {
             let light = (c.0 >> 16 & 255) * 3 + (c.0 >> 8 & 255) * 6 + (c.0 & 255) > 1280;
@@ -352,7 +352,7 @@ impl Screen for ColorSetup {
         }
         let top = if g.rows > 26 { 3 } else { 2 };
         for (c, s) in [(C_NAME, "Attribute"), (C_FG, "Foreground"), (C_BG, "Background"), (C_SAMPLE, "Sample")] {
-            g.text(c, top - 1, s, st);
+            g.text(c, top - 1, s, wp.strong());
         }
         let pairs = current(&wp.settings).pairs();
         let one = |a: Attr| AttrSet(a.bit());
@@ -385,7 +385,7 @@ impl Screen for ColorSetup {
             let c0 = c;
             c = g.text_menu(c, fr, label, st, th.bold);
             wp.hit(fr, c0, c, HitAction::Input(Input::Char(key)));
-            c = g.text(c, fr, if key == '1' { "; " } else { ": 0" }, st);
+            c = if key == '1' { g.text(c, fr, "; ", st) } else { g.text_answer(c, fr, "0", st, wp.strong()) };
         }
     }
 }

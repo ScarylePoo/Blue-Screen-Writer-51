@@ -120,7 +120,7 @@ A table of authorities lists the cases, laws and other sources cited in a legal 
 1. Mark the citation as a Block.
 2. Press **Alt-F5**, **4** (ToA).
 3. Type the section number (1–16) at `ToA Section Number (Press Enter for Short Form only):`.
-4. An editing screen *ToA Full Form* opens with the citation as it will appear in the table. Edit it if needed and press **F7**.
+4. An editing screen *ToA Full Form* opens with the citation as it will appear in the table. Edit it if needed and press **F7**. Underlining, bold, italics, tabs and indents in it are kept.
 5. At `Short Form:` type a short name for this authority (for example *Smith v. Jones*) and press **Enter**.
 
 ### Marking later occurrences (short form)
@@ -132,6 +132,8 @@ Put the cursor at the later citation and press **Alt-F5**, **4** (ToA Short Form
 ### Defining the table
 
 Press **Alt-F5**, **5** (Define), **4** (Define Table of Authorities), type the section number, and choose **1 Dot Leaders**, **2 Underlining Allowed**, **3 Blank Line Between Authorities** (Yes/No each). Press **F7**. Do this once for each section.
+
+Without *Underlining Allowed*, underlining in the full forms is left out of the table. Marks in footnotes and endnotes count too. A short form that belongs to no full form is listed with an asterisk (`*Smith`) in the first table, as in 5.1, so that you can find and correct it. Three or more pages in a row are written as a range (`1-3, 5`), as in 5.1; this goes for the index too.
 
 To change the full form later: **Alt-F5**, **5**, **5** (Edit Table of Authorities Full Form) edits the nearest full form before the cursor. If there is none, `* Not found *` appears.
 
@@ -180,10 +182,12 @@ The reference shows the number as it is written at the target, for example `IV`.
 
 A master document combines several documents (for example the chapters of a book) so you can number pages, make one table of contents and print them together.
 
-1. In the master document, put the cursor where a chapter belongs and press **Alt-F5**, **2** (Subdoc). Type its file name at `Subdoc Filename:`. A **[Subdoc:name]** code is inserted. Repeat for each chapter.
-2. **Expand**: **Alt-F5**, **6** (Generate), **3** (Expand Master Document). The text of each subdocument is brought in between **[Subdoc Start]** and **[Subdoc End]** codes.
+1. In the master document, put the cursor where a chapter belongs and press **Alt-F5**, **2** (Subdoc). Type its file name at `Subdoc Filename:`. A **[Subdoc:name]** code is inserted, and the screen shows a box `Subdoc: name` in its place, as in 5.1. Repeat for each chapter.
+2. **Expand**: **Alt-F5**, **6** (Generate), **3** (Expand Master Document). The text of each subdocument is brought in between **[Subdoc Start]** and **[Subdoc End]** codes, shown as boxes `Subdoc Start: name` and `Subdoc End: name` (*Subdoc Begin* in the 6.2 interface).
 3. Work with the whole book: generate, print, check.
-4. **Condense**: **Alt-F5**, **6**, **4** (Condense Master Document). Answer `Save Subdocs?` with **Y** to save your changes back to the chapter files, or **N** to discard them. The text is replaced by the [Subdoc] codes again.
+4. **Condense**: **Alt-F5**, **6**, **4** (Condense Master Document). Answer `Save Subdocs?` with **Y** to save your changes back to the chapter files, or **N** to discard them. The text is replaced by the [Subdoc] codes again. A chapter whose file cannot be saved (a read-only file, for example) stays expanded, and the error is shown.
+
+The boxes are on the editing screen only: they are not printed, and Page Mode and Print Preview do not show them. Setup, **Comments Display** *No* hides them together with the comment boxes.
 
 File names without a folder are looked for in the master document's folder.
 

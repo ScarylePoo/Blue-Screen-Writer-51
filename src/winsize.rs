@@ -386,6 +386,14 @@ impl Settle {
         self.drag = Some((now + REST, kept.unwrap_or(shape), drawn));
     }
 
+    /// The mouse still holds the frame, at rest: look again later.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn wait(&mut self, now: Instant) {
+        if let Some((at, ..)) = &mut self.drag {
+            *at = now + REST;
+        }
+    }
+
     /// When to look again whether the resizing is over.
     pub fn due(&self) -> Option<Instant> {
         self.drag.map(|d| d.0)
@@ -565,6 +573,177 @@ pub mod hook {
         let prev = PREV.load(Ordering::Relaxed);
         // SAFETY: the procedure this one took the place of
         unsafe { if prev != 0 { CallWindowProcW(prev, hwnd, msg, wp, lp) } else { DefWindowProcW(hwnd, msg, wp, lp) } }
+    }
+}
+
+/// macOS: does the width lead while the frame is dragged?  The side the
+/// mouse does not move comes as it was at the start of the drag or as the
+/// window is now; when both move (a corner), the one that changed more.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn width_leads(start: (f64, f64), now: (f64, f64), to: (f64, f64)) -> bool {
+    let moved = |to: f64, a: f64, b: f64| (to - a).abs() > 0.5 && (to - b).abs() > 0.5;
+    match (moved(to.0, start.0, now.0), moved(to.1, start.1, now.1)) {
+        (true, false) => true,
+        (false, true) => false,
+        // (one side is as at the start, the other as now: a drag back)
+        (false, false) => (to.0 - now.0).abs() > 0.5 || (to.1 - now.1).abs() <= 0.5,
+        _ => (to.0 - start.0).abs() / start.0.max(1.0) >= (to.1 - start.1).abs() / start.1.max(1.0),
+    }
+}
+
+impl Shape {
+    /// The window of this shape for a drag to `to` (pixels, without the
+    /// frame), no smaller than `min` and no larger than `max`.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn dragged(&self, by_width: bool, to: (u32, u32), min: (u32, u32), max: (u32, u32)) -> (u32, u32) {
+        let mut want = if by_width { (to.0, self.height_for(to.0)) } else { (self.width_for(to.1), to.1) };
+        if want.0 < min.0 {
+            want = (min.0, self.height_for(min.0));
+        }
+        if want.1 < min.1 {
+            want = (self.width_for(min.1), min.1);
+        }
+        self.within(want, max)
+    }
+}
+
+/// macOS asks the delegate of the window at every step of a drag
+/// (`windowWillResize:toSize:`), which winit does not answer: the method is
+/// added to its delegate.  (`contentAspectRatio` would not hold: at the
+/// start of every drag winit sets `contentResizeIncrements`, and of these
+/// two properties the one set last cancels the other.)
+#[cfg(target_os = "macos")]
+pub mod mac {
+    use super::Shape;
+    use std::cell::Cell;
+    use std::ffi::{CStr, c_char, c_void};
+
+    type Id = *mut c_void;
+
+    /// NSSize (CGFloat is f64 on every Mac this runs on); 16 bytes, so it
+    /// comes back in registers from a plain `objc_msgSend`.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Size {
+        w: f64,
+        h: f64,
+    }
+
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn sel_registerName(name: *const c_char) -> Id;
+        fn object_getClass(obj: Id) -> Id;
+        fn class_addMethod(class: Id, sel: Id, imp: *const c_void, types: *const c_char) -> u8;
+        fn objc_msgSend();
+    }
+
+    /// The window as last drawn.
+    #[derive(Clone, Copy)]
+    struct Live {
+        shape: Shape,
+        /// The window without and with its title bar (pixels).
+        inner: (u32, u32),
+        outer: (u32, u32),
+        min: (u32, u32),
+        max: (u32, u32),
+        scale: f64,
+    }
+
+    thread_local! {
+        /// (None: any shape)
+        static LIVE: Cell<Option<Live>> = const { Cell::new(None) };
+        /// The window as it was when the drag began: its shape is kept.
+        static HELD: Cell<Option<Live>> = const { Cell::new(None) };
+    }
+
+    /// `[obj name]`
+    unsafe fn get(obj: Id, name: &CStr) -> Id {
+        // SAFETY: a message without arguments that answers with an object
+        unsafe {
+            let send: unsafe extern "C" fn(Id, Id) -> Id = std::mem::transmute(objc_msgSend as *const c_void);
+            send(obj, sel_registerName(name.as_ptr()))
+        }
+    }
+
+    /// `[obj name]` with a BOOL (one byte on both kinds of Mac)
+    unsafe fn is(obj: Id, name: &CStr) -> bool {
+        // SAFETY: a message without arguments that answers with a BOOL
+        unsafe {
+            let send: unsafe extern "C" fn(Id, Id) -> u8 = std::mem::transmute(objc_msgSend as *const c_void);
+            send(obj, sel_registerName(name.as_ptr())) != 0
+        }
+    }
+
+    /// The NSWindow (null: none).
+    fn ns_window(window: &winit::window::Window) -> Id {
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Ok(RawWindowHandle::AppKit(h)) = window.window_handle().map(|h| h.as_raw()) else { return std::ptr::null_mut() };
+        // SAFETY: winit gives its NSView, on the main thread
+        unsafe { get(h.ns_view.as_ptr(), c"window") }
+    }
+
+    pub fn install(window: &winit::window::Window) {
+        let win = ns_window(window);
+        if win.is_null() {
+            return;
+        }
+        // SAFETY: winit keeps its delegate as long as the window; the
+        // method has the types it is declared with.  A window asks its
+        // delegate only when it is set which methods it has: set again.
+        unsafe {
+            let delegate = get(win, c"delegate");
+            if delegate.is_null() {
+                return;
+            }
+            let imp: extern "C" fn(Id, Id, Id, Size) -> Size = will_resize;
+            let sel = sel_registerName(c"windowWillResize:toSize:".as_ptr());
+            if class_addMethod(object_getClass(delegate), sel, imp as *const c_void, c"{CGSize=dd}@:@{CGSize=dd}".as_ptr()) == 0 {
+                return;
+            }
+            let set: unsafe extern "C" fn(Id, Id, Id) = std::mem::transmute(objc_msgSend as *const c_void);
+            let name = sel_registerName(c"setDelegate:".as_ptr());
+            set(win, name, std::ptr::null_mut());
+            set(win, name, delegate);
+        }
+    }
+
+    /// Is the mouse dragging the frame?
+    pub fn dragging(window: &winit::window::Window) -> bool {
+        let win = ns_window(window);
+        // SAFETY: a window of this thread
+        !win.is_null() && unsafe { is(win, c"inLiveResize") }
+    }
+
+    pub fn set(window: &winit::window::Window, shape: Option<Shape>, min: (u32, u32), max: (u32, u32)) {
+        let (i, o) = (window.inner_size(), window.outer_size());
+        LIVE.with(|c| c.set(shape.map(|shape| Live { shape, inner: (i.width, i.height), outer: (o.width, o.height), min, max, scale: window.scale_factor() })));
+        if !dragging(window) {
+            HELD.with(|c| c.set(None));
+        }
+    }
+
+    /// `to`: the size asked for, with the title bar, in points.
+    extern "C" fn will_resize(_this: Id, _sel: Id, win: Id, to: Size) -> Size {
+        let Some(live) = LIVE.with(|c| c.get()) else { return to };
+        // (not where the program or the green button sizes the window)
+        // SAFETY: the window that asks
+        if win.is_null() || !unsafe { is(win, c"inLiveResize") } {
+            return to;
+        }
+        let held = HELD.with(|c| c.get()).unwrap_or(live);
+        HELD.with(|c| c.set(Some(held)));
+        let s = live.scale;
+        if !(s > 0.0 && to.w.is_finite() && to.h.is_finite()) {
+            return to;
+        }
+        let frame = (live.outer.0.saturating_sub(live.inner.0), live.outer.1.saturating_sub(live.inner.1));
+        let px = |v: f64, frame: u32| (v * s - frame as f64).max(1.0);
+        let want = (px(to.w, frame.0), px(to.h, frame.1));
+        let f = |v: (u32, u32)| (v.0 as f64, v.1 as f64);
+        let by_width = super::width_leads(f(held.inner), f(live.inner), want);
+        let max = (live.max.0.max(live.inner.0), live.max.1.max(live.inner.1));
+        let got = held.shape.dragged(by_width, (want.0.round() as u32, want.1.round() as u32), live.min, max);
+        Size { w: (got.0 + frame.0) as f64 / s, h: (got.1 + frame.1) as f64 / s }
     }
 }
 

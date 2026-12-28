@@ -83,13 +83,29 @@ fn paste_kind(wp: &Wp) -> Option<usize> {
     (0..3).find(|&k| has(k))
 }
 
-/// Is there something to paste (Edit, Paste of 6.2 is dim without)?
+/// Is there something to paste (Edit, Paste of 6.2 is dim without): cut
+/// or copied here, or text on the clipboard of the system?
 pub fn can_paste(wp: &Wp) -> bool {
-    paste_kind(wp).is_some()
+    paste_kind(wp).is_some() || crate::clipboard::has_text()
 }
 
-/// The Paste button: what was cut or copied last, at the cursor.
+/// Edit, Paste of both menu bars and Ctrl-V (where it is Paste): the clipboard of the
+/// system, as every Windows program has it: what another program copied
+/// last, or what was copied here, with its codes.  What is kept in the
+/// program only (a tabular column, a rectangle) goes in when nothing was
+/// copied since.
 pub fn paste(wp: &mut Wp) {
+    if paste_kind(wp).is_none() || crate::clipboard::is_newest() {
+        crate::clipboard::handle(wp, crate::clipboard::CLIP_PASTE);
+        wp.after_edit();
+        return;
+    }
+    paste_own(wp);
+}
+
+/// The Paste Block button of the box Move: what was cut or copied last in
+/// the program, at the cursor.
+fn paste_own(wp: &mut Wp) {
     match paste_kind(wp) {
         Some(0) => {
             if let Some(c) = crate::carry::block_for(wp) {
@@ -287,7 +303,7 @@ impl MoveBox {
                 Outcome::Keep
             }
             Place::Paste => {
-                paste(wp);
+                paste_own(wp);
                 Outcome::Close
             }
             Place::Action => {

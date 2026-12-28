@@ -603,11 +603,19 @@ fn take_block(wp: &mut Wp, cut: bool) -> R {
     ok()
 }
 
+/// Paste: the clipboard of the system when it is newer than what was cut
+/// or copied here (as `move62::paste`), else what was cut or copied.
 fn paste(wp: &mut Wp) -> R {
+    let els = if crate::clipboard::is_newest() { crate::clipboard::get_els_here(wp).ok().flatten() } else { None };
+    put_back(wp, els)
+}
+
+/// `els`, or what was cut or copied last, at the cursor.
+fn put_back(wp: &mut Wp, els: Option<Vec<El>>) -> R {
     match st(|s| s.taken) {
-        Some(sh) => crate::colmove::retrieve(wp, sh),
-        None => {
-            if let Some(c) = crate::carry::block_for(wp) {
+        Some(sh) if els.is_none() => crate::colmove::retrieve(wp, sh),
+        _ => {
+            if let Some(c) = els.or_else(|| crate::carry::block_for(wp)) {
                 if wp.settings.typing_replaces_block && wp.ed_ref().block_anchor.is_some() {
                     wp.ed().delete_block();
                 }
@@ -1012,7 +1020,7 @@ pub const CMDS: &[(&str, H)] = &[
         match wp.ed_ref().path.clone() {
             Some(p) => {
                 let p = crate::mac6c::file_ok(p)?;
-                wp.do_save(&p)
+                wp.do_save(&p);
             }
             None => wp.save_flow(false),
         }
@@ -1230,7 +1238,7 @@ pub const CMDS: &[(&str, H)] = &[
         st(|s| s.moving = on);
         take_block(wp, true)
     }),
-    ("MoveModeEnd", |wp, _| if st(|s| std::mem::take(&mut s.moving)) { paste(wp) } else { ok() }),
+    ("MoveModeEnd", |wp, _| if st(|s| std::mem::take(&mut s.moving)) { put_back(wp, None) } else { ok() }),
     ("MoveModeCancel", |_, _| {
         st(|s| s.moving = false);
         ok()
@@ -1922,6 +1930,13 @@ mod tests {
         assert_eq!(run(src), "b[Tab]a[Tab]c\ne[Tab]d[Tab]f");
         // the clipboard (the tests have one of their own)
         assert_eq!(run("Type(\"abc\") ClipboardSaveTo Type(\"-\") ClipboardRetrieve BlockOn(CharMode!) PosCharPrevious ClipboardAppendTo PosDocBottom Type(\"=\") ClipboardRetrieve ClipboardSetNumber(0)"), "abc-abc=abcc");
+        // what another program copied since is newer than what was cut or copied here, and the other way round
+        crate::clipboard::from_another_program("new");
+        assert_eq!(run("Type(\"a\") Paste Type(\"|\")"), "a|new");
+        assert_eq!(run("Type(\"abc def\") PosLineBeg BlockOn(CharMode!) PosWordNext Copy PosDocBottom Paste Type(\"|\")"), "abc def|abc ");
+        // (a tabular column is newer than the clipboard until something is copied there; MoveModeEnd is always the own text)
+        crate::clipboard::from_another_program("old");
+        assert_eq!(run(src), "b[Tab]a[Tab]c\ne[Tab]d[Tab]f");
     }
 
     /// As the real 6.2 (test-out/mac6/c_f.txt): the cursor stays in front of what is pasted.

@@ -143,7 +143,7 @@ pub fn draw(wp: &crate::ui::Wp, g: &mut crate::grid::Grid, level: u8) {
     let two = l.first_row > 0 && g.rows >= 2;
     let mut row = g.rows.saturating_sub(if two { 2 } else { 1 });
     g.fill_row(row, 0, g.cols, ' ', st);
-    let mut c = g.text(0, row, l.prefix, st);
+    let mut c = g.text(0, row, l.prefix, wp.strong());
     for (k, it) in l.items.iter().enumerate() {
         if two && k == l.first_row {
             row += 1;
@@ -159,6 +159,6 @@ pub fn draw(wp: &crate::ui::Wp, g: &mut crate::grid::Grid, level: u8) {
         }
     }
     c = g.text(c, row, ": ", st);
-    g.text(c, row, "0", st);
+    g.text(c, row, "0", wp.strong());
     g.cursor = Some((c.min(g.cols.saturating_sub(1)), row));
 }

@@ -312,6 +312,12 @@ impl Screen for SearchBox {
                 match i {
                     // (Compose: what it makes comes back through `take_text`)
                     Input::Func(Func::Compose) => return Outcome::Push(crate::menus::compose()),
+                    // (Shift-Ins, Ctrl-V: a line of text from the clipboard)
+                    i if crate::screens::is_paste(i) => {
+                        if let Some(s) = crate::screens::paste_line(wp, true) {
+                            self.f[k].insert(&s);
+                        }
+                    }
                     Input::Func(Func::Enter) => self.to(if k == 0 && self.replace { Focus::Replace } else { Focus::Buttons }),
                     Input::Func(Func::Tab) => self.step(true),
                     Input::Func(Func::MarRel) => self.step(false),

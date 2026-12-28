@@ -216,6 +216,8 @@ pub fn keep_shape(wp: &Wp, shape: usize) {
             *x = o;
         }
     });
+    // (it does not go onto the clipboard)
+    crate::clipboard::kept_aside();
 }
 
 /// The rows of a tabular column or rectangle kept aside, to go into the

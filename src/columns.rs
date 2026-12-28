@@ -427,9 +427,15 @@ pub fn regroup(l: &mut Layout) {
                     page_kind.entry(l.vrow_page[v]).or_insert(k);
                 }
             }
-            DRow::Comment { .. } => {}
+            DRow::Comment { .. } | DRow::Part { .. } | DRow::Subdoc { .. } | DRow::Rest { .. } => {}
         }
     }
+    // the boxes (comments, subdocuments) that stand below a row
+    let boxes_of = |v: usize| -> Vec<DRow> {
+        let from = l.vrow_drow.get(v).map_or(usize::MAX, |d| d + 1).min(l.drows.len());
+        l.drows[from..].iter().take_while(|d| !matches!(d, DRow::V(_) | DRow::Break(_))).copied().collect()
+    };
+    let mut boxes: Vec<Vec<DRow>> = vec![];
     let mut vrows = vec![];
     let mut vy = vec![];
     let mut vp = vec![];
@@ -439,6 +445,7 @@ pub fn regroup(l: &mut Layout) {
             vrows.push(l.vrows[v].clone());
             vy.push(l.vrow_y[v]);
             vp.push(l.vrow_page[v]);
+            boxes.push(boxes_of(v));
             v += 1;
             continue;
         };
@@ -457,6 +464,8 @@ pub fn regroup(l: &mut Layout) {
             ls.sort_by_key(|&li| l.line_col[li].unwrap().col);
             vy.push(ls.iter().map(|&li| l.lines[li].y).min().unwrap_or(0));
             vp.push(page);
+            // (inside the columns no boxes are shown)
+            boxes.push(vec![]);
             vrows.push(VRow::Lines(ls));
         }
     }
@@ -476,6 +485,7 @@ pub fn regroup(l: &mut Layout) {
         }
         vrow_drow[k] = drows.len();
         drows.push(DRow::V(k));
+        drows.extend(boxes[k].iter().map(|d| if let DRow::Rest { el, .. } = *d { DRow::Rest { v: k, el } } else { *d }));
     }
     l.vrows = vrows;
     l.vrow_y = vy;
@@ -982,7 +992,7 @@ impl Screen for ColDefScreen {
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         g.clear(st);
-        g.text(0, 0, "Text Column Definition", st);
+        g.text(0, 0, "Text Column Definition", wp.strong());
         let items = [(2, '1', "~Type"), (4, '2', "~Number of Columns"), (6, '3', "~Distance Between Columns"), (8, '4', "~Margins")];
         let extra = [(9, 'B', "Column ~Borders")];
         for (row, key, label) in items.into_iter().chain(extra.into_iter().filter(|_| crate::dlg::extras() && self.cols.len() <= 12)) {
@@ -996,15 +1006,15 @@ impl Screen for ColDefScreen {
             ColKind::Parallel => "Parallel",
             ColKind::ParallelProtect => "Parallel with Block Protect",
         };
-        g.text(44, 2, kind, st);
+        g.text(44, 2, kind, wp.strong());
         let shown = |f: Field| -> String {
             match &self.edit {
                 Some((e, buf, _)) if *e == f => buf.clone(),
                 _ => self.value(f),
             }
         };
-        g.text(44, 4, &shown(Field::Num), st);
-        g.text(44, 6, &shown(Field::Gap), st);
+        g.text(44, 4, &shown(Field::Num), wp.strong());
+        g.text(44, 6, &shown(Field::Gap), wp.strong());
         g.text(5, 10, "Column    Left      Right     Column    Left      Right", st);
         let mut cursor = None;
         for k in 0..24usize {
@@ -1017,7 +1027,7 @@ impl Screen for ColDefScreen {
                 for (r, x) in [(false, c0 + 10), (true, c0 + 20)] {
                     let f = Field::Margin(k, r);
                     let v = shown(f);
-                    g.text(x, row, &v, st);
+                    g.text(x, row, &v, wp.strong());
                     if matches!(&self.edit, Some((e, _, _)) if *e == f) {
                         cursor = Some((x + v.chars().count(), row));
                     }
@@ -1033,7 +1043,7 @@ impl Screen for ColDefScreen {
         }
         let fr = g.rows - 1;
         if self.choosing_type {
-            let c = g.text(0, fr, if crate::dlg::extras() { "Type: " } else { "Column Type: " }, st);
+            let c = g.text(0, fr, if crate::dlg::extras() { "Type: " } else { "Column Type: " }, wp.strong());
             let mut c = c;
             let opts: &[&str] = if crate::dlg::extras() { &["~Newspaper", "~Parallel", "Parallel with ~Block Protect", "B~alanced"] } else { &["~Newspaper", "~Parallel", "Parallel with ~Block Protect"] };
             for (n, o) in opts.iter().enumerate() {
@@ -1043,10 +1053,10 @@ impl Screen for ColDefScreen {
                     c = g.text(c, fr, "; ", st);
                 }
             }
-            let c = g.text(c, fr, ": 0", st);
+            let c = g.text_answer(c, fr, "0", st, wp.strong());
             g.cursor = Some((c - 1, fr));
         } else {
-            let c = g.text(0, fr, "Selection: 0", st);
+            let c = g.text(0, fr, "Selection: 0", wp.strong());
             g.cursor = cursor.or(Some((c - 1, fr)));
         }
     }
@@ -1071,7 +1081,7 @@ impl Screen for GoToHome {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let row = g.rows - 1;
         g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
-        let c = g.text(0, row, "Go to ", wp.theme.normal);
+        let c = g.text(0, row, "Go to ", wp.strong());
         g.cursor = Some((c, row));
     }
 }

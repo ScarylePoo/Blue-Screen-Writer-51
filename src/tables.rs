@@ -24,6 +24,9 @@ pub(crate) fn clips_line_deleted(key: u64, k: usize) {
 pub(crate) mod tblx;
 #[path = "tblui.rs"]
 mod tblui;
+#[path = "tblcells.rs"]
+pub(crate) mod tblcells;
+pub(crate) use tblcells::{join_cells, split_cell};
 #[path = "tblops.rs"]
 pub(crate) mod tblops;
 #[path = "tblbox.rs"]
@@ -881,6 +884,8 @@ pub struct TableEdit {
     pending: std::rc::Rc<std::cell::Cell<Option<Part>>>,
     /// (6.x) A box opened with Block on and cancelled: the block is on again.
     parked: std::rc::Rc<std::cell::Cell<Option<(usize, usize)>>>,
+    /// The cell where the mouse button went down (dragging blocks cells).
+    drag: Option<(usize, usize)>,
 }
 
 /// All cell contents of a table (rows × cells).
@@ -1523,64 +1528,6 @@ fn num_type_screen(scope: NumScope, from: Option<(usize, usize)>) -> Box<dyn Scr
     Box::new(TableOptions { form: Form::new(title, items) })
 }
 
-/// Table Edit, 7 Join: the cells from (r0, c0) to (r1, c1) become one.
-/// Their text is collected in the first cell.
-pub(crate) fn join_cells(wp: &mut Wp, a: (usize, usize), b: (usize, usize)) {
-    TableEdit::with_table(wp, |e, t, _, _| {
-        let slots = t.slots(&e.doc.els);
-        let (r0, r1, c0, c1) = area(&t, &slots, a, b);
-        if (r0, c0) == (r1, c1) {
-            return;
-        }
-        e.snapshot();
-        let mut cells = contents(&e.doc.els, &t);
-        let mut joined: Vec<El> = Vec::new();
-        for r in r0..=r1 {
-            for c in c0..=c1.min(cells[r].len().saturating_sub(1)) {
-                let mut cell = std::mem::take(&mut cells[r][c]);
-                // (the joined cell keeps the lines, shading and settings of
-                // its first cell; the number type of a column or of the
-                // table stays in the cell it stands in)
-                let scoped = |el: &El| matches!(el, El::Code(Code::NumType { scope: NumScope::Column | NumScope::Table, .. } | Code::TblX(tblx::TblX::Col(_) | tblx::TblX::Row(_))));
-                if (r, c) != (r0, c0) {
-                    cells[r][c] = cell.iter().filter(|el| scoped(el)).cloned().collect();
-                    cell.retain(|el| !scoped(el));
-                }
-                cell.retain(|el| !matches!(el, El::Code(Code::Join { .. })) && ((r, c) == (r0, c0) || !matches!(el, El::Code(Code::CellFmt(_) | Code::NumType { .. } | Code::CellOpt(_) | Code::TblX(_) | Code::NumVal { .. }))));
-                let has_text = cell.iter().any(|el| !crate::editor::is_invisible(el));
-                if has_text || (r, c) == (r0, c0) {
-                    if joined.iter().any(|el| !crate::editor::is_invisible(el)) && has_text {
-                        joined.push(El::Code(Code::HRt));
-                    }
-                    joined.extend(cell);
-                }
-            }
-        }
-        joined.insert(0, El::Code(Code::Join { cols: (c1 - c0 + 1) as u8, rows: (r1 - r0 + 1) as u8 }));
-        cells[r0][c0] = joined;
-        rebuild(e, &t, cells);
-        if let Some(t) = parse(&e.doc.els, t.def) {
-            goto_cell(e, &t, r0, c0);
-        }
-    });
-}
-
-/// Table Edit, 8 Split: a joined cell becomes separate cells again.
-pub(crate) fn split_cell(wp: &mut Wp) -> bool {
-    TableEdit::with_table(wp, |e, t, r, c| {
-        let Some((i, _, _)) = t.join_of(&e.doc.els, r, c) else { return false };
-        e.snapshot();
-        e.doc.els.remove(i);
-        e.modified = true;
-        e.relayout();
-        if let Some(t) = parse(&e.doc.els, t.def) {
-            goto_cell(e, &t, r, c);
-        }
-        true
-    })
-    .unwrap_or(false)
-}
-
 impl TableEdit {
     fn with_table<R>(wp: &mut Wp, f: impl FnOnce(&mut Editor, Table, usize, usize) -> R) -> Option<R> {
         let e = wp.ed();
@@ -1900,26 +1847,35 @@ fn resize(wp: &mut Wp, k: usize, n: usize) -> Option<()> {
 
 /// Table Edit, 2 Format: justification of the cell (`scope` 0), of
 /// every cell of the column (1) or of the table (2: 6.x, Table Format).
-pub(crate) fn justify_cells(wp: &mut Wp, scope: usize, j: Justify) {
+/// With Block on (`from`) all the cells, or all the columns, from there
+/// to the cursor.
+pub(crate) fn justify_cells(wp: &mut Wp, scope: usize, from: Option<(usize, usize)>, j: Justify) {
     TableEdit::with_table(wp, |e, t, r, c| {
         e.snapshot();
+        let slots = t.slots(&e.doc.els);
+        let (r0, r1, c0, c1) = area(&t, &slots, from.unwrap_or((r, c)), (r, c));
         let targets: Vec<(usize, usize)> = if scope == 0 {
-            vec![(r, c)]
+            // (not the cells hidden under a joined one)
+            (r0..=r1).flat_map(|rr| (c0..=c1).map(move |cc| (rr, cc))).filter(|&(rr, cc)| (rr, cc) == (r, c) || slots[rr].get(cc).is_some_and(|s| !matches!(s, Slot::Covered { .. }))).collect()
         } else if scope == 2 {
             (0..t.rows.len()).flat_map(|rr| (0..t.rows[rr].len()).map(move |cc| (rr, cc))).collect()
         } else {
             // (5.1: the cells of the column that have a justification of
             // their own keep it; the others follow the column)
-            let cells: Vec<usize> = (0..t.rows.len()).filter(|rr| c < t.rows[*rr].len()).collect();
-            let has = |rr: usize| {
-                let (a, b) = t.cell_range(&e.doc.els, rr, c);
-                e.format_state_at(a + table_move::lead(&e.doc.els[a..b])).just
-            };
-            let now: Vec<Justify> = cells.iter().map(|&rr| has(rr)).collect();
-            // (none set: the justification in force at the table, which a
-            // cell without a code of its own has; checked on 5.1)
-            let col = tblx::Info::of(&e.doc.els, &t).col(c).just.unwrap_or_else(|| e.format_state_at(t.def).just);
-            cells.iter().zip(&now).filter(|(_, x)| **x == col).map(|(rr, _)| (*rr, c)).collect()
+            let info = tblx::Info::of(&e.doc.els, &t);
+            let outside = e.format_state_at(t.def).just;
+            let cols = if from.is_some() { c0..=c1 } else { c..=c };
+            cols.flat_map(|c| {
+                // (none set: the justification in force at the table, which a
+                // cell without a code of its own has; checked on 5.1)
+                let col = info.col(c).just.unwrap_or(outside);
+                let e = &*e;
+                let t = &t;
+                (0..t.rows.len()).filter(move |&rr| c < t.rows[rr].len()).filter(move |&rr| {
+                    let (a, b) = t.cell_range(&e.doc.els, rr, c);
+                    e.format_state_at(a + table_move::lead(&e.doc.els[a..b])).just == col
+                }).map(move |rr| (rr, c))
+            }).collect()
         };
         // [Just:x] at the start of each cell, and the
         // justification that was in effect again where
@@ -1962,7 +1918,11 @@ pub(crate) fn justify_cells(wp: &mut Wp, scope: usize, j: Justify) {
         // the column (the table: every column) has this justification now
         if let (true, Some(t)) = (scope != 0, parse(&e.doc.els, t.def)) {
             let info = tblx::Info::of(&e.doc.els, &t);
-            let cols: Vec<usize> = if scope == 1 { vec![c] } else { (0..t.cols.len()).collect() };
+            let cols: Vec<usize> = match (scope, from) {
+                (1, None) => vec![c],
+                (1, Some(_)) => (c0..=c1).collect(),
+                _ => (0..t.cols.len()).collect(),
+            };
             let xs: Vec<(usize, tblx::ColX)> = cols.into_iter().map(|cc| (cc, tblx::ColX { just: Some(j), ..info.col(cc) })).collect();
             tblx::write(&mut e.doc.els, t.def, &[], &xs, &[], &[]);
         }
@@ -2082,10 +2042,7 @@ impl TableEdit {
                 }));
             }
             Input::Char('8') | Input::Char('p') | Input::Char('P') => {
-                if !split_cell(wp) {
-                    wp.flash("This cell is not joined (Split undoes a Join)");
-                }
-                wp.after_edit();
+                return Outcome::Push(if crate::dlg::on() { table62::split_box(wp) } else { tblcells::split_menu51() });
             }
             Input::Func(Func::Up) => moved(wp, -1, 0),
             Input::Func(Func::Down) => moved(wp, 1, 0),
@@ -2159,7 +2116,7 @@ impl TableEdit {
                             if tblui::cur_dec(wp, scope) {
                                 tblui::pick_just(wp, scope, from, k);
                             } else {
-                                justify_cells(wp, scope, [Justify::Left, Justify::Center, Justify::Right, Justify::Full][k]);
+                                justify_cells(wp, scope, from, [Justify::Left, Justify::Center, Justify::Right, Justify::Full][k]);
                             }
                             None
                         }
@@ -2288,7 +2245,7 @@ impl TableEdit {
             g.fill_row(rows - 1, 0, g.cols, ' ', st);
             // (on a screen where the menu covers the status line, the
             // cell is shown at the end of the line above the menu)
-            if self.block.is_some() {
+            if self.block.is_some() || wp.ed_ref().cell_block.is_some() {
                 // the cells from where Block started to the cursor are
                 // what Lines and Join work on
                 let c = g.text(0, rows - 2, "Block on", wp.theme.bold);
@@ -2304,8 +2261,18 @@ impl TableEdit {
             if status_row + 2 >= rows {
                 g.text(g.cols.saturating_sub(addr.len() + 1), rows - 2, &addr, st);
             }
-            let c = g.text_menu(0, rows - 1, "1 ~Size; 2 ~Format; 3 ~Lines; 4 ~Header; 5 ~Math; 6 ~Options; 7 ~Join; 8 S~plit: ", st, wp.theme.bold);
-            g.text(c, rows - 1, "0", st);
+            const MENU: &str = "1 ~Size; 2 ~Format; 3 ~Lines; 4 ~Header; 5 ~Math; 6 ~Options; 7 ~Join; 8 S~plit: ";
+            let c = g.text_menu(0, rows - 1, MENU, st, wp.theme.bold);
+            // (a click on a choice takes it)
+            let mut x = 0;
+            for part in MENU.split_inclusive("; ") {
+                let w = crate::dlg::width(part);
+                if let Some(d) = part.chars().next() {
+                    wp.hit(rows - 1, x, x + w.saturating_sub(2), crate::ui::HitAction::Input(Input::Char(d)));
+                }
+                x += w;
+            }
+            g.text(c, rows - 1, "0", wp.strong());
         }
     }
 }
@@ -2320,9 +2287,28 @@ impl Screen for TableEdit {
         if let Some(b) = self.parked.take() {
             self.block = Some(b);
         }
-        if !crate::dlg::on() {
-            return self.input51(wp, i);
+        let out = if crate::dlg::on() { self.input_boxes(wp, i) } else { self.keep_block(wp, |s, wp| s.input51(wp, i)) };
+        // (while a menu is open the block it was opened with stays marked)
+        if !matches!(out, Outcome::Push(_)) || self.block.is_some() {
+            wp.ed().cell_block = self.block;
         }
+        out
+    }
+    fn mouse_at(&mut self, wp: &mut Wp, kind: crate::ui::MouseKind, col: usize, row: usize) -> bool {
+        self.mouse(wp, kind, col, row);
+        true
+    }
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        if crate::dlg::on() && g.rows >= 8 {
+            self.draw62(wp, g);
+        } else {
+            self.draw51(wp, g);
+        }
+    }
+}
+
+impl TableEdit {
+    fn input_boxes(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         // the 6.x interface: its own numbers and letters; Del and Move
         // open the boxes Delete and Move
         let out = match i {
@@ -2334,17 +2320,10 @@ impl Screen for TableEdit {
             Input::Char(ch) => self.input62(wp, ch.to_ascii_lowercase()),
             Input::Func(Func::Del) => self.input62(wp, 'd'),
             Input::Func(Func::Move) => self.input62(wp, 'm'),
-            _ => self.input51(wp, i),
+            _ => self.keep_block(wp, |s, wp| s.input51(wp, i)),
         };
         table62::keep_clear(wp);
         out
-    }
-    fn draw(&self, wp: &Wp, g: &mut Grid) {
-        if crate::dlg::on() && g.rows >= 8 {
-            self.draw62(wp, g);
-        } else {
-            self.draw51(wp, g);
-        }
     }
 }
 
@@ -2546,14 +2525,14 @@ mod tests {
         f(&mut wp, Func::Up);
         wp.input(Input::Func(Func::MarRel)); // b2
         let base = wp.ed_ref().format_state_at(0).just;
-        justify_cells(&mut wp, 0, Justify::Center);
+        justify_cells(&mut wp, 0, None, Justify::Center);
         f(&mut wp, Func::Tab); // c2
-        justify_cells(&mut wp, 0, Justify::Right);
+        justify_cells(&mut wp, 0, None, Justify::Right);
         let c = codes(&wp);
         assert!(c.contains(&format!("[Just:Center]b2[Cell][Just:Right]c2[Row][Cell][Just:{}]a3", base.name())), "{c}");
         // … and justifying the first of the two again changes only its code
         wp.input(Input::Func(Func::MarRel));
-        justify_cells(&mut wp, 0, Justify::Full);
+        justify_cells(&mut wp, 0, None, Justify::Full);
         let c = codes(&wp);
         assert!(c.contains(&format!("[Just:Full]b2[Cell][Just:Right]c2[Row][Cell][Just:{}]a3", base.name())), "{c}");
     }
@@ -2605,7 +2584,7 @@ mod tests {
         f(&mut wp, Func::Right);
         keys(&mut wp, "7y");
         let c = codes(&wp);
-        assert!(c.contains("[Row][Cell][Join:2x1]a1[HRt]b1[Cell][Cell]c1[Row]"), "{c}");
+        assert!(c.contains("[Row][Cell][Join:2x1]a1[TAB]b1[Cell][Cell]c1[Row]"), "{c}");
         let t = table_at(&wp.ed_ref().doc.els, wp.ed_ref().cursor).unwrap();
         let s = t.slots(&wp.ed_ref().doc.els);
         assert_eq!(s[0], vec![Slot::Anchor { cols: 2, rows: 1 }, Slot::Covered { r: 0, c: 0 }, Slot::Normal]);
@@ -2620,13 +2599,14 @@ mod tests {
         assert_eq!(t.locate(wp.ed_ref().cursor), Some((0, 2)));
         f(&mut wp, Func::Left);
         keys(&mut wp, "!");
-        assert!(codes(&wp).contains("a1[HRt]b1![Cell][Cell]c1"), "{}", codes(&wp));
+        assert!(codes(&wp).contains("a1[TAB]b1![Cell][Cell]c1"), "{}", codes(&wp));
         // the layout: the joined cell is as wide as two columns, no rule inside
         let lay = &wp.ed_ref().layout;
         assert!(!lay.tables[0].rule_v(0, 1) && lay.tables[0].rule_v(0, 2) && lay.tables[0].rule_v(1, 1));
         // 8 Split takes the join away again
         f(&mut wp, Func::ColumnsTable);
-        keys(&mut wp, "8");
+        keys(&mut wp, "82");
+        f(&mut wp, Func::Enter);
         assert!(!codes(&wp).contains("[Join"), "{}", codes(&wp));
         // joining downwards
         let mut wp = table33();
@@ -3138,7 +3118,7 @@ mod tests {
             tblx::col_attrs(&mut wp, None, |_| Attr::Italic.bit());
             for c in 0..3 {
                 go(&mut wp, 0, c);
-                justify_cells(&mut wp, 0, Justify::Center);
+                justify_cells(&mut wp, 0, None, Justify::Center);
                 tblx::cell_attrs(&mut wp, None, |_| bold);
             }
             go(&mut wp, 0, 0);
@@ -3222,7 +3202,7 @@ mod tests {
         let bold = Some(Attr::Bold.bit());
         let mut wp = edit33(2, 2);
         tblx::cell_attrs(&mut wp, None, |_| bold);
-        justify_cells(&mut wp, 0, Justify::Right);
+        justify_cells(&mut wp, 0, None, Justify::Right);
         let at = |wp: &Wp| parse(&wp.ed_ref().doc.els, 0).unwrap().locate(wp.ed_ref().cursor).unwrap();
         keys(&mut wp, "1r5");
         f(&mut wp, Func::Enter);
@@ -3291,11 +3271,12 @@ mod tests {
         keys(&mut wp, "7y");
         let c = codes(&wp);
         assert!(c.contains("[Tbl Opt:Hdr 1][Row]"), "{c}");
-        assert!(c.contains("[Cell][Join:2x1][Cell Lines:Left Dotted;Top Dotted;Shade On]b2[HRt]c2[Cell][Row]"), "{c}");
+        assert!(c.contains("[Cell][Join:2x1][Cell Lines:Left Dotted;Top Dotted;Shade On]b2[TAB]c2[Cell][Row]"), "{c}");
         assert!(geom(&wp).shaded(1, 1) && geom(&wp).shaded(1, 2));
         // … lines of the joined cell go behind [Join], and Split keeps them
         keys(&mut wp, "313");
-        keys(&mut wp, "8");
+        keys(&mut wp, "82");
+        f(&mut wp, Func::Enter);
         assert!(codes(&wp).contains("[Cell][Cell Lines:Left Double;Top Dotted;Shade On]b2"), "{}", codes(&wp));
         // deleting a part of the table leaves them, a copy doesn't take them
         let mut wp = setup();

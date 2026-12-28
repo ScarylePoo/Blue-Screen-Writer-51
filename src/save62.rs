@@ -98,7 +98,9 @@ fn copy(wp: &mut Wp, p: PathBuf, ext: &'static str, enc: Option<TextEnc>, then_e
     let there = p.exists();
     let go = move |wp: &mut Wp| -> Next {
         crate::docinfo::save_as(wp, &p, ext, enc);
-        if then_exit { wp.exit_question() } else { None }
+        // (not saved: the message says why, and the document stays)
+        let saved = !wp.message.as_deref().is_some_and(|m| m.starts_with("ERROR"));
+        if then_exit && saved { wp.exit_question() } else { None }
     };
     if !there {
         return go(wp);
@@ -129,9 +131,9 @@ fn as_wp(wp: &mut Wp, p: PathBuf, v5: bool, then_exit: bool) -> Next {
         // must not put this first writing in the place of the backup)
         use std::sync::atomic::Ordering::Relaxed;
         let backup = crate::fileio::ORIGINAL_BACKUP.swap(false, Relaxed);
-        wp.do_save(&p);
+        let saved = wp.do_save(&p);
         crate::fileio::ORIGINAL_BACKUP.store(backup, Relaxed);
-        if then_exit { wp.exit_question() } else { None }
+        if then_exit && saved { wp.exit_question() } else { None }
     };
     if !there {
         return go(wp);

@@ -187,6 +187,9 @@ pub fn enter(wp: &mut Wp) -> bool {
             e.cursor = ps;
             e.insert_code(Code::HRt);
             e.cursor = c + 1;
+        } else if let Some(codes) = Some(()).filter(|_| crate::dlg::on()).and_then(|_| crate::outline62::next_item(e)) {
+            // (6.2: the next item on the same level; behind body text only the return)
+            e.insert_els(&codes);
         } else {
             e.insert_code(Code::HRt);
             e.insert_code(Code::ParNum(None));
@@ -791,17 +794,17 @@ impl StylesList {
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         g.clear(st);
-        g.text(0, 0, "Styles", st);
+        g.text(0, 0, "Styles", wp.strong());
         if !crate::dlg::hidden("Styles", 'L') {
-            let c = g.text(30, 0, "L ", st);
+            let c = g.text(30, 0, "L ", wp.strong());
             let c = g.text_mn(c, 0, "~List from: ", st, hi);
-            let c = g.text(c, 0, src().name(), st);
+            let c = g.text(c, 0, src().name(), wp.strong());
             wp.hit(0, 30, c, HitAction::Input(Input::Char('l')));
-            let c = g.text(c + 3, 0, "P ", st);
+            let c = g.text(c + 3, 0, "P ", wp.strong());
             let e = g.text_mn(c, 0, "Co~py", st, hi);
             wp.hit(0, c - 2, e, HitAction::Input(Input::Char('p')));
         }
-        g.text(0, 2, "  Name         Type     Description", st);
+        g.text(0, 2, "  Name         Type     Description", wp.strong());
         let list = rows(wp);
         let marked = view(|v| v.marked.clone());
         let rows = list_rows(g.rows);
@@ -835,7 +838,7 @@ impl StylesList {
                 c = g.text(c, fr, "; ", st);
             }
         }
-        let c = g.text(c, fr, ": 1", st);
+        let c = g.text_answer(c, fr, "1", st, wp.strong());
         g.cursor = Some((c - 1, fr));
     }
 }
@@ -1184,7 +1187,7 @@ impl Screen for StyleEdit {
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         g.clear(st);
-        g.text(0, 0, "Styles: Edit", st);
+        g.text(0, 0, "Styles: Edit", wp.strong());
         let s = self.style(wp).unwrap_or_default();
         let paired = s.kind != StyleKind::Open;
         let mut rows: Vec<(char, &str, String)> = vec![
@@ -1212,7 +1215,7 @@ impl Screen for StyleEdit {
                     cursor = Some((VAL_COL + v.chars().count(), row));
                 }
             }
-            g.text(VAL_COL, row, &v, st);
+            g.text(VAL_COL, row, &v, wp.strong());
         }
         // a preview of the codes, like WP's Reveal Codes line
         let preview: String = style_edit_els(&s)
@@ -1224,9 +1227,9 @@ impl Screen for StyleEdit {
             })
             .collect();
         let maxw = g.cols.saturating_sub(VAL_COL + 1);
-        g.text(VAL_COL, 8, &preview.chars().take(maxw).collect::<String>(), st);
+        g.text(VAL_COL, 8, &preview.chars().take(maxw).collect::<String>(), wp.strong());
         let fr = g.rows - 1;
-        let c = g.text(0, fr, "Selection: 0", st);
+        let c = g.text(0, fr, "Selection: 0", wp.strong());
         g.cursor = cursor.or(Some((c - 1, fr)));
     }
 }
@@ -1234,6 +1237,10 @@ impl Screen for StyleEdit {
 // =================================================== Shift-F5 Outline
 
 pub fn outline_menu() -> Box<dyn Screen> {
+    // (6.2: its own box)
+    if crate::dlg::on() {
+        return crate::outline62::open();
+    }
     outline_menu_line()
 }
 
@@ -1263,6 +1270,8 @@ pub fn outline_menu_line() -> Box<MenuLine> {
                 e.delete_range(s, t, false);
             }
             crate::carry::keep_block(wp, els);
+            // (it does not go onto the clipboard)
+            crate::clipboard::kept_aside();
             wp.after_edit();
             crate::movepend::start(wp, crate::movepend::What::Block);
             None
@@ -1322,7 +1331,7 @@ struct Define {
     def: ParNumDef,
     /// Editing the outline style of this name (kept in the style list)
     /// instead of putting a code into the text.
-    style: Option<String>,
+    style: Option<(String, Take)>,
     /// (field 1 start / 6 levels / 60 attach / 9 style name, text)
     editing: Option<(u8, String)>,
     /// waiting for Y/N for item 7 or 8
@@ -1436,7 +1445,7 @@ impl Screen for Define {
             Input::Char('8') => self.ask = Some(8),
             Input::Char('9') => self.editing = Some((9, self.def.outline_style.clone())),
             Input::Char('0') | Input::Char(' ') | Input::Func(Func::Exit | Func::Enter) if self.style.is_some() => {
-                let name = self.style.clone().unwrap_or_default();
+                let (name, take) = self.style.clone().unwrap_or((String::new(), Take::Cursor));
                 let def = ParNumDef { outline_style: name.clone(), ..self.def.clone() };
                 let e = wp.ed();
                 if let Some(s) = e.doc.styles.iter_mut().find(|s| s.name == name) {
@@ -1444,7 +1453,7 @@ impl Screen for Define {
                     e.modified = true;
                     e.relayout();
                 }
-                return Outcome::Replace(outline_list(wp));
+                return Outcome::Replace(outline_list_for(wp, take));
             }
             Input::Char('0') | Input::Char(' ') | Input::Func(Func::Exit | Func::Enter) => {
                 if self.def != self.orig {
@@ -1456,7 +1465,10 @@ impl Screen for Define {
                 }
                 return Outcome::CloseAll;
             }
-            Input::Func(Func::Cancel | Func::Esc) if self.style.is_some() => return Outcome::Replace(outline_list(wp)),
+            Input::Func(Func::Cancel | Func::Esc) if self.style.is_some() => {
+                let take = self.style.as_ref().map_or(Take::Cursor, |s| s.1);
+                return Outcome::Replace(outline_list_for(wp, take));
+            }
             Input::Func(Func::Cancel | Func::Esc) if self.back => return Outcome::Replace(crate::menus::date_menu_line()),
             Input::Func(Func::Cancel | Func::Esc) => return Outcome::Close,
             _ => {}
@@ -1469,8 +1481,8 @@ impl Screen for Define {
         let hi = wp.theme.bold;
         g.clear(st);
         match &self.style {
-            Some(n) => g.text(0, 0, &format!("Outline Style: {n}"), st),
-            None => g.text(0, 0, "Paragraph Number Definition", st),
+            Some((n, _)) => g.text(0, 0, &format!("Outline Style: {n}"), wp.strong()),
+            None => g.text(0, 0, "Paragraph Number Definition", wp.strong()),
         };
         let item = |g: &mut Grid, row: usize, key: char, label: &str| {
             g.text_key(5, row, key, st, hi);
@@ -1482,7 +1494,7 @@ impl Screen for Define {
         item(g, 2, '1', "~Starting Paragraph Number");
         g.text(11, 3, "(in legal style)", st);
         let sv = edit_val(1).unwrap_or_else(|| self.def.start_text());
-        g.text(52, 2, &sv, st);
+        g.text(52, 2, &sv, wp.strong());
         if edit_val(1).is_some() {
             cursor = Some((52 + sv.chars().count(), 2));
         }
@@ -1496,7 +1508,7 @@ impl Screen for Define {
         g.text(5, 12, "Current Definition", st);
         match edit_val(6) {
             Some(t) => {
-                g.text(LVL_COL, 12, &t, st);
+                g.text(LVL_COL, 12, &t, wp.strong());
                 cursor = Some((LVL_COL + t.chars().count(), 12));
             }
             None => Self::draw_levels(g, 12, &self.def.display(), st),
@@ -1504,32 +1516,32 @@ impl Screen for Define {
         g.text(5, 13, "Attach Previous Level", st);
         match edit_val(60) {
             Some(t) => {
-                g.text(LVL_COL + 6, 13, &t, st);
+                g.text(LVL_COL + 6, 13, &t, wp.strong());
                 cursor = Some((LVL_COL + 6 + t.chars().count(), 13));
             }
             None => {
                 for k in 1..8 {
                     let yes = level_attached(&self.def.levels[k], k + 1);
-                    g.text(LVL_COL + 6 * k, 13, if yes { "Yes" } else { "No" }, st);
+                    g.text(LVL_COL + 6 * k, 13, if yes { "Yes" } else { "No" }, wp.strong());
                 }
             }
         }
         item(g, 15, '7', "~Enter Inserts Paragraph Number");
-        g.text(52, 15, if self.def.enter_inserts { "Yes" } else { "No" }, st);
+        g.text(52, 15, if self.def.enter_inserts { "Yes" } else { "No" }, wp.strong());
         item(g, 17, '8', "~Automatically Adjust to Current Level");
-        g.text(52, 17, if self.def.auto_adjust { "Yes" } else { "No" }, st);
+        g.text(52, 17, if self.def.auto_adjust { "Yes" } else { "No" }, wp.strong());
         item(g, 19, '9', "Outline Style ~Name");
         let on = edit_val(9).unwrap_or_else(|| self.def.outline_style.clone());
-        g.text(52, 19, &on, st);
+        g.text(52, 19, &on, wp.strong());
         if edit_val(9).is_some() {
             cursor = Some((52 + on.chars().count(), 19));
         }
         let fr = g.rows - 1;
         let c = match (self.ask, &self.editing) {
-            (Some(_), _) => g.text(0, fr, "No (Yes) ", st),
+            (Some(_), _) => g.text_mn(0, fr, "~No (~Yes) ", st, hi),
             (_, Some((6, _))) => g.text(0, fr, "Levels 1-8, separated by spaces (1 a A i I = numbers, other = bullet)", st),
             (_, Some((60, _))) => g.text(0, fr, "Attach previous level (Y/N for levels 2-8)", st),
-            _ => g.text(0, fr, "Selection: 0", st),
+            _ => g.text(0, fr, "Selection: 0", wp.strong()),
         };
         g.cursor = cursor.or(Some((c.saturating_sub(1), fr)));
     }
@@ -1556,16 +1568,31 @@ fn outline_in_use(wp: &Wp) -> String {
     sys::outline_name(&def_at(&e.doc, e.cursor))
 }
 
+/// What Select in the list of outline styles does with the style.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Take {
+    /// Its `[Par Num Def]` goes in at the cursor (5.1).
+    Cursor,
+    /// Begin New Outline of the Outline box of 6.2.
+    Begin,
+    /// Outline Style there: the outline the cursor is in changes.
+    Whole,
+}
+
 /// Shift-F5, Outline, 6 Outline Style: the list, the bar on the style in use.
 pub fn outline_list(wp: &Wp) -> Box<dyn Screen> {
-    let cur = outline_in_use(wp);
-    Box::new(OutlineList { sel: outline_rows(&wp.ed_ref().doc).iter().position(|r| r.0 == cur).unwrap_or(0), focus: crate::dlg::Focus::new(0) })
+    outline_list_for(wp, Take::Cursor)
+}
+
+pub fn outline_list_for(wp: &Wp, take: Take) -> Box<dyn Screen> {
+    let cur = if take == Take::Cursor { outline_in_use(wp) } else { crate::outline62::style_name(wp) };
+    Box::new(OutlineList { take, sel: outline_rows(&wp.ed_ref().doc).iter().position(|r| r.0 == cur).unwrap_or(0), focus: crate::dlg::Focus::new(0) })
 }
 
 /// The outline style `name` of the document's style list (a predefined
 /// one is copied in), its numbers edited on the Paragraph Number
 /// Definition screen.
-fn define_style(wp: &mut Wp, name: &str, def: ParNumDef) -> Box<dyn Screen> {
+fn define_style(wp: &mut Wp, name: &str, def: ParNumDef, take: Take) -> Box<dyn Screen> {
     let e = wp.ed();
     if !e.doc.styles.iter().any(|s| s.name == name) {
         let description = sys::OUTLINES.iter().find(|o| o.0 == name).map(|o| o.1.to_string()).unwrap_or_default();
@@ -1573,10 +1600,11 @@ fn define_style(wp: &mut Wp, name: &str, def: ParNumDef) -> Box<dyn Screen> {
         sys::sort(&mut e.doc.styles);
         e.modified = true;
     }
-    Box::new(Define { orig: def.clone(), def, editing: None, ask: None, style: Some(name.into()), back: false })
+    Box::new(Define { orig: def.clone(), def, editing: None, ask: None, style: Some((name.into(), take)), back: false })
 }
 
 struct OutlineList {
+    take: Take,
     sel: usize,
     /// (6.x) the list (0), the four choices, Close
     focus: crate::dlg::Focus,
@@ -1587,28 +1615,35 @@ const OUTLINE_KEYS: [(char, &str); 4] = [('1', "~Select"), ('2', "~Create..."), 
 impl OutlineList {
     fn act(&mut self, wp: &mut Wp, k: usize) -> Outcome {
         let row = outline_rows(&wp.ed_ref().doc).get(self.sel).cloned();
+        let take = self.take;
         match (k, row) {
             (0, Some((name, ..))) => {
                 let Some(def) = sys::user_outline(&wp.ed_ref().doc.styles, &name).or_else(|| sys::outline_def(&name)) else { return Outcome::Keep };
-                wp.ed().insert_format(Code::ParNumDef(def));
-                wp.after_edit();
+                match self.take {
+                    Take::Cursor => {
+                        wp.ed().insert_format(Code::ParNumDef(def));
+                        wp.after_edit();
+                    }
+                    Take::Begin => crate::outline62::begin(wp, def),
+                    Take::Whole => crate::outline62::restyle(wp, def),
+                }
                 Outcome::CloseAll
             }
-            (1, _) => Outcome::Replace(Prompt::new("Outline Style Name:", "", |wp, s| {
+            (1, _) => Outcome::Replace(Prompt::new("Outline Style Name:", "", move |wp, s| {
                 let name = s.map(|s| s.trim().to_string()).unwrap_or_default();
                 let doc = &wp.ed_ref().doc;
                 if name.is_empty() || outline_rows(doc).iter().any(|r| r.0 == name) || find_style(doc, &name).is_some() {
                     if !name.is_empty() {
                         wp.flash("ERROR: Duplicate style name");
                     }
-                    return Some(outline_list(wp));
+                    return Some(outline_list_for(wp, take));
                 }
                 let def = ParNumDef { outline_style: name.clone(), ..def_at(doc, wp.ed_ref().cursor) };
-                Some(define_style(wp, &name, def))
+                Some(define_style(wp, &name, def, take))
             })),
             (2, Some((name, ..))) => {
                 let def = sys::user_outline(&wp.ed_ref().doc.styles, &name).or_else(|| sys::outline_def(&name)).unwrap_or_else(default_def);
-                Outcome::Replace(define_style(wp, &name, def))
+                Outcome::Replace(define_style(wp, &name, def, take))
             }
             (3, Some((_, _, true))) => {
                 wp.flash("ERROR: A predefined outline style cannot be deleted");
@@ -1621,7 +1656,7 @@ impl OutlineList {
                     e.modified = true;
                     e.relayout();
                 }
-                Some(outline_list(wp))
+                Some(outline_list_for(wp, take))
             })),
             _ => Outcome::Keep,
         }
@@ -1673,7 +1708,7 @@ impl Screen for OutlineList {
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let rows = outline_rows(&wp.ed_ref().doc);
-        let cur = outline_in_use(wp);
+        let cur = if self.take == Take::Cursor { outline_in_use(wp) } else { crate::outline62::style_name(wp) };
         if crate::dlg::on() && g.rows >= 14 {
             use crate::dlg;
             let (w, h) = (78.min(g.cols), 22.min(g.rows.saturating_sub(2)));
@@ -1712,9 +1747,9 @@ impl Screen for OutlineList {
         }
         let st = wp.theme.normal;
         g.clear(st);
-        g.text(0, 0, "Outline Styles", st);
+        g.text(0, 0, "Outline Styles", wp.strong());
         g.text(40, 0, &format!("In use: {cur}"), st);
-        g.text(0, 2, "  Name         Description", st);
+        g.text(0, 2, "  Name         Description", wp.strong());
         let vis = g.rows.saturating_sub(5).max(1);
         let top = if self.sel >= vis { self.sel + 1 - vis } else { 0 };
         for (r, (k, (name, d, pre))) in rows.iter().enumerate().skip(top).take(vis).enumerate() {

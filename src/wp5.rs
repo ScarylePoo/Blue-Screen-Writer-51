@@ -140,13 +140,25 @@ impl<'a> Grp<'a> {
     }
 }
 
-/// Length of a WP string up to its NUL, skipping over `C0 c s C0` codes
+/// The size of the function code that starts `b` (a fixed one, C0..CF, or
+/// one with its length in it, from D0), when it is well framed.
+fn framed(b: &[u8]) -> Option<usize> {
+    let c = *b.first()?;
+    let n = match c {
+        0xC0..=0xCF => FIXED[(c - 0xC0) as usize],
+        0xD0..=0xFE => 4 + u16::from_le_bytes([*b.get(2)?, *b.get(3)?]) as usize,
+        _ => return None,
+    };
+    (n >= 2 && b.get(n - 1) == Some(&c)).then_some(n)
+}
+
+/// Length of a WP string up to its NUL, skipping over the codes in it
 /// (which may contain NUL bytes).
 fn cstr_len(b: &[u8]) -> usize {
     let mut j = 0;
     while j < b.len() {
-        if b[j] == 0xC0 && j + 3 < b.len() && b[j + 3] == 0xC0 {
-            j += 4;
+        if let Some(n) = framed(&b[j..]) {
+            j += n;
         } else if b[j] == 0 {
             break;
         } else {
@@ -174,10 +186,9 @@ fn wpstr(b: &[u8]) -> String {
             0xA0 => s.push('\u{a0}'),
             0x0A => s.push('\n'),
             0x0D => s.push(' '),
-            0xC1..=0xCF => {
-                // Skip a whole fixed function if it is well framed.
-                let sz = FIXED[(c - 0xC0) as usize];
-                if i + sz <= b.len() && b[i + sz - 1] == c {
+            0xC1..=0xFE => {
+                // Skip a whole function if it is well framed.
+                if let Some(sz) = framed(&b[i..]) {
                     i += sz;
                     continue;
                 }
@@ -440,6 +451,10 @@ struct Ctx {
     pool: Vec<u8>,
     /// Packet 15/2 records: (offset of name in pool, point size in 1/100 pt).
     fonts: Vec<(usize, u32)>,
+    /// What a packet 15 record says of its font beyond that: the width of
+    /// a character (WPU) when it is a typewriter font, 0 for a
+    /// proportional one; `None` where the record does not say (5.0).
+    pitch: Vec<Option<u16>>,
     /// Packet 8: embedded WPG images.
     images: Vec<Vec<u8>>,
     /// Packet 0x30, which WordPerfect 6 writes in place of packets 7 and
@@ -454,7 +469,35 @@ impl Ctx {
         let &(off, size) = self.fonts.get(n)?;
         let name = self.pool.get(off..).map(wpstr).unwrap_or_default();
         let name = name.trim().to_string();
-        Some((if name.is_empty() { format!("Font #{n}") } else { name }, size))
+        if name.is_empty() {
+            return Some((format!("Font #{n}"), size));
+        }
+        // (this program up to 2.0.12 wrote every font as proportional
+        // whose name it did not know as a typewriter font: "Letter
+        // Gothic", "Prestige Elite", "OCR-B".  For a name that says
+        // typewriter the flag is not believed)
+        if let Some(&Some(w)) = self.pitch.get(n) {
+            if w != 0 || !crate::fonts::typewriter_name(&name) {
+                crate::fonts::note_pitch(&name, w != 0);
+            }
+        }
+        Some((name, size))
+    }
+
+    /// The size (1/100 pt) at which the substitute of font `n` has the
+    /// pitch of the font: a typewriter font of a printer that is not
+    /// installed here is given by its pitch (12 to the inch: 10 points of
+    /// Courier New, 10 to the inch: 12 points), whatever height the
+    /// printer gave it.  Any other font keeps `size`.
+    fn size_by_pitch(&self, n: usize, name: &str, size: u32) -> u32 {
+        match self.pitch.get(n) {
+            Some(&Some(w)) if (30..=600).contains(&w) => {
+                let by_pitch = w as u32 * 10;
+                let near = by_pitch.abs_diff(size) * 50 <= size;
+                if near || crate::fonts::families().iter().any(|f| f.eq_ignore_ascii_case(name)) { size } else { by_pitch }
+            }
+            _ => size,
+        }
     }
 }
 
@@ -519,6 +562,9 @@ fn read_fonts(d: &[u8], pk: &HashMap<u16, (usize, usize)>) -> Ctx {
         let name = u16_at(r, 18) as usize;
         let size = u16_at(r, size_off) as u32 * 2; // 3600ths of an inch → 1/100 pt
         ctx.fonts.push((name, size));
+        // 5.1: the descriptor at +23; its last byte has 0x10 for a
+        // proportional font, the word at +2 the width of a character
+        ctx.pitch.push((rec == 86 && size_off == 47 && r[23..50].iter().any(|b| *b != 0)).then(|| if r[49] & 0x10 != 0 { 0 } else { u16_at(r, 25).max(1) }));
     }
     ctx
 }
@@ -677,7 +723,9 @@ impl Parser<'_> {
                             };
                             // a table starts a line of its own; page and
                             // line format codes before it are no line
-                            let format = |e: &El| matches!(e, El::Code(Code::LRMargin { .. } | Code::TBMargin { .. } | Code::Just(_) | Code::LineSpacing(_) | Code::TabSet(_) | Code::Fmt(crate::fmt::Fmt::Paper(_))));
+                            // (nor is an attribute switched on or off there:
+                            // `[HRt][SMALL][Tbl Def]` has no empty line)
+                            let format = |e: &El| matches!(e, El::Code(Code::LRMargin { .. } | Code::TBMargin { .. } | Code::Just(_) | Code::LineSpacing(_) | Code::TabSet(_) | Code::Fmt(crate::fmt::Fmt::Paper(_)) | Code::AttrOn(_) | Code::AttrOff(_)));
                             if !matches!(out.iter().rev().find(|e| !format(e)), None | Some(El::Code(Code::HRt | Code::HPg))) {
                                 out.push(code(Code::HRt));
                             }
@@ -1025,6 +1073,7 @@ impl Parser<'_> {
                     let (name, rsize) = self.ctx.font(n).or_else(|| self.ctx.fonts6.iter().find(|f| f.0 == desc && !f.1.is_empty()).map(|f| (f.1.clone(), 0))).unwrap_or_else(|| (format!("Font #{n}"), 1200));
                     let size = if g.has(33) && g.w(32) != 0 { g.w(32) as u32 * 2 } else { rsize };
                     let size = if size == 0 { 1200 } else { size };
+                    let size = self.ctx.size_by_pitch(n, &name, size);
                     out.push(code(Code::Font(FontSpec { name, size_cpt: size })));
                 }
                 _ => push_u!("Unknown"),
@@ -1209,7 +1258,15 @@ impl Parser<'_> {
                             0 => Some(Mark::DefToc { levels: ((f & 15) + 1).min(5), wrap_last: false, styles }),
                             1 => Some(Mark::DefIndex { style: styles[0], concordance: if g.has(10) { wpstr(g.from(10)) } else { String::new() } }),
                             2 => Some(Mark::DefList { n: (f & 15) + 1, style: styles[0] }),
-                            3 => Some(Mark::DefToA { section: (f & 15) + 1, dots: true, underline: false, blank: true }),
+                            // (the byte after the section, measured on the real
+                            // 5.1: 1 underlining allowed, 2 dot leaders, 0x10 a
+                            // blank line.  This program up to 2.0.12 wrote five
+                            // times 4 or 3 there, with and without dot leaders)
+                            3 => {
+                                let o = g.b(5);
+                                let old = matches!(o, 3 | 4) && g.b(6) == o;
+                                Some(Mark::DefToA { section: (f & 15) + 1, dots: if old { o == 4 } else { o & 2 != 0 }, underline: !old && o & 1 != 0, blank: old || o & 0x10 != 0 })
+                            }
                             _ => None,
                         }
                     }
@@ -1222,11 +1279,16 @@ impl Parser<'_> {
                     }
                     4 => {
                         // section (from 0; 0x20 = a short form only), a
-                        // byte, the short form, the full form
+                        // byte, the short form, the full form: a text
+                        // with its codes (no NUL ends it; they hold some)
                         let d = g.from(6);
                         let mut p = 0;
                         let short = next_cstr(d, &mut p);
-                        let full = if p < d.len() { wpstr(&d[p..]) } else { String::new() };
+                        let mut f = d.get(p..).unwrap_or_default();
+                        while let [rest @ .., 0] = f {
+                            f = rest;
+                        }
+                        let full = crate::marktext::full_text(&self.nested(f, depth));
                         let sec = g.b(4);
                         Some(Mark::ToA { section: if sec & 0x20 != 0 { 0 } else { (sec & 0x1F) + 1 }, short, full })
                     }
@@ -1887,7 +1949,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         doc.summary = read_summary(&bytes[o..o + l]);
     }
     if let Some((name, size)) = ctx.font(0) {
-        doc.init.font = FontSpec { name, size_cpt: if size == 0 { 1200 } else { size } };
+        let size = ctx.size_by_pitch(0, &name, if size == 0 { 1200 } else { size });
+        doc.init.font = FontSpec { name, size_cpt: size };
     }
 
     // Document initial codes.

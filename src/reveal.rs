@@ -255,7 +255,8 @@ pub fn mark_text(m: &Mark) -> String {
 }
 
 fn preview_str(s: &str) -> String {
-    let one: String = s.chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
+    // (the full form of an authority holds its codes as signs of their own)
+    let one: String = crate::marktext::full_plain(s).chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
     if one.chars().count() > 30 { one.chars().take(30).collect::<String>() + "…" } else { one }
 }
 

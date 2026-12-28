@@ -995,8 +995,8 @@ fn key_help(f: Func) -> (&'static str, &'static [&'static str]) {
         Other(crate::keys::K62_OUTLINE) => (
             "Outline",
             &[
-                "The Outline box: outlines on and off, move, copy or delete a",
-                "family, the outline style.  Ctrl-F5 in the 6.2 interface, where",
+                "The Outline box: begin and end an outline, its style and levels,",
+                "hide and show, move and copy.  Ctrl-F5 in the 6.2 interface, where",
                 "5.1 has Text In/Out: Save As is F10 there, and Password,",
                 "Revisions and the other choices are in the File menu (Alt-=).",
             ],
@@ -1145,7 +1145,7 @@ impl Screen for Help {
         let bottom = |g: &mut Grid| {
             let r = g.rows - 1;
             let c = g.text(0, r, "Selection: ", hi);
-            g.text(c, r, "0", st);
+            g.text(c, r, "0", wp.strong());
             g.text(50, r, "(Press ENTER to exit Help)", st);
             g.cursor = Some((c, r));
         };

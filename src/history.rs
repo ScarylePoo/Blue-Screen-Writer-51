@@ -110,7 +110,7 @@ fn instance() -> Option<&'static Instance> {
 
 /// This window's recovery folder (falls back to the shared folder if the
 /// lock can't be made).
-fn own_dir() -> PathBuf {
+pub(crate) fn own_dir() -> PathBuf {
     instance().map(|i| i.dir.clone()).unwrap_or_else(recovery_dir)
 }
 
@@ -269,6 +269,17 @@ pub fn remove_recovery_file(p: &Path) {
             if !left {
                 remove_window_dir(dir);
             }
+        }
+    }
+}
+
+/// The program is left with every document answered for: nothing of this
+/// window is to be recovered.
+pub fn left_cleanly() {
+    let Some(i) = instance() else { return };
+    for e in std::fs::read_dir(&i.dir).into_iter().flatten().flatten() {
+        if is_snapshot(&e.path()) {
+            let _ = std::fs::remove_file(e.path());
         }
     }
 }

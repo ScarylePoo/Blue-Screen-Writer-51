@@ -736,5 +736,11 @@ impl Settings {
                 e.relayout();
             }
         }
+        // (that is no change of the document: none of the nine is kept for recovery)
+        for e in wp.docs.iter_mut() {
+            if e.is_empty() && e.path.is_none() && !e.modified {
+                e.clean_fp = None;
+            }
+        }
     }
 }

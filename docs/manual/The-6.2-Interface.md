@@ -371,7 +371,7 @@ In this interface the function keys are those of the keyboard template of 6.2 (H
 | F3 | Repeat (Alternate keyboard) / Help (original) | Switch To: the box Switch to Document (Alternate keyboard, the keyboard of 6.2) / Help (original) |
 | Ctrl-Del, Ctrl-Ins | (nothing) / copy the Block to the clipboard | With Block on: Cut and Paste, Copy and Paste (the text goes where the cursor is when Enter is pressed); without a block Ctrl-Del deletes the word, Ctrl-Ins does what it does in 5.1 |
 | Ctrl-R | (nothing, or Repeat with the Ctrl-letter keys of 6.2) | Repeat |
-| Ctrl-F5 | Text In/Out | Outline (the Outline box of Shift-F5, O) |
+| Ctrl-F5 | Text In/Out | Outline (the [Outline box](Styles-and-Outlines#the-outline-box-of-the-62-interface)) |
 | F10 | Save | Save As: the box Save Document |
 | Ctrl-F12 | (nothing) | Save: a document with a name is written at once; without a name, the box Save Document |
 | Ctrl-F11 | (nothing) | Tab Set |
@@ -406,11 +406,11 @@ Without a block the box is **Move**: *Select* (**1** Sentence, **2** Paragraph, 
 | Choice | 5.1 keys | 6.2 keys |
 |---|---|---|
 | Date Text, Date Code, Date Format | Shift-F5, 1 / 2 / 3 | Shift-F5, 1 / 2 / 3 |
-| Outline | Shift-F5, 4 | Ctrl-F5 (or Shift-F5, O or 4) |
-| Paragraph Number | Shift-F5, 5 | Tools, Outline, Paragraph Number (or Shift-F5, P or 5) |
-| Define | Shift-F5, 6 | Tools, Outline, Define (or Shift-F5, D or 6) |
+| Outline | Shift-F5, 4 | Ctrl-F5 (Shift-F5, O or 4 has the choices of 5.1, On, Off and the rest, for macros recorded with them) |
+| Paragraph Number | Shift-F5, 5 | Shift-F5, P or 5 |
+| Define | Shift-F5, 6 | Shift-F5, D or 6 |
 
-The Date box of the 6.2 interface shows what 6.2 shows: the three choices, and under Date Format today's date in the format in use. The letters O, P and D work there but are not shown.
+The Date box of the 6.2 interface shows what 6.2 shows: the three choices, and under Date Format today's date in the format in use. 3 Date Format opens the box Date Formats with twelve formats: a number or letter chooses one, **OK** keeps it, and **E** (Edit) takes a pattern of your own. The letters O, P and D work in the Date box but are not shown.
 
 ### Columns/Tables (Alt-F7)
 
@@ -514,7 +514,7 @@ F5 opens the box **Specify File Manager List** with the directory and pattern (`
 | (Un)mark | * | * |
 | (Un)mark All | Alt-F5 | Home, * or Alt-F5 |
 
-Typing **=** in the field of Specify File Manager List opens the box **Change Default Directory** over it, as in 6.2 (H in the File Manager opens it over the list): the field *New Directory* with the present directory, selected (what is typed replaces it), and the buttons **Directory Tree... F8**, **QuickList... F6**, **OK** and **Cancel**. OK makes the directory the default one (with a home directory set in Location of Files, the box is called Change Home Directory and changes that one); a directory that is not there is created first if Yes is the answer to `Create Directory …?` (No goes back to the box). Specify File Manager List then shows the new directory with `*.*`. Tab and Shift-Tab go round the field and the buttons, on the buttons the arrows too. As in 6.2, **=** opens the box wherever the cursor stands in the field, but not while a button has the focus; and in Specify File Manager List, Change Default Directory, Open Document and the file prompts (Append To and the like) typing does nothing while the focus is on a button or a choice: Tab back to the field first. At the other file prompts `=` is an ordinary character, as in 6.2.
+Typing **=** in the field of Specify File Manager List opens the box **Change Default Directory** over it, as in 6.2 (H in the File Manager opens it over the list): the field *New Directory* with the present directory, selected (what is typed replaces it), and the buttons **Directory Tree... F8**, **QuickList... F6**, **OK** and **Cancel**. OK makes the directory the default one (with a home directory set in Location of Files, the box is called Change Home Directory and changes that one); Specify File Manager List then shows it with `*.*` (from the File Manager it opens for that, and OK there lists the directory). A directory that is not there is made if you answer Yes to `Create Directory …?` (No is the suggestion); as in 6.2, the default directory stays the same then. Tab and Shift-Tab go round the field and the buttons, on the buttons the arrows too. As in 6.2, **=** opens the box wherever the cursor stands in the field, but not while a button has the focus; and in Specify File Manager List, Change Default Directory, Open Document and the file prompts (Append To and the like) typing does nothing while the focus is on a button or a choice: Tab back to the field first. At the other file prompts `=` is an ordinary character, as in 6.2.
 
 The long display shows the name, the size (large sizes as K, M or G) and the date; the short display the names alone, so that long names fit. The bottom of the list counts the files and the marked ones, and the top of its frame names the order (`Sort by: Date/Time, Descending`). Choices marked ° are extras of the 5.1 interface: they disappear when the extras are hidden.
 
@@ -879,6 +879,19 @@ The 6.2 Font box is laid out as 6.2's. At the top, in a frame, **1** Font and **
 
 Fast Save is remembered and changes nothing. See [Files and Formats](Files-and-Formats).
 
+### Exit (F7)
+
+As in 6.2, the box has the number of the document as its title and names the file: `Save C:\Letters\Smith.docx?`, or `Save (Untitled)?`.
+
+| Choice | What it does |
+|---|---|
+| **S** Save As... | The box Save Document, then the box Exit |
+| **Y** Yes | Saves under the name the document has, without another question (a document without a name: the box Save Document), then the box Exit. If another program changed the file meanwhile, or its format cannot hold everything, you are asked first. |
+| **N** No | The box Exit |
+| Cancel, or **F7** again | Back to the text |
+
+Enter is Yes for a changed document (the box says `Document has been modified.`) and No for an unchanged one. The box **Exit** asks `Exit Blue Screen Writer 51?` or, with another document in use, `Exit Document 2?`: **Y** leaves, **N** clears the screen for a new document, Cancel or F7 goes back to the text. When the changes were not saved it says so, and Enter is Cancel.
+
 ### Search and Replace (F2, Shift-F2, Alt-F2)
 
 | 5.1 | 6.2 |
@@ -914,7 +927,7 @@ With the 6.2 interface the bar has the ten menus of 6.2. Each item does what the
 | **Window** | Minimize, Frame, Maximize; Tile, Cascade; Next, Previous, Switch, Switch to (the box Switch to Document; F3 with the keyboard of 6.2); Move, Size, Split Screen |
 | **Help** | Contents, Index, How Do I, Template; Coaches, Macros, Tutorial; System Information |
 
-In the Edit menu, as in 6.2, **Cut and Paste** and **Copy and Paste** take the block and wait for Enter where it goes (`Move cursor; press Enter to retrieve.`), while **Cut** and **Copy** put it on the clipboard at once (and of your system's); **Paste** puts back what was cut or copied last. The highlighted letters are those of 6.2: Cut and Past**e**, Cop**y** and Paste, Cu**t**, **C**opy, **P**aste, **S**elect, Searc**h**.
+In the Edit menu, as in 6.2, **Cut and Paste** and **Copy and Paste** take the block and wait for Enter where it goes (`Move cursor; press Enter to retrieve.`), while **Cut** and **Copy** put it on the clipboard at once (and of your system's); **Paste** (Ctrl-V with the Ctrl-letter keys of 6.2) pastes the clipboard of your system: what you copied last, here (with its codes) or in another program. The highlighted letters are those of 6.2: Cut and Past**e**, Cop**y** and Paste, Cu**t**, **C**opy, **P**aste, **S**elect, Searc**h**.
 
 **Help, How Do I** presses the right keys for the interface in use and shows them; **Help, Coaches** teaches a task step by step.
 

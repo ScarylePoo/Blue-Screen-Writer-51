@@ -907,16 +907,16 @@ impl Screen for ViewDoc {
             Sub::Thumbs => {
                 let c = g.text_mn(0, row, "Thumbnails: ~1 Page; ~2 Pages; ~4; ~8; ~32; ~Other: ", st, wp.theme.bold);
                 cursor = Some(c);
-                g.text(c, row, "0", st)
+                g.text(c, row, "0", wp.strong())
             }
             Sub::Zoom => {
                 let c = g.text_menu(0, row, "Zoom: 1 ~In; 2 ~Out; 3 ~Area; 4 ~Select Area; 5 ~Reset: ", st, wp.theme.bold);
                 cursor = Some(c);
-                g.text(c, row, "0", st)
+                g.text(c, row, "0", wp.strong())
             }
             Sub::Num { goto, text } => {
-                let c = g.text(0, row, if *goto { "Go to page: " } else { "Number of pages (1-255): " }, st);
-                let c = g.text(c, row, text, st);
+                let c = g.text(0, row, if *goto { "Go to page: " } else { "Number of pages (1-255): " }, wp.strong());
+                let c = g.text(c, row, text, wp.strong());
                 cursor = Some(c);
                 c
             }
@@ -931,7 +931,7 @@ impl Screen for ViewDoc {
             }
             _ => {
                 let menu = if crate::dlg::extras() { "1 100%  2 200%  3 Full Page  4 Facing Pages  5 Thumbnails  6 Zoom: " } else { "1 100%  2 200%  3 Full Page  4 Facing Pages: " };
-                let c = g.text(0, row, menu, st);
+                let c = if six { g.text(0, row, menu, st) } else { g.text_menu(0, row, menu, st, wp.theme.bold) };
                 let n = match self.mode {
                     Mode::Zoom(100) => "1",
                     Mode::Zoom(200) => "2",
@@ -941,7 +941,7 @@ impl Screen for ViewDoc {
                     Mode::Zoom(_) => "6",
                 };
                 cursor = Some(c);
-                g.text(c, row, n, st)
+                g.text(c, row, n, wp.strong())
             }
         };
         // (5.1 with the extras: the zoom in use too, where there is room)

@@ -345,9 +345,19 @@ pub fn rescue_text(bytes: &[u8]) -> Document {
 /// Setup: Original Document Backup (.BK!).
 pub static ORIGINAL_BACKUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// Is there a file `p` with the read-only attribute?
+pub fn read_only(p: &Path) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().readonly())
+}
+
 fn write_atomic(p: &Path, data: &[u8]) -> std::io::Result<()> {
     let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document".into());
+    // (a read-only file is not written over, and stays read-only, as in 5.1
+    // and 6.2: the rename below would replace it all the same)
+    if read_only(p) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the file is read-only"));
+    }
     let tmp = dir.join(format!("~{name}.wptmp"));
     std::fs::write(&tmp, data)?;
     // Keep one backup of the previous version (WP 5.1 "Original Document

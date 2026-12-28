@@ -597,7 +597,9 @@ impl<'a> W<'a> {
             if i < n {
                 if let El::Code(Code::TblDef { .. }) = els[i] {
                     if let Some(t) = crate::tables::parse(els, i) {
-                        x.push_str(&self.table(els, &t, hdr, brk, &mut st.pf));
+                        // (the font and attributes in force hold in its cells)
+                        let lead: Vec<El> = std::iter::once(El::Code(Code::Font(st.font.clone()))).chain(st.attrs.iter().map(|a| El::Code(Code::AttrOn(a)))).collect();
+                        x.push_str(&self.table(els, &t, hdr, brk, &mut st.pf, &lead));
                         brk = false;
                         i = t.off + 1;
                         if i < n && matches!(els[i], El::Code(Code::HRt)) {
@@ -616,6 +618,21 @@ impl<'a> W<'a> {
             }
             let ends_at_table = j < n && matches!(els[j], El::Code(Code::TblDef { .. }));
             let p = &els[i..j];
+            // codes alone in front of a table (`[HRt][SMALL][Tbl Def]`) are
+            // no line of their own in 5.1: no empty paragraph for them (but
+            // between two tables one stays)
+            if ends_at_table && !x.is_empty() && !x.ends_with("</table:table>") && !brk && p.iter().all(|e| matches!(e, El::Code(Code::AttrOn(_) | Code::AttrOff(_) | Code::Font(_) | Code::Just(_) | Code::LRMargin { .. } | Code::LineSpacing(_) | Code::TabSet(_)))) {
+                for e in p {
+                    match e {
+                        El::Code(Code::AttrOn(a)) => st.attrs.set(*a, true),
+                        El::Code(Code::AttrOff(a)) => st.attrs.set(*a, false),
+                        El::Code(c) => apply_para(&mut st.pf, &mut st.font, c),
+                        _ => {}
+                    }
+                }
+                i = j;
+                continue;
+            }
             // a paragraph number ([Par Num:n] before the text; main text
             // only): the paragraph is an item of a list, without the tabs
             // before its number and the one behind it
@@ -866,7 +883,18 @@ impl<'a> W<'a> {
     /// gray `fo:background-color` when shaded and the cell spacing
     /// (`fo:padding-*`).  Header rows stand in `table:table-header-rows`.
     /// Position: `table:align` (Full = "margins"), Set = a left margin.
-    fn table(&mut self, els: &[El], t: &crate::tables::Table, hdr: bool, brk: bool, pf: &mut ParaFmt) -> String {
+    /// `lead`: the font and attributes in force in front of it, as codes
+    /// (every cell starts with them).  Margins changed further down in
+    /// the text are indents of the paragraphs, but not in the cells.
+    fn table(&mut self, els: &[El], t: &crate::tables::Table, hdr: bool, brk: bool, pf: &mut ParaFmt, lead: &[El]) -> String {
+        let outside = (pf.left, pf.right);
+        (pf.left, pf.right) = (self.doc.init.left, self.doc.init.right);
+        let x = self.table_in(els, t, hdr, brk, pf, lead);
+        (pf.left, pf.right) = outside;
+        x
+    }
+
+    fn table_in(&mut self, els: &[El], t: &crate::tables::Table, hdr: bool, brk: bool, pf: &mut ParaFmt, lead: &[El]) -> String {
         self.ntable += 1;
         let ncols = t.rows.iter().map(|r| r.len()).max().unwrap_or(0).max(t.cols.len()).max(1);
         let widths: Vec<i32> = (0..ncols).map(|c| t.cols.get(c).copied().unwrap_or(1200).max(60)).collect();
@@ -917,7 +945,8 @@ impl<'a> W<'a> {
                 };
                 let inner = if c < row.len() {
                     let (a, b) = t.cell_range(els, r, c);
-                    self.body_pf(&els[a..b], hdr, pf)
+                    let cell: Vec<El> = lead.iter().chain(els[a..b].iter()).cloned().collect();
+                    self.body_pf(&cell, hdr, pf)
                 } else {
                     String::new()
                 };
@@ -975,6 +1004,10 @@ struct Pieces {
 }
 
 fn build(doc: &Document) -> Pieces {
+    // (margins set at the top of the document: the margins of the page;
+    // a table that fills the margins stands between them)
+    let set_up = crate::docxpage::page_setup(doc);
+    let doc = set_up.as_ref().unwrap_or(doc);
     // counters and file names as the text they show (no fields here)
     let counted = crate::counters::as_text(doc, true);
     let doc = counted.as_ref().unwrap_or(doc);

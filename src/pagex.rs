@@ -306,7 +306,7 @@ impl Expanded {
             }
         }
         for r in &mut l.drows {
-            if let crate::layout::DRow::Comment { el, .. } = r {
+            if let crate::layout::DRow::Comment { el, .. } | crate::layout::DRow::Subdoc { el, .. } | crate::layout::DRow::Rest { el, .. } = r {
                 *el = b(*el);
             }
         }

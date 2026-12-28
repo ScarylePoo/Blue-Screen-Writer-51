@@ -325,9 +325,8 @@ fn toa_mark(wp: &mut Wp, a: &Args) -> R {
     let (s, _) = block(wp)?;
     let section = toa_no(&a.s(1), true)?;
     let els = wp.ed_ref().block_els().unwrap_or_default();
-    let full_els: Vec<El> = els.into_iter().filter(|e| e.is_char() || matches!(e, El::Code(Code::HRt | Code::HardSpace | Code::Tab))).collect();
-    let full = crate::comments::els_to_text(&full_els);
-    let short = if a.has(0) { a.s(0).trim().to_string() } else { full.chars().take(40).collect() };
+    let full = crate::marktext::full_text(&els);
+    let short = if a.has(0) { a.s(0).trim().to_string() } else { crate::marktext::full_plain(&full).chars().take(40).collect() };
     ed(wp, |e| {
         e.block_anchor = None;
         e.cursor = s;
@@ -345,10 +344,10 @@ fn toa_edit_full(wp: &mut Wp, a: &Args) -> R {
     sub_free(wp)?;
     let idx = toa_full(wp, &a.s(0))?;
     let Some(El::Code(Code::Mark(Mark::ToA { full, .. }))) = wp.ed_ref().doc.els.get(idx).cloned() else { return Err(Stop::NotFound) };
-    crate::subedit::open(wp, "ToA Full Form", crate::comments::text_to_els(&full), false, move |wp, els| {
+    crate::subedit::open(wp, "ToA Full Form", crate::marktext::full_els(&full), false, move |wp, els| {
         let e = wp.ed();
         if let Some(El::Code(Code::Mark(Mark::ToA { full, .. }))) = e.doc.els.get_mut(idx) {
-            *full = crate::comments::els_to_text(&els);
+            *full = crate::marktext::full_text(&els);
             e.modified = true;
             e.relayout();
         }
@@ -435,46 +434,37 @@ fn master_expand(wp: &mut Wp, only: Option<String>) -> R {
 }
 
 /// Condense the expanded subdocuments (`only`: the one of this name);
-/// `save`: their text goes back into their files first.
+/// `save`: their text goes back into their files first (one that cannot be
+/// saved stays expanded).
 fn master_condense(wp: &mut Wp, only: Option<String>, save: bool) -> R {
     let els = wp.ed_ref().doc.els.clone();
-    let (mut out, mut subs, mut i) = (Vec::with_capacity(els.len()), Vec::new(), 0);
+    let (mut out, mut errs, mut found, mut i) = (Vec::with_capacity(els.len()), vec![], false, 0);
     while i < els.len() {
         if let El::Code(Code::Mark(Mark::SubdocStart(f))) = &els[i] {
             let end = (i + 1..els.len()).find(|&j| matches!(&els[j], El::Code(Code::Mark(Mark::SubdocEnd(g))) if g == f));
             if let Some(j) = end.filter(|_| only.as_ref().is_none_or(|o| same_file(o, f))) {
-                subs.push((f.clone(), els[i + 1..j].to_vec()));
-                out.push(El::Code(Code::Mark(Mark::Subdoc(f.clone()))));
-                i = j + 1;
-                continue;
+                found = true;
+                let saved = if !save {
+                    Ok(())
+                } else if let Ok(p) = crate::mac6c::file_ok(crate::marktext::path_for(wp, f)) {
+                    crate::marktext::save_sub(wp, &p, &els[i + 1..j]).map_err(|e| e.to_string())
+                } else {
+                    Err("not saved".into())
+                };
+                if let Err(e) = saved {
+                    errs.push(format!("{f}: {e}"));
+                } else {
+                    out.push(El::Code(Code::Mark(Mark::Subdoc(f.clone()))));
+                    i = j + 1;
+                    continue;
+                }
             }
         }
         out.push(els[i].clone());
         i += 1;
     }
-    if subs.is_empty() && only.is_some() {
+    if !found && only.is_some() {
         return Err(Stop::NotFound);
-    }
-    let mut errs = vec![];
-    for (f, sub) in subs.into_iter().filter(|_| save) {
-        let p = match crate::mac6c::file_ok(crate::marktext::path_for(wp, &f)) {
-            Ok(p) => p,
-            Err(_) => {
-                errs.push(format!("{f}: not saved"));
-                continue;
-            }
-        };
-        // the subdocument keeps its own page setup
-        let mut d = crate::fileio::load(&p).unwrap_or_else(|_| {
-            let mut d = Document::new();
-            d.init = wp.ed_ref().doc.init.clone();
-            d
-        });
-        let master = wp.ed_ref().doc.clone();
-        crate::marktext::sub_back(&master, &mut d, sub);
-        if let Err(e) = crate::fileio::save(&p, &d) {
-            errs.push(format!("{f}: {e}"));
-        }
     }
     let e = wp.ed();
     e.set_els(out);

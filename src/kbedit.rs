@@ -76,7 +76,7 @@ impl Screen for KeyCapture {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let row = g.rows - 1;
         g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
-        let c = g.text(0, row, &self.label, wp.theme.normal);
+        let c = g.text(0, row, &self.label, wp.strong());
         g.cursor = Some((c, row));
     }
 }
@@ -443,10 +443,10 @@ impl Screen for KeyboardList {
             g.text(2, 2, "No .WPK keyboard files yet -- 4 Create makes one.", st);
         }
         let r = g.rows - 1;
-        let hi = wp.mnemonic_style();
+        let hi = wp.menu_style();
         g.text_menu(0, r - 1, "1 ~Select; 2 ~Delete; 3 ~Rename; 4 ~Create; 5 Cop~y; 6 ~Original;", st, hi);
         let c = g.text_menu(0, r, "7 ~Edit; 8 ~Map; A ~Alternate (built in); N ~Name search: ", st, hi);
-        g.text(c, r, "1", st);
+        g.text(c, r, "1", wp.strong());
         g.cursor = Some((c, r));
     }
 }
@@ -785,7 +785,7 @@ impl Screen for KbEdit {
         g.clear(st);
         g.text(0, 0, "Keyboard: Edit", wp.theme.bold);
         g.text(2, 2, "Name:", st);
-        g.text(8, 2, &name_of(&s.path), st);
+        g.text(8, 2, &name_of(&s.path), wp.strong());
         let und = st.flags(F_UNDER);
         g.text(2, 4, "Key", und);
         g.text(17, 4, "Action", und);
@@ -806,9 +806,9 @@ impl Screen for KbEdit {
             wp.hit(row, 0, g.cols, HitAction::Select(k));
         }
         let r = g.rows - 1;
-        let hi = wp.mnemonic_style();
+        let hi = wp.menu_style();
         let c = g.text_menu(0, r, "1 ~Action; 2 ~Dscrptn; 3 ~Original; 4 ~Create; 5 ~Move; Macro: 6 ~Save; 7 ~Retrieve: ", st, hi);
-        g.text(c, r, "0", st);
+        g.text(c, r, "0", wp.strong());
         g.cursor = Some((c, r));
     }
 }
@@ -1021,7 +1021,7 @@ impl Screen for KbMap {
         g.clear(st);
         g.text(0, 0, "Keyboard: Map", hi);
         g.text(2, 2, "Name:", st);
-        g.text(8, 2, &name_of(&s.path), st);
+        g.text(8, 2, &name_of(&s.path), wp.strong());
         g.text(60, 7, "C = Command", st);
         g.text(60, 8, "M = Keyboard Macro", st);
         for (r, (row, ctrl, alt, keys)) in MAP_ROWS.iter().enumerate() {
@@ -1057,9 +1057,8 @@ impl Screen for KbMap {
             }
         }
         let r = g.rows - 1;
-        let mh = wp.mnemonic_style();
-        let c = g.text_menu(0, r, "1 ~Key; 2 ~Macro; 3 ~Description; 4 ~Original; 5 ~Compose: ", st, mh);
-        g.text(c, r, "0", st);
+        let c = g.text_menu(0, r, "1 ~Key; 2 ~Macro; 3 ~Description; 4 ~Original; 5 ~Compose: ", st, wp.menu_style());
+        g.text(c, r, "0", wp.strong());
         g.cursor = Some((c, r));
     }
 }

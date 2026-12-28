@@ -237,6 +237,18 @@ fn count(a: &Args) -> Result<usize, Stop> {
     }
 }
 
+/// Split the cell of the cursor into `Number` rows or columns (none
+/// given: into two, a joined cell into what it was joined of).
+fn split(wp: &mut Wp, a: &Args, rows: bool) -> R {
+    let (cs, rs) = tables::tblcells::span(wp);
+    let n = match a.int(0) {
+        n if n > 0 => n as usize,
+        _ => (if rows { rs } else { cs }).max(2),
+    };
+    tables::split_cell(wp, rows, n);
+    flashed(wp)
+}
+
 fn insert(wp: &mut Wp, a: &Args, rows: bool) -> R {
     let (t, r, c) = cur(wp)?;
     let n = count(a)?;
@@ -352,21 +364,21 @@ fn justify(wp: &mut Wp, a: &Args, scope: usize) -> R {
             if !dec {
                 for (rr, cc) in targets(&t, 0, from, r, c) {
                     goto(wp, t.def, rr, cc);
-                    tables::justify_cells(wp, 0, j);
+                    tables::justify_cells(wp, 0, None, j);
                 }
             }
         }
         1 => {
             tblx::col_dec(wp, None, dec);
             if !dec {
-                tables::justify_cells(wp, 1, j);
+                tables::justify_cells(wp, 1, None, j);
             }
         }
         _ => {
             all_cols(wp, &t, r, |wp, from| tblx::col_dec(wp, from, dec));
             if !dec {
                 goto(wp, t.def, r, c);
-                tables::justify_cells(wp, 2, j);
+                tables::justify_cells(wp, 2, None, j);
             }
         }
     }
@@ -1065,19 +1077,14 @@ pub const CMDS: &[(&str, H)] = &[
         tables::join_cells(wp, from, (r, c));
         go(wp, t.def, r.min(from.0), c.min(from.1))
     }),
-    // (Split takes a joined cell apart again; other cells cannot be split here)
-    ("TableSplitColumn", |wp, _| {
+    ("TableSplitColumn", |wp, a| {
         let (t, r, c) = cur(wp)?;
-        if !tables::split_cell(wp) {
-            return err("This cell is not joined");
-        }
+        split(wp, a, false)?;
         go(wp, t.def, r, c)
     }),
-    ("TableSplitRow", |wp, _| {
+    ("TableSplitRow", |wp, a| {
         let (t, r, c) = cur(wp)?;
-        if !tables::split_cell(wp) {
-            return err("This cell is not joined");
-        }
+        split(wp, a, true)?;
         go(wp, t.def, r, c)
     }),
     ("TableSplit", |wp, _| {
@@ -1224,7 +1231,7 @@ pub const CMDS: &[(&str, H)] = &[
                 goto(wp, t.def, rr, cc);
                 tblx::cell_dec(wp, None, None);
                 if !info.col(cc).dec {
-                    tables::justify_cells(wp, 0, info.col(cc).just.unwrap_or(in_force));
+                    tables::justify_cells(wp, 0, None, info.col(cc).just.unwrap_or(in_force));
                 }
             }
         }

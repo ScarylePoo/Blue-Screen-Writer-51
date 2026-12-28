@@ -183,7 +183,7 @@ impl Screen for HowDoI {
             (x + 2, y + 1)
         } else {
             g.clear(st);
-            g.text(0, 0, "Help: How Do I", st);
+            g.text(0, 0, "Help: How Do I", wp.strong());
             (2, 2)
         };
         for (r, k) in (self.top..TASKS.len().min(self.top + page)).enumerate() {

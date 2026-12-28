@@ -46,10 +46,10 @@ impl Screen for PasswordPrompt {
         let row = g.rows - 1;
         let st = wp.theme.normal;
         g.fill_row(row, 0, g.cols, ' ', st);
-        let c = g.text(0, row, &self.label, st);
+        let c = g.text(0, row, &self.label, wp.strong());
         let c = g.text(c, row, " ", st);
         let stars: String = self.text.chars().map(|_| '*').collect();
-        let c = g.text(c, row, &stars, st);
+        let c = g.text(c, row, &stars, wp.strong());
         g.cursor = Some((c.min(g.cols - 1), row));
     }
 }

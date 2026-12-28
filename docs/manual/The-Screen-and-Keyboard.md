@@ -76,6 +76,8 @@ To choose a fixed screen size, go to **Shift-F1**, **2** Display, **5** Screen S
 6. Smallest text;
 7. Keep proportions… (Yes: the window keeps its shape when you resize it with the mouse).
 
+Each choice also has a letter: **A**, **W**, **C**, **L**, **S**, **T** (Smallest) and **K**.
+
 Another font for the screen: see [Screen font](Setup#screen-font-shift-f1-2-2-3).
 
 **Shift-F1**, **2**, **3** Text Screen Type (*6.2 interface: **Shift-F1**, **2**, **2**, **1** Screen Type*) chooses how many lines the classic screen has: 80x25, 80x43 or 80x50, and switches to the classic screen (choice 3 above) if another one was in use. (If you edit `settings.txt` by hand: `rows=43` only counts together with `screen_mode=classic`.) When you choose 43 or 50 lines, the window takes the shape of that screen, so the letters keep their natural proportions (they are not squeezed as on old graphics cards).
@@ -155,7 +157,7 @@ Most function keys show a **menu line** at the bottom of the screen, for example
 1 DOS Text; 2 Password; 3 Save As; 4 Comment; 5 Spreadsheet; 6 Revisions; 7 Document Info; 8 Link/Bookmark: 0
 ```
 
-- Press the **number**, or the **highlighted letter** (the "mnemonic"), to choose. As in 5.1, both are shown in bold (in the bold colour of your colour set), in the menu lines and in the full-screen menus; the lists of values at the bottom of a Setup or Format screen have letters too.
+- Press the **number**, or the **highlighted letter** (the "mnemonic"), to choose. As in 5.1, both are shown in bold (in the bold colour of your colour set), in the menu lines and in the full-screen menus, and so are the title of a menu, the present values, the name in front of a menu line, the answer **Enter** gives (the last `0`), and questions and prompts; the lists of values at the bottom of a Setup or Format screen have letters too.
 - Press **Esc** (Cancel) to go back one step, or **0**, **Enter** or the **Space bar** to leave the menu.
 - As in 5.1, any other key that is not a choice of the menu leaves it too, and does nothing else: the Space bar, a letter, an arrow key, and the function key that opened the menu (press **Ctrl-F4** again to leave the Move menu, **Alt-F9** again to leave Graphics). A menu that was opened from another menu goes back to that one where 5.1 does: Shift-F5, 4 Outline and 6 Define go back to the Shift-F5 menu, the screens of Alt-F8 Styles back to the list of styles, the screens of Shift-F8 Format back to Format. The search prompt works the same way: **F2** or **Shift-F2** pressed again while nothing is typed leaves it, and the cursor stays where it was.
 - Where 5.1 gives such a key a task of its own, it keeps it: Space at the Para Num prompt (Shift-F5, 5) puts in an automatic paragraph number as Enter does; **Shift-F9** at the Field and Input prompts of Merge Codes puts the code in as Enter does, and Shift-F9 on the Merge Codes line opens the list of all merge codes (as 6 More); **Ctrl-F7** in a footnote or endnote puts the note's number in; **Alt-F9** on the Definition screen of a graphics box asks for another kind of box (Figure, Table Box, Text Box, User Box, Equation); at a prompt for a file name, Space before anything is typed leaves the prompt, and at *Input file to sort: (Screen)* it takes (Screen) as Enter does. At prompts where text is typed, Space is a space.

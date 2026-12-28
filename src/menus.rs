@@ -1389,7 +1389,7 @@ impl Screen for Form {
                         self.choice = None;
                     }
                     Input::Char(c) => {
-                        let found = if crate::dlg::on() { choice_by_letter(opts, *c) } else { choice_51(opts, *c) };
+                        let found = if crate::dlg::on() { choice_by_letter(opts, *c) } else { choice_51(opts, *c) }.or_else(|| crate::setup::old_letter(opts, *c));
                         if let Some(k) = found {
                             let f = f.clone();
                             f(wp, k);
@@ -1663,7 +1663,7 @@ impl Screen for Form {
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         g.clear(st);
-        g.text(0, 0, &self.title, st);
+        g.text(0, 0, &self.title, wp.strong());
         let mut row = 2usize;
         let mut cursor = None;
         #[cfg(test)]
@@ -1700,10 +1700,11 @@ impl Screen for Form {
                     // (a label without a marked letter: its first one, when it takes the item)
                     let first = label.chars().position(|c| c.is_alphabetic()).filter(|_| !label.contains('~'));
                     let first = first.filter(|&n| label.chars().nth(n).is_some_and(|c| self.item_for(c.to_ascii_lowercase()) == Some(k)));
-                    let end = g.text_mn(9, row, label, st, hi);
-                    if let Some(n) = first {
-                        g.text(9 + n, row, &label.chars().skip(n).take(1).collect::<String>(), hi);
+                    let mut shown: String = label.to_string();
+                    if let Some((at, _)) = first.and_then(|n| label.char_indices().nth(n)) {
+                        shown.insert(at, '~');
                     }
+                    let end = g.text_mn(9, row, &shown, st, hi);
                     wp.hit(row, 5, end.max(60), crate::ui::HitAction::Input(Input::Char(it.key)));
                 } else {
                     g.text_mn(9, row, label, st, hi);
@@ -1738,7 +1739,12 @@ impl Screen for Form {
                 if 9 + crate::dlg::width(label) > g.cols {
                     DRAWN.with(|d| d.borrow_mut().0.push(format!("{}: \"{}\" is cut", self.title, label)));
                 }
-                g.text(self.value_col, row, &v, st);
+                // (a value with codes in it: only these are bold, as in 5.1)
+                if label.contains("Style for Number") {
+                    g.text_codes(self.value_col, row, &v, st, wp.strong());
+                } else {
+                    g.text(self.value_col, row, &v, wp.strong());
+                }
                 row += 1;
             }
             if !tight[k] {
@@ -1767,7 +1773,7 @@ impl Screen for Form {
                         c = g.text(c, row, "; ", st);
                     }
                 }
-                let c = g.text(c, row, ": 0", st);
+                let c = g.text_answer(c, row, "0", st, hi);
                 g.cursor = Some((c - 1, row));
             }
         } else {
@@ -1775,12 +1781,16 @@ impl Screen for Form {
             let n = self.footer.lines().count().max(1);
             let mut c = 1;
             for (k, l) in self.footer.lines().enumerate() {
-                c = g.text(0, (fr + 1 + k).saturating_sub(n), l, st);
+                let row = (fr + 1 + k).saturating_sub(n);
+                c = g.text_hint(0, row, l, st, wp.strong());
+                if let Some(at) = l.find("Selection: 0") {
+                    g.text(crate::grid::width(&l[..at]), row, "Selection: 0", wp.strong());
+                }
             }
             // (an error, as a path that is not there, on the bottom line as 5.1 has it)
             if let Some(m) = wp.message.as_deref().filter(|m| m.starts_with("ERROR") || m.starts_with("NOTE: ")) {
                 g.fill_row(fr, 0, g.cols, ' ', st);
-                c = g.text(0, fr, m, st) + 1;
+                c = g.text(0, fr, m, wp.strong()) + 1;
             }
             g.cursor = cursor.or(Some((c - 1, fr)));
         }
@@ -1873,7 +1883,7 @@ impl Screen for FormatOverview {
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         g.clear(st);
-        g.text(0, 0, "Format", st);
+        g.text(0, 0, "Format", wp.strong());
         let groups: [(&str, &str, [&str; 8]); 4] = [
             ("1", "~Line", [
                 "Hyphenation", "Line Spacing", "Justification", "Margins Left/Right", "Line Height", "Tab Set", "Line Numbering",
@@ -1921,7 +1931,7 @@ impl Screen for FormatOverview {
             let end = g.text_mn(col + 4, xr, name, st, hi);
             wp.hit(xr, col, end, crate::ui::HitAction::Input(Input::Char(key)));
         }
-        let c = g.text(0, fr, "Selection: 0", st);
+        let c = g.text(0, fr, "Selection: 0", hi);
         g.cursor = Some((c - 1, fr));
     }
 }
@@ -2065,13 +2075,12 @@ pub fn date_choice(wp: &mut Wp, k: usize) -> Option<Box<dyn Screen>> {
         }
         // 5.1: the screen of the date format characters
         2 if !crate::dlg::on() => Some(crate::datefmt51::screen(wp)),
-        2 => Some(date_format_prompt(wp)),
+        2 => Some(crate::datebox62::formats(wp)),
         // (5.1: a key that is no choice of Outline goes back to this menu)
+        3 if crate::dlg::on() => Some(crate::styles_ui::outline_menu()),
         3 => {
             let mut m = crate::styles_ui::outline_menu_line();
-            if !crate::dlg::on() {
-                m.on_cancel = Some(Box::new(|_| Some(date_menu_line() as Box<dyn Screen>)));
-            }
+            m.on_cancel = Some(Box::new(|_| Some(date_menu_line() as Box<dyn Screen>)));
             Some(m as Box<dyn Screen>)
         }
         4 => Some(crate::styles_ui::para_num_prompt()),
@@ -2190,9 +2199,9 @@ impl Screen for Compose {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let row = g.rows - 1;
         g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
-        let mut c = g.text(0, row, "Key = ", wp.theme.normal);
+        let mut c = g.text(0, row, "Key = ", wp.strong());
         if let Some(a) = self.first {
-            c = g.text(c, row, &a.to_string(), wp.theme.normal);
+            c = g.text(c, row, &a.to_string(), wp.strong());
         }
         let hint = crate::chargrid::hint();
         if self.first.is_none() && c + hint.len() + 4 < g.cols {

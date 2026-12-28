@@ -528,7 +528,11 @@ fn with_text(cell: &[El], text: &str) -> Vec<El> {
 /// as long as the cell reads as that code left it.
 fn typed_cell(cell: &[El], nf: Option<&CellNum>) -> (V, Option<(f64, String)>) {
     let text = chars_of(cell);
-    let Some(nf) = nf.filter(|f| f.kind != NumKind::Text) else { return (formula::of_text(&text), None) };
+    // (texts on lines of their own or with a tab between them, as Join
+    // leaves them, are not the digits of one number)
+    let parts = cell.split(|e| matches!(e, El::Code(Code::HRt | Code::Tab | Code::Fmt(crate::fmt::Fmt::HardTab(_)))));
+    let one = parts.filter(|p| !chars_of(p).trim().is_empty()).count() < 2;
+    let Some(nf) = nf.filter(|f| one && f.kind != NumKind::Text) else { return (formula::of_text(&text), None) };
     let kept = cell.iter().find_map(|e| match e {
         El::Code(Code::NumVal { val, shown }) if shown.trim() == text.trim() => val.parse::<f64>().ok(),
         _ => None,
@@ -1728,21 +1732,21 @@ impl Screen for MathDefScreen {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let st = wp.theme.normal;
         g.clear(st);
-        g.text(0, 0, "Math Definition           Use arrow keys to position cursor", st);
+        g.text(0, 0, "Math Definition           Use arrow keys to position cursor", wp.strong());
         let x0 = 26;
         let cols = self.cols.borrow();
         let letters: String = (0..24).map(|k| format!("{} ", (b'A' + k as u8) as char)).collect();
         g.text(0, 2, "Columns", st);
-        g.text(x0, 2, letters.trim_end(), wp.theme.bold);
+        g.text(x0, 2, letters.trim_end(), if crate::dlg::on() { wp.theme.bold } else { st });
         g.text(0, 4, "Type", st);
         g.text(0, 6, "Negative Numbers", st);
         g.text(0, 8, "Number of Digits to", st);
         g.text(0, 9, "  the Right (0-4)", st);
         for (k, c) in cols.iter().enumerate().take(24) {
             let x = x0 + 2 * k;
-            g.text(x, 4, &c.kind.to_string(), st);
-            g.text(x, 6, if c.paren { "(" } else { "-" }, st);
-            g.text(x, 8, &c.digits.to_string(), st);
+            g.text(x, 4, &c.kind.to_string(), wp.strong());
+            g.text(x, 6, if c.paren { "(" } else { "-" }, wp.strong());
+            g.text(x, 8, &c.digits.to_string(), wp.strong());
         }
         g.text(0, 11, "Calculation   1", st);
         g.text(0, 12, "  Formulas    2", st);
@@ -1756,6 +1760,10 @@ impl Screen for MathDefScreen {
         g.text(0, r0 + 1, "      0 = Calculation    1 = Text     2 = Numeric    3 = Total", st);
         g.text(0, r0 + 3, "Negative Numbers", st);
         g.text(0, r0 + 4, "      ( = Parentheses (50.00)         - = Minus Sign  -50.00", st);
+        // (what is typed above, bold as the values are)
+        for (c, r, key) in [(6, 1, "0"), (25, 1, "1"), (38, 1, "2"), (53, 1, "3"), (6, 4, "("), (38, 4, "-")] {
+            g.text(c, r0 + r, key, wp.strong());
+        }
         g.text(0, g.rows - 1, "Press Exit when done", st);
         let row = [4, 6, 8][self.row];
         g.cursor = Some((x0 + 2 * self.col, row));

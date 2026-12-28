@@ -152,7 +152,7 @@ impl Screen for DocList {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let st = wp.theme.normal;
         g.clear(st);
-        g.text(0, 0, "Documents", st);
+        g.text(0, 0, "Documents", wp.strong());
         g.text(1, 2, "Doc   Name", wp.theme.bold);
         for k in 0..wp.docs.len() {
             let e = &wp.docs[k];
@@ -168,8 +168,8 @@ impl Screen for DocList {
             wp.hit(row, 0, g.cols, crate::ui::HitAction::Select(k));
         }
         let row = g.rows - 1;
-        let c = g.text(0, row, "Type the number of a document, or move the cursor and press Enter: ", st);
-        let c = g.text(c, row, &(wp.cur + 1).to_string(), st);
+        let c = g.text(0, row, "Type the number of a document, or move the cursor and press Enter: ", wp.strong());
+        let c = g.text(c, row, &(wp.cur + 1).to_string(), wp.strong());
         g.cursor = Some((c - 1, row));
     }
 }
@@ -385,7 +385,7 @@ mod tests {
         wp.input(Input::Func(Func::Exit));
         wp.input(Input::Func(Func::Exit));
         let t = text_of(&wp);
-        assert!(t.contains("Save document?") && t.contains(" Yes ") && t.contains(" No "), "{t}");
+        assert!(t.contains("Save (Untitled)?") && t.contains(" Yes ") && t.contains(" No "), "{t}");
         crate::dlg::set(false);
     }
 
@@ -402,10 +402,11 @@ mod tests {
         };
         for boxes in [false, true] {
             crate::dlg::set(boxes);
+            let q = if boxes { "Save (Untitled)?" } else { "Save document?" };
             let mut wp = Wp::new(80, 25);
             wp.input(Input::Func(Func::Exit));
             let t = text_of(&wp);
-            assert!(t.contains("Save document?"), "{t}");
+            assert!(t.contains(q), "{t}");
             assert_eq!(t.contains("(Text was not modified)"), !boxes, "{t}");
             assert!(!t.contains("Document has been modified."), "{t}");
             if !boxes {
@@ -416,7 +417,7 @@ mod tests {
             typed(&mut wp, "changed");
             wp.input(Input::Func(Func::Exit));
             let t = text_of(&wp);
-            assert!(t.contains("Save document?") && !t.contains("(Text was not modified)"), "{t}");
+            assert!(t.contains(q) && !t.contains("(Text was not modified)"), "{t}");
             assert_eq!(t.contains("Document has been modified."), boxes, "{t}");
         }
         crate::dlg::set(false);

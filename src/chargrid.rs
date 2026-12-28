@@ -28,7 +28,7 @@ const fn b(name: &'static str, first: u32, last: u32, assigned: &'static [(u32, 
 
 /// The blocks of the list: those a writer of European, Middle Eastern
 /// and Japanese text and of symbols needs (Unicode 15).
-pub const BLOCKS: [Block; 31] = [
+pub const BLOCKS: [Block; 37] = [
     b("Basic Latin", 0x0000, 0x007F, &[(0x20, 0x7E)]),
     b("Latin-1 Supplement", 0x0080, 0x00FF, &[(0xA0, 0xFF)]),
     b("Latin Extended-A", 0x0100, 0x017F, &[]),
@@ -38,9 +38,12 @@ pub const BLOCKS: [Block; 31] = [
     b("Combining Diacritical Marks", 0x0300, 0x036F, &[]),
     b("Greek and Coptic", 0x0370, 0x03FF, &[(0x370, 0x377), (0x37A, 0x37F), (0x384, 0x38A), (0x38C, 0x38C), (0x38E, 0x3A1), (0x3A3, 0x3FF)]),
     b("Cyrillic", 0x0400, 0x04FF, &[]),
+    b("Cyrillic Supplement", 0x0500, 0x052F, &[]),
     b("Armenian", 0x0530, 0x058F, &[(0x531, 0x556), (0x559, 0x58A), (0x58D, 0x58F)]),
     b("Hebrew", 0x0590, 0x05FF, &[(0x591, 0x5C7), (0x5D0, 0x5EA), (0x5EF, 0x5F4)]),
     b("Arabic", 0x0600, 0x06FF, &[]),
+    b("Phonetic Extensions", 0x1D00, 0x1D7F, &[]),
+    b("Phonetic Extensions Supplement", 0x1D80, 0x1DBF, &[]),
     b("Latin Extended Additional", 0x1E00, 0x1EFF, &[]),
     b(
         "Greek Extended",
@@ -61,9 +64,12 @@ pub const BLOCKS: [Block; 31] = [
     b("Geometric Shapes", 0x25A0, 0x25FF, &[]),
     b("Miscellaneous Symbols", 0x2600, 0x26FF, &[]),
     b("Dingbats", 0x2700, 0x27BF, &[]),
+    b("Latin Extended-C", 0x2C60, 0x2C7F, &[]),
     b("CJK Symbols and Punctuation", 0x3000, 0x303F, &[]),
     b("Hiragana", 0x3040, 0x309F, &[(0x3041, 0x3096), (0x3099, 0x309F)]),
     b("Katakana", 0x30A0, 0x30FF, &[]),
+    b("Latin Extended-D", 0xA720, 0xA7FF, &[(0xA720, 0xA7CA), (0xA7D0, 0xA7D1), (0xA7D3, 0xA7D3), (0xA7D5, 0xA7D9), (0xA7F2, 0xA7FF)]),
+    b("Latin Extended-E", 0xAB30, 0xAB6F, &[(0xAB30, 0xAB6B)]),
     b("Alphabetic Presentation Forms", 0xFB00, 0xFB4F, &[(0xFB00, 0xFB06), (0xFB13, 0xFB17), (0xFB1D, 0xFB36), (0xFB38, 0xFB3C), (0xFB3E, 0xFB3E), (0xFB40, 0xFB41), (0xFB43, 0xFB44), (0xFB46, 0xFB4F)]),
 ];
 
@@ -527,7 +533,7 @@ mod tests {
         }
         for b in &BLOCKS {
             assert!(b.first % 16 == 0 && b.last % 16 == 15 && b.assigned.iter().all(|r| r.0 <= r.1 && b.first <= r.0 && r.1 <= b.last), "{}", b.name);
-            assert!(b.name.chars().count() <= 29);
+            assert!(b.name.chars().count() <= 30);
         }
         let s = |u: u32| text_at(block_of(u).unwrap(), u.wrapping_sub(block(block_of(u).unwrap()).unwrap().origin()) as usize);
         assert_eq!(s(0x1E62).as_deref(), Some("Ṣ"));

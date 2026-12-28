@@ -49,6 +49,8 @@ Without a Block, the choice switches the size on at the cursor. Type the text, t
 
 Bold, underline, double underline, italics, outline, shadow, small capitals, **redline** (marks added text) and **strikeout** (marks removed text). Each choice switches the attribute on; choose it again to switch it off. With a Block, it is applied to the Block.
 
+**Small capitals.** Where the font has small capitals of its own (an OpenType font with the feature `smcp`, such as Times New Roman, Cambria, Calibri, Georgia or EB Garamond), View Document, Page Mode, print and PDF use them. Otherwise the small letters are printed as capitals at 80 % of the size. Capitals and digits stay as they are. Lines break by the width of the letters as they are printed.
+
 On screen, each attribute is shown in its own colour, and with real bold, italic or underlined letters unless you switched that off in Setup (**Shift-F1**, **2** Display, **2** Screen Font Attributes).
 
 ### 3 Normal
@@ -136,6 +138,8 @@ In the 6.2 box the choices are **1** Select Initial Font, **2** Select Graphics 
 The fonts are those of your system. The program uses the bold and italic faces of the font family; your system picks them.
 
 **In other programs and files:** The settings belong to the program, not to the document. Word files (.docx), RTF and OpenDocument files are written with the standard size ratios, whatever you set here.
+
+**A font that is not installed:** A document that names a font this computer does not have, such as a printer font of WordPerfect ("Prestige Elite", "Courier 10cpi", "Helv 10pt"), keeps the name: Reveal Codes shows it, and the document saved again names it. On the screen and in print another font stands in for it: Courier New for a typewriter font, Arial for a sans serif one, Times New Roman for any other. A WordPerfect 5.1 file, an RTF file and a Word file say which of their fonts are typewriter fonts; otherwise the name decides. Once a font has been shown, it keeps its stand-in until the program is closed, whatever a file opened later says of it. A typewriter font of a 5.1 printer is given the size that has its pitch: 12 characters to the inch are 10 points, 10 to the inch 12 points.
 
 **Limits:** There are no printer fonts, cartridges, soft fonts or automatic font changes to set up.
 
@@ -326,7 +330,7 @@ Month and day names are in English, or in German when chosen in **Shift-F1**, **
 
 Options 4 to 6 (outlines and paragraph numbers) are described in [Styles and Outlines](Styles-and-Outlines).
 
-*6.2 interface: **Shift-F5** opens the Date box. **1**, **2** and **3** are the same, and the box shows today's date in the format in use; after 3 Date Format it comes back with the new one, and **OK** closes it. Outline is **Ctrl-F5**; Paragraph Number and Define are on the menu bar under **Tools**, **Outline** (the letters **O**, **P** and **D** still work in the Date box, but are not shown).*
+*6.2 interface: **Shift-F5** opens the Date box. **1** and **2** are the same, and the box shows today's date in the format in use. **3** Date Format opens the box Date Formats: twelve formats (**1** to **9**, **A** to **C**), written with the date and time of now. The number or letter chooses one, **OK** keeps it, **Cancel** goes back to the old one, and **E** (Edit) asks for a pattern as in 5.1. C, the time with seconds, is dimmed: this program's dates have no seconds. Outline is **Ctrl-F5**; the letters **O**, **P** (Paragraph Number) and **D** (Define) still work in the Date box, but are not shown.*
 
 ## Format (Shift-F8)
 
@@ -381,11 +385,11 @@ The new setting is inserted as a code at the cursor position.
 | **1 Hyphenation** | Yes switches automatic hyphenation on from here. Long words at the end of a line are then divided according to the language's hyphenation rules. See also "Prompt for Hyphenation" in [Setup](Setup). |
 | **2 Hyphenation Zone** | Left and right zone in per cent of the line width (standard 10% and 4%). A smaller zone means more hyphenation. |
 | **3 Justification** | 1 Left, 2 Center, 3 Right, 4 Full (both margins straight; as in 5.1, the spaces of a line may shrink down to the compression limit of *Word Spacing Justification Limits*, 60% unless set otherwise, to take in one more word), 5 Full, All Lines (from WordPerfect 6; see [Full, All Lines](#full-all-lines) below). A new document starts with Full, as in 5.1, or with Left, as in 6.2: the Work Like row **N** New Documents Start with decides ([Setup](Setup#o-work-like)). |
-| **4 Line Height** | 1 Auto (follows the font size) or 2 Fixed (type a height, for example 0.25"). |
+| **4 Line Height** | 1 Auto (follows the font size) or 2 Fixed (type a height, for example 0.25"). With Auto a proportional font gets its point size and 2 points of leading (9 point type on 11 point lines, 12 on 14), a typewriter font such as Courier New its point size and no more (12 point Courier: six lines to the inch), as in WordPerfect 5.1 and 6.2. Fixed offers the height Auto gives at the cursor. |
 | **5 Line Numbering** | Numbers the lines in the left margin, for legal and translation work. Answer Y, then set: 1 Count Blank Lines, 2 Number Every n Lines, 3 Position of Number from Left Edge, 4 Starting Number, 5 Restart Numbering on Each Page. Press F7 when done. Answer N to switch it off from here. |
 
 **Line numbers on alternating sides** (left on odd pages, right on even ones, as for facing pages): put the Line Numbering code into the headers instead of the text, as in 5.1. Create Header A on **Odd Pages** and, inside it, set Line Numbering with the position at the left (for example 0.4"); create Header B on **Even Pages** with Line Numbering at the right (for example 8.1"). A header may be otherwise empty. The Line Numbering code in the header printed on a page sets the numbers of that page; one in the text itself still counts from where it stands.
-| **6 Line Spacing** | 1 for single, 2 for double, 1.5 and so on. |
+| **6 Line Spacing** | 1 for single, 2 for double, 1.5 and so on. The text screen shows it too, as 5.1 and 6.2 do: from 1.5 on a blank row stands below each line, from 2.5 on two, and so on; both kinds can be on one screen, also in notes, headers and footers and with Reveal Codes. To have more room between the lines only while you work, set 1.5 at the top of the text and delete the `[Ln Spacing:1.5]` code before you print. |
 | **7 Margins Left/Right** | The distance from the left and right edges of the paper (standard 1"). |
 | **8 Tab Set** | Opens the tab ruler (see below). |
 | **9 Widow/Orphan Protection** | Yes keeps a paragraph from leaving a single first or last line alone at the bottom or top of a page. |
@@ -450,7 +454,7 @@ The document margins say where the text stands on the paper. The paragraph margi
 
 The setting holds from that paragraph to the end of the document, or to the next code of its kind. To go back, set the adjustments and the indent to `0"` and the spacing to `1` in the first paragraph that is to be as before. The code always stands at the start of the paragraph, wherever in it the cursor was. Setting a value again in the same paragraph changes its code.
 
-The edit screen shows the margins and the indent. The room between paragraphs shows in Page Mode, in View Document and on paper, like line spacing.
+The edit screen shows the margins and the indent. The room between paragraphs shows in Page Mode, in View Document and on paper.
 
 **In other programs and files:** A .docx file gets the indents and the spacing of Word (left, right, first line, space after), and Word and LibreOffice show them. RTF and OpenDocument get them too. A WordPerfect 6 file (.wpd) keeps the four codes as they are, in both directions. In a WordPerfect 5.1 file the two adjustments become part of the left and right margin; the first line indent and the paragraph spacing are left out, and the list of what was not kept names them.
 

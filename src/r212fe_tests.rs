@@ -289,7 +289,11 @@ fn bottom(wp: &Wp, g: &crate::grid::Grid) -> Vec<(char, char)> {
             continue;
         }
         for k in 0..v.len().saturating_sub(2) {
-            if (v[k].is_ascii_digit() || v[k].is_ascii_uppercase()) && (k == 0 || v[k - 1] == ' ') && v[k + 1] == ' ' && bold(wp, g, k, r) {
+            // (`Selection: 0  (Retrieve to ...`: no choice)
+            if v[k] == '0' && k > 1 && v[k - 2] == ':' {
+                continue;
+            }
+            if (v[k].is_ascii_digit() || v[k].is_ascii_uppercase()) && (k == 0 || v[k - 1] == ' ') && v[k + 1] == ' ' && bold(wp, g, k, r) && v[k + 1..].iter().any(|c| *c != ' ') {
                 let end = (k..v.len()).find(|&e| v[e] == ';').unwrap_or(v.len());
                 let letter = (k + 1..end).find(|&c| v[c] != ' ' && bold(wp, g, c, r));
                 out.push((v[k], letter.map_or('.', |c| v[c].to_ascii_lowercase())));

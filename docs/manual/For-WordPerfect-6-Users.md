@@ -146,7 +146,7 @@ See the table under *The screen* above. **View**, **Screen Setup** (also Shift-F
 | QuickCorrect | **Alt-F1**, **6** (also **Shift-F1**, **3**, **X**, **1** Typing Aids) | The QuickCorrect box: Capitalize First Letter, Correct TWo IRregular CApitals, Double Space to Single Space, the end-of-sentence spaces, Turn on Single Quotes and Turn on Double Quotes with the characters for Open and Close (List Quotes F5), Use Regular Quotes with Numbers, Replace Words as You Type and the Replacement Word List (Add, Edit, Delete). The built-in list of slips is our own, not that of 6.2. |
 | Document Information | **Alt-F1**, **4** | Words, characters, standard lines and pages, an invoice amount. Not sentences or average word length. |
 | Macro: Play, Record | **Alt-F10**, **Ctrl-F10** | Both kinds: the command macros of 6.x and the keystroke macros of 5.1. Which kind Ctrl-F10 records is set in **Shift-F1**, **O**, **M** *Macros Recorded as*. See [WordPerfect 6 Macros](WordPerfect-6-Macros). |
-| Outline | **Ctrl-F5** (also **Shift-F5**, **O**), **Shift-F5**, **P**, **D**; Tools, Outline; **Ctrl-O** | Outline Edit (Ctrl-O) and the Outline Bar move and promote families, show levels, hide body text and hide one family (**-** and **+**). The definition screen is that of 5.1. Outline styles: **Shift-F5**, **O**, **6** (6.2 has them on 3): Bullets, Headings, Legal, Numbers, Outline, Paragraph and your own; no Legal 2. |
+| Outline | **Ctrl-F5**; Tools, Outline; **Ctrl-O**; paragraph numbers: **Shift-F5**, **P**, **D** | The Outline box has the choices, numbers and letters of 6.2. Outline Edit (Ctrl-O) and the Outline Bar move and promote families, show levels, hide body text and hide one family (**-** and **+**). The definition screen is that of 5.1. Hide Family also hides the body text under the item, which 6.2 leaves on the screen. Outline styles: **Ctrl-F5**, **3**: Bullets, Headings, Legal, Numbers, Outline, Paragraph and your own; no Legal 2. |
 | Merge | **Shift-F9**, **Ctrl-F9**, **1** | Form files and data files (text or table), `FIELD(name)`, the Run Merge box with its options. Shift-F9 asks "Form or Data" once. To see the codes as 6.2 writes them, set **Shift-F1**, **O**, **G** *Merge Codes Written as* to 6.2. See [Merge and Sort](Merge-and-Sort). |
 | Sort | **Ctrl-F9**, **2** | The 6.2 boxes, with an order for each key and **5** Case. Parallel columns are sorted row by row when the cursor is in them. There is no Allow Undo: a sort can always be undone. |
 | Date | **Shift-F5**, **1**, **2**, **3** | |
@@ -217,7 +217,7 @@ WordPerfect 6.2 gave many Ctrl-letter keys a meaning. 5.1 gave some of the same 
 | **Ctrl-B**, **Ctrl-I**, **Ctrl-U** | Bold, Italics, Underline: on and off, or for the Block |
 | **Ctrl-N** | Normal: the attributes end at the cursor |
 | **Ctrl-X**, **Ctrl-C** | Cut, Copy the Block. Nothing waits for Enter. |
-| **Ctrl-V** | Paste what was cut or copied last |
+| **Ctrl-V** | Paste what was cut or copied last, here or in another program |
 | **Ctrl-W**, **Ctrl-A** | Compose a special character (Ctrl-2 works too) |
 | **Ctrl-R** | Repeat: the Repeat Value, then the key to repeat |
 | **Ctrl-T** | An outline item becomes body text. Any other paragraph gets a paragraph number. |

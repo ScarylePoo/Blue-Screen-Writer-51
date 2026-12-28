@@ -26,12 +26,30 @@ fn private() -> bool {
     cfg!(test) || crate::links::HEADLESS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The clipboard when something was kept aside in the program without
+/// going onto it (`kept_aside`): its number (`sys::sequence`) and its text.
+type Seen = Option<(u32, Option<String>)>;
+static SEEN: std::sync::Mutex<Seen> = std::sync::Mutex::new(None);
+
+fn set_seen(t: Seen) {
+    if private() {
+        PRIVATE_SEEN.with(|p| *p.borrow_mut() = t);
+    } else {
+        *SEEN.lock().unwrap() = t;
+    }
+}
+
+fn seen() -> Seen {
+    if private() { PRIVATE_SEEN.with(|p| p.borrow().clone()) } else { SEEN.lock().unwrap().clone() }
+}
+
 type Mem = Option<(String, Option<String>)>;
 type Last = Option<(String, Vec<El>, Origin)>;
 thread_local! {
     /// The private clipboard (one per thread: tests run side by side) and
     /// what was last copied to it.
     static PRIVATE: std::cell::RefCell<(Mem, Last)> = const { std::cell::RefCell::new((None, None)) };
+    static PRIVATE_SEEN: std::cell::RefCell<Seen> = const { std::cell::RefCell::new(None) };
 }
 
 fn set_last(l: (String, Vec<El>, Origin)) {
@@ -81,6 +99,15 @@ mod sys {
         }
         real::get_all()
     }
+    /// The number Windows gives it, another one after every change (0: not
+    /// known, as for the private one).
+    pub fn sequence() -> u32 {
+        if private() { 0 } else { real::sequence() }
+    }
+    /// Is there text on it (asked without opening it)?
+    pub fn has_text() -> bool {
+        if private() { PRIVATE.with(|p| p.borrow().0.is_some()) } else { real::has_text() }
+    }
 }
 
 pub struct Clip {
@@ -102,6 +129,7 @@ mod real {
         fn GetClipboardData(fmt: u32) -> isize;
         fn IsClipboardFormatAvailable(fmt: u32) -> i32;
         fn RegisterClipboardFormatW(name: *const u16) -> u32;
+        fn GetClipboardSequenceNumber() -> u32;
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -193,6 +221,16 @@ mod real {
         Ok(())
     }
 
+    pub fn sequence() -> u32 {
+        // SAFETY: plain Win32 call; the clipboard need not be open.
+        unsafe { GetClipboardSequenceNumber() }
+    }
+
+    pub fn has_text() -> bool {
+        // SAFETY: plain Win32 call; the clipboard need not be open.
+        unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT) != 0 }
+    }
+
     pub fn get_all() -> Result<Clip, String> {
         open()?;
         // SAFETY: the clipboard is open; data is copied out before closing.
@@ -225,6 +263,12 @@ mod real {
         *MEM.lock().unwrap() = Some((text.to_string(), rtf.map(|s| s.to_string())));
         Ok(())
     }
+    pub fn sequence() -> u32 {
+        0
+    }
+    pub fn has_text() -> bool {
+        MEM.lock().unwrap().is_some()
+    }
     pub fn get_all() -> Result<Clip, String> {
         let m = MEM.lock().unwrap();
         Ok(match &*m {
@@ -237,6 +281,56 @@ mod real {
 /// Plain text only (e.g. figures from Document Information).
 pub fn set_text(s: &str) -> Result<(), String> {
     sys::set(&s.replace("\r\n", "\n").replace('\n', "\r\n"), None, None)
+}
+
+/// The text on the clipboard, if it has any.
+pub fn get_text() -> Option<String> {
+    sys::get_all().ok()?.text.filter(|t| !t.trim().is_empty())
+}
+
+/// Is there text on the clipboard (Edit, Paste of 6.2 can be chosen)?
+pub fn has_text() -> bool {
+    sys::has_text()
+}
+
+/// Something was kept aside in the program without going onto the
+/// clipboard (a tabular column, a rectangle): what the clipboard holds
+/// now is older than that.
+pub fn kept_aside() {
+    let n = sys::sequence();
+    set_seen(Some((n, sys::get_all().ok().and_then(|c| c.text))));
+}
+
+/// Does the clipboard hold what was copied last: text of another program,
+/// or what was last copied here?  Not when something was kept aside in
+/// the program since (`kept_aside`), or when there is no text on it.
+pub fn is_newest() -> bool {
+    let Some(t) = sys::get_all().ok().and_then(|c| c.text) else { return false };
+    if seen().is_some_and(|s| unchanged(&s, sys::sequence(), &t)) {
+        return false;
+    }
+    // (codes without text, copied here, are text of no letters)
+    !t.is_empty() || last().is_some_and(|l| l.0.is_empty())
+}
+
+/// Is the clipboard, now with number `n` and text `t`, still the one that
+/// was there at `was`?  By its number; where there is none, by its text.
+fn unchanged(was: &(u32, Option<String>), n: u32, t: &str) -> bool {
+    if was.0 != 0 && n != 0 { was.0 == n } else { was.1.as_deref() == Some(t) }
+}
+
+/// (tests) An empty clipboard and nothing copied here, as at the start
+/// of the program.
+#[cfg(test)]
+pub fn forget() {
+    PRIVATE.with(|p| *p.borrow_mut() = (None, None));
+    PRIVATE_SEEN.with(|p| *p.borrow_mut() = None);
+}
+
+/// (tests) What another program puts on the clipboard.
+#[cfg(test)]
+pub fn from_another_program(text: &str) {
+    sys::set(text, None, None).unwrap();
 }
 
 /// CF_HTML wrapper around an HTML fragment.
@@ -263,6 +357,7 @@ pub fn put_els(els: &[El], like: &Document) -> Result<(), String> {
     let html = crate::export::to_html(&d);
     let frag = html.split_once("<body>\n").map(|(_, b)| b).and_then(|b| b.rsplit_once("</body>")).map(|(b, _)| b).unwrap_or(&html);
     set_last((text.clone(), els.to_vec(), Origin::of(like)));
+    set_seen(None);
     sys::set(&text, Some(&rtf), Some(&cf_html(frag)))
 }
 
@@ -452,6 +547,18 @@ mod tests {
             wp.input(Input::Char('1'));
             assert!(wp.ed_ref().doc.plain_text(0, 99).contains("alpha "), "copy {copy}");
         }
+    }
+
+    /// The same text copied again elsewhere is newer than what was kept
+    /// aside: Windows counts the changes; without a number the text decides.
+    #[test]
+    fn what_is_newer_goes_by_the_number_of_the_clipboard() {
+        let was = (7, Some("same".to_string()));
+        assert!(unchanged(&was, 7, "same"));
+        assert!(!unchanged(&was, 8, "same"));
+        assert!(unchanged(&was, 0, "same") && !unchanged(&was, 0, "other"));
+        assert!(unchanged(&(0, was.1.clone()), 8, "same") && !unchanged(&(0, None), 0, "same"));
+        assert_eq!(sys::sequence(), 0, "a test asks its own clipboard only");
     }
 
     #[test]

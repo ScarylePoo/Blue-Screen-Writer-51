@@ -375,6 +375,15 @@ impl Screen for FilePrompt {
                 let hint = "(\u{2191} = macros used before)";
                 g.text(g.cols.saturating_sub(hint.chars().count() + 1), g.rows - 1, hint, wp.theme.normal);
             }
+            // (a save that failed: the error in the place of the prompt until
+            // the next key or for its time, as in 5.1)
+            if let Some((m, _)) = wp.passing_message().filter(|(m, _)| self.kind == "save" && m.starts_with("ERROR")) {
+                let row = g.rows - 1;
+                g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
+                wp.hits.borrow_mut().retain(|h| h.row != row);
+                g.text(0, row, m, wp.strong());
+                g.cursor = None;
+            }
             return;
         }
         let list = history(wp, &self.kind);

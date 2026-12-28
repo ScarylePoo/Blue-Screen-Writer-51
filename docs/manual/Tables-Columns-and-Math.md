@@ -66,9 +66,12 @@ Ctrl-Arrows Column Widths; Ins Insert; Del Delete; Move Move/Copy;      Cell A1
 1 Size; 2 Format; 3 Lines; 4 Header; 5 Math; 6 Options; 7 Join; 8 Split: 0
 ```
 
+The cell the cursor is in is filled with the colour of a block. With Block on, all the cells of the block are filled: the rectangle between the cell where the block starts and the cell of the cursor, both included. (In the document itself a block in a table still takes the text from one place to the other, so whole rows with the up and down arrows.)
+
 | Key | Action |
 |---|---|
 | **Arrow keys**, **Tab**, **Shift-Tab** | Move from cell to cell. |
+| **Mouse** | A click goes to the cell, dragging blocks the cells from there on, a click on a choice of the menu takes it (both interfaces). |
 | **Ctrl-Right** / **Ctrl-Left** | Make the current column wider / narrower by 0.1" (see [Column widths](#column-widths)). |
 | **Ins** | Insert rows or columns: `Insert: 1 Rows; 2 Columns`, then type how many. They are inserted at the cursor: rows above its row, columns to the left of its column. New rows take the settings of the cells of the cursor's row (lines, shading, attributes, justification, number type, lock), new columns those of the cursor's column and its cells; the text is not copied. New columns take their width from the cursor's column, as WordPerfect 5.1 does: each new column halves the one beside it, so one new column and the cursor's column get half each; two new ones a quarter each and the cursor's column half. (In the 6.2 interface a new column is as wide as the cursor's column while the table still fits between the margins; otherwise they share its width.) The cursor stays in its column, in the first new row (as in WordPerfect 5.1 and 6.2). |
 | **Del** | Delete rows or columns: `Delete: 1 Rows; 2 Columns`, then type how many, starting at the cursor. |
@@ -79,8 +82,8 @@ Ctrl-Arrows Column Widths; Ins Insert; Del Delete; Move Move/Copy;      Cell A1
 | **5 Math** | Table formulas (see [Table math](#table-math)). |
 | **6 Options** | The Table Options screen (see [Table Options](#table-options)). |
 | **Ctrl-F4** (Move) | Move, copy or delete a block of cells, rows or columns, and retrieve them (see [Move/Copy](#movecopy)). |
-| **Alt-F4** (Block) | Start marking cells: move to the last cell with the arrow keys, then 2 Format (1 Cell: number type, lock, ignore, vertical alignment for all of them), 3 Lines, 5 Math (8 Names, 9 Fill), 7 Join or Ctrl-F4 Move. Esc switches Block off. |
-| **7 Join**, **8 Split** | Join the blocked cells into one; split a joined cell again (see [Joining and splitting cells](#joining-and-splitting-cells)). |
+| **Alt-F4** (Block) | Start marking cells: move to the last cell with the arrow keys, then 2 Format (1 Cell: justification, attributes, number type, lock, ignore, vertical alignment for all of them; 2 Column: for all their columns), 3 Lines, 5 Math (8 Names, 9 Fill), 7 Join or Ctrl-F4 Move. A menu left without a choice leaves the block on. Esc switches Block off. |
+| **7 Join**, **8 Split** | Join the blocked cells into one; split the cell of the cursor into rows or columns (see [Joining and splitting cells](#joining-and-splitting-cells)). |
 | **F7**, **Esc**, **Alt-F7** | Leave Table Edit. |
 
 **In the 6.2 interface** (**Alt-F11**, **Alt-F7**, **2**, **2**, or **Table**, **Edit** on the menu bar) Table Edit shows the table alone, as 6.2 does: the column letters in the top line (where the menu bar was), the table from the line below, its left line four columns from the left edge with the row numbers before it. The text above and below the table is not shown. In a long table the view moves no more than it must to keep the cursor's cell on the screen; when Table Edit closes, the document is shown as it was before. The commands stand in a frame at the bottom:
@@ -103,7 +106,7 @@ The status line stands above the frame and begins with the table and the cell, `
 | **4** or **T** | Table | The Table Format box: Appearance, Size, Normal, Justification, Decimal Align Position, Number Type, Column Margins, Width, Fixed Width (for every column), Position, Auto Row Insert; the buttons Join with Next Table and Split Table Here |
 | **5** or **F** | Formula | The Table Formula box: Formula, Formula Recognition at Document Level, the buttons Functions (F5), Point Mode (F4) and Names (F6) |
 | **6** or **L** | Lines/Fill | The Table Lines box: Entire Table (Default Line, Border/Fill), Current Cell or Block (Left, Right, Top, Bottom with what they are, Inside, Outside, Line Color, Fill). **F** Fill opens the box Fill Style and Color: **1** Fill Style opens the Fill Styles box, **2** Foreground Color and **3** Background Color open the Color Selection box (both dim while the cell has no fill; Tab passes over them then). The focus starts on OK; what you choose shows at once, **OK** keeps it as one undo step, **Cancel** or **Esc** takes it back. Graphics Mode (a picture of the fill) is dim. See *Fill Styles and Color Selection* below |
-| **7** or **J**, **8** or **S** | Join, Split | Join the blocked cells; split a joined cell |
+| **7** or **J**, **8** or **S** | Join, Split | Join the blocked cells; the Split Cell box: Columns or Rows, How Many |
 | **Ins** or **I**, **Del** or **D** | Ins, Del | The Insert box (Columns or Rows, How Many, Before or After the cursor) and the Delete box (Columns, Rows or Cell Contents, How Many; with Block on Block instead of Cell Contents) |
 | **Ctrl-F4** or **M** | Move/Copy | The Move box: Block, Row, Column or Cell, and the buttons Move, Copy, Retrieve, Cancel; Copy of a Cell opens Copy Cell (To Cell, or Down or Right How Many times, which also copies the formula) |
 | **U** | AutoFill | Fills a block (see [Data Fill](#data-fill)) |
@@ -183,10 +186,12 @@ In the 6.2 interface, **2** Column, **Z** Size Column to Fit, **Y** makes the co
 
 | Interface | Keys in Table Edit |
 |---|---|
-| 5.1 | **Alt-F4**, block the cells, **7** Join; **8** Split in a joined cell |
-| 6.2 | **Alt-F4**, block the cells, **7** or **J** Join; **8** or **S** Split; or **Table**, **Join Cells** / **Split Cell(s)** |
+| 5.1 | **Alt-F4**, block the cells, **7** Join; **8** Split, **1** Rows or **2** Columns, then how many |
+| 6.2 | **Alt-F4**, block the cells, **7** or **J** Join; **8** or **S** Split, **1** Columns or **2** Rows, **3** How Many, Enter; or **Table**, **Join Cells** / **Split Cell(s)** |
 
-**Join** makes the blocked cells into one cell, across, down, or both. Answer **Y** to `Join cells? No (Yes)`. The text of all the cells is collected in the first one. **Split**, with the cursor in a joined cell, separates it into single cells again; the text stays in the first cell. Without a block, 7 shows `Block the cells first: Alt-F4, move to the last cell, then 7 Join`.
+**Join** makes the blocked cells into one cell, across, down, or both. Answer **Y** to `Join cells? No (Yes)`. The text of all the cells is collected in the first one, as in 5.1 and 6.2: a tab between the texts of two columns, a new line for each row; empty cells leave nothing. The joined cell has the format of its first cell. A row or column that has no cell of its own left (all its cells were joined) goes. Without a block, 7 shows `Block the cells first: Alt-F4, move to the last cell, then 7 Join`.
+
+**Split** divides the one cell the cursor is in; the other cells of its row and column stay as they are. In 5.1: `Split: 1 Rows; 2 Columns`, then the number, which starts as the number of rows or columns the cell has now. The new cells keep the format of the cell. A cell that was joined before is divided where the rows and columns of the table are, and its text at the new lines (rows) or tabs (columns), so Split takes a Join apart again: first into rows, then each row into columns. In other cells text is divided at the new lines when you split into rows, and stays in the first cell when you split into columns. When you ask for fewer cells than it has, the 5.1 interface asks `Cells will be deleted.  Continue? No (Yes)`, as WordPerfect 5.1 does; no text is lost.
 
 A joined cell shows `[Join:2x1]` (columns x rows) in Reveal Codes. The cursor, Tab and the arrow keys skip the cells that are hidden under it.
 
@@ -293,6 +298,8 @@ Cell: 1 Left; 2 Center; 3 Right; 4 Full; 5 Number Type; 6 Lock;
 | **3 Row Height** | One line or several, as high as the text or a fixed height: see [Row height and row margins](#row-height-and-row-margins). |
 
 With Block on (Alt-F4), **1 Cell** applies to all the blocked cells, **2 Column** to the columns of the block and **3 Row Height** to its rows.
+
+Centred and right-aligned text is placed in a cell as WordPerfect 5.1 prints it: centred between the spacing on the left and on the right by its printed width, spaces at the end of a line counted, and in the last column the table's right line taken off the room.
 
 A column's justification goes to the cells of the column that follow the column; a cell given a justification of its own (**1 Cell**) keeps it, as in 5.1, until it is set like the column again. The column remembers its justification (Reveal Codes shows it in `[Col Fmt]`), and it is read from and written to WordPerfect 5.1 files with the column. **2 Column** shows `Column: 1 Left; 2 Center; 3 Right; 4 Full; 5 Number Type; 6 Attributes; 7 Decimal Align; 8 Decimal Position; 9 Fixed Width: 0`.
 

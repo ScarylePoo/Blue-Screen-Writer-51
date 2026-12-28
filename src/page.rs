@@ -3,6 +3,7 @@
 
 use crate::doc::*;
 use crate::layout::{Layout, LineEnd};
+use crate::smallcaps::Form;
 
 #[derive(Clone, Debug)]
 pub struct Run {
@@ -233,9 +234,11 @@ pub const SHADOW_GRAY: u8 = 128;
 /// Attributes the way the printer gets them, alike for every way out
 /// (Windows printing and PDF, the built-in PDF writer, the Mac, View
 /// Document): `[SM CAP]` text as capitals, the small letters as smaller
-/// capitals; `[SHADW]` text with a gray copy of itself a little to the
+/// capitals (those the font has of its own keep the attribute, and each way
+/// out draws their glyphs: `smallcaps.rs`); `[SHADW]` text with a gray copy of itself a little to the
 /// right and below, behind it (as WordPerfect prints shadow on a printer
-/// that has no shadow of its own).
+/// that has no shadow of its own).  Pages that have been through it do not
+/// change again.
 pub fn print_effects(pages: &mut [Page]) {
     for p in pages {
         if !p.runs.iter().any(|r| r.attrs.has(Attr::SmallCaps) || r.attrs.has(Attr::Shadow)) {
@@ -243,7 +246,7 @@ pub fn print_effects(pages: &mut [Page]) {
         }
         let mut out = Vec::with_capacity(p.runs.len() + 4);
         for r in std::mem::take(&mut p.runs) {
-            for r in small_caps(r) {
+            for mut r in small_caps(r, true) {
                 if r.attrs.has(Attr::Shadow) {
                     // (about 1/16 of the size: 0.01" at 12 point)
                     let off = (r.size_cpt as i32 / 6 / 16).max(3);
@@ -256,6 +259,7 @@ pub fn print_effects(pages: &mut [Page]) {
                     }
                     sh.els = vec![NO_EL; sh.text.len()];
                     out.push(sh);
+                    r.attrs.set(Attr::Shadow, false);
                 }
                 out.push(r);
             }
@@ -266,31 +270,39 @@ pub fn print_effects(pages: &mut [Page]) {
 
 /// A run in small capitals cut into pieces of capitals at the full size
 /// and of small letters made capitals at 4/5 of it; each piece keeps its
-/// characters where they were.
-fn small_caps(r: Run) -> Vec<Run> {
+/// characters where they were.  `own`: letters the font has small capitals
+/// for stay as they are, in pieces that keep the attribute.
+pub fn small_caps(r: Run, own: bool) -> Vec<Run> {
     if !r.attrs.has(Attr::SmallCaps) {
         return vec![r];
     }
     let mut out: Vec<Run> = vec![];
     let mut x = r.x;
     for (k, &ch) in r.text.iter().enumerate() {
-        let small = ch.is_lowercase();
+        let form = match crate::pagerender::small_form(&r.font, r.attrs.has(Attr::Bold), r.attrs.has(Attr::Italic), ch) {
+            Form::Glyph(_) if !own => crate::smallcaps::form(ch, None, &|_| Some(1.0)),
+            f => f,
+        };
         let adv = r.adv.get(k).copied().unwrap_or(0);
-        let size = if small { r.size_cpt * 4 / 5 } else { r.size_cpt };
+        let keep = matches!(form, Form::Glyph(_));
+        let (up, size) = match form {
+            Form::Shrunk(v) => (v, r.size_cpt * 4 / 5),
+            _ => (vec![(ch, 0.0)], r.size_cpt),
+        };
         let el = r.els.get(k).copied();
-        let up: Vec<char> = if small { ch.to_uppercase().collect() } else { vec![ch] };
-        let same = out.last().is_some_and(|l| l.size_cpt == size);
+        let same = out.last().is_some_and(|l| l.size_cpt == size && l.attrs.has(Attr::SmallCaps) == keep);
         if !same {
             let mut n = r.clone();
-            n.attrs.set(Attr::SmallCaps, false);
+            n.attrs.set(Attr::SmallCaps, keep);
             (n.x, n.size_cpt, n.text, n.adv, n.els) = (x, size, vec![], vec![], vec![]);
             out.push(n);
         }
         let l = out.last_mut().unwrap();
-        // (a letter that is two capitals: the second takes no room)
+        // (a letter that is two capitals: they share its room)
+        let place = |j: usize| up.get(j).map_or(adv, |p| rnd(p.1 * adv as f64) as i32);
         for (j, u) in up.iter().enumerate() {
-            l.text.push(*u);
-            l.adv.push(if j == 0 { adv } else { 0 });
+            l.text.push(u.0);
+            l.adv.push(place(j + 1) - place(j));
             if let Some(e) = el.filter(|_| !r.els.is_empty()) {
                 l.els.push(e);
             }
@@ -448,10 +460,10 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                 // ends a line it hyphenated itself)
                 let letter = line.cells[..ln].last().filter(|c| hyphen && c.el == last.el && matches!(doc.els.get(c.el), Some(El::Ch(_))));
                 let xpos = match letter {
-                    Some(c) => line.paper_x(c.el) + m.width(lf, scaled(c.attrs, lf.size_cpt), c.ch),
+                    Some(c) => line.paper_x(c.el) + m.width_in(lf, scaled(c.attrs, lf.size_cpt), c.attrs, c.ch),
                     None => line.paper_x(last.el),
                 };
-                let end = xpos + m.width(lf, scaled(last.attrs, lf.size_cpt), last.ch);
+                let end = xpos + m.width_in(lf, scaled(last.attrs, lf.size_cpt), last.attrs, last.ch);
                 // (a line with a right, centre or decimal tab or Tab Align
                 // that is stretched: only the spaces behind its last tab
                 // stretch, the text before and the aligned text keep their
@@ -539,7 +551,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                         }
                         let text: Vec<char> = counter.or_else(|| shown.get(&k).cloned()).map(|s| s.chars().collect()).unwrap_or_default();
                         let size = scaled(cur_attrs, cur_font.size_cpt);
-                        let adv: Vec<i32> = text.iter().map(|ch| m.width(&cur_font, size, *ch)).collect();
+                        let adv: Vec<i32> = text.iter().map(|ch| m.width_in(&cur_font, size, cur_attrs, *ch)).collect();
                         let xpos = line.paper_x(k);
                         page.runs.push(Run { x: xpos + rnd(acc) as i32, y: baseline, text, adv, font: cur_font.name.clone(), size_cpt: size, attrs: cur_attrs, gray: 0, color: fxs.color, els: vec![] });
                         k += 1;
@@ -566,7 +578,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                         let mut part: Option<Run> = None;
                         for cell in line.cells.iter().filter(|x| x.el == k) {
                             let size = scaled(cell.attrs, cur_font.size_cpt);
-                            let w = m.width(&cur_font, size, cell.ch);
+                            let w = m.width_in(&cur_font, size, cell.attrs, cell.ch);
                             if part.as_ref().is_some_and(|r| r.attrs != cell.attrs) {
                                 page.runs.extend(part.take());
                             }
@@ -620,7 +632,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                             let size = scaled(a, cur_font.size_cpt);
                             let x0 = line.paper_x(k);
                             let text: Vec<char> = cells.iter().map(|x| x.ch).collect();
-                            let adv: Vec<i32> = text.iter().map(|ch| m.width(&cur_font, size, *ch)).collect();
+                            let adv: Vec<i32> = text.iter().map(|ch| m.width_in(&cur_font, size, a, *ch)).collect();
                             let els = vec![k as u32; text.len()];
                             page.runs.push(Run { x: x0 + rnd(acc) as i32, y: baseline, text, adv, font: cur_font.name.clone(), size_cpt: size, attrs: a, gray: 0, color: fxs.color, els });
                         }
@@ -642,7 +654,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                                 .into_iter()
                                 .map(|(ch, a)| {
                                     let a = AttrSet(a.0 | extra);
-                                    (ch, a, m.width(&cur_font, scaled(a, cur_font.size_cpt), ch))
+                                    (ch, a, m.width_in(&cur_font, scaled(a, cur_font.size_cpt), a, ch))
                                 })
                                 .collect();
                             // a line under or through all of them is drawn once, as wide as the widest
@@ -683,7 +695,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     }
                     let text: Vec<char> = shown.get(&k).map(|s| s.chars().collect()).unwrap_or_default();
                     let size = scaled(cur_attrs, cur_font.size_cpt);
-                    let adv: Vec<i32> = text.iter().map(|ch| m.width(&cur_font, size, *ch)).collect();
+                    let adv: Vec<i32> = text.iter().map(|ch| m.width_in(&cur_font, size, cur_attrs, *ch)).collect();
                     let xpos = line.paper_x(k);
                     page.runs.push(Run { x: xpos + rnd(acc) as i32, y: baseline, text, adv, font: cur_font.name.clone(), size_cpt: size, attrs: cur_attrs, gray: 0, color: fxs.color, els: vec![] });
                     k += 1;
@@ -738,7 +750,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     };
                     let mut cap_attrs = cur_attrs;
                     cap_attrs.0 |= o.as_ref().map_or(0, |o| o.attrs.0);
-                    let adv: Vec<i32> = caps.iter().map(|c| m.width(&cap_font, big, c.ch)).collect();
+                    let adv: Vec<i32> = caps.iter().map(|c| m.width_in(&cap_font, big, cap_attrs, c.ch)).collect();
                     let out = if margin { 100 } else { o.as_ref().map_or(0, |o| o.pct.min(100) as i32) };
                     let x = xpos - (adv.iter().sum::<i32>() + crate::layout::drop_cap_gap(size)) * out / 100;
                     let y = baseline + (dl as i32 - 1) * line.height;
@@ -748,7 +760,7 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     continue;
                 }
             }
-            let w = m.width(&cur_font, size, cell.ch);
+            let w = m.width_in(&cur_font, size, cur_attrs, cell.ch);
             // CJK characters the font lacks: a Windows CJK font
             let run_font = if crate::cjk::is_cjk(cell.ch) {
                 let jp = *line_jp.get_or_insert_with(|| crate::cjk::para_japanese(&doc.els, line.start));

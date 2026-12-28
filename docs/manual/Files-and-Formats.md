@@ -22,7 +22,7 @@ Folders work the same way: *Documents*, *Desktop*, mapped network drives such as
 
 1. Press **F10**. The prompt shows `Document to be saved:` with the current name.
 2. Press **Enter** to keep the name, or type a new name (with or without a folder) and press **Enter**.
-3. If a file with that name exists, you are asked `Replace <name>? No (Yes)`. Press **Y** to replace it, **N** to type another name.
+3. If a file with that name exists, you are asked `Replace <name>? No (Yes)`. Press **Y** to replace it, **N** to type another name. A file with the read-only attribute is never written over: you see `ERROR: File creation error — the file is read-only`, and the name is asked for again: type another one.
 
 If you type a name **without an extension**, `.docx` is added (or the extension of another format, if you chose one as the default: see [The default save format](#the-default-save-format)). If you type another extension, the document is saved in that format: `.txt` (plain text), `.rtf`, `.odt`, `.ott`, `.fodt`, `.htm`/`.html`, `.md` (Markdown), `.wp5` (WordPerfect 5.1), `.wpd` or `.wp6` (WordPerfect 6) or `.bsw` (the program's own code-stream format). Any other extension gives a Word document.
 
@@ -68,9 +68,9 @@ The other keys of the box:
 
 ### Exit (F7)
 
-Press **F7**. You are asked `Save document? Yes (No)` (with `(Text was not modified)` at the right when nothing changed since the last save; the 6.2 interface's box says `Document has been modified.` when something did), then whether to leave the program (`Exit Blue Screen Writer 51?`) or, when both documents are in use, the current document (`Exit doc 1?`). Answering **N** to the second question clears the screen for a new document.
+Press **F7**. You are asked `Save document? Yes (No)` (with `(Text was not modified)` at the right when nothing changed since the last save), then whether to leave the program (`Exit Blue Screen Writer 51?`) or, when both documents are in use, the current document (`Exit doc 1?`). Answering **N** to the second question clears the screen for a new document.
 
-*6.2 interface: the File menu also has **Close** (the same as F7).*
+*6.2 interface: a box that names the file, with Save As, Yes, No and Cancel ([Exit](The-6.2-Interface#exit-f7)); the File menu also has **Close** (the same as F7).*
 
 ### Exit All Docs
 
@@ -93,6 +93,8 @@ Exit All Docs leaves the program at once if no document has unsaved changes. Oth
 2. Type the name (and folder if needed) and press **Enter**.
 
 If a document is already on the screen, you are asked `Retrieve into current document? No (Yes)`. **Y** inserts the file at the cursor; **N** leaves things as they are. To open a document on its own, first clear the screen (F7, N, N) or switch to the other document (Shift-F3).
+
+**Enter** with no name (5.1 interface, as in 5.1): the block you last moved or copied with **Ctrl-F4** goes in at the cursor, as often as you like. If nothing was moved or copied yet, nothing happens.
 
 ### The Open Document box
 
@@ -146,9 +148,9 @@ List Files shows the files of a folder, and lets you open, look at, copy, move, 
 
 1. Press **F5**. The prompt shows `Dir C:\Users\…\Documents\*.*`: your **home directory** if you set one (Shift-F1, 6 Location of Files, 7 Documents), otherwise the current folder. With a home directory, F5 always starts there, wherever you looked last; just edit the path to look elsewhere this time.
 2. Press **Enter** to list this folder, or type another folder or a pattern (for example `S:\Letters\*.docx`) and press **Enter**.
-   - Press **F5** again instead (F5, F5) to return to the **list you looked at last**, with the cursor on the same file, as in 5.1.
+   - Press **F5** again instead (F5, F5) to return to the **list you looked at last**, with the cursor on the same file in the same place on the screen, as in 5.1.
    - Press **F8** for the **directory tree** (from WordPerfect 6, see below) to choose the folder there instead of typing it.
-   - To **change the current folder** permanently for this session, type **=** first. The prompt changes to `New directory =`; type the folder and press Enter. With a home directory set, the prompt reads `Home directory =` and changes your home directory (kept for next time).
+   - To **change the current folder** permanently for this session, type **=** first. The prompt changes to `New directory =`; type the folder and press Enter. A folder that is not there can be made: `Create <folder>? No (Yes)`, as in 5.1 (the current folder stays the same). With a home directory set, the prompt reads `Home directory =` and changes your home directory (kept for next time).
 
 The list shows all files with their full long names, sizes, dates and times, the parent folder (`..`) and sub-folders. At the top, in the colours of the bars (red in the standard colours, as in 5.1), are the folder name, the size of the current document, the free disk space and the number of files. When a choice asks something (the `Dir` prompt after Enter on a folder, Other Directory, Move/Rename, Copy, Find, Delete, Name Search), the question takes the place of the menu at the bottom and the list stays on the screen above it.
 
@@ -158,11 +160,11 @@ Move with the **arrow keys** and **Page Up/Down**; **End** goes to the last file
 |---|---|
 | **1** or **R** Retrieve | Opens the highlighted document. (Double-click does the same.) |
 | **2** or **D** Delete (or the **Delete** key) | Deletes the file (or the marked files) after asking. |
-| **3** or **M** Move/Rename | Type a new name or a folder to move it there. |
+| **3** or **M** Move/Rename | Type a new name, or a folder to move it there. What you type replaces the name shown; press a cursor key first to change that name instead. A name without a folder is one in the folder listed. If there is a file of that name, you are asked `Replace <name>? No (Yes)`; **8** Copy asks the same, for each file. |
 | **4** or **P** Print | Prints the file without opening it. |
 | **5** or **S** Short/Long Display | Switches between a compact list in two columns and a detailed one. The choice is remembered: the next list, and the list after the next start, show the same (as in 5.1, where it is a setting). |
 | **6** or **L** Look | Shows the text of the file without opening it. **Enter** does the same. On a folder, Enter or 6 lists that folder. |
-| **7** or **O** Other Directory | Changes the current folder. |
+| **7** or **O** Other Directory | Changes the current folder: type its name or path at `New directory =` and press **Enter**; the prompt `Dir` shows it with `*.*`, and **Enter** again lists it (Cancel goes back to the old list). If the folder is not there, the program asks `Create <folder>? No (Yes)`; **Y** makes it and shows it in the list, as in 5.1. |
 | **8** or **C** Copy | Copies the file (or the marked files) to another name or folder. |
 | **9** or **F** Find | Type a word or phrase; only the files that contain it remain in the list. |
 | **N** Name Search | Type the start of a file name; the highlight jumps there. **F2** does the same. |
@@ -201,7 +203,7 @@ In the 6.2 interface **F5** opens the box **Specify File Manager List**: type th
 | **7** or **P** Print | Prints the file without opening it. | 4 Print |
 | **8** or **T** Print List | Prints the list (also **Shift-F7**). | I Print List |
 | **9** or **I** Create Dir | Makes a new folder. | — |
-| **H** Change Default Dir | Changes the current folder. | 7 Other Directory |
+| **H** Change Default Dir | Changes the current folder; Specify File Manager List then opens with it, and OK lists it. | 7 Other Directory |
 | **U** Current Dir (**F5**) | The box Specify File Manager List again, for another folder. | — |
 | **F** QuickFinder (also **F4**) | Finds the files that contain a word or phrase; see [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates). | K QuickFinder, 9 Find |
 | **E** Search (**F2**) | The box **Search for Filename**: type part of a name; **Search F2** (or Enter) moves the bar to the next file whose name contains it (capitals or not), round past the end; **Backward Search** looks upward. | — |

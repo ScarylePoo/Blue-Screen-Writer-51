@@ -37,7 +37,8 @@ use std::rc::Rc;
 /// How one open document's outline is shown.
 #[derive(Default)]
 pub struct View {
-    /// Outline items below this level are not shown (0 = all levels).
+    /// Outline items below this level are not shown (0 = all levels,
+    /// `NO_ITEMS` = no item at all).
     pub levels: u8,
     /// The body text between the outline items is not shown.
     pub hide_body: bool,
@@ -49,6 +50,9 @@ pub struct View {
     /// binding width): everything is shown again.
     pub refused: bool,
 }
+
+/// `View::levels` of Hide Outline of 6.2: only the body text is shown.
+pub const NO_ITEMS: u8 = 9;
 
 impl View {
     pub fn on(&self) -> bool {
@@ -205,7 +209,7 @@ pub fn takes_room(e: &El) -> bool {
     }
 }
 
-fn is_num(e: &El) -> bool {
+pub(crate) fn is_num(e: &El) -> bool {
     matches!(e, El::Code(Code::ParNum(_)))
 }
 
@@ -236,7 +240,7 @@ fn family_ranges(doc: &Document) -> Vec<(usize, usize)> {
     (0..els.len()).filter(|&k| is_family_mark(&els[k])).filter_map(|k| family_range(doc, k).map(|(s, t)| (para_end(els, s), t))).filter(|(a, b)| a < b).collect()
 }
 
-fn is_end(e: &El) -> bool {
+pub(crate) fn is_end(e: &El) -> bool {
     matches!(e, El::Code(Code::HRt | Code::HPg))
 }
 
@@ -303,8 +307,9 @@ pub fn compute(doc: &Document, levels: u8, hide_body: bool, keep: Option<usize>)
             _ if p.table => false,
             Some(k) => {
                 inside = true;
-                under_hidden = levels > 0 && par_num_level(els, k) > levels;
-                under_hidden
+                // (Hide Outline: every item goes, the body text stays)
+                under_hidden = levels > 0 && levels < NO_ITEMS && par_num_level(els, k) > levels;
+                under_hidden || levels == NO_ITEMS
             }
             None if p.off => false,
             None => inside && (hide_body || under_hidden),
@@ -439,7 +444,7 @@ pub fn handle(wp: &mut Wp, code: u16) -> bool {
 const NO_OUTLINE: &str = "ERROR: No paragraph number found";
 
 /// The numbered paragraph at or before the cursor: its family's range.
-fn family(e: &Editor) -> Option<(usize, usize)> {
+pub(crate) fn family(e: &Editor) -> Option<(usize, usize)> {
     if crate::tables::table_at(&e.doc.els, e.cursor).is_some() {
         return None;
     }
@@ -447,7 +452,7 @@ fn family(e: &Editor) -> Option<(usize, usize)> {
 }
 
 /// Replace the text as one step that can be undone; the cursor goes to `cur`.
-fn put(wp: &mut Wp, els: Vec<El>, cur: usize) {
+pub(crate) fn put(wp: &mut Wp, els: Vec<El>, cur: usize) {
     let e = wp.ed();
     e.block_anchor = None;
     e.set_els(els);
@@ -588,21 +593,33 @@ pub fn show_family(wp: &mut Wp) {
 }
 
 /// The paragraph of the cursor (outside tables): start and end.
-fn cursor_para(e: &Editor) -> Option<(usize, usize)> {
+pub(crate) fn cursor_para(e: &Editor) -> Option<(usize, usize)> {
     let els = &e.doc.els;
     if crate::tables::table_at(els, e.cursor).is_some() {
         return None;
     }
-    let s = els[..e.cursor.min(els.len())].iter().rposition(is_end).map_or(0, |i| i + 1);
-    let t = els[s..].iter().position(is_end).map_or(els.len(), |i| s + i + 1);
-    Some((s, t))
+    let s = para_from(els, e.cursor);
+    Some((s, para_to(els, s)))
+}
+
+/// Where the paragraph of `at` (outside tables) starts: a table in front
+/// of it is none of it.
+pub(crate) fn para_from(els: &[El], at: usize) -> usize {
+    els[..at.min(els.len())].iter().rposition(|e| is_end(e) || *e == El::Code(Code::TblOff)).map_or(0, |i| i + 1)
+}
+
+/// Where the paragraph from `s` on ends: behind its return, or in front
+/// of a table.
+pub(crate) fn para_to(els: &[El], s: usize) -> usize {
+    let stop = els[s..].iter().position(|e| is_end(e) || matches!(e, El::Code(Code::TblDef { .. })));
+    stop.map_or(els.len(), |i| s + i + usize::from(is_end(&els[s + i])))
 }
 
 /// `#`: the paragraph of the cursor becomes an outline item — a number
 /// (its level follows the tabs in front of it) and an indent.
 pub fn to_item(wp: &mut Wp) {
     let e = wp.ed_ref();
-    let Some((s, t)) = cursor_para(e) else { return wp.flash("ERROR: Not in a table") };
+    let Some((s, t)) = cursor_para(e) else { return wp.flash(crate::outline62::IN_TABLE) };
     let els = &e.doc.els;
     if els[s..t].iter().any(is_num) {
         return wp.flash("The paragraph has a number already");
@@ -632,6 +649,10 @@ pub fn to_text(wp: &mut Wp) {
 /// Ctrl-T of 6.2: an outline item becomes body text, any other paragraph
 /// an item with a paragraph number.
 pub fn toggle_item(wp: &mut Wp) {
+    // (6.2: the level of the item before, `outline62`)
+    if crate::dlg::on() {
+        return crate::outline62::toggle(wp);
+    }
     let e = wp.ed_ref();
     let numbered = cursor_para(e).is_some_and(|(s, t)| e.doc.els[s..t].iter().any(is_num));
     if numbered { to_text(wp) } else { to_item(wp) }
@@ -672,6 +693,7 @@ fn set_view(wp: &mut Wp, levels: u8, hide_body: bool) {
     } else {
         match (e.outline.levels, e.outline.hide_body) {
             (0, false) => "The whole outline is shown".to_string(),
+            (NO_ITEMS, b) => format!("The outline items are hidden{}, not deleted (Show Levels, All shows them)", if b { " and the body text" } else { "" }),
             (0, true) => "Body text is hidden, not deleted (the same choice shows it again)".to_string(),
             (l, b) => format!("Levels 1 to {l} shown{}; the rest is hidden, not deleted", if b { ", no body text" } else { "" }),
         }
@@ -682,6 +704,12 @@ fn set_view(wp: &mut Wp, levels: u8, hide_body: bool) {
 pub fn show_levels(wp: &mut Wp, n: u8) {
     let body = wp.ed_ref().outline.hide_body;
     set_view(wp, n.min(8), body);
+}
+
+/// Hide Outline of 6.2: only the body text is shown.
+pub fn hide_items(wp: &mut Wp) {
+    let body = wp.ed_ref().outline.hide_body;
+    set_view(wp, NO_ITEMS, body);
 }
 
 /// Hide Body / Show Body.
@@ -776,6 +804,8 @@ pub fn draw_mark(wp: &Wp, g: &mut Grid, row: usize) {
     }
     let text = match (v.levels, v.hide_body) {
         (0, _) => "Body hidden".to_string(),
+        (NO_ITEMS, false) => "Outline hidden".to_string(),
+        (NO_ITEMS, true) => "Outline, body hidden".to_string(),
         (l, false) => format!("Levels 1-{l}"),
         (l, true) => format!("Levels 1-{l}, body hidden"),
     };
@@ -802,6 +832,12 @@ pub fn edit_mode(wp: &mut Wp) {
     wp.push(Box::new(OutlineEdit));
 }
 
+/// The same for a box that gives way to it.
+pub fn edit_screen(wp: &mut Wp) -> Box<dyn Screen> {
+    wp.ed().block_anchor = None;
+    Box::new(OutlineEdit)
+}
+
 const EDIT_LINE: &str = "Outline Edit: Tab; Ctrl-Up/Dn; - +; 1-8 A B; F7";
 
 impl Screen for OutlineEdit {
@@ -813,6 +849,8 @@ impl Screen for OutlineEdit {
         match i {
             Input::Func(Exit | Cancel | Esc | Enter | CtrlLetter('O')) => return Outcome::Close,
             Input::Func(Other(code)) if *code == KEYS + K_EDIT => return Outcome::Close,
+            // (6.2: the Outline box, Ctrl-F5, over it)
+            Input::Func(Other(crate::keys::K62_OUTLINE)) if crate::dlg::on() => return Outcome::Push(crate::outline62::open_in_edit()),
             Input::Func(Other(code)) if handle(wp, *code) => {}
             Input::Func(Tab | WordRight) => change_level(wp, 1),
             Input::Func(MarRel | WordLeft) => change_level(wp, -1),

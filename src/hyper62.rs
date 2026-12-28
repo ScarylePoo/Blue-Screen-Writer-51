@@ -410,7 +410,7 @@ impl Screen for Menu {
             wp.hit(row, c0, c, HitAction::Input(Input::Char(n)));
             c = g.text(c, row, "; ", st);
         }
-        let c = g.text(c.saturating_sub(2), row, ": 0", st);
+        let c = g.text_answer(c.saturating_sub(2), row, "0", st, wp.strong());
         g.cursor = Some((c - 1, row));
     }
 }

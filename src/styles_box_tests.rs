@@ -312,13 +312,12 @@ fn reveal_codes_names_paragraph_and_character_styles() {
 fn the_outline_style_list_selects_creates_and_finds_again() {
     let d = dir("outline");
     let mut wp = open(true, &d);
-    // Shift-F5, O Outline, 6 Outline Style
-    wp.edit_func(Func::DateOutline, 0);
-    keys(&mut wp, "o");
-    assert!(screen(&wp).contains("6. Outline Style..."), "{}", screen(&wp));
-    keys(&mut wp, "6");
+    // Ctrl-F5 Outline, 3 Outline Style
+    wp.edit_func(Func::Other(crate::keys::K62_OUTLINE), 0);
+    assert!(screen(&wp).contains("3. Outline Style..."), "{}", screen(&wp));
+    keys(&mut wp, "3");
     let s = screen(&wp);
-    for w in ["═ Outline Style List ═", "Bullets      •Outline", "Headings", "Legal", "Numbers", "Outline", "Paragraph", "1.→Select", "2. Create...", "In use at the cursor: Outline"] {
+    for w in ["═ Outline Style List ═", "Bullets      •Outline", "Headings", "Legal", "Numbers", "Outline", "Paragraph", "1.→Select", "2. Create...", "In use at the cursor: Paragraph"] {
         assert!(s.contains(w), "no {w} in\n{s}");
     }
     assert!(!s.contains("Legal 2"));
@@ -332,8 +331,8 @@ fn the_outline_style_list_selects_creates_and_finds_again() {
     // create "Mine": 5 the bullets of the Definition screen
     let end = wp.ed_ref().doc.els.len();
     wp.ed().cursor = end;
-    wp.edit_func(Func::DateOutline, 0);
-    keys(&mut wp, "o6");
+    wp.edit_func(Func::Other(crate::keys::K62_OUTLINE), 0);
+    keys(&mut wp, "3");
     assert!(screen(&wp).contains("In use at the cursor: Legal"), "{}", screen(&wp));
     keys(&mut wp, "2Mine\n");
     assert!(screen(&wp).contains("Outline Style: Mine"), "{}", screen(&wp));

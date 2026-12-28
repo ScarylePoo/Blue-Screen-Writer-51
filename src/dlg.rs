@@ -1457,6 +1457,7 @@ mod tests {
         let before = wp.date_format();
         key(&mut wp, F::DateOutline);
         wp.input(Input::Char('3'));
+        wp.input(Input::Char('e'));
         let g = draw(&wp);
         assert!(text(&g).contains(" OK ") && text(&g).contains(" Cancel "), "{}", text(&g));
         wp.input(Input::Char('9'));
@@ -1465,7 +1466,9 @@ mod tests {
         key(&mut wp, F::Tab);
         assert_eq!(at(&draw(&wp), " Cancel ").bg, SEL.bg);
         key(&mut wp, F::Enter);
-        // (back in the Date box, as in 6.2)
+        // (back in the box Date Formats, then Date, as in 6.2)
+        assert!(wp.has_screens());
+        key(&mut wp, F::Enter);
         assert!(wp.has_screens());
         key(&mut wp, F::Enter);
         assert!(!wp.has_screens());
@@ -1473,6 +1476,7 @@ mod tests {
         // OK takes it
         key(&mut wp, F::DateOutline);
         wp.input(Input::Char('3'));
+        wp.input(Input::Char('e'));
         wp.input(Input::Char('4'));
         key(&mut wp, F::Tab);
         key(&mut wp, F::Enter);

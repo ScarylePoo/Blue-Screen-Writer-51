@@ -236,8 +236,11 @@ impl<'a> Rtf<'a> {
         if list.is_some() {
             (indent, dbl) = (0, false);
         }
-        let li = self.left - self.doc.init.left + indent * 600 + self.par.0 + list.map_or(0, |(l, tab)| if tab { l * 600 } else { (l - 1) * 600 });
-        let ri = self.right - self.doc.init.right + if dbl { indent * 600 } else { 0 } + self.par.1;
+        // (margins changed further down in the text are indents of the
+        // paragraphs, but not of those in the cells of a table)
+        let (ml, mr) = if intbl { (0, 0) } else { (self.left - self.doc.init.left, self.right - self.doc.init.right) };
+        let li = ml + indent * 600 + self.par.0 + list.map_or(0, |(l, tab)| if tab { l * 600 } else { (l - 1) * 600 });
+        let ri = mr + if dbl { indent * 600 } else { 0 } + self.par.1;
         let tw = |w: i32| w as i64 * 1440 / 1200;
         let mut s = format!("\\pard{}{q}\\li{}\\ri{}\\sl{}\\slmult1", if intbl { "\\intbl" } else { "" }, tw(li), tw(ri), 240 * self.spacing / 100);
         if let Some((l, tab)) = list {
@@ -776,6 +779,10 @@ fn list_tables(lists: &[(ParNumDef, [bool; 8])]) -> String {
 
 /// The document as RTF (Unicode-escaped, readable by Word, WordPad, LibreOffice).
 pub fn to_rtf(doc: &Document) -> String {
+    // (margins set at the top of the document: the margins of the page;
+    // a table that fills the margins stands between them)
+    let set_up = crate::docxpage::page_setup(doc);
+    let doc = set_up.as_ref().unwrap_or(doc);
     // counters as the text they show; a file name is a FILENAME field
     let counted = crate::counters::as_text(doc, false);
     let doc = counted.as_ref().unwrap_or(doc);

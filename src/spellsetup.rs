@@ -514,7 +514,7 @@ impl Screen for SupEdit {
                 } else {
                     let row = g.rows - 1;
                     g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
-                    let e = g.text(0, row, &format!("{}: {}", names[*k], vals[*k]), wp.theme.normal);
+                    let e = g.text(0, row, &format!("{}: {}", names[*k], vals[*k]), wp.strong());
                     g.cursor = Some((e.min(g.cols - 1), row));
                 }
             }
@@ -568,7 +568,7 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, head: &str, items: &[String], s
     for r in 0..g.rows {
         g.fill_row(r, 0, g.cols, ' ', st);
     }
-    g.text(0, 0, &format!("{title}: {head}").chars().take(g.cols).collect::<String>(), st);
+    g.text(0, 0, &format!("{title}: {head}").chars().take(g.cols).collect::<String>(), wp.strong());
     let lh = g.rows.saturating_sub(4);
     let top = (sel + 1).saturating_sub(lh);
     for (k, it) in items.iter().enumerate().skip(top).take(lh) {
@@ -579,7 +579,7 @@ fn draw_list(wp: &Wp, g: &mut Grid, title: &str, head: &str, items: &[String], s
     let row = g.rows - 1;
     match ask {
         Some((q, t)) => {
-            let e = g.text(0, row, &format!("{q}{t}"), st);
+            let e = g.text(0, row, &format!("{q}{t}"), wp.strong());
             g.cursor = Some((e.min(g.cols - 1), row));
         }
         None => {

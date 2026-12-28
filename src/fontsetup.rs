@@ -315,7 +315,7 @@ pub fn draw_list_focus(wp: &Wp, g: &mut Grid, title: &str, head: &str, rows: &[S
                     g.text_menu(0, fr - 1, f, st, wp.theme.bold);
                 }
                 let c = g.text_menu(0, fr, &format!("{last}: "), st, wp.theme.bold);
-                let c = g.text(c, fr, "0", st);
+                let c = g.text(c, fr, "0", wp.strong());
                 g.cursor = Some((c - 1, fr));
             }
         }
@@ -657,6 +657,11 @@ mod tests {
     fn select_initial_font_for_all_new_documents() {
         let _ = crate::settings::CONFIG_OVERRIDE.set(std::env::temp_dir().join("bsw51_test_config"));
         let Some(fam) = crate::fonts::families().into_iter().next() else { return };
+        // (the list also names the current font when it is not installed here, in its
+        // place by the alphabet: where Courier New is missing it can be the first)
+        let cur = FontSpec::default_font().name;
+        let there = crate::fonts::families().iter().any(|n| n.eq_ignore_ascii_case(&cur));
+        let fam = if !there && cur.to_lowercase() < fam.to_lowercase() { cur } else { fam };
         for six in [false, true] {
             crate::dlg::set(six);
             let mut wp = Wp::new(80, 25);

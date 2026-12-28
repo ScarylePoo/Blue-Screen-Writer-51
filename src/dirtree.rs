@@ -280,7 +280,7 @@ impl Screen for Tree {
             dlg::inner(g, x + 2, y + 2, lw + 2, vis + 2, "");
         } else {
             g.clear(st);
-            g.text(1, 0, &format!("Directory Tree  {}", here.chars().take(g.cols.saturating_sub(18)).collect::<String>()), st);
+            g.text(1, 0, &format!("Directory Tree  {}", here.chars().take(g.cols.saturating_sub(18)).collect::<String>()), wp.strong());
             g.fill_row(1, 0, g.cols, '─', st);
         }
         // (some lines below the cursor stay in sight: what Right opens)
@@ -340,7 +340,7 @@ impl Screen for Tree {
             wp.hit(by, a, c, HitAction::Input(Input::Char(k)));
             c = g.text(c, by, if k == 'N' { ": " } else { "; " }, st);
         }
-        g.text(c, by, "1", st);
+        g.text(c, by, "1", wp.strong());
         g.cursor = Some((c.min(g.cols - 1), by));
     }
 }

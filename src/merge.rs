@@ -614,6 +614,8 @@ impl Screen for CommandList {
                     None => Outcome::Close,
                 };
             }
+            // (6.2: F7 is Select, measured)
+            Input::Func(Func::Exit) if crate::dlg::on() => return self.input(wp, &Input::Func(Func::Enter)),
             Input::Func(Func::Cancel) | Input::Func(Func::Exit) | Input::Func(Func::Esc) => return Outcome::Close,
             _ => {}
         }
@@ -675,8 +677,8 @@ impl Screen for CommandList {
         let row = g.rows - 1;
         let st = wp.theme.normal;
         g.fill_row(row, 0, g.cols, ' ', st);
-        let c = g.text(0, row, "Select a merge command; Enter to insert: ", st);
-        g.text(c, row, &self.search, st);
+        let c = g.text(0, row, "Select a merge command; Enter to insert: ", wp.strong());
+        g.text(c, row, &self.search, wp.strong());
         g.cursor = Some((c + self.search.chars().count(), row));
     }
 }

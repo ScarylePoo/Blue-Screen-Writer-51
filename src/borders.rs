@@ -946,6 +946,9 @@ pub fn format_losses(p: &std::path::Path, doc: &crate::doc::Document) -> Vec<&'s
     if held(|x| page_code(x).is_none()) {
         v.push("other codes in [Delay]");
     }
+    if doc.opts.merge_kind != 0 {
+        v.push("the merge file kind");
+    }
     v
 }
 

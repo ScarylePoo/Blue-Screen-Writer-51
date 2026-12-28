@@ -306,6 +306,16 @@ The codes are **[Header Sep:0.5"]** and **[Footer Sep:0.3"]**. They hold from th
 
 Headers, footers, footnotes and endnotes are saved as their Word equivalents, and those in Word documents you open appear here as these codes. Odd and even page headers become Word's "different odd and even pages" headers.
 
+What belongs to the page is written for Word and LibreOffice like this:
+
+- **Page numbering** (Shift-F8, 2, 6): Word's page number field, in the header for the positions at the top and in the footer for those at the bottom, on the side you chose; alternating positions use Word's odd and even pages. **^B** in a header or footer is the same field.
+- **Suppress** on the first page of the document, or on a page that begins after a hard page break (Ctrl-Enter): Word's "different first page" for that part of the document, with what is not suppressed.
+- **Center Page** on such a page: that page is a section of its own, centred top to bottom.
+- **Margins** set at the top of the document (left/right, top/bottom) are the margins of the page there, so a table from margin to margin stands where it stands here.
+- Under a header an empty line is written, for the room 5.1 leaves between a header and the text.
+
+**Limits:** Word has nothing for one page in the middle of flowing text. A Suppress or Center Page on a page that begins without a hard page break is kept in the file for this program, but Word and LibreOffice do not see it; neither do they see a page number position that changes further down in the document, or a watermark on a first page whose header is suppressed. ODT and RTF files get the margins, but no page numbering, Suppress or Center Page. This was checked with LibreOffice and against the rules of the format, not with Word.
+
 ## Watermarks
 
 *From WordPerfect 6.*

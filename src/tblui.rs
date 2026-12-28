@@ -151,7 +151,7 @@ pub(super) fn pick_just(wp: &mut Wp, scope: usize, from: Option<(usize, usize)>,
         _ => {}
     }
     if !dec {
-        justify_cells(wp, scope, JUST[k.min(4)]);
+        justify_cells(wp, scope, from, JUST[k.min(4)]);
     }
 }
 

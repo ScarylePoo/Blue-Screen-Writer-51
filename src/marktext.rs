@@ -43,15 +43,22 @@ fn is_end_def(e: &El) -> bool {
 
 /// Printed page number of every element (honouring `[Pg Num:n]`).
 pub fn printed_pages(doc: &Document, lay: &Layout) -> Vec<i64> {
+    pages_of(doc, lay).into_iter().map(|p| p.1).collect()
+}
+
+/// The page of every element: which page of the document it is, and the
+/// number that prints on it.
+type PageNo = (i64, i64);
+fn pages_of(doc: &Document, lay: &Layout) -> Vec<PageNo> {
     let n = doc.els.len();
-    let mut out = vec![1i64; n + 1];
+    let mut out = vec![(1i64, 1i64); n + 1];
     let mut off: i64 = 0;
     for line in &lay.lines {
         for k in line.start..line.end.min(n) {
             if let El::Code(Code::PageNumber(p)) = &doc.els[k] {
                 off = *p as i64 - line.page as i64;
             }
-            out[k] = line.page as i64 + off;
+            out[k] = (line.page as i64, line.page as i64 + off);
         }
     }
     if n > 0 {
@@ -78,8 +85,101 @@ fn text_els(s: &str) -> Vec<El> {
     Document::from_text(s).els
 }
 
-fn pages_str(p: &BTreeSet<i64>) -> String {
-    p.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ")
+/// The page numbers of an entry: three pages or more in a row as `1-3`,
+/// the others one by one (`1, 2`), as in 5.1.  They stand in the order of
+/// the document; only pages that follow each other in it make a row (5.1,
+/// measured, with the numbers starting again: `2, 3, 1, 3, 4`).
+fn pages_str(p: &BTreeSet<PageNo>) -> String {
+    let mut runs: Vec<(i64, i64)> = vec![];
+    let mut before = None;
+    for &(at, x) in p {
+        match runs.last_mut() {
+            Some(r) if before == Some((at - 1, x - 1)) => r.1 = x,
+            _ => runs.push((x, x)),
+        }
+        before = Some((at, x));
+    }
+    let one = |&(a, b): &(i64, i64)| match b - a {
+        0 => a.to_string(),
+        1 => format!("{a}, {b}"),
+        _ => format!("{a}-{b}"),
+    };
+    runs.iter().map(one).collect::<Vec<_>>().join(", ")
+}
+
+// ---- the full form of an authority
+//
+// It is a text with codes (indents, attributes …), kept as a string: the
+// codes that count are characters of their own in it, from the block
+// U+FDD0..U+FDEF that is never text.
+
+const FULL_CODES: [Code; 4] = [Code::Indent, Code::DblIndent, Code::Center, Code::FlushRight];
+const FULL_ATTRS: [Attr; 8] = [Attr::Bold, Attr::Underline, Attr::DblUnderline, Attr::Italic, Attr::SmallCaps, Attr::Superscript, Attr::Subscript, Attr::Shadow];
+const FULL_CODE: u32 = 0xFDD0;
+const FULL_ON: u32 = 0xFDD8;
+const FULL_OFF: u32 = 0xFDE0;
+
+/// A text with codes as the full form of an authority.
+pub fn full_text(els: &[El]) -> String {
+    let sign = |base: u32, k: usize| char::from_u32(base + k as u32);
+    let mut s = String::new();
+    let mut open: Vec<Attr> = vec![];
+    for e in els {
+        match e {
+            El::Ch(c) => s.push(*c),
+            El::Code(Code::HRt | Code::HPg) => s.push('\n'),
+            El::Code(Code::Tab) => s.push('\t'),
+            El::Code(Code::HardSpace) => s.push('\u{a0}'),
+            El::Code(Code::HardHyphen) => s.push('-'),
+            El::Code(Code::AttrOn(a)) => {
+                if let Some(k) = FULL_ATTRS.iter().position(|x| x == a) {
+                    open.push(*a);
+                    s.extend(sign(FULL_ON, k));
+                }
+            }
+            // (the end of an attribute that began in front of the text: nothing)
+            El::Code(Code::AttrOff(a)) => {
+                if let Some(o) = open.iter().rposition(|x| x == a) {
+                    open.remove(o);
+                    s.extend(FULL_ATTRS.iter().position(|x| x == a).and_then(|k| sign(FULL_OFF, k)));
+                }
+            }
+            El::Code(c) => s.extend(FULL_CODES.iter().position(|x| x == c).and_then(|k| sign(FULL_CODE, k))),
+        }
+    }
+    // (an attribute still on ends with the text)
+    s.extend(open.iter().rev().filter_map(|a| FULL_ATTRS.iter().position(|x| x == a).and_then(|k| sign(FULL_OFF, k))));
+    s
+}
+
+/// The full form as text with codes.
+pub fn full_els(s: &str) -> Vec<El> {
+    s.chars()
+        .filter_map(|c| {
+            let u = c as u32;
+            Some(match u {
+                FULL_CODE..=0xFDD7 => El::Code(FULL_CODES.get((u - FULL_CODE) as usize)?.clone()),
+                FULL_ON..=0xFDDF => El::Code(Code::AttrOn(FULL_ATTRS[(u - FULL_ON) as usize])),
+                FULL_OFF..=0xFDE7 => El::Code(Code::AttrOff(FULL_ATTRS[(u - FULL_OFF) as usize])),
+                _ => match c {
+                    '\n' => El::Code(Code::HRt),
+                    '\t' => El::Code(Code::Tab),
+                    c => El::Ch(c),
+                },
+            })
+        })
+        .collect()
+}
+
+/// The full form without its codes (an indent as a space).
+pub fn full_plain(s: &str) -> String {
+    s.chars()
+        .filter_map(|c| match c as u32 {
+            0xFDD0..=0xFDD3 => Some(' '),
+            0xFDD4..=0xFDEF => None,
+            _ => Some(c),
+        })
+        .collect()
 }
 
 /// The page-number part after an entry, by style (0..4).
@@ -116,11 +216,13 @@ struct Collected {
     /// list number → (text, page)
     lists: BTreeMap<u8, Vec<(String, i64)>>,
     /// (heading, subheading, page)
-    index: Vec<(String, String, i64)>,
+    index: Vec<(String, String, PageNo)>,
     /// key (lower-case short form) → (section, full form)
     authorities: HashMap<String, (u8, String)>,
     /// (key, page)
-    toa_refs: Vec<(String, i64)>,
+    toa_refs: Vec<(String, PageNo)>,
+    /// key → the short form as typed
+    toa_short: BTreeMap<String, String>,
     /// target name → element index (a note index if the target is inside a note)
     targets: HashMap<String, usize>,
 }
@@ -137,13 +239,14 @@ fn find_targets(els: &[El], at: Option<usize>, out: &mut HashMap<String, usize>)
     }
 }
 
-fn collect(doc: &Document, pages: &[i64], in_region: &[bool], conc: &[String]) -> Collected {
-    let els = &doc.els;
+/// The marks of a text; `page` (None: skipped) by its element.  Those in
+/// a note count as standing where the note does (as in 5.1).
+fn collect_marks(els: &[El], page: &dyn Fn(usize) -> Option<PageNo>, c: &mut Collected) {
     let n = els.len();
-    let mut c = Collected::default();
     for i in 0..n {
-        if in_region[i] {
-            continue;
+        let Some(pg) = page(i) else { continue };
+        if let El::Code(Code::Note { els: note, .. }) = &els[i] {
+            collect_marks(note, &|_| Some(pg), c);
         }
         let El::Code(Code::Mark(m)) = &els[i] else { continue };
         match m {
@@ -152,22 +255,32 @@ fn collect(doc: &Document, pages: &[i64], in_region: &[bool], conc: &[String]) -
                 let Some(j) = end else { continue };
                 let text = plain_of(&els[i + 1..j]);
                 if *list {
-                    c.lists.entry(*lv).or_default().push((text, pages[i]));
+                    c.lists.entry(*lv).or_default().push((text, pg.1));
                 } else {
-                    c.toc.push((*lv, text, pages[i]));
+                    c.toc.push((*lv, text, pg.1));
                 }
             }
-            Mark::Index { heading, sub } => c.index.push((heading.clone(), sub.clone(), pages[i])),
+            Mark::Index { heading, sub } => c.index.push((heading.clone(), sub.clone(), pg)),
             Mark::ToA { section, short, full } => {
-                let key = if short.trim().is_empty() { full.trim().to_lowercase() } else { short.trim().to_lowercase() };
+                let shown = if short.trim().is_empty() { full_plain(full).trim().to_string() } else { short.trim().to_string() };
+                let key = shown.to_lowercase();
                 if *section > 0 {
-                    c.authorities.entry(key.clone()).or_insert((*section, full.clone()));
+                    // (a full form without text: the short form stands for it)
+                    let full = if full_plain(full).trim().is_empty() { shown.clone() } else { full.clone() };
+                    c.authorities.entry(key.clone()).or_insert((*section, full));
                 }
-                c.toa_refs.push((key, pages[i]));
+                c.toa_short.entry(key.clone()).or_insert(shown);
+                c.toa_refs.push((key, pg));
             }
             _ => {}
         }
     }
+}
+
+fn collect(doc: &Document, pages: &[PageNo], in_region: &[bool], conc: &[String]) -> Collected {
+    let els = &doc.els;
+    let mut c = Collected::default();
+    collect_marks(els, &|i| (!in_region[i]).then(|| pages[i]), &mut c);
     find_targets(els, None, &mut c.targets);
     // concordance phrases: every occurrence in the text is an index entry
     if !conc.is_empty() {
@@ -240,10 +353,10 @@ fn toc_els(levels: u8, wrap_last: bool, styles: &[u8; 5], entries: &[(u8, String
     out
 }
 
-fn index_els(style: u8, entries: &[(String, String, i64)]) -> Vec<El> {
+fn index_els(style: u8, entries: &[(String, String, PageNo)]) -> Vec<El> {
     // heading (lower) → (shown heading, pages, sub (lower) → (shown, pages))
-    type Subs = BTreeMap<String, (String, BTreeSet<i64>)>;
-    let mut h: BTreeMap<String, (String, BTreeSet<i64>, Subs)> = BTreeMap::new();
+    type Subs = BTreeMap<String, (String, BTreeSet<PageNo>)>;
+    let mut h: BTreeMap<String, (String, BTreeSet<PageNo>, Subs)> = BTreeMap::new();
     for (head, sub, pg) in entries {
         if head.trim().is_empty() {
             continue;
@@ -270,13 +383,30 @@ fn index_els(style: u8, entries: &[(String, String, i64)]) -> Vec<El> {
     out
 }
 
-fn toa_els(section: u8, dots: bool, blank: bool, c: &Collected) -> Vec<El> {
-    let mut list: Vec<(&String, &String)> = c.authorities.iter().filter(|(_, (s, _))| *s == section).map(|(k, (_, f))| (k, f)).collect();
-    list.sort_by_key(|(_, f)| f.to_lowercase());
+/// The entries of a table of authorities.  `first`: the first table in the
+/// document, which also shows the short forms no full form belongs to,
+/// with an asterisk (as in 5.1).
+fn toa_els(section: u8, (dots, underline, blank): (bool, bool, bool), first: bool, c: &Collected) -> Vec<El> {
+    let mut list: Vec<(&String, String)> = c.authorities.iter().filter(|(_, (s, _))| *s == section).map(|(k, (_, f))| (k, f.clone())).collect();
+    if first {
+        list.extend(c.toa_short.iter().filter(|(k, s)| !s.is_empty() && !c.authorities.contains_key(*k)).map(|(k, s)| (k, format!("*{s}"))));
+    }
+    list.sort_by_key(|(k, f)| (full_plain(f).trim().to_lowercase(), *k));
     let mut out = vec![];
     for (key, full) in list {
-        let pages: BTreeSet<i64> = c.toa_refs.iter().filter(|(k, _)| k == key).map(|(_, p)| *p).collect();
-        out.extend(text_els(full.trim_end()));
+        let pages: BTreeSet<PageNo> = c.toa_refs.iter().filter(|(k, _)| k == key).map(|(_, p)| *p).collect();
+        let mut text = full_els(&full);
+        // (returns and spaces at its end would part the page numbers from it)
+        while let Some(k) = text.iter().rposition(|e| !matches!(e, El::Code(Code::AttrOff(_)))) {
+            if !matches!(text[k], El::Ch(' ') | El::Code(Code::HRt | Code::Tab)) {
+                break;
+            }
+            text.remove(k);
+        }
+        if !underline {
+            text.retain(|e| !matches!(e, El::Code(Code::AttrOn(Attr::Underline | Attr::DblUnderline) | Code::AttrOff(Attr::Underline | Attr::DblUnderline))));
+        }
+        out.extend(text);
         out.extend(page_part(if dots { 4 } else { 3 }, &pages_str(&pages)));
         out.push(El::Code(Code::HRt));
         if blank {
@@ -357,7 +487,7 @@ fn generate_once(doc: &Document, lay: &Layout, conc: &HashMap<String, Vec<String
         })
         .flatten()
         .collect();
-    let c = collect(doc, &pages, &in_region, &phrases);
+    let c = collect(doc, &pages_of(doc, lay), &in_region, &phrases);
     *stats = GenStats { passes: stats.passes, ..Default::default() };
     let mut out = Vec::with_capacity(n + 64);
     let mut i = 0;
@@ -374,7 +504,10 @@ fn generate_once(doc: &Document, lay: &Layout, conc: &HashMap<String, Vec<String
                     toc_els(1, false, &[*style; 5], &entries)
                 }
                 El::Code(Code::Mark(Mark::DefIndex { style, .. })) => index_els(*style, &c.index),
-                El::Code(Code::Mark(Mark::DefToA { section, dots, blank, .. })) => toa_els(*section, *dots, *blank, &c),
+                El::Code(Code::Mark(Mark::DefToA { section, dots, underline, blank })) => {
+                    let first = !els[..d].iter().any(|e| matches!(e, El::Code(Code::Mark(Mark::DefToA { .. }))));
+                    toa_els(*section, (*dots, *underline, *blank), first, &c)
+                }
                 _ => vec![],
             };
             out.extend(generated);
@@ -498,16 +631,16 @@ pub fn expand_master(els: &[El], load: &dyn Fn(&str) -> Option<Document>) -> (Ve
 }
 
 /// Generate → 4: collapse expanded subdocuments back into `[Subdoc]`
-/// codes; `save` is called with each subdocument's text first.
-pub fn condense_master(els: &[El], save: &mut dyn FnMut(&str, &[El])) -> (Vec<El>, usize) {
+/// codes; `save` is called with each subdocument's text first (false: it
+/// is not in its file, the subdocument stays expanded).
+pub fn condense_master(els: &[El], save: &mut dyn FnMut(&str, &[El]) -> bool) -> (Vec<El>, usize) {
     let mut out = Vec::with_capacity(els.len());
     let mut n = 0;
     let mut i = 0;
     while i < els.len() {
         if let El::Code(Code::Mark(Mark::SubdocStart(f))) = &els[i] {
             let end = (i + 1..els.len()).find(|&j| matches!(&els[j], El::Code(Code::Mark(Mark::SubdocEnd(g))) if g == f));
-            if let Some(j) = end {
-                save(f, &els[i + 1..j]);
+            if let Some(j) = end.filter(|&j| save(f, &els[i + 1..j])) {
                 out.push(El::Code(Code::Mark(Mark::Subdoc(f.clone()))));
                 n += 1;
                 i = j + 1;
@@ -668,9 +801,9 @@ fn block_menu(wp: &mut Wp) {
                         None => None,
                         Some(n) => {
                             // edit the full form (WP: "ToA Full Form" editing screen)
-                            let full_els: Vec<El> = block.iter().filter(|e| e.is_char() || matches!(e, El::Code(Code::HRt | Code::HardSpace | Code::Tab))).cloned().collect();
-                            crate::subedit::open(wp, "ToA Full Form", full_els, false, move |wp, els| {
-                                let full = crate::comments::els_to_text(&els);
+                            // (with its underlining, bold … and indents)
+                            crate::subedit::open(wp, "ToA Full Form", full_els(&full_text(&block)), false, move |wp, els| {
+                                let full = full_text(&els);
                                 wp.push(short_form_prompt(short_default, s, n, full));
                             });
                             None
@@ -878,7 +1011,7 @@ impl Screen for ChoiceScreen {
         }
         let st = wp.theme.normal;
         g.clear(st);
-        g.text(0, 0, &self.title, st);
+        g.text(0, 0, &self.title, wp.strong());
         for (k, it) in self.items.iter().enumerate() {
             let row = 2 + k * self.spacing;
             g.text_key(5, row, k + 1, st, wp.theme.bold);
@@ -886,8 +1019,8 @@ impl Screen for ChoiceScreen {
             wp.hit(row, 5, end, HitAction::Input(Input::Char(char::from_digit((k + 1) as u32 % 10, 10).unwrap_or('0'))));
         }
         let fr = g.rows - 1;
-        let c = g.text(0, fr, "Selection: ", st);
-        g.text(c, fr, "0", st);
+        let c = g.text(0, fr, "Selection: ", wp.strong());
+        g.text(c, fr, "0", wp.strong());
         g.cursor = Some((c, fr));
     }
 }
@@ -941,10 +1074,10 @@ pub(crate) fn edit_full_form(wp: &mut Wp) {
         return;
     };
     let Some(El::Code(Code::Mark(Mark::ToA { full, .. }))) = e.doc.els.get(idx).cloned() else { return };
-    crate::subedit::open(wp, "ToA Full Form", crate::comments::text_to_els(&full), false, move |wp, els| {
+    crate::subedit::open(wp, "ToA Full Form", full_els(&full), false, move |wp, els| {
         let e = wp.ed();
         if let Some(El::Code(Code::Mark(Mark::ToA { full, .. }))) = e.doc.els.get_mut(idx) {
-            *full = crate::comments::els_to_text(&els);
+            *full = full_text(&els);
             e.modified = true;
             e.relayout();
         }
@@ -1019,7 +1152,7 @@ impl Screen for TocDef {
         let st = wp.theme.normal;
         let (levels, wrap, styles) = *self.st.borrow();
         g.clear(st);
-        g.text(0, 0, "Table of Contents Definition", st);
+        g.text(0, 0, "Table of Contents Definition", wp.strong());
         let rows: [(usize, &str, char); 3] = [(2, "~Number of Levels", '1'), (4, "~Display Last Level in", '2'), (7, "~Page Numbering - Level 1", '3')];
         for (row, label, key) in rows {
             g.text_key(5, row, key, st, wp.theme.bold);
@@ -1027,19 +1160,19 @@ impl Screen for TocDef {
             wp.hit(row, 5, end, HitAction::Input(Input::Char(key)));
         }
         g.text(11, 5, "Wrapped Format", st);
-        g.text(44, 2, &levels.to_string(), st);
-        g.text(44, 4, if wrap { "Yes" } else { "No" }, st);
+        g.text(44, 2, &levels.to_string(), wp.strong());
+        g.text(44, 4, if wrap { "Yes" } else { "No" }, wp.strong());
         for l in 0..5usize {
             if l > 0 {
                 g.text(26, 7 + l, &format!("Level {}", l + 1), st);
             }
             if l < levels as usize {
-                g.text(44, 7 + l, STYLE_NAMES[styles[l] as usize % 5], st);
+                g.text(44, 7 + l, STYLE_NAMES[styles[l] as usize % 5], wp.strong());
             }
         }
         let fr = g.rows - 1;
-        let c = g.text(0, fr, "Selection: ", st);
-        g.text(c, fr, "0", st);
+        let c = g.text(0, fr, "Selection: ", wp.strong());
+        g.text(c, fr, "0", wp.strong());
         g.cursor = Some((c, fr));
     }
 }
@@ -1091,17 +1224,17 @@ impl Screen for ToADef {
         let st = wp.theme.normal;
         let (a, b, c) = *self.st.borrow();
         g.clear(st);
-        g.text(0, 0, &format!("Definition for Table of Authorities {}", self.section), st);
+        g.text(0, 0, &format!("Definition for Table of Authorities {}", self.section), wp.strong());
         for (k, (label, v)) in [("~Dot Leaders", a), ("~Underlining Allowed", b), ("~Blank Line Between Authorities", c)].iter().enumerate() {
             let row = 2 + k * 2;
             g.text_key(5, row, k + 1, st, wp.theme.bold);
             let end = g.text_mn(9, row, label, st, wp.theme.bold);
             wp.hit(row, 5, end, HitAction::Input(Input::Char((b'1' + k as u8) as char)));
-            g.text(44, row, if *v { "Yes" } else { "No" }, st);
+            g.text(44, row, if *v { "Yes" } else { "No" }, wp.strong());
         }
         let fr = g.rows - 1;
-        let c = g.text(0, fr, "Selection: ", st);
-        g.text(c, fr, "0", st);
+        let c = g.text(0, fr, "Selection: ", wp.strong());
+        g.text(c, fr, "0", wp.strong());
         g.cursor = Some((c, fr));
     }
 }
@@ -1240,7 +1373,7 @@ pub(crate) fn generate_refs_only(wp: &mut Wp) {
     e.relayout();
     let pages = printed_pages(&e.doc, &e.layout);
     let n = e.doc.els.len();
-    let c = collect(&e.doc, &pages, &vec![false; n], &[]);
+    let c = collect(&e.doc, &pages_of(&e.doc, &e.layout), &vec![false; n], &[]);
     let mut vals = vec![];
     for (i, el) in e.doc.els.iter().enumerate() {
         if let El::Code(Code::Mark(Mark::Ref { name, kind, .. })) = el {
@@ -1347,29 +1480,28 @@ fn run_expand(wp: &mut Wp) {
     }
 }
 
+/// The text `sub` of an expanded subdocument goes back into its file `p`.
+pub(crate) fn save_sub(wp: &Wp, p: &std::path::Path, sub: &[El]) -> std::io::Result<()> {
+    // keep the subdocument's own page setup when it exists
+    let mut d = crate::fileio::load(p).unwrap_or_else(|_| {
+        let mut d = Document::new();
+        d.init = wp.ed_ref().doc.init.clone();
+        d
+    });
+    sub_back(&wp.ed_ref().doc, &mut d, sub.to_vec());
+    crate::fileio::save(p, &d)
+}
+
 fn run_condense(wp: &mut Wp, save: bool) {
-    let els = wp.ed_ref().doc.els.clone();
-    let mut to_save: Vec<(String, Vec<El>)> = vec![];
-    let (out, n) = condense_master(&els, &mut |f, sub| to_save.push((f.to_string(), sub.to_vec())));
     let mut errs = vec![];
-    if save {
-        for (f, sub) in to_save {
-            let p = path_for(wp, &f);
-            // keep the subdocument's own page setup when it exists
-            let mut d = crate::fileio::load(&p).unwrap_or_else(|_| {
-                let mut d = Document::new();
-                d.init = wp.ed_ref().doc.init.clone();
-                d
-            });
-            let master = wp.ed_ref().doc.clone();
-            sub_back(&master, &mut d, sub);
-            if let Err(e) = crate::fileio::save(&p, &d) {
-                errs.push(format!("{f}: {e}"));
-            }
-        }
-    }
+    // (one that cannot be saved stays expanded: its text is nowhere else)
+    let (out, n) = condense_master(&wp.ed_ref().doc.els, &mut |f, sub| {
+        let r = if save { save_sub(wp, &path_for(wp, f), sub) } else { Ok(()) };
+        r.map_err(|e| errs.push(format!("{f}: {e}"))).is_ok()
+    });
     let e = wp.ed();
-    e.doc.els = out;
+    // (one step for Undo)
+    e.set_els(out);
     e.modified = true;
     e.relayout();
     wp.after_edit();
@@ -1588,7 +1720,10 @@ mod tests {
         assert_eq!((n, errs.len()), (1, 0));
         assert!(matches!(exp[2], El::Code(Code::Mark(Mark::SubdocStart(_)))));
         let mut saved = vec![];
-        let (cond, n) = condense_master(&exp, &mut |f, els| saved.push((f.to_string(), els.to_vec())));
+        let (cond, n) = condense_master(&exp, &mut |f, els| {
+            saved.push((f.to_string(), els.to_vec()));
+            true
+        });
         assert_eq!(n, 1);
         assert_eq!(cond, master);
         assert_eq!(saved[0].1, txt("Kapitel eins\n"));

@@ -200,7 +200,7 @@ impl Screen for LineDraw {
         let st = wp.theme.normal;
         g.fill_row(row, 0, g.cols, ' ', st);
         if self.changing {
-            g.text(0, row, "Solid character: ", st);
+            g.text(0, row, "Solid character: ", wp.strong());
             return;
         }
         let star = match self.mode {
@@ -215,6 +215,6 @@ impl Screen for LineDraw {
             Mode::Erase => "5",
             Mode::Move => "6",
         };
-        g.text(c, row, cur, st);
+        g.text(c, row, cur, wp.strong());
     }
 }

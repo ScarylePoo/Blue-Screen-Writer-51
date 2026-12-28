@@ -147,10 +147,10 @@ impl Screen for Revisions {
         let st = wp.theme.normal;
         g.clear(st);
         if self.unsaved {
-            g.text(0, 0, "Documents that were never saved", st);
+            g.text(0, 0, "Documents that were never saved", wp.strong());
             g.text(1, 2, "Date      Time    Words   Beginning", wp.theme.bold);
         } else {
-            g.text(0, 0, &format!("Revisions of {}", if wp.doc_label().is_empty() { "this document".into() } else { wp.doc_label() }), st);
+            g.text(0, 0, &format!("Revisions of {}", if wp.doc_label().is_empty() { "this document".into() } else { wp.doc_label() }), wp.strong());
             g.text(1, 2, "Date      Time    Words   Kind", wp.theme.bold);
         }
         let vis = g.rows.saturating_sub(5);
@@ -167,7 +167,7 @@ impl Screen for Revisions {
         }
         let row = g.rows - 1;
         let c = g.text_menu(0, row, "1 ~Look; 2 ~Retrieve as new document; 3 ~Compare with current; 4 Re~store: ", st, wp.theme.bold);
-        g.text(c, row, "1", st);
+        g.text(c, row, "1", wp.strong());
         g.cursor = Some((c, row));
     }
 }

@@ -1749,6 +1749,8 @@ fn no_command_changes_the_text_behind_a_box() {
     let files = names_in(&cwd);
     let mut bad = vec![];
     for src in generated_commands() {
+        // (each command starts as a fresh program: what an earlier one copied is not there to paste)
+        crate::clipboard::forget();
         let mut w = wp();
         keys(&mut w, "abc def\nghi");
         press(&mut w, Input::Func(Func::Up));

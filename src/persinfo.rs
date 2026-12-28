@@ -211,7 +211,7 @@ impl Screen for Info {
             dlg::frame(g, x, y, w, h, "Personal Information");
         } else {
             g.clear(st);
-            g.text(1, 0, "Personal Information", st);
+            g.text(1, 0, "Personal Information", wp.strong());
         }
         g.text(x + 3, y + 2, "For the templates Letter, Memo and Fax Cover Sheet.", st);
         let fw = w.saturating_sub(26).min(44);

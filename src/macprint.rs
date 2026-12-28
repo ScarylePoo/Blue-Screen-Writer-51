@@ -5,6 +5,7 @@
 
 use crate::doc::Attr;
 use crate::page::{Page, Run};
+use crate::smallcaps::{Form, SHRINK};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, OsString, c_char, c_int, c_void};
 use std::io;
@@ -431,6 +432,9 @@ struct Font {
     ct: Cf,
     /// The family has no bold face: thicken the outlines.
     synth_bold: bool,
+    /// Made from the file of the face `find_face` names (not the Courier
+    /// that stands in when that fails).
+    own_file: bool,
 }
 
 /// A family at a size in points, with bold and italic.
@@ -442,14 +446,14 @@ fn load_font(family: &str, bold: bool, italic: bool, size: f64) -> Option<Font> 
         if let Some(d) = descriptor(face) {
             let matrix = if synth_italic { &slant as *const Transform } else { std::ptr::null() };
             if let Some(ct) = Cf::new(unsafe { CTFontCreateWithFontDescriptor(d.0, size, matrix) }) {
-                return Some(Font { ct, synth_bold: bold && !style.contains("bold") });
+                return Some(Font { ct, synth_bold: bold && !style.contains("bold"), own_file: true });
             }
         }
     }
     let name = cf_string("Courier")?;
     let matrix = if italic { &slant as *const Transform } else { std::ptr::null() };
     let ct = Cf::new(unsafe { CTFontCreateWithName(name.0, size, matrix) })?;
-    Some(Font { ct, synth_bold: bold })
+    Some(Font { ct, synth_bold: bold, own_file: false })
 }
 
 type Fonts = HashMap<(String, bool, bool, u32), Option<Font>>;
@@ -547,31 +551,47 @@ fn draw_run(c: Ctx, page_h: i32, run: &Run, fonts: &mut Fonts) {
     for (&ch, &adv) in run.text.iter().zip(&run.adv) {
         let at = Point { x: x as f64 * PT, y: baseline };
         x += adv;
-        let reduced = small_caps && ch.is_lowercase();
-        let shown = if small_caps { ch.to_uppercase().next().unwrap_or(ch) } else { ch };
-        let points = if reduced { size * 0.8 } else { size };
-        let key = (run.font.clone(), bold, italic, (points * 100.0).round() as u32);
-        let Some(font) = fonts.entry(key).or_insert_with(|| load_font(&run.font, bold, italic, points)) else { continue };
-        line_font.get_or_insert(font.ct.0);
-        if ch.is_whitespace() || ch.is_control() {
-            continue;
+        let mut form = if small_caps { crate::pagerender::small_form(&run.font, bold, italic, ch) } else { Form::Plain };
+        // (the number of a small capital of the font holds only in the
+        // font it was read from)
+        if let Form::Glyph(_) = form {
+            let key = (run.font.clone(), bold, italic, (size * 100.0).round() as u32);
+            let font = fonts.entry(key).or_insert_with(|| load_font(&run.font, bold, italic, size));
+            let same = font.as_ref().filter(|f| f.own_file).and_then(|f| glyph(f.ct.0, ch)) == Some(crate::pagerender::glyph_number(&run.font, bold, italic, ch));
+            if !same {
+                form = crate::smallcaps::form(ch, None, &|_| Some(1.0));
+            }
         }
-        let other;
-        let (ct, g) = match glyph(font.ct.0, shown) {
-            Some(g) => (font.ct.0, g),
-            None => match fallback(font.ct.0, shown) {
-                Some((f, g)) => {
-                    other = f;
-                    (other.0, g)
-                }
-                None => continue,
-            },
+        // (the character, its size and place, its glyph if known)
+        let parts = match form {
+            Form::Plain => vec![(ch, size, at, None)],
+            Form::Glyph(g) => vec![(ch, size, at, Some(g))],
+            Form::Shrunk(v) => v.into_iter().map(|(u, o)| (u, size * SHRINK, Point { x: at.x + o * adv as f64 * PT, y: at.y }, None)).collect(),
         };
-        ink();
-        unsafe {
-            CGContextSetTextDrawingMode(c, if font.synth_bold { FILL_STROKE } else { FILL });
-            CGContextSetLineWidth(c, points * 0.03);
-            CTFontDrawGlyphs(ct, &g, &at, 1, c);
+        for (shown, points, at, known) in parts {
+            let key = (run.font.clone(), bold, italic, (points * 100.0).round() as u32);
+            let Some(font) = fonts.entry(key).or_insert_with(|| load_font(&run.font, bold, italic, points)) else { continue };
+            line_font.get_or_insert(font.ct.0);
+            if ch.is_whitespace() || ch.is_control() {
+                continue;
+            }
+            let other;
+            let (ct, g) = match known.or_else(|| glyph(font.ct.0, shown)) {
+                Some(g) => (font.ct.0, g),
+                None => match fallback(font.ct.0, shown) {
+                    Some((f, g)) => {
+                        other = f;
+                        (other.0, g)
+                    }
+                    None => continue,
+                },
+            };
+            ink();
+            unsafe {
+                CGContextSetTextDrawingMode(c, if font.synth_bold { FILL_STROKE } else { FILL });
+                CGContextSetLineWidth(c, points * 0.03);
+                CTFontDrawGlyphs(ct, &g, &at, 1, c);
+            }
         }
     }
     // underline and strikeout across the whole run

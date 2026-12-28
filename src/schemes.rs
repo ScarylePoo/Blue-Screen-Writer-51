@@ -378,9 +378,9 @@ impl Screen for SchemeList {
         if !dlg::on() {
             let st = wp.theme.normal;
             g.clear(st);
-            g.text(0, 0, "Setup: Color Schemes", st);
-            g.text(2, 2, "Scheme", st);
-            g.text(40, 2, "Kind", st);
+            g.text(0, 0, "Setup: Color Schemes", wp.strong());
+            g.text(2, 2, "Scheme", wp.strong());
+            g.text(40, 2, "Kind", wp.strong());
             let vis = g.rows.saturating_sub(6).max(1);
             let top = if k >= vis { k + 1 - vis } else { 0 };
             for (r, (i, (name, value))) in list.iter().enumerate().skip(top).take(vis).enumerate() {
@@ -401,7 +401,7 @@ impl Screen for SchemeList {
                 let c0 = c;
                 c = g.text_menu(c, fr, &format!("{key} {}", label.trim_end_matches("...")), st, wp.theme.bold);
                 wp.hit(fr, c0, c, HitAction::Input(Input::Char(key.to_ascii_lowercase())));
-                c = g.text(c, fr, if n + 1 < CHOICES.len() { "; " } else { ": 1" }, st);
+                c = if n + 1 < CHOICES.len() { g.text(c, fr, "; ", st) } else { g.text_answer(c, fr, "1", st, wp.strong()) };
             }
             g.cursor = Some((c - 1, fr));
             if let Some(s) = &self.search {

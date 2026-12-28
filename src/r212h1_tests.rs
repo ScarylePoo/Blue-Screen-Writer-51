@@ -48,7 +48,11 @@ pub(super) fn choices(g: &Grid) -> Vec<(usize, usize, char, usize, usize)> {
         // `1 - Label` of a full-screen menu
         for k in 0..v.len().saturating_sub(5) {
             if key(k) && (k == 0 || v[k - 1] == ' ') && (k < 2 || v[k - 2] == ' ') && v[k + 1..k + 4] == [' ', '-', ' '] && v[k + 4] != ' ' {
-                let end = (k + 5..v.len()).find(|&e| v[e] == ' ' && v.get(e + 1).is_none_or(|c| *c == ' ')).unwrap_or(v.len());
+                // (the label ends before two blanks, or before one and a
+                // value: bold to the end, as the key is)
+                let (hi, st) = (g.get(k, r).unwrap().fg, g.get(k + 2, r).unwrap().fg);
+                let value = |e: usize| hi != st && (e + 1..v.len()).take_while(|&c| v[c] != ' ' || v.get(c + 1).is_some_and(|n| *n != ' ')).all(|c| v[c] == ' ' || g.get(c, r).unwrap().fg == hi);
+                let end = (k + 5..v.len()).find(|&e| v[e] == ' ' && (v.get(e + 1).is_none_or(|c| *c == ' ') || value(e))).unwrap_or(v.len());
                 out.push((r, k, v[k], k + 4, end - 1));
             }
         }
@@ -95,6 +99,8 @@ fn faults(wp: &Wp, what: &str, seen: &mut usize, out: &mut Vec<String>) {
             out.push(format!("{what}: `{key} {label}` has {letters} bold letters"));
         }
     }
+    // (the title, the values, the name in front and the answer at the end)
+    crate::r213m_tests::faults(wp, &g, what, out);
 }
 
 pub(super) type Path = Vec<Input>;
@@ -145,6 +151,7 @@ fn walk(colors: &str, path: &Path, lines_only: bool, seen: &mut usize, out: &mut
 
 pub(super) fn audit(colors: &str) {
     let (mut seen, mut out) = (0, Vec::new());
+    crate::r213m_tests::SEEN.set([0; 3]);
     for f in [F::Setup, F::Format, F::DateOutline, F::MergeCodes, F::MarkText, F::ColumnsTable, F::Style, F::Graphics, F::Shell, F::Move, F::TextInOut, F::Footnote, F::Font, F::MergeSort] {
         walk(colors, &vec![Input::Func(f)], true, &mut seen, &mut out);
     }
@@ -169,6 +176,8 @@ pub(super) fn audit(colors: &str) {
     out.sort();
     out.dedup();
     assert!(out.is_empty(), "{colors}, {seen} choices, {} faults:\n{}", out.len(), out.join("\n"));
+    let more = crate::r213m_tests::SEEN.get();
+    assert!(more.iter().all(|n| *n > 100), "titles, answers, values: {more:?}");
     assert!(seen > 500, "only {seen} choices seen");
 }
 

@@ -152,7 +152,7 @@ Press **Shift-F5** (Date/Outline):
 
 Choices 1 to 3 are described in [Formatting](Formatting#date-shift-f5).
 
-*6.2 interface: **Shift-F5** opens the Date box. Outline is **O**, Para Num is **P** and Define is **D** (these letters work there but are not shown; **Ctrl-F5** opens Outline too, and Paragraph Number and Define are under **Tools**, **Outline**); the choices below them have the same numbers as in 5.1. Outline is also under **Tools**, **Outline** on the menu bar.*
+*6.2 interface: outlines have a box of their own, **Ctrl-F5**: see [The Outline box of the 6.2 interface](#the-outline-box-of-the-62-interface). **Shift-F5** opens the Date box; there **O** opens the Outline box, **P** is Para Num and **D** is Define (these letters work but are not shown). Para Num and Define have the same numbers as in 5.1.*
 
 ### 4 Outline
 
@@ -160,7 +160,7 @@ Choices 1 to 3 are described in [Formatting](Formatting#date-shift-f5).
 Outline: 1 On; 2 Off; 3 Move Family; 4 Copy Family; 5 Delete Family
 ```
 
-With the extras on (and in the 6.2 interface) there is a **6** Outline Style: see [Outline styles](#outline-styles).
+With the extras on there is a **6** Outline Style: see [Outline styles](#outline-styles).
 
 **1 On** switches **outline mode** on ([Outline On]); the status line shows *Outline*. In outline mode:
 
@@ -180,6 +180,27 @@ A **family** is a numbered paragraph together with all the paragraphs below it a
 - **5 Delete Family** — deletes it after asking `Delete Outline Family?`.
 
 The numbers are corrected automatically.
+
+### The Outline box of the 6.2 interface
+
+**Ctrl-F5**, or **Tools**, **Outline**, **Outline Options**:
+
+| Choice | What it does |
+|---|---|
+| **1 Begin New Outline** | Pick a style in the list; the first item starts at the cursor. Text before the cursor keeps its line, text behind it becomes the item. The numbers start again at 1 |
+| **2 Insert Outline Level (1-8)** | Type the level: the paragraph becomes an item on it at once. **Enter** takes the level shown |
+| **3 Outline Style** | Pick a style in the list: the whole outline the cursor is in changes to it |
+| **4 Set Paragraph Number** | Type a number (`5`, or `2.3` for level 2) and press **Enter**: the numbering goes on from there |
+| **5 End Outline** | The outline ends at the cursor; what follows is ordinary text |
+| **6 Adjust Levels** | Next Level, Previous Level, Change to Body Text, Change to Outline Level. They change the paragraph at the cursor alone, not the items under it; with Block on, every paragraph in the block |
+| **7 Display Outline Bar** | The Outline Bar on or off |
+| **8 Edit in Outline Mode** | Outline Edit, the same as **Ctrl-O** |
+| **9 Hide/Show** | **-** Hide Family, **+** Show Family, Show Levels (1 to 8 or All), Hide Outline (only the body text stays on the screen), Hide or Show Body Text |
+| **M Move/Copy** | Move, Copy or Cut the family at the cursor, or Paste. After Move and Copy go to the new place and press **Enter**. With Block on it is the block that is moved |
+
+**6**, **9** and **M** open their group in the box, and its entries get numbers. **Esc** closes the whole box. What cannot be used at the cursor is dimmed. The menu **Tools**, **Outline** has the same choices.
+
+In this interface a new item has an indent behind its number. **Enter** at the end of an item starts the next one on the same level; **Enter** in body text starts another paragraph of body text. **Ctrl-T** (when the Ctrl-letter keys work as in 6.2) changes between the two.
 
 ### 5 Para Num
 
@@ -216,11 +237,11 @@ Press **F7** (or Enter) when done. A **[Par Num Def]** code is inserted. This sc
 | Interface | Keys |
 |---|---|
 | 5.1 | **Shift-F5**, **4** Outline, **6** Outline Style (an extra) |
-| 6.2 | **Shift-F5**, **O** Outline, **6** Outline Style; or **Tools**, **Outline**, **Outline Style** |
+| 6.2 | **Ctrl-F5**, **3** Outline Style (or **1** Begin New Outline); or **Tools**, **Outline**, **Outline Style** |
 
 An outline style is a named numbering definition. Use one to switch a whole outline to another numbering in one step, or to keep a numbering of your own under a name. The list (5.1 interface: the screen `Outline Styles`; 6.2 interface: the box `Outline Style List`) holds the predefined ones, marked `*` (6.2 interface: **•**): Bullets, Headings, Legal (1 1.1 1.1.1), Numbers, Outline (I. A. 1. a.) and Paragraph (1. a. i.), and those of the document. The line above the list names the one in effect at the cursor (`In use:`).
 
-1. **1 Select** (or Enter) puts a **[Par Num Def]** code of that style at the cursor.
+1. **1 Select** (or Enter) puts a **[Par Num Def]** code of that style at the cursor. In the 6.2 interface the whole outline the cursor is in changes, from its first item on.
 2. **2 Create** asks for a name (`Outline Style Name:`) and opens the Paragraph Number Definition screen (titled `Outline Style: name`), starting from the numbers in effect at the cursor. Set the numbers and press **F7**: the style is kept in the document's style list as a style of type Outline.
 3. **3 Edit** opens the same screen for a style. Editing a predefined one puts a copy of it into the document.
 4. **4 Delete** takes an outline style of the document away (a predefined one cannot be deleted).
@@ -238,7 +259,7 @@ The codes of each level can be set with paragraph styles named after the outline
 | Interface | Keys |
 |---|---|
 | 5.1 | Outline Edit: **Ctrl-O**, or **Tools**, **Outline**, **Edit Outline** on the menu bar. Outline Bar: **Tools**, **Outline**, **Outline Bar**, or **Shift-F1**, **2** Display, **O** Outline Bar |
-| 6.2 | Outline Edit: **Ctrl-O**, or **Tools**, **Outline**, **Edit Outline**. Outline Bar: **View**, **Outline Bar**. Also **Tools**, **Outline**, **Change to Body Text / Outline Level** (**Ctrl-T** when the Ctrl-letter keys work as in 6.2), the same as **T** and **#** in Outline Edit |
+| 6.2 | Outline Edit: **Ctrl-O**, or **Ctrl-F5**, **8**. Outline Bar: **View**, **Outline Bar**, or **Ctrl-F5**, **7**. Also **Tools**, **Outline**, **Change to Body Text** or **Change to Outline Level** (**Ctrl-T** when the Ctrl-letter keys work as in 6.2), the same as **T** and **#** in Outline Edit |
 
 Outline Edit and the Outline Bar are two ways to rearrange an outline without retyping it: move a section with everything under it, change its level, or show only the headings. They work on any paragraph numbers, in outline mode or not.
 
@@ -269,7 +290,7 @@ Outline Edit and the Outline Bar are two ways to rearrange an outline without re
   #   T   ◄   ►   ▲   ▼   -   +  Show 12345678  All   Hide Body   Edit
 ```
 
-The arrows are level up, level down, move family up, move family down; **-** and **+** are Hide Family and Show Family. A click on a digit shows the outline down to that level. **Edit** starts Outline Edit. Switch the bar on and off with the keys in the table at the top of this section. The menu bar also has **Show Levels**, **Hide/Show Body Text**, **Hide Family** and **Show Family** under **Tools**, **Outline**.
+The arrows are level up, level down, move family up, move family down; **-** and **+** are Hide Family and Show Family. A click on a digit shows the outline down to that level. **Edit** starts Outline Edit. Switch the bar on and off with the keys in the table at the top of this section. The menu bar also has **Show Levels**, **Hide/Show Body Text**, **Hide Family** and **Show Family** under **Tools**, **Outline** (6.2 interface: Show Levels is in the Outline box, **Ctrl-F5**, **9**).
 
 What the words mean here:
 

@@ -62,7 +62,7 @@ impl Help {
         }
         let r = g.rows - 1;
         let c = g.text(0, r, "Selection: ", hi);
-        g.text(c, r, "0", st);
+        g.text(c, r, "0", wp.strong());
         g.text(50, r, "(Press ENTER to exit Help)", st);
         g.cursor = Some((c, r));
     }

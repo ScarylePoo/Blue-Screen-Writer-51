@@ -237,7 +237,7 @@ fn file_menu_as_6_2() {
     keys(&mut wp, "abc");
     wp.input(Input::Func(F::Home));
     wp.input(Input::Func(F::Exit));
-    assert!(!wp.quit && screen(&wp).contains("Save document?"), "{}", screen(&wp));
+    assert!(!wp.quit && screen(&wp).contains("Save (Untitled)?"), "{}", screen(&wp));
 }
 
 /// View: Screen Setup shows Ctrl+F3 and opens the box; Tools: Index,

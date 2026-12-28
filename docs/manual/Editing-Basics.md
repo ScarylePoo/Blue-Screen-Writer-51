@@ -371,6 +371,8 @@ Formatting such as bold and italics is kept when copying between Blue Screen Wri
 
 With the Ctrl-letter keys of 6.2 switched on (**Shift-F1**, **O** Work Like, **C**), **Ctrl-X**, **Ctrl-C** and **Ctrl-V** cut, copy and paste as well; see [Setup](Setup#o-work-like). The menu bar has the same under **Edit** (Move (Cut), Copy, Paste; 6.2 interface: Cut, Copy, Paste).
 
+This **Ctrl-V** and **Edit**, **Paste** take what was copied last, here or in another program. **Ctrl-F4**, **4 Retrieve**, **1 Block** (6.2 interface: the Paste Block button of the Move box, **Ctrl-F4**, **P**) always takes the Block last moved or copied in this program.
+
 ## Changing upper and lower case
 
 1. Mark a Block.
@@ -400,7 +402,7 @@ With the Ctrl-letter keys of 6.2 switched on (Work Like row **C**), Ctrl-V is Pa
 | 5.1 | **Ctrl-V**, **Ctrl-V** (Compose pressed twice) |
 | 6.2 | **Ctrl-V** or **Ctrl-2** (once; **Ctrl-W** with the Ctrl-letter keys of 6.2), or **Font**, **Characters...** |
 
-A table of all WordPerfect characters, set by set, for when you do not know the two keys of a character. After the WordPerfect sets the list goes on with Unicode blocks (not in 6.2): Latin-1 Supplement, Latin Extended-A and -B, Latin Extended Additional (Ṣ, Ṯ and the other letters with dots and lines below), Greek, Cyrillic, Armenian, Hebrew, Arabic, punctuation, currency, arrows, mathematical operators, box drawing, shapes, dingbats, Hiragana, Katakana and more: 31 blocks in all.
+A table of all WordPerfect characters, set by set, for when you do not know the two keys of a character. After the WordPerfect sets the list goes on with Unicode blocks (not in 6.2): Latin-1 Supplement, Latin Extended-A and -B, Latin Extended Additional (Ṣ, Ṯ and the other letters with dots and lines below), the letters of phonetics (IPA Extensions, Phonetic Extensions and their Supplement, Latin Extended-C, -D and -E: small capitals such as ʙ, ᴍ and ꜱ are there), Greek, Cyrillic, Armenian, Hebrew, Arabic, punctuation, currency, arrows, mathematical operators, box drawing, shapes, dingbats, Hiragana, Katakana and more: 37 blocks in all.
 
 1. Press **Ctrl-V**, and at `Key =` press **Ctrl-V** again. The box *Characters* opens (6.2 interface: *WordPerfect Characters*, at once).
 2. Find the character: the arrows move in the table, **PgUp** and **PgDn** change the character set, **1** Set opens the list of the sets. In the list, a line `— Unicode —` divides the thirteen WordPerfect sets from the Unicode blocks; the arrows or a letter choose, **Enter** goes to the table. **2** Number takes a number such as `4,23` or a Unicode number such as `U+1E62` or `U,1E62`. The Number field shows the set and number of the character under the cursor (in a Unicode block: its `U+` number). The bottom line shows the Unicode number of that character.
@@ -430,6 +432,8 @@ The cursor stops just after the text found (searching forward) or at its start (
 - **Lowercase** letters find both lower- and uppercase. **Uppercase** letters find only uppercase.
 - **Codes** can be searched for by pressing their keys at the prompt: **Enter** gives [HRt], **Tab** [Tab], **F6** [BOLD] (press again for [bold]), **F8** [UND], **F4** [→Indent], **Shift-F6** [Center], **Ctrl-Enter** [HPg]. You can also type a code name in brackets, for example `[HRt]`.
 - **Special characters**: press **Ctrl-V** (Compose) at the prompt, as in the document: two characters (`e'` gives é), a set and number (`1,41`), a code (`U+1E62` or `U,1E62`), or **Ctrl-V** again for the table of characters. The character goes into the prompt. This works at `Replace with:` too, so a character can be replaced with another (for example an overstrike with the single Unicode character).
+- **Your own keys** for special characters work there too: a key of your keyboard layout that types a character, a key macro that types one, or (5.1 interface) an Alt-letter macro.
+- **Paste**: **Shift-Ins** puts the text of the clipboard into the prompt (its first line; with no text on the clipboard, that of the block last moved or copied). So you can copy a word from the document (**Ctrl-Ins** with Block on) and search for it. It works at the other one-line prompts too.
 
 ### Options, the list of codes and codes with a value
 
@@ -541,10 +545,12 @@ These are explained on the [Formatting](Formatting) page: **Shift-F6** Center, *
 
 Press **F7** (Exit).
 
-1. `Save document? Yes (No)` — press **Y** to save (you can change the name), **N** not to. When the text was not changed since it was retrieved or saved, the right end of the line says `(Text was not modified)` (in the 6.2 interface the box says `Document has been modified.` when it was).
+1. `Save document? Yes (No)` — press **Y** to save (you can change the name), **N** not to. When the text was not changed since it was retrieved or saved, the right end of the line says `(Text was not modified)`.
 2. Then `Exit Blue Screen Writer 51?` (or, when another document is in use too, `Exit doc 1?` with the number of the document):
    - **Y** closes the program (or this document);
    - **N** clears the screen for a new document and keeps the program open.
+
+*6.2 interface: two boxes, which name the file and have Save As and Cancel too; see [Exit](The-6.2-Interface#exit-f7).*
 
 Even if you leave without saving, the last state is kept in the document's revision history. See [Safety: Undo, Recovery and Revisions](Safety-Undo-Recovery-and-Revisions).
 

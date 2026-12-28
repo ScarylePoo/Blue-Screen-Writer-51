@@ -572,6 +572,8 @@ struct Parser<'a> {
     init: InitialFormat,
     skip_chars: u32,
     font_def: Option<i32>,
+    /// fmodern, fprq: a typewriter font; fswiss, froman: sans serif or not
+    font_kind: (Option<bool>, Option<bool>),
     font_charset: i32,
     font_name: String,
     hf: Vec<El>,
@@ -920,8 +922,18 @@ impl<'a> Parser<'a> {
     fn finish_font(&mut self) {
         if let Some(f) = self.font_def.take() {
             let name = self.font_name.trim().to_string();
+            // (what the file says of the font chooses the substitute for
+            // one that is not installed)
+            let (fixed, sans) = std::mem::take(&mut self.font_kind);
+            if let (Some(fixed), false) = (fixed, name.is_empty()) {
+                crate::fonts::note_pitch(&name, fixed);
+            }
+            if let (Some(sans), false) = (sans, name.is_empty()) {
+                crate::fonts::note_sans(&name, sans);
+            }
             self.fonts.insert(f, (name, charset_cp(self.font_charset)));
         }
+        self.font_kind = (None, None);
         self.font_name.clear();
         self.font_charset = 0;
     }
@@ -1034,6 +1046,11 @@ impl<'a> Parser<'a> {
                     self.font_name.clear();
                 }
                 "fcharset" => self.font_charset = p.unwrap_or(0),
+                "fmodern" => self.font_kind.0 = self.font_kind.0.or(Some(true)),
+                "froman" => self.font_kind.1 = Some(false),
+                "fswiss" => self.font_kind.1 = Some(true),
+                "fprq" if p == Some(1) => self.font_kind.0 = Some(true),
+                "fprq" if p == Some(2) => self.font_kind.0 = Some(false),
                 "u" => {
                     if let Some(c) = char::from_u32(p.unwrap_or(0) as u16 as u32) {
                         self.font_name.push(c);
@@ -1531,6 +1548,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         init,
         skip_chars: 0,
         font_def: None,
+        font_kind: (None, None),
         font_charset: 0,
         font_name: String::new(),
         hf: vec![],

@@ -13,6 +13,9 @@ use crate::dlg;
 use crate::menus::{Edit, Form, Item};
 use std::cell::RefCell;
 
+#[path = "mergebox62.rs"]
+mod boxes;
+
 // ================================================================ file kind
 
 /// What the document is for a merge: 0 not said, 1 form file, 2 data
@@ -46,68 +49,10 @@ fn set_kind(wp: &mut Wp, k: u8) {
 /// then (and from then on) the Merge Codes box of that kind.
 pub fn codes_box(wp: &mut Wp) {
     let b = match kind_of(&wp.ed_ref().doc) {
-        0 => kind_box(),
-        k => box_of(k),
+        0 => boxes::KindBox::new(0, false),
+        k => boxes::CodesBox::new(k),
     };
     wp.push(b);
-}
-
-fn kind_box() -> Box<dyn Screen> {
-    MenuLine::new(&["~Form", "~Data [Text]", "Data [~Table]"], |wp, k| {
-        set_kind(wp, k as u8 + 1);
-        Some(box_of(k as u8 + 1))
-    })
-    .title62("Merge Codes")
-}
-
-fn box_of(kind: u8) -> Box<dyn Screen> {
-    match kind {
-        2 => MenuLine::new(&["End ~Field", "~End Record", "Field ~Names...", "~Display of Merge Codes", "~Merge Codes...", "Change File ~Type..."], |wp, k| match k {
-            0 => pick_command(wp, "END FIELD"),
-            1 => pick_command(wp, "END RECORD"),
-            2 => Some(FieldNames::new(wp, false)),
-            3 => Some(display_menu()),
-            4 => Some(CommandList::new()),
-            _ => Some(kind_box()),
-        })
-        .title62("Merge Codes (Text Data File)")
-        .keys62("1234  ")
-        .func_pick(Func::MergeCodes, 4),
-        3 => MenuLine::new(
-            &["~Create a Table with Field Names...", "Add a Row (~above)", "Add a Row (~below)", "Delete a ~Row", "Add a Column (~left)", "Add a Column (r~ight)", "Delete a Col~umn", "~Display of Merge Codes", "~Merge Codes...", "Change File ~Type..."],
-            |wp, k| {
-                match k {
-                    0 => return Some(FieldNames::new(wp, true)),
-                    1 => crate::tables::insert_rows_at(wp, 1, false),
-                    2 => crate::tables::insert_rows_at(wp, 1, true),
-                    3 => crate::tables::delete_rows(wp, 1),
-                    4 => crate::tables::insert_cols_at(wp, 1, false),
-                    5 => crate::tables::insert_cols_at(wp, 1, true),
-                    6 => crate::tables::delete_cols(wp, 1),
-                    7 => return Some(display_menu()),
-                    8 => return Some(CommandList::new()),
-                    _ => return Some(kind_box()),
-                }
-                None
-            },
-        )
-        .title62("Merge Codes (Table Data File)")
-        .keys62("12345678  ")
-        .func_pick(Func::MergeCodes, 8),
-        _ => MenuLine::new(&["~Field", "~Keyboard", "~Page Off", "~Comment", "~Variable", "~Display of Merge Codes", "~Merge Codes...", "Change File ~Type..."], |wp, k| match k {
-            0 => pick_command(wp, "FIELD"),
-            1 => pick_command(wp, "INPUT"),
-            2 => pick_command(wp, "PAGE OFF"),
-            3 => pick_command(wp, "COMMENT"),
-            4 => pick_command(wp, "VARIABLE"),
-            5 => Some(display_menu()),
-            6 => Some(CommandList::new()),
-            _ => Some(kind_box()),
-        })
-        .title62("Merge Codes (Form File)")
-        .keys62("123456  ")
-        .func_pick(Func::MergeCodes, 6),
-    }
 }
 
 /// Display of Merge Codes: full, as markers, hidden.
@@ -271,7 +216,7 @@ impl Screen for FieldNames {
                     return Outcome::Close;
                 }
                 self.accept(wp);
-                return Outcome::Close;
+                return Outcome::CloseAll;
             }
         }
         match i {
@@ -290,7 +235,8 @@ impl Screen for FieldNames {
             Input::Func(Func::Enter) if !self.input.trim().is_empty() => self.take_input(),
             Input::Func(Func::Enter | Func::Exit) => {
                 self.accept(wp);
-                return Outcome::Close;
+                // (6.2: the Merge Codes box under it goes, too, whatever was typed; measured)
+                return if dlg::on() { Outcome::CloseAll } else { Outcome::Close };
             }
             Input::Func(Func::Cancel | Func::Esc) => return Outcome::Close,
             _ => {}
@@ -1149,7 +1095,7 @@ fn finish(wp: &mut Wp, mut job: Job) {
         d
     };
     for p in prints {
-        print_doc(wp, &doc_of(p, &job.shell));
+        print_doc(wp, &doc_of(p, &job.shell), "the merged document");
     }
     let d = doc_of(out, &job.shell);
     let n = job.records;
@@ -1187,7 +1133,7 @@ fn finish(wp: &mut Wp, mut job: Job) {
             }
         }
         2 => {
-            print_doc(wp, &d);
+            print_doc(wp, &d, "the merged document");
         }
         _ => {
             let p = wp.resolve_path(&job.file);
@@ -1205,11 +1151,11 @@ fn finish(wp: &mut Wp, mut job: Job) {
 
 /// A merged document to the printer.  Nothing is printed in a headless
 /// run or a test: the status line says what would have been.
-fn print_doc(wp: &mut Wp, d: &Document) {
+fn print_doc(wp: &mut Wp, d: &Document, what: &str) {
     if crate::print::dry_run() {
         PRINTED.with(|p| p.borrow_mut().push(d.plain_text(0, d.len())));
         let pages = 1 + d.els.iter().filter(|e| matches!(e, El::Code(Code::HPg))).count();
-        wp.flash(&format!("* Not printed (headless run): the merged document, {pages} page(s), for {} *", wp.printer_name()));
+        wp.flash(&format!("* Not printed (headless run): {what}, {pages} page(s), for {} *", wp.printer_name()));
         return;
     }
     let tmp = std::env::temp_dir().join(format!("bsw51-merge-{}.bsw", std::process::id()));
@@ -1767,12 +1713,12 @@ mod tests {
         let mut wp = new_wp(true, true);
         f(&mut wp, Func::MergeCodes);
         let s = screen(&wp);
-        for want in ["Merge Codes", "1. Form", "2. Data [Text]", "3. Data [Table]"] {
+        for want in ["Merge Codes", "1. (■) Form", "2. ( ) Data [Text]", "3. ( ) Data [Table]"] {
             assert!(s.contains(want), "no {want} in\n{s}");
         }
         keys(&mut wp, "1");
         let s = screen(&wp);
-        for want in ["Merge Codes (Form File)", "1. Field", "2. Keyboard", "3. Page Off", "4. Comment", "5. Variable", "6. Display of Merge Codes", "M. Merge Codes...", "T. Change File Type..."] {
+        for want in ["Merge Codes (Form File)", "1. Field", "2. Keyboard", "3. Page Off", "4. Comment", "5. Variable", "6. Display of Merge Codes", "( ) Show Codes as Icons", "Merge Codes... Shft+F9", "Change File Type..."] {
             assert!(s.contains(want), "no {want} in\n{s}");
         }
         // each number does what it names
@@ -1796,7 +1742,7 @@ mod tests {
         f(&mut wp, Func::MergeCodes);
         keys(&mut wp, "6");
         let s = screen(&wp);
-        for want in ["Display of Merge Codes", "1. Show Full Codes", "2. Show Codes as Icons", "3. Hide Codes"] {
+        for want in ["Display of Merge Codes", "1. (■) Show Full Codes", "2. ( ) Show Codes as Icons", "3. ( ) Hide Codes"] {
             assert!(s.contains(want), "no {want} in\n{s}");
         }
         keys(&mut wp, "3");
@@ -1807,6 +1753,8 @@ mod tests {
         // T: another kind of file
         f(&mut wp, Func::MergeCodes);
         keys(&mut wp, "t2");
+        assert!(!wp.has_screens(), "the choice ends the boxes: {}", screen(&wp));
+        f(&mut wp, Func::MergeCodes);
         let s = screen(&wp);
         for want in ["Merge Codes (Text Data File)", "1. End Field", "2. End Record", "3. Field Names...", "4. Display of Merge Codes"] {
             assert!(s.contains(want), "no {want} in\n{s}");
@@ -1985,7 +1933,10 @@ mod tests {
         f(&mut wp, Func::Tab);
         assert_eq!(bg(&wp, " Cancel "), dlg::SEL.bg, "{}", screen(&wp));
         f(&mut wp, Func::Enter);
-        assert!(!wp.has_screens() && wp.ed_ref().doc.els.is_empty());
+        // (back in the box it was opened from)
+        assert!(screen(&wp).contains("Merge Codes (Text Data File)") && wp.ed_ref().doc.els.is_empty());
+        f(&mut wp, Func::Cancel);
+        assert!(!wp.has_screens());
         // Shift-Tab back to the name, typing goes on; Tab: OK writes them
         // (the document is a text data file now: 3 Field Names)
         f(&mut wp, Func::MergeCodes);

@@ -275,7 +275,7 @@ fn menu_boxes_have_the_numbers_of_6_2() {
     // (Split Screen: View, Split Window; Window, Split Screen — not in 6.2's Window box)
     shows(F::Move, "", &["Move", "1. ( ) Sentence", "2. ( ) Paragraph", "3. ( ) Page"]);
     shows(F::TextInOut, "", &["Text In/Out", "3. Save As"]);
-    shows(F::MergeCodes, "", &["Merge Codes", "1. Form", "2. Data [Text]", "3. Data [Table]"]);
+    shows(F::MergeCodes, "", &["Merge Codes", "1. (■) Form", "2. ( ) Data [Text]", "3. ( ) Data [Table]"]);
     shows(F::MergeCodes, "1", &["Merge Codes (Form File)", "1. Field"]);
     shows(F::Print, "", &["═ Print ═", "1. (■) Full Document", "2. ( ) Page", "3. ( ) Document on Disk...", "4. ( ) Multiple Pages...", "6. Control Printer...", "7. Print Preview...", "8. Initialize Printer", "Number of Copies:"]);
     shows(F::Print, "4", &["Page(s)"]);
@@ -491,7 +491,7 @@ fn the_ctrl_letter_keys_of_6_2() {
         ctrl(&mut wp, 'T');
         assert!(codes(&wp).contains("[Par Num:Auto]"), "{}", codes(&wp));
         ctrl(&mut wp, 'T');
-        assert!(!codes(&wp).contains("[Par Num"), "{}", codes(&wp));
+        assert!(!codes(&wp).contains("[Par Num:"), "{}", codes(&wp));
         ctrl(&mut wp, 'P');
         assert!(has(&wp, |c| matches!(c, Code::Fmt(Fmt::InsertPgNum(_)))), "{}", codes(&wp));
         // Cut, Copy and Paste: the Block; nothing waits for Enter

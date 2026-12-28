@@ -118,6 +118,13 @@ impl DirPrompt {
 
     /// The prompt as the box Specify File Manager List.
     pub(super) fn draw62(&self, wp: &Wp, g: &mut Grid) {
+        // (asked from the File Manager: that stays under the box)
+        if let Some(b) = &self.back {
+            let before = g.cells.clone();
+            b.draw62(wp, g);
+            dlg::make_inactive(g, &before);
+            wp.hits.borrow_mut().clear();
+        }
         let home = wp.home_dir().is_some();
         let (title, label) = match (self.change_default, home) {
             (true, true) => ("Change Home Directory", "New Directory:"),
@@ -237,7 +244,7 @@ impl FileList {
                 }
                 '9' | 'i' => Err(self.create_dir()),
                 // (the box Change Default Directory over the list)
-                'h' => Err(Outcome::Push(crate::chdir62::open(wp))),
+                'h' => Err(Outcome::Push(crate::chdir62::open_over_list(wp, self))),
                 'u' => Err(self.current_dir()),
                 'f' => ch('k'),
                 'e' => Err(self.find_name(false)),

@@ -360,7 +360,8 @@ pub const CMDS: &[(&str, H)] = &[
         ok()
     }),
     ("OutlineBeginNewDlg", |wp, _| {
-        let s = crate::styles_ui::outline_list(wp);
+        let take = if crate::dlg::on() { crate::styles_ui::Take::Begin } else { crate::styles_ui::Take::Cursor };
+        let s = crate::styles_ui::outline_list_for(wp, take);
         wp.push(s);
         ok()
     }),

@@ -45,9 +45,11 @@ impl KeepBlock {
         match out {
             Outcome::Close | Outcome::CloseAll => {
                 let e = wp.ed();
+                e.cell_block = None;
                 if e.doc.els == self.els && e.block_anchor.is_none() && self.pending.get().is_none() {
                     e.block_anchor = Some(self.anchor.min(e.doc.els.len()));
                     self.parked.set(Some(self.from));
+                    e.cell_block = Some(self.from);
                 }
                 out
             }
@@ -122,6 +124,24 @@ impl TableEdit {
         let anchor = wp.ed_ref().block_anchor;
         let from = self.take_block(wp);
         let b = f(wp, from);
+        self.keep_open(wp, b, from, anchor)
+    }
+
+    /// `f`, a key of Table Edit: a menu it opens with Block on leaves the
+    /// block on when nothing was chosen (as 5.1 and 6.2 do).
+    pub(super) fn keep_block(&mut self, wp: &mut Wp, f: impl FnOnce(&mut Self, &mut Wp) -> Outcome) -> Outcome {
+        let (from, anchor) = (self.block, wp.ed_ref().block_anchor);
+        match f(self, wp) {
+            Outcome::Push(b) if from.is_some() => {
+                self.take_block(wp);
+                self.keep_open(wp, b, from, anchor)
+            }
+            out => out,
+        }
+    }
+
+    fn keep_open(&mut self, wp: &mut Wp, b: Box<dyn Screen>, from: Option<(usize, usize)>, anchor: Option<usize>) -> Outcome {
+        wp.ed().cell_block = from;
         match (from, anchor) {
             (Some(from), Some(anchor)) => Outcome::Push(Box::new(KeepBlock { inner: b, els: wp.ed_ref().doc.els.clone(), anchor, from, parked: self.parked.clone(), pending: self.pending.clone() })),
             _ => Outcome::Push(b),
@@ -137,9 +157,9 @@ impl TableEdit {
             '4' | 't' => self.open(wp, |_, _| table_format()),
             '5' | 'f' => self.open(wp, |_, _| formula_box()),
             '6' | 'l' => self.open(wp, |_, from| tblbox::lines_box(from)),
-            '7' | 'j' => self.input51(wp, &Input::Char('7')),
-            '8' | 's' => self.input51(wp, &Input::Char('8')),
-            'i' => self.input51(wp, &Input::Func(Func::Typeover)),
+            '7' | 'j' => self.keep_block(wp, |s, wp| s.input51(wp, &Input::Char('7'))),
+            '8' | 's' => self.keep_block(wp, |s, wp| s.input51(wp, &Input::Char('8'))),
+            'i' => self.keep_block(wp, |s, wp| s.input51(wp, &Input::Func(Func::Typeover))),
             'd' => self.open(wp, |_, from| tblbox::delete_box(from)),
             'm' => {
                 self.pending.set(None);
@@ -148,18 +168,25 @@ impl TableEdit {
             }
             // Calc, AutoFill, Names: 5.1 has them under 5 Math
             'a' | 'u' | 'n' => {
-                let from = if ch == 'a' { None } else { self.take_block(wp) };
-                let k = match ch {
-                    'a' => 0,
-                    'u' => 8,
-                    _ => 7,
-                };
-                match crate::math::table_math_pick(wp, k, from) {
-                    Some(s) => Outcome::Push(s),
-                    None => Outcome::Keep,
+                if ch != 'a' && self.block.is_some() {
+                    return self.keep_block(wp, |s, wp| s.math_box(wp, ch));
                 }
+                self.math_box(wp, ch)
             }
             _ => Outcome::Keep,
+        }
+    }
+
+    fn math_box(&mut self, wp: &mut Wp, ch: char) -> Outcome {
+        let from = if ch == 'a' { None } else { self.take_block(wp) };
+        let k = match ch {
+            'a' => 0,
+            'u' => 8,
+            _ => 7,
+        };
+        match crate::math::table_math_pick(wp, k, from) {
+            Some(s) => Outcome::Push(s),
+            None => Outcome::Keep,
         }
     }
 
@@ -221,6 +248,127 @@ struct Insert62 {
 }
 
 const INSERT_OK: usize = 5;
+
+/// The Split Cell box of 6.2: Columns or Rows, How Many (offered: as many
+/// as the cell has, at least two).
+struct Split62 {
+    /// the columns and rows of the cell; `None` once a number was typed
+    have: Option<(usize, usize)>,
+    rows: bool,
+    count: String,
+    typing: bool,
+    /// the number before How Many was typed over
+    was: String,
+    /// the places: the three items, OK, Cancel
+    focus: dlg::Focus,
+}
+
+const SPLIT_OK: usize = 3;
+
+pub(super) fn split_box(wp: &mut Wp) -> Box<dyn Screen> {
+    let mut b = Split62 { have: Some(tblcells::span(wp)), rows: false, count: String::new(), typing: false, was: String::new(), focus: dlg::Focus::new(SPLIT_OK) };
+    b.choose(false);
+    Box::new(b)
+}
+
+impl Split62 {
+    fn choose(&mut self, rows: bool) {
+        self.rows = rows;
+        if let Some((cs, rs)) = self.have {
+            self.count = (if rows { rs } else { cs }).max(2).to_string();
+        }
+    }
+    /// The focus came to a place: on How Many the typing starts.
+    fn land(&mut self) {
+        if self.focus.at == 2 {
+            self.typing = true;
+            self.was = std::mem::take(&mut self.count);
+        }
+    }
+}
+
+impl Screen for Split62 {
+    fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        const PLACES: usize = SPLIT_OK + 2;
+        if self.typing {
+            match i {
+                Input::Char(c) if c.is_ascii_digit() && self.count.len() < 3 => self.count.push(*c),
+                Input::Func(Func::Backspace) => {
+                    self.count.pop();
+                }
+                Input::Func(Func::Enter | Func::Exit | Func::Tab | Func::MarRel | Func::Up | Func::Down | Func::Cancel | Func::Esc) => {
+                    self.typing = false;
+                    if matches!(i, Input::Func(Func::Cancel | Func::Esc)) || self.count.parse::<usize>().map_or(true, |n| n == 0) {
+                        self.count = std::mem::take(&mut self.was);
+                    } else {
+                        self.have = None;
+                    }
+                    if matches!(i, Input::Func(Func::Enter)) {
+                        self.focus.at = SPLIT_OK;
+                    } else if !matches!(i, Input::Func(Func::Exit | Func::Cancel | Func::Esc)) && self.focus.key(i, PLACES) {
+                        self.land();
+                    }
+                }
+                _ => {}
+            }
+            return Outcome::Keep;
+        }
+        if self.focus.key(i, PLACES) {
+            self.land();
+            return Outcome::Keep;
+        }
+        match (i, self.focus.at) {
+            (Input::Func(Func::Enter) | Input::Char(' '), k @ 0..=2) => return self.input(wp, &Input::Char(char::from(b'1' + k as u8))),
+            (Input::Func(Func::Enter) | Input::Char(' '), 4) => return Outcome::Close,
+            _ => {}
+        }
+        match i {
+            Input::Char(c) => match c.to_ascii_lowercase() {
+                '1' | 'c' => self.choose(false),
+                '2' | 'r' => self.choose(true),
+                '3' | 'h' => {
+                    self.focus.at = 2;
+                    self.land();
+                }
+                _ => {}
+            },
+            Input::Func(Func::Enter | Func::Exit) => {
+                split_cell(wp, self.rows, self.count.parse().unwrap_or(1));
+                wp.after_edit();
+                return Outcome::Close;
+            }
+            Input::Func(Func::Cancel | Func::Esc) => return Outcome::Close,
+            _ => {}
+        }
+        Outcome::Keep
+    }
+
+    fn draw(&self, wp: &Wp, g: &mut Grid) {
+        let (w, h) = (27.min(g.cols), 9.min(g.rows));
+        let (x, y) = dlg::place(g, w, h);
+        dlg::frame(g, x, y, w, h, "Split Cell");
+        let mark = |on: bool| if on { "(•)" } else { "( )" };
+        for (k, (row, label, on)) in [(y + 2, "~Columns", !self.rows), (y + 3, "~Rows", self.rows)].into_iter().enumerate() {
+            dlg::choice(wp, g, x + 2, row, char::from(b'1' + k as u8), &format!("{} {label}", mark(on)), false);
+            if self.focus.is(k) {
+                dlg::label(g, x + 9, row, label, true);
+            }
+        }
+        let c = dlg::choice(wp, g, x + 2, y + 5, '3', "~How Many?", false);
+        if self.focus.is(2) {
+            dlg::label(g, x + 5, y + 5, "~How Many?", true);
+        }
+        let e = g.text(c + 4, y + 5, &self.count, dlg::BOX);
+        g.text(c + 9, y + 5, "▲▼", dlg::BOX);
+        let b = dlg::ok_cancel(wp, g, x, w, y + h - 2, self.focus.is(SPLIT_OK), self.focus.is(SPLIT_OK + 1), Input::Func(Func::Exit)) + 8;
+        g.cursor = match self.focus.at {
+            _ if self.typing => Some((e, y + 5)),
+            k @ 0..=2 => Some((x + 5, [y + 2, y + 3, y + 5][k])),
+            SPLIT_OK => Some((x + w - 19, y + h - 2)),
+            _ => Some((b + 3, y + h - 2)),
+        };
+    }
+}
 
 pub(crate) fn insert_box() -> Box<dyn Screen> {
     Box::new(Insert62 { rows: false, count: "1".into(), after: false, typing: false, was: "1".into(), focus: dlg::Focus::new(INSERT_OK) })
@@ -343,7 +491,7 @@ pub(super) fn keep_clear(wp: &mut Wp) {
     e.ensure_layout();
     let lay = &e.layout;
     let li = lay.line_of(e.cursor);
-    let Some(d) = lay.line_vrow.get(li).and_then(|v| lay.vrow_drow.get(*v)).copied() else { return };
+    let Some(d) = (li < lay.lines.len()).then(|| lay.drow_of_line(li)) else { return };
     let free = rows.saturating_sub(FRAME - 1).max(1);
     if d >= e.top_row + free {
         e.top_row = d + 1 - free;
@@ -392,7 +540,7 @@ pub(crate) fn hold_view(wp: &mut Wp) {
     let Some(x0) = lay.tables.get(ti).and_then(|g| g.x.first()).copied() else { return };
     let d0 = lay.drows.iter().position(|d| matches!(d, DRow::V(v) if matches!(lay.vrows.get(*v), Some(VRow::Border { table, kind: BorderKind::Top, .. }) if *table == ti)));
     let li = lay.line_of(e.cursor);
-    let Some(d) = lay.line_vrow.get(li).and_then(|v| lay.vrow_drow.get(*v)).copied() else { return };
+    let Some(d) = (li < lay.lines.len()).then(|| lay.drow_of_line(li)) else { return };
     let caret = lay.lines.get(li).map_or(0, |l| l.caret_of(e.cursor).0);
     let first = d0.map_or(d, |d0| d0.saturating_sub(lead));
     let mut top = if entering { first } else { e.top_row.max(first.min(d)) };
@@ -454,8 +602,8 @@ fn letters_and_numbers(wp: &Wp, g: &mut Grid, t: &Table, below: usize) {
             g.fill_row(row, 0, g.cols, ' ', st);
             continue;
         }
-        let Some(DRow::V(v)) = lay.drows.get(e.top_row + row - top) else { continue };
-        match lay.vrows.get(*v) {
+        let Some(v) = lay.vrow_at(e.top_row + row - top) else { continue };
+        match lay.vrows.get(v) {
             Some(VRow::Border { table, kind, row: tr }) if *table == ti => {
                 past = *kind == BorderKind::Bottom;
                 first.get_or_insert((row, *kind == BorderKind::Top));
@@ -926,11 +1074,14 @@ mod tests {
         f(&mut wp, Func::Right);
         keys(&mut wp, "7y");
         assert!(codes(&wp).contains("[Join:2x1]"));
+        // (Split Cell: Columns, 2; Enter is OK)
         keys(&mut wp, "s");
+        f(&mut wp, Func::Enter);
         assert!(!codes(&wp).contains("[Join:"));
         f(&mut wp, Func::Block);
         f(&mut wp, Func::Right);
         keys(&mut wp, "jy8");
+        f(&mut wp, Func::Enter);
         assert!(!codes(&wp).contains("[Join:"));
         crate::dlg::set(false);
     }

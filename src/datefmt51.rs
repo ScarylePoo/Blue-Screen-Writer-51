@@ -76,7 +76,7 @@ impl Screen for DateFormat {
         let st = wp.theme.normal;
         let hi = wp.theme.block;
         g.clear(st);
-        g.text(0, 0, "Date Format", st);
+        g.text(0, 0, "Date Format", wp.strong());
         g.text(5, 2, "Character", hi);
         g.text(17, 2, "Meaning", hi);
         let mut row = 3;

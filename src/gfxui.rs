@@ -79,7 +79,7 @@ impl Ask {
         let row = g.rows - 1;
         let st = wp.theme.normal;
         g.fill_row(row, 0, g.cols, ' ', st);
-        let mut c = g.text(0, row, &self.prompt, st);
+        let mut c = g.text(0, row, &self.prompt, wp.strong());
         match &self.k {
             AskK::Choice(items) => {
                 let opts: Vec<&str> = items.iter().map(String::as_str).collect();
@@ -93,12 +93,12 @@ impl Ask {
                     }
                 }
                 c = g.text(c, row, ": ", st);
-                g.text(c, row, "0", st);
+                g.text(c, row, "0", wp.strong());
                 g.cursor = Some((c, row));
             }
             AskK::Field(buf, _) => {
                 let s: String = buf.iter().collect();
-                let e = g.text(c, row, &s, st);
+                let e = g.text(c, row, &s, wp.strong());
                 g.cursor = Some((e.min(g.cols - 1), row));
             }
         }
@@ -114,7 +114,11 @@ fn item_row(wp: &Wp, g: &mut Grid, row: usize, key: char, label: &str, val: &str
     g.text_key(5, row, key, st, wp.theme.bold);
     let end = g.text_mn(9, row, label, st, wp.theme.bold);
     wp.hit(row, 5, end.max(vcol + val.chars().count()), HitAction::Input(Input::Char(key)));
-    g.text(vcol, row, val, st);
+    if label.contains("Number Style") {
+        g.text_codes(vcol, row, val, st, wp.strong());
+    } else {
+        g.text(vcol, row, val, wp.strong());
+    }
 }
 
 // ------------------------------------------------------------ Alt-F9
@@ -610,7 +614,7 @@ impl Screen for DefScreen {
         g.clear(st);
         let shown = self.gbox();
         let b = &shown;
-        g.text(0, 0, &format!("Definition: {}", if crate::dlg::extras() { crate::gboxui::style_shown(b) } else { b.kind.name().to_string() }), st);
+        g.text(0, 0, &format!("Definition: {}", if crate::dlg::extras() { crate::gboxui::style_shown(b) } else { b.kind.name().to_string() }), wp.strong());
         let anchor = match b.anchor {
             Anchor::Para => "Paragraph",
             Anchor::Page => "Page",
@@ -679,14 +683,14 @@ impl Screen for DefScreen {
                 g.text_key(col, row, *key, st, wp.theme.bold);
                 let end = g.text_mn(col + 4, row, label, st, wp.theme.bold);
                 let v: String = val.chars().take((if k % 2 == 0 { 41usize } else { g.cols }).saturating_sub(end + 2)).collect();
-                let e2 = g.text(end + 2, row, &v, st);
+                let e2 = g.text(end + 2, row, &v, wp.strong());
                 wp.hit(row, col, e2.max(end), HitAction::Input(Input::Char(*key)));
             }
         }
         match &self.ask {
             Some(a) => a.draw(wp, g),
             None => {
-                let c = g.text(0, g.rows - 1, "Selection: 0", st);
+                let c = g.text(0, g.rows - 1, "Selection: 0", wp.strong());
                 g.cursor = Some((c - 1, g.rows - 1));
             }
         }
@@ -806,7 +810,7 @@ impl Screen for OptScreen {
         let st = wp.theme.normal;
         g.clear(st);
         let o = &self.o;
-        g.text(0, 0, &format!("Options: {}", o.kind.name()), st);
+        g.text(0, 0, &format!("Options: {}", o.kind.name()), wp.strong());
         let sides = ["Left", "Right", "Top", "Bottom"];
         let mut row = 2;
         let vcol = 40;
@@ -820,7 +824,7 @@ impl Screen for OptScreen {
             row += 1;
             for (k, s) in sides.iter().enumerate() {
                 g.text(14, row, s, st);
-                g.text(vcol, row, &vals[k], st);
+                g.text(vcol, row, &vals[k], wp.strong());
                 row += 1;
             }
         }
@@ -843,7 +847,7 @@ impl Screen for OptScreen {
         match &self.ask {
             Some(a) => a.draw(wp, g),
             None => {
-                let c = g.text(0, g.rows - 1, "Selection: 0", st);
+                let c = g.text(0, g.rows - 1, "Selection: 0", wp.strong());
                 g.cursor = Some((c - 1, g.rows - 1));
             }
         }
@@ -1056,7 +1060,7 @@ impl Screen for LineScreen {
         let st = wp.theme.normal;
         g.clear(st);
         let l = &self.l;
-        g.text(0, 0, if l.vertical { "Graphics: Vertical Line" } else { "Graphics: Horizontal Line" }, st);
+        g.text(0, 0, if l.vertical { "Graphics: Vertical Line" } else { "Graphics: Horizontal Line" }, wp.strong());
         let len = if l.length > 0 { fmt_inches(l.length) } else { "Auto".into() };
         let rows: [(char, &str, String); 5] = [
             ('1', "~Horizontal Position", l.halign_name()),
@@ -1085,7 +1089,7 @@ impl Screen for LineScreen {
         match &self.ask {
             Some(a) => a.draw(wp, g),
             None => {
-                let c = g.text(0, g.rows - 1, "Selection: 0", st);
+                let c = g.text(0, g.rows - 1, "Selection: 0", wp.strong());
                 g.cursor = Some((c - 1, g.rows - 1));
             }
         }
@@ -1250,7 +1254,7 @@ impl Screen for ImageEdit {
                 let row = g.rows - 1;
                 let ex = crate::dlg::extras();
                 let c = g.text_menu(0, row, if ex { "1 ~Move; 2 ~Scale; 3 ~Rotate; 4 ~Invert; 5 ~B&W; 6 Bri~ght; 7 ~Contrast; 8 ~Fill: " } else { "1 ~Move; 2 ~Scale; 3 ~Rotate; 4 ~Invert; 5 ~B&W: " }, st, wp.theme.bold);
-                g.text(c, row, "0", st);
+                g.text(c, row, "0", wp.strong());
                 let im = &self.b.img;
                 let right = if ex && (im.bright != 0 || im.contrast != 0) { format!("{}/{} ({}%)", im.bright, im.contrast, self.step) } else { format!("({}%)", self.step) };
                 // (the long line of 6.x: the figures go on the line above it)

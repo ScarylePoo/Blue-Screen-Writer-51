@@ -245,9 +245,9 @@ impl Screen for Confirm {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let row = g.rows - 1;
         g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
-        let c = g.text(0, row, "Confirm? ", wp.theme.normal);
-        let c2 = g.text(c, row, "No", wp.theme.bold);
-        g.text(c2, row, " (Yes)", wp.theme.normal);
+        let c = g.text(0, row, "Confirm? ", wp.strong());
+        let c = g.text_mn(c, row, "~No", if crate::dlg::on() { wp.theme.bold } else { wp.theme.normal }, wp.theme.bold);
+        g.text_mn(c, row, " (~Yes)", wp.theme.normal, wp.strong());
     }
 }
 

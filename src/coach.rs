@@ -732,7 +732,7 @@ impl Screen for List {
             (x + 2, y + 1)
         } else {
             g.clear(st);
-            g.text(0, 0, "Help: Coaches", st);
+            g.text(0, 0, "Help: Coaches", wp.strong());
             (2, 2)
         };
         for (k, l) in intro.iter().enumerate() {

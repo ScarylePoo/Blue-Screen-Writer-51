@@ -688,7 +688,7 @@ impl FmSetup {
     fn draw51(&self, wp: &Wp, g: &mut Grid) {
         let (st, hi) = (wp.theme.normal, wp.theme.bold);
         g.clear(st);
-        g.text(0, 0, "List Files: Sort and Setup", st);
+        g.text(0, 0, "List Files: Sort and Setup", wp.strong());
         let yn = |b: bool| if b { "Yes" } else { "No" }.to_string();
         let plain = |s: &str| s.replace('~', "");
         let rows = [
@@ -701,7 +701,7 @@ impl FmSetup {
         ];
         for (k, (label, value)) in rows.iter().enumerate() {
             g.text_menu(5, 2 + 2 * k, label, st, hi);
-            g.text(42, 2 + 2 * k, value, st);
+            g.text(42, 2 + 2 * k, value, wp.strong());
             wp.hit(2 + 2 * k, 5, g.cols, HitAction::Input(Input::Char((b'1' + k as u8) as char)));
         }
         let row = g.rows - 1;
@@ -710,19 +710,19 @@ impl FmSetup {
             1 => vec!["~File", "~Ext", "~Date/Time", "~Size", "Desc. ~Name", "Desc. ~Type", "N~o Sort"],
             2 => MODES.to_vec(),
             _ => {
-                let c = g.text(0, row, "Selection: 0", st);
+                let c = g.text(0, row, "Selection: 0", wp.strong());
                 g.cursor = Some((c - 1, row));
                 return;
             }
         };
-        let mut c = g.text(0, row, if self.group == 1 { "" } else { "Display: " }, st);
+        let mut c = g.text(0, row, if self.group == 1 { "" } else { "Display: " }, wp.strong());
         for (k, l) in labels.iter().enumerate() {
             let a = c;
             c = g.text_menu(c, row, &format!("{} {l}", k + 1), st, hi);
             wp.hit(row, a, c, HitAction::Input(Input::Char((b'1' + k as u8) as char)));
             c = g.text(c, row, if k + 1 < labels.len() { "; " } else { ": " }, st);
         }
-        g.text(c, row, "0", st);
+        g.text(c, row, "0", wp.strong());
         g.cursor = Some((c.min(g.cols - 1), row));
     }
 }
@@ -887,7 +887,7 @@ impl Look {
             return false;
         };
         g.clear(st);
-        g.text(0, 0, &fit(&self.title, g.cols), st);
+        g.text(0, 0, &fit(&self.title, g.cols), wp.strong());
         g.fill_row(1, 0, g.cols, '─', st);
         for (r, l) in lines.iter().take(g.rows.saturating_sub(4)).enumerate() {
             g.text(2, 3 + r, &fit(l, g.cols.saturating_sub(3)), st);
@@ -895,7 +895,7 @@ impl Look {
         let row = g.rows - 1;
         if self.more.showing {
             let c = g.text_menu(0, row, "Look Doc Summ: 1 ~Next; 2 ~Prev; 3 ~Look at Text; 4 Pr~int Summ; 5 ~Save to File: ", st, wp.theme.bold);
-            g.text(c, row, "0", st);
+            g.text(c, row, "0", wp.strong());
         } else {
             let p = self.more.pic.as_ref().unwrap();
             let dims = p.dims.map(|(w, h, _)| format!(" {w} x {h}")).unwrap_or_default();
@@ -916,7 +916,7 @@ impl Look {
         let (row, st) = (g.rows - 1, wp.theme.normal);
         g.fill_row(row, 0, g.cols, ' ', st);
         let c = g.text_menu(0, row, "Look: 1 ~Next Doc; 2 ~Prev Doc; 3 Look at ~Summary: ", st, wp.theme.bold);
-        g.text(c, row, "0", st);
+        g.text(c, row, "0", wp.strong());
     }
 
     /// The picture, over everything but the last line (not on the text screen).
@@ -1393,8 +1393,8 @@ mod tests {
             f(&mut wp, Func::Down);
             keys(&mut wp, "4");
             let s = screen(&wp);
-            // (in 5.1 the prompt stands under the list, which stays on the screen)
-            assert!(s.contains(if six { "═ Specify File Manager List ═" } else { "Dir " }) && s.contains("*.*") && s.contains("alpha.zzz") != six, "{s}");
+            // (the list stays on the screen: over the prompt in 5.1, under the box in 6.2)
+            assert!(s.contains(if six { "═ Specify File Manager List ═" } else { "Dir " }) && s.contains("*.*") && s.contains(if six { "Sort by" } else { "alpha.zzz" }), "{s}");
             for _ in 0..3 {
                 f(&mut wp, Func::Backspace);
             }

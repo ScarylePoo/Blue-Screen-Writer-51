@@ -199,21 +199,24 @@ fn equals_at_the_file_manager_prompt_opens_change_default_directory() {
     let s = screen(&wp);
     assert!(s.contains("═ Specify File Manager List ═") && !s.contains("Change Default Directory"), "{s}");
     assert!(s.contains(&format!("sub{}*.*", std::path::MAIN_SEPARATOR)), "{s}");
-    // a directory that is not there: asked for, No goes back to the box
-    keys(&mut wp, "=");
-    f(&mut wp, F::Home, 1);
-    f(&mut wp, F::DelEol, 1);
-    keys(&mut wp, &d.join("made").display().to_string());
-    f(&mut wp, F::Enter, 1);
-    let s = screen(&wp);
-    assert!(s.contains(&format!("Create Directory {}?", d.join("made").display())) || s.contains("Create Directory"), "{s}");
-    keys(&mut wp, "n");
-    assert!(screen(&wp).contains("═ Change Default Directory ═") && !d.join("made").exists(), "{}", screen(&wp));
-    // Yes creates it
-    f(&mut wp, F::Enter, 1);
-    f(&mut wp, F::Enter, 1);
+    // a directory that is not there: asked for (No is the suggestion), No goes back to the list box
+    for no in [true, false] {
+        keys(&mut wp, "=");
+        f(&mut wp, F::Home, 1);
+        f(&mut wp, F::DelEol, 1);
+        keys(&mut wp, &d.join("made").display().to_string());
+        f(&mut wp, F::Enter, 1);
+        assert!(screen(&wp).contains("Create Directory"), "{}", screen(&wp));
+        if no {
+            f(&mut wp, F::Enter, 1);
+            let s = screen(&wp);
+            assert!(s.contains("═ Specify File Manager List ═") && !s.contains("Change Default Directory") && !d.join("made").exists(), "{s}");
+        }
+    }
+    // Yes creates it; the default directory stays (real 6.2)
+    keys(&mut wp, "y");
     assert!(d.join("made").is_dir());
-    assert_eq!(wp.cwd, d.join("made"));
+    assert_eq!(wp.cwd, d.join("sub"));
     assert!(screen(&wp).contains("═ Specify File Manager List ═") && screen(&wp).contains("made"), "{}", screen(&wp));
     // the focus: Tab goes round Directory Tree, QuickList, OK, Cancel; Space on Cancel leaves the box only
     keys(&mut wp, "=");
@@ -247,7 +250,12 @@ fn equals_at_the_file_manager_prompt_opens_change_default_directory() {
     keys(&mut wp, "sub");
     f(&mut wp, F::Enter, 1);
     assert_eq!(wp.cwd, d.join("sub"));
-    assert!(screen(&wp).contains("═ File Manager ═"), "{}", screen(&wp));
+    // (as 6.2: Specify File Manager List with it, the File Manager under it)
+    let s = screen(&wp);
+    assert!(s.contains("Sort by") && s.contains("═ Specify File Manager List ═"), "{s}");
+    f(&mut wp, F::Enter, 1);
+    let s = screen(&wp);
+    assert!(s.contains("═ File Manager ═") && !s.contains("Specify File Manager List"), "{s}");
     wp.close_menus();
     let _ = std::fs::remove_dir_all(&d);
     dlg::set(false);

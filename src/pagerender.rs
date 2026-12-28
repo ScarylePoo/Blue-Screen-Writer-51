@@ -3,6 +3,7 @@
 
 use crate::doc::Attr;
 use crate::page::Page;
+use crate::smallcaps::{Caps, Form, SHRINK};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -12,6 +13,57 @@ struct Face {
     font: fontdue::Font,
     synth_bold: bool,
     synth_italic: bool,
+    /// The file it is from, for its own small capitals (read when wanted).
+    file: Option<(std::path::PathBuf, u32)>,
+    caps: std::cell::OnceCell<Caps>,
+}
+
+impl Face {
+    fn caps(&self) -> &Caps {
+        self.caps.get_or_init(|| self.file.as_ref().and_then(|(p, i)| Some(Caps::load(&std::fs::read(p).ok()?, *i))).unwrap_or_default())
+    }
+
+    /// How `ch` is drawn in small capitals.
+    fn form(&self, ch: char) -> Form {
+        if !ch.is_lowercase() {
+            return Form::Plain;
+        }
+        let own = self.caps().glyphs.get(&self.font.lookup_glyph_index(ch)).copied();
+        crate::smallcaps::form(ch, own, &|c| self.advance(c))
+    }
+
+    fn advance(&self, ch: char) -> Option<f32> {
+        (self.font.lookup_glyph_index(ch) != 0).then(|| self.font.metrics(ch, 1000.0).advance_width / 1000.0)
+    }
+}
+
+/// How `ch` is drawn in small capitals in the face of a family.
+pub fn small_form(family: &str, bold: bool, italic: bool, ch: char) -> Form {
+    face(family, bold, italic).form(ch)
+}
+
+/// The glyph of `ch` in that face, as its file numbers them.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn glyph_number(family: &str, bold: bool, italic: bool, ch: char) -> u16 {
+    face(family, bold, italic).font.lookup_glyph_index(ch)
+}
+
+/// The width of `ch` in small capitals, in parts of the size (None: that
+/// of ordinary text).  A typewriter face keeps its pitch.
+pub fn small_width(family: &str, bold: bool, italic: bool, ch: char) -> Option<f32> {
+    let f = face(family, bold, italic);
+    let form = f.form(ch);
+    if form == Form::Plain {
+        return None;
+    }
+    let fixed = f.advance('i').filter(|w| Some(*w) == f.advance('W'));
+    match (form, fixed) {
+        (Form::Shrunk(v), Some(w)) if v.len() > 1 => Some(w * v.len() as f32),
+        (_, Some(_)) => None,
+        (Form::Glyph(g), None) => f.caps().font.as_ref().map(|c| c.metrics_indexed(g, 1000.0).advance_width / 1000.0),
+        (Form::Shrunk(v), None) => v.iter().map(|&(u, _)| f.advance(u)).sum::<Option<f32>>().map(|w| w * SHRINK as f32),
+        (Form::Plain, None) => None,
+    }
 }
 
 thread_local! {
@@ -32,12 +84,16 @@ fn face(family: &str, bold: bool, italic: bool) -> std::rc::Rc<Face> {
                 font,
                 synth_bold: bold && !st.contains("bold"),
                 synth_italic: italic && !(st.contains("italic") || st.contains("oblique")),
+                file: Some((ff.path.clone(), ff.index)),
+                caps: Default::default(),
             })
         });
         let face = loaded.unwrap_or_else(|| Face {
             font: fontdue::Font::from_bytes(FALLBACK, fontdue::FontSettings::default()).unwrap(),
             synth_bold: bold,
             synth_italic: italic,
+            file: None,
+            caps: Default::default(),
         });
         let rc = std::rc::Rc::new(face);
         f.borrow_mut().insert(key, rc.clone());
@@ -50,10 +106,19 @@ type Bitmap = std::rc::Rc<(fontdue::Metrics, Vec<u8>)>;
 thread_local! {
     /// Rasterised glyphs by face, character and size (Page Mode draws the
     /// same page again after every key).
-    static GLYPHS: RefCell<HashMap<(usize, char, u32), Bitmap>> = RefCell::new(HashMap::new());
+    static GLYPHS: RefCell<HashMap<(usize, u32, u32), Bitmap>> = RefCell::new(HashMap::new());
 }
 
 fn glyph(f: &std::rc::Rc<Face>, ch: char, px: f32) -> Bitmap {
+    cached(f, ch as u32, px, || f.font.rasterize(ch, px))
+}
+
+/// A small capital of the font by its number.
+fn cap_glyph(f: &std::rc::Rc<Face>, g: u16, px: f32) -> Bitmap {
+    cached(f, 1 << 31 | g as u32, px, || f.caps().font.as_ref().map(|c| c.rasterize_indexed(g, px)).unwrap_or_default())
+}
+
+fn cached(f: &std::rc::Rc<Face>, ch: u32, px: f32, draw: impl FnOnce() -> (fontdue::Metrics, Vec<u8>)) -> Bitmap {
     // faces are never dropped (FACES), so the address names the face
     let key = (std::rc::Rc::as_ptr(f) as usize, ch, px.to_bits());
     GLYPHS.with(|g| {
@@ -61,7 +126,7 @@ fn glyph(f: &std::rc::Rc<Face>, ch: char, px: f32) -> Bitmap {
         if g.len() > 20_000 {
             g.clear();
         }
-        g.entry(key).or_insert_with(|| std::rc::Rc::new(f.font.rasterize(ch, px))).clone()
+        g.entry(key).or_insert_with(|| std::rc::Rc::new(draw())).clone()
     })
 }
 
@@ -126,12 +191,17 @@ pub fn render_page(page: &Page, buf: &mut [u32], bw: usize, bh: usize, ox: i32, 
         let mut x = ox as f64 + run.x as f64 * scale;
         let x_start = x;
         for (i, ch) in run.text.iter().enumerate() {
-            let shown = if run.attrs.has(Attr::SmallCaps) { ch.to_uppercase().next().unwrap_or(*ch) } else { *ch };
-            let gpx = if run.attrs.has(Attr::SmallCaps) && ch.is_lowercase() { px * 0.8 } else { px };
-            if *ch != ' ' {
-                let g = glyph(&f, shown, gpx as f32);
+            let form = if run.attrs.has(Attr::SmallCaps) { f.form(*ch) } else { Form::Plain };
+            // (what is drawn, and how far behind the start of the character)
+            let parts = match form {
+                _ if *ch == ' ' => vec![],
+                Form::Plain => vec![(glyph(&f, *ch, px as f32), 0.0)],
+                Form::Glyph(g) => vec![(cap_glyph(&f, g, px as f32), 0.0)],
+                Form::Shrunk(v) => v.into_iter().map(|(u, o)| (glyph(&f, u, (px * SHRINK) as f32), o * run.adv[i] as f64 * scale)).collect(),
+            };
+            for (g, dx) in parts {
                 let (m, bmp) = (&g.0, &g.1);
-                let gx0 = (x + m.xmin as f64).round() as i32;
+                let gx0 = (x + dx + m.xmin as f64).round() as i32;
                 let gy0 = (base_y - m.height as f64 - m.ymin as f64).round() as i32;
                 let passes = if f.synth_bold { 2 } else { 1 };
                 for pass in 0..passes {

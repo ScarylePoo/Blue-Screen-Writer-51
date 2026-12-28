@@ -21,6 +21,7 @@ mod clipart;
 mod clipboard;
 mod doc;
 mod docx;
+mod docxpage;
 mod docx_styles;
 mod editor;
 mod export;
@@ -203,6 +204,7 @@ mod batch;
 mod counters;
 mod envelope;
 mod envbox62;
+mod exit62;
 mod labeldefs;
 mod envx;
 mod suppdict;
@@ -226,6 +228,7 @@ mod present;
 mod render;
 mod register;
 mod reveal;
+mod rowspace;
 mod rtf;
 mod screens;
 mod settings;
@@ -250,6 +253,7 @@ mod tabset;
 mod track;
 mod chdir62;
 mod datebox62;
+mod outline62;
 mod doclist;
 mod revisions;
 mod ui;
@@ -361,7 +365,34 @@ mod r212fe_tests;
 mod r212fg_tests;
 #[cfg(test)]
 mod r212h5_tests;
+#[cfg(test)]
+mod r213k1_tests;
+#[cfg(test)]
+mod r213k2_tests;
+#[cfg(test)]
+mod r213f1_tests;
+#[cfg(test)]
+mod r213f2_tests;
+#[cfg(test)]
+mod r213fa_tests;
+#[cfg(test)]
+mod r213fb_tests;
+#[cfg(test)]
+mod r213fc_tests;
+#[cfg(test)]
+mod r213fd_tests;
+#[cfg(test)]
+mod r213m_tests;
+#[cfg(test)]
+mod r213s1_tests;
+#[cfg(test)]
+mod r213s2_tests;
+#[cfg(test)]
+mod r213t1_tests;
+#[cfg(test)]
+mod r213t2_tests;
 mod screenfont;
+mod smallcaps;
 mod winsize;
 
 use keys::{Func, Input, K, KeyIn, Mods};

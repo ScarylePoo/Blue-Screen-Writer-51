@@ -182,7 +182,7 @@ const FRAME51: &[Mi] = &[
 const EDIT: &[Mi] = &[
     blk("~Move (Cut)", "^Ctrl-X", &[f(F::Move), c('1'), c('1')]),
     blk("~Copy", "^Ctrl-C", &[f(F::Move), c('1'), c('2')]),
-    nob("~Paste", "^Ctrl-V", &[f(F::Move), c('4'), c('1')]),
+    Mi { label: "~Paste", key: "^Ctrl-V", act: Act::Call(crate::move62::paste), when: When::NoBlock },
     // (5.1 brackets Append and Convert Case without a Block, Switch
     // Document and Window with one; Delete is Del either way)
     Mi { label: "~Append", key: "", act: Act::Sub(APPEND), when: When::Block },
@@ -573,6 +573,10 @@ pub(crate) fn exit_all(wp: &mut Wp) {
     if wp.refuse_in_sub_editor() || wp.refuse_with_waiting_sub_editor() {
         return;
     }
+    // (a question waits already, as when a macro says Exit All twice: it first)
+    if wp.screens.last().is_some_and(|s| s.kind() == crate::ui::ScreenKind::Question) {
+        return;
+    }
     match (0..wp.docs.len()).find(|&k| wp.docs[k].modified && wp.doc_in_use(k)) {
         None => wp.quit = true,
         Some(k) => {
@@ -756,26 +760,29 @@ const MACRO62: &[Mi] = &[
 const DATE62: &[Mi] = &[
     nob("~Text", "", &[f(F::DateOutline), c('1')]),
     nob("~Code", "", &[f(F::DateOutline), c('2')]),
-    Mi { label: "~Format...", key: "", act: Act::Call(|wp| { let s = crate::menus::date_format_prompt(wp); wp.push(s) }), when: When::NoBlock },
+    Mi { label: "~Format...", key: "", act: Act::Call(|wp| { let s = crate::datebox62::formats(wp); wp.push(s) }), when: When::NoBlock },
 ];
+const OUTL: Input = f(F::Other(crate::keys::K62_OUTLINE));
 const OUTLINE62: &[Mi] = &[
-    it("~On", "", &[f(F::DateOutline), c('o'), c('1')]),
-    it("O~ff", "", &[f(F::DateOutline), c('o'), c('2')]),
-    it("~Move Family", "", &[f(F::DateOutline), c('o'), c('3')]),
-    it("~Copy Family", "", &[f(F::DateOutline), c('o'), c('4')]),
-    it("~Delete Family", "", &[f(F::DateOutline), c('o'), c('5')]),
-    it("Outline St~yle...", "", &[f(F::DateOutline), c('o'), c('6')]),
+    // (as 6.2 has them; the labels that change: `outline62::menu_label`)
+    it("Out~line Options...", "", &[OUTL]),
     SEP,
-    call("~Edit Outline", "Ctrl+O", crate::outline::edit_mode),
-    call("~Show Levels...", "", crate::outline::levels_prompt),
-    call("Hide/Show ~Body Text", "", crate::outline::toggle_body),
-    call("~Hide Family", "", crate::outline::hide_family),
-    call("Show F~amily", "", crate::outline::show_family),
-    Mi { label: "Change to Body ~Text / Outline Level", key: "^Ctrl+T", act: Act::Call(crate::outline::toggle_item), when: When::NoBlock },
+    it("~Begin New Outline...", "", &[OUTL, c('1')]),
+    it("~Outline Style...", "", &[OUTL, c('3')]),
+    call("~End Outline", "", crate::outline62::end),
     SEP,
-    // (Shift-F5 in 5.1; the Date box of 6.2 does not show them)
-    nob("Paragraph ~Number...", "", &[f(F::DateOutline), c('p')]),
-    nob("Def~ine...", "", &[f(F::DateOutline), c('d')]),
+    call("~Next Level", "Tab", |wp| { crate::outline62::adjust(wp, crate::outline62::To::Step(1)); }),
+    call("~Previous Level", "Shft+Tab", |wp| { crate::outline62::adjust(wp, crate::outline62::To::Step(-1)); }),
+    call(crate::outline62::ITEM_LABEL, "^Ctrl+T", crate::outline::toggle_item),
+    SEP,
+    call("~Hide Family", "", |wp| { crate::outline62::hide_show(wp, 0); }),
+    call("~Show Family", "", |wp| { crate::outline62::hide_show(wp, 1); }),
+    call(crate::outline62::BODY_LABEL, "", crate::outline::toggle_body),
+    SEP,
+    Mi { label: "~Move Family", key: "", act: Act::Call(|wp| { crate::outline62::move_copy(wp, 0); }), when: When::NoBlock },
+    Mi { label: "Cop~y Family", key: "", act: Act::Call(|wp| { crate::outline62::move_copy(wp, 1); }), when: When::NoBlock },
+    Mi { label: "Cut ~Family", key: "", act: Act::Call(|wp| { crate::outline62::move_copy(wp, 2); }), when: When::NoBlock },
+    Mi { label: "P~aste", key: "", act: Act::Call(crate::move62::paste), when: When::Paste },
 ];
 // The Mark box of 6.x (Alt-F5) has other numbers: its letters are fed.
 const XREF62: &[Mi] = &[
@@ -1138,6 +1145,19 @@ impl Wp {
     /// Setup → Display → Menu Options → Menu Letter Display.
     pub fn mnemonic_style(&self) -> Style {
         letter_style(self, self.theme.normal)
+    }
+    /// The keys and letters of a menu drawn with `text_menu` or `text_key`:
+    /// in the 5.1 interface `Grid::text_mn` gives the letters (not the keys)
+    /// the style of Menu Letter Display.
+    pub fn menu_style(&self) -> Style {
+        if crate::dlg::on() { self.mnemonic_style() } else { self.theme.bold }
+    }
+    /// What 5.1 shows bold beside the keys and letters of its choices: the
+    /// title of a menu, its headings and values, the name in front of a
+    /// line of choices and its answer (`: 0`), a question, a prompt with
+    /// what is typed (measured).  The 6.2 interface: plain text.
+    pub fn strong(&self) -> Style {
+        if crate::dlg::on() { self.theme.normal } else { self.theme.bold }
     }
 }
 
@@ -1640,7 +1660,7 @@ impl MenuBar {
         let end = rows.saturating_sub(1);
         for lvl in 0..self.path.len() {
             let items = self.items(lvl);
-            let w = items.iter().map(|m| width(m.label) + if m.key.is_empty() { 0 } else { width(m.key) + 2 } + 3).max().unwrap_or(10).max(8);
+            let w = items.iter().map(|m| width(crate::outline62::menu_label(wp, m.label)) + if m.key.is_empty() { 0 } else { width(m.key) + 2 } + 3).max().unwrap_or(10).max(8);
             if x + w + 2 > cols {
                 x = cols.saturating_sub(w + 2);
             }
@@ -1889,11 +1909,11 @@ impl Screen for MenuBar {
                     if crate::pagemode::menu_mark(wp, m.label) {
                         g.put(x + 1, row, '\u{221A}', s);
                     }
-                    g.text_mn(x + 2, row, m.label, s, letter_style(wp, s));
+                    g.text_mn(x + 2, row, crate::outline62::menu_label(wp, m.label), s, letter_style(wp, s));
                 } else if crate::dlg::on() {
                     // (6.2: an item that is not available is dim, its letter not marked)
                     let d = crate::dlg::dim_on(s);
-                    g.text_mn(x + 2, row, m.label, d, d);
+                    g.text_mn(x + 2, row, crate::outline62::menu_label(wp, m.label), d, d);
                 } else {
                     let plain: String = m.label.chars().filter(|&c| c != '~').collect();
                     g.text(x + 1, row, &format!("[{plain}]"), s);
@@ -2212,7 +2232,7 @@ mod tests {
             (true, &["Layout", "Endnote", "Create"], "Endnote"),
             (true, &["Layout", "Endnote", "Placement"], "Restart endnote numbering?"),
             (true, &["Layout", "Comment", "Create"], "Comment"),
-            (true, &["Tools", "Outline", "On"], "[Outline On]"),
+            (true, &["Tools", "Outline", "Begin New Outline"], "═ Outline Style List ═"),
             (true, &["Tools", "Date", "Code"], "[Date:"),
             (true, &["Tools", "Merge", "Run"], "Run Merge"),
             (true, &["Tools", "Index", "Mark"], "Index heading"),
@@ -2291,7 +2311,7 @@ mod tests {
             ("Size Column to Fit", "1 Cell  2 Column  3 Row"),
             ("Formula", "Table Formula"),
             ("Names", "4. Table"),
-            ("Split Cell(s)", "not joined"),
+            ("Split Cell(s)", "3. How Many?"),
             ("Join Cells", "Block the cells first"),
         ];
         for &(item, want) in cases {
@@ -2498,7 +2518,6 @@ mod tests {
         (false, "File > Exit", "Save document? Yes (No)"),
         (false, "Edit > Move (Cut)", ""),
         (false, "Edit > Copy", "Move cursor; press Enter to retrieve."),
-        (false, "Edit > Paste", ""),
         (false, "Edit > Append > To File", "Append to:"),
         (false, "Edit > Delete", ""),
         (false, "Edit > Undelete", ""),
@@ -2646,7 +2665,7 @@ mod tests {
         (false, "Help > Help", "Help"),
         (true, "File > Open", "═ Open Document ═"),
         (true, "File > Retrieve", "═ Open Document ═"),
-        (true, "File > Close", "╔═"),
+        (true, "File > Close", "═ Document 1 ═"),
         (true, "File > Save", "═ Save Document 1 ═"),
         (true, "File > Save As", "═ Save Document 1 ═"),
         (true, "File > File Manager", "═ Specify File Manager List ═"),
@@ -2671,7 +2690,7 @@ mod tests {
         (true, "File > Print", "═ Print ═"),
         (true, "File > Print Preview", "File  View  Pages"),
         (true, "File > Go to Shell", "═ Shell ═"),
-        (true, "File > Exit", "╔═"),
+        (true, "File > Exit", "═ Document 1 ═"),
         (true, "Edit > Undo", ""),
         (true, "Edit > Undelete", ""),
         (true, "Edit > Repeat", "Repeat Value = 8"),
@@ -2735,14 +2754,9 @@ mod tests {
         // (the status line: the font of a document without a name, as 6.2)
         (true, "Tools > Macro > Stop", "Courier"),
         (true, "Tools > Macro > Edit", "═ Edit Macro ═"),
-        (true, "Tools > Outline > On", "[Outline On]"),
-        (true, "Tools > Outline > Off", "[Outline Off]"),
-        (true, "Tools > Outline > Move Family", "ERROR: No paragraph number found"),
-        (true, "Tools > Outline > Copy Family", "ERROR: No paragraph number found"),
-        (true, "Tools > Outline > Delete Family", "ERROR: No paragraph number found"),
+        (true, "Tools > Outline > Outline Options", "═ Outline ═"),
+        (true, "Tools > Outline > Begin New Outline", "═ Outline Style List ═"),
         (true, "Tools > Outline > Outline Style", "═ Outline Style List ═"),
-        (true, "Tools > Outline > Paragraph Number", "═ Paragraph Level"),
-        (true, "Tools > Outline > Define", "Paragraph Number Definition"),
         (true, "Tools > Merge > Run", "═ Run Merge ═"),
         (true, "Tools > Merge > Define", "═ Merge Codes ═"),
         (true, "Tools > Index > Mark", "═ Index heading ═"),
@@ -2776,7 +2790,7 @@ mod tests {
         (true, "Table > Insert", "═ Insert ═"),
         (true, "Table > Delete", "═ Delete ═"),
         (true, "Table > Join Cells", "═ Table_A ═"),
-        (true, "Table > Split Cell(s)", "═ Table_A ═"),
+        (true, "Table > Split Cell(s)", "═ Split Cell ═"),
         (true, "Table > Cell Format", "═ Cell Format ═"),
         (true, "Table > Column Format", "═ Column Format ═"),
         (true, "Table > Row Format", "═ Row Format ═"),
@@ -2815,7 +2829,7 @@ mod tests {
         ("Edit > Select > Sentence", "Two b. "),
         ("Edit > Select > Paragraph", "One a. Two b. Three c.\n"),
         ("Edit > Select > Page", "One a. Two b. Three c.\nNext."),
-        ("Tools > Date > Format", "═ Date Format ═"),
+        ("Tools > Date > Format", "═ Date Formats ═"),
     ];
 
     #[test]

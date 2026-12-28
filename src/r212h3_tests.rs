@@ -268,9 +268,10 @@ fn the_date_box_shows_the_format_as_in_6_2() {
         "║                   OK      Cancel   ║",
         "╚════════════════════════════════════╝",
     ]);
-    // 3: the format, then the box again with the new one
-    keys(&mut wp, "3");
+    // 3: the box Date Formats, E a format typed, then the box again with the new one
+    keys(&mut wp, "3e");
     keys(&mut wp, "4");
+    f(&mut wp, F::Enter);
     f(&mut wp, F::Enter);
     let year = crate::menus::format_date("3 1, 44", false);
     assert_eq!(wp.date_format(), "3 1, 44");
@@ -281,7 +282,7 @@ fn the_date_box_shows_the_format_as_in_6_2() {
     // Tools, Date, Format: the format alone, no Date box behind it
     crate::menubar::open(&mut wp, None);
     keys(&mut wp, "tdf");
-    assert!(wp.screens.len() == 1 && screen(&wp).contains("Date Format"), "{}", screen(&wp));
+    assert!(wp.screens.len() == 1 && screen(&wp).contains("═ Date Formats ═"), "{}", screen(&wp));
     f(&mut wp, F::Cancel);
     assert!(!wp.has_screens());
     // what the box does not show keeps its letter, and has its place in the menu Outline

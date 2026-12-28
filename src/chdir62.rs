@@ -3,14 +3,15 @@
 //! that box, H Change Default Dir in the File Manager over the list.
 //! The field New Directory (the present directory, selected: what is
 //! typed replaces it), the buttons Directory Tree... F8, QuickList... F6,
-//! OK and Cancel.  OK makes the directory the default one; one that is not
-//! there is created first when Yes is the answer to "Create Directory
-//! …?" (as 6.2 asks).  Back in Specify File Manager List the field shows
-//! the new directory.  With a home directory set (Setup, Location of
+//! OK and Cancel.  OK makes the directory the default one, and Specify File
+//! Manager List shows it (over the File Manager it opens for that: OK
+//! there lists the directory).  One that is not there is only created, when
+//! Yes is the answer to "Create Directory …?" (No is the suggestion): the
+//! default directory stays, all as in 6.2.  With a home directory set (Setup, Location of
 //! Files) the box changes that one, as `=` does in the 5.1 interface.
 
 use crate::dlg::{self, Focus};
-use crate::filelist::normalize;
+use crate::filelist::{FileList, normalize};
 use crate::fileprompt::key_button_focus;
 use crate::grid::Grid;
 use crate::keys::{Func, Input};
@@ -33,17 +34,25 @@ const OK: char = '\u{E6F3}';
 struct ChDir {
     field: Field,
     focus: Focus,
+    /// Opened over the File Manager (H Change Default Dir).
+    list: Option<Box<FileList>>,
+}
+
+/// The box over the File Manager.
+pub fn open_over_list(wp: &Wp, list: &FileList) -> Box<dyn Screen> {
+    let dir = wp.home_dir().unwrap_or_else(|| wp.cwd.clone());
+    Box::new(ChDir { field: Field::new(&dir.display().to_string()), focus: Focus::new(0), list: Some(Box::new(list.clone())) })
 }
 
 /// The box, with the default directory (or the home directory) in its field.
 pub fn open(wp: &Wp) -> Box<dyn Screen> {
     let dir = wp.home_dir().unwrap_or_else(|| wp.cwd.clone());
-    Box::new(ChDir { field: Field::new(&dir.display().to_string()), focus: Focus::new(0) })
+    Box::new(ChDir { field: Field::new(&dir.display().to_string()), focus: Focus::new(0), list: None })
 }
 
 /// The box with `s` in its field, as typed.
-fn with_text(s: &str) -> Box<dyn Screen> {
-    Box::new(ChDir { field: Field::typed(s), focus: Focus::new(0) })
+fn with_text(s: &str, list: Option<Box<FileList>>) -> Box<dyn Screen> {
+    Box::new(ChDir { field: Field::typed(s), focus: Focus::new(0), list })
 }
 
 impl ChDir {
@@ -56,6 +65,11 @@ impl ChDir {
         let p = normalize(&wp.resolve_path(&s));
         if p.is_dir() {
             set_default(wp, &p);
+            if let Some(l) = &self.list {
+                // (the prompt keeps the list under it, for Cancel)
+                wp.screens.pop();
+                return Outcome::Replace(crate::filelist::dir_prompt_over(&p.join("*.*").display().to_string(), l));
+            }
             return Outcome::Close;
         }
         if p.exists() {
@@ -63,21 +77,27 @@ impl ChDir {
             return Outcome::Keep;
         }
         // (6.2: "Create Directory C:\NEWDIR?", Yes and No, over the box under this one)
-        let back = self.field.string();
-        Outcome::Replace(YesNo::new(&format!("Create Directory {}?", p.display()), true, move |wp, yes| {
-            if !yes {
-                return Some(with_text(&back));
-            }
-            match std::fs::create_dir_all(&p) {
-                Ok(()) => {
-                    set_default(wp, &p);
-                    None
+        let list = self.list.clone();
+        Outcome::Replace(YesNo::new(&format!("Create Directory {}?", p.display()), false, move |wp, yes| {
+            if yes {
+                // (one level: 6.2 says "Path not found" for more)
+                match std::fs::create_dir(&p) {
+                    // the field of Specify File Manager List shows it
+                    Ok(()) if list.is_none() => {
+                        crate::fileprompt::give(wp, &format!("{NEW_DIR}{}", p.display()), false);
+                    }
+                    // the File Manager is read again
+                    Ok(()) => {
+                        if let Some(l) = &list {
+                            wp.screens.pop();
+                            return Some(Box::new(l.again()));
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => wp.flash("ERROR: Path not found"),
+                    Err(e) => wp.flash(&format!("ERROR: {e}")),
                 }
-                Err(e) => {
-                    wp.flash(&format!("ERROR: {e}"));
-                    Some(with_text(&back))
-                }
             }
+            None
         }))
     }
 
@@ -90,9 +110,9 @@ impl ChDir {
             &start,
             Box::new(move |wp, pick| match pick {
                 crate::dirtree::Pick::Cancel => Outcome::Replace(Box::new(me)),
-                crate::dirtree::Pick::Pattern(d) => Outcome::Replace(with_text(&d.display().to_string())),
+                crate::dirtree::Pick::Pattern(d) => Outcome::Replace(with_text(&d.display().to_string(), me.list.clone())),
                 crate::dirtree::Pick::Select(d) => {
-                    let q = ChDir { field: Field::typed(&d.display().to_string()), focus: Focus::new(0) };
+                    let q = ChDir { field: Field::typed(&d.display().to_string()), focus: Focus::new(0), list: me.list.clone() };
                     match q.ok(wp) {
                         Outcome::Keep => Outcome::Replace(Box::new(q)),
                         out => out,

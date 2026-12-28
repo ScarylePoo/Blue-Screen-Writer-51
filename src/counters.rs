@@ -652,8 +652,8 @@ impl Screen for Counters {
             let st = wp.theme.normal;
             g.clear(st);
             g.text(1, 0, "Counters", wp.theme.bold);
-            g.text(40, 0, "Method", st);
-            g.text(58, 0, "Value", st);
+            g.text(40, 0, "Method", wp.strong());
+            g.text(58, 0, "Value", wp.strong());
             let vis = g.rows.saturating_sub(6);
             let top = if sel >= vis { sel + 1 - vis } else { 0 };
             for (r, (k, row)) in rs.iter().enumerate().skip(top).take(vis).enumerate() {
@@ -673,7 +673,7 @@ impl Screen for Counters {
             if pm.is_some() || pv.is_some() {
                 g.text(1, y - 1, &format!("To be set with the next choice: method {}, value {}", METHODS[(meth as usize).min(4)], val), st);
             }
-            let c = g.text_mn(0, y, "~1 ~Create; ~2 ~Edit; ~3 ~Delete; ~4 Set ~Method; ~5 Set ~Value; ~6 ~Increment; ~7 Dec~rement;", st, wp.theme.bold);
+            let c = g.text_menu(0, y, "1 ~Create; 2 ~Edit; 3 ~Delete; 4 Set ~Method; 5 Set ~Value; 6 ~Increment; 7 Dec~rement;", st, wp.theme.bold);
             let _ = c;
             g.text_mn(0, y + 1, "~8 Dis~play in Document; ~System Counters; ~Name Search; F8 Increment & Display: ", st, wp.theme.bold);
             let e = g.text(78.min(g.cols.saturating_sub(2)), y + 1, "0", wp.theme.bold);

@@ -1,7 +1,7 @@
 //! Installed TrueType/OpenType fonts: discovery, the Base Font list, and
 //! real character widths for line breaking.
 
-use crate::doc::FontSpec;
+use crate::doc::{Attr, AttrSet, FontSpec};
 use crate::grid::*;
 use crate::keys::{Func, Input};
 use crate::layout::Metrics;
@@ -185,22 +185,123 @@ pub fn families() -> Vec<String> {
     f
 }
 
+/// What files said about fonts by name (lower case): whether it is a
+/// typewriter font (or a proportional one), and whether it is sans serif
+/// (or has serifs).  WordPerfect 5.1 keeps the first with every font of a
+/// document, RTF and Word files both; it chooses the substitute for a
+/// font that is not installed here (`resolve_family`).
+type Noted = HashMap<String, (Option<bool>, Option<bool>)>;
+static NOTED: std::sync::Mutex<Option<Noted>> = std::sync::Mutex::new(None);
+
+/// The names (lower case) of fonts not installed here that
+/// `resolve_family` has given a substitute in this session: widths and
+/// faces are kept by the name, so what a file says of such a font later
+/// changes nothing (a font is not drawn in one family at the widths of
+/// another).
+static RESOLVED: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+
+fn resolved(lower: &str) -> bool {
+    RESOLVED.lock().is_ok_and(|g| g.as_ref().is_some_and(|s| s.contains(lower)))
+}
+
+/// A file says that the font `name` is a typewriter font (`fixed`) or a
+/// proportional one.  The first file to say it is believed, and none
+/// once the font has its substitute.
+pub fn note_pitch(name: &str, fixed: bool) {
+    let l = name.to_lowercase();
+    if resolved(&l) {
+        return;
+    }
+    if let Ok(mut g) = NOTED.lock() {
+        g.get_or_insert_with(HashMap::new).entry(l).or_default().0.get_or_insert(fixed);
+    }
+}
+
+/// A file says that the font `name` is sans serif (`sans`) or has serifs
+/// (believed as `note_pitch`).
+pub fn note_sans(name: &str, sans: bool) {
+    let l = name.to_lowercase();
+    if resolved(&l) {
+        return;
+    }
+    if let Ok(mut g) = NOTED.lock() {
+        g.get_or_insert_with(HashMap::new).entry(l).or_default().1.get_or_insert(sans);
+    }
+}
+
+fn noted(lower: &str) -> (Option<bool>, Option<bool>) {
+    NOTED.lock().ok().and_then(|g| g.as_ref()?.get(lower).copied()).unwrap_or_default()
+}
+
+/// The font table of a Word document (`word/fontTable.xml`): the family
+/// (roman, swiss, modern) and the pitch of each font are noted.
+pub fn note_font_table(xml: &str) {
+    for f in xml.split("<w:font ").skip(1) {
+        let val = |tag: &str| f.split(tag).nth(1).and_then(|r| r.split("w:val=\"").nth(1)).and_then(|r| r.split('"').next());
+        let Some(name) = f.split("w:name=\"").nth(1).and_then(|r| r.split('"').next()) else { continue };
+        let name = name.replace("&amp;", "&");
+        match val("<w:pitch ") {
+            Some("fixed") => note_pitch(&name, true),
+            Some("variable") => note_pitch(&name, false),
+            _ => {}
+        }
+        match val("<w:family ") {
+            Some("swiss") => note_sans(&name, true),
+            Some("roman") => note_sans(&name, false),
+            Some("modern") if val("<w:pitch ") != Some("variable") => note_pitch(&name, true),
+            _ => {}
+        }
+    }
+}
+
+/// A printer font known by its name as a typewriter font: "Prestige
+/// Elite", "Courier 10cpi", "Letter Gothic", "Line Printer 16.67cpi" …
+/// (the "PS" faces of a dot matrix printer are proportional).
+pub fn typewriter_name(name: &str) -> bool {
+    let l = name.to_lowercase();
+    if l.ends_with(" ps") || l.contains(" ps ") || l.contains("proportional") {
+        return false;
+    }
+    // (short names as whole words: not "Tropical", "Epica", "Socrates")
+    ["courier", "line printer", "lineprinter", "line draw", "letter gothic", "prestige", "cpi", "orator", "typewriter", "monospac", "terminal", "consolas", "console", "fixedsys", "menlo", "monaco"].iter().any(|x| l.contains(x))
+        || l.split(' ').any(|w| w == "mono")
+        || l.split(|c: char| !c.is_alphabetic()).any(|w| ["pica", "elite", "pitch", "ocr", "draft"].contains(&w))
+}
+
+/// A typewriter font, by what a file said of it or else by its name.
+pub fn typewriter(name: &str) -> bool {
+    noted(&name.to_lowercase()).0.unwrap_or_else(|| typewriter_name(name))
+}
+
 /// Map a font name to an installed family.  Old WordPerfect documents use
 /// printer font names like "Courier 10pt 10 Pitch", "Times Roman 12pt",
-/// "Helv 10pt", "Dutch Roman" — map those to the Windows equivalents.
+/// "Helv 10pt", "Dutch Roman" — map those to the Windows equivalents: a
+/// typewriter font to Courier New, a sans serif one to Arial, any other
+/// to Times New Roman.  What the file said of the font (`note_pitch`)
+/// comes before what its name suggests.
 pub fn resolve_family(name: &str) -> String {
     let fams = families();
     if fams.iter().any(|f| f.eq_ignore_ascii_case(name)) {
         return name.to_string();
     }
     let l = name.to_lowercase();
+    // (from here on no file changes what this font is)
+    if let Ok(mut g) = RESOLVED.lock() {
+        let set = g.get_or_insert_with(Default::default);
+        if !set.contains(&l) {
+            set.insert(l.clone());
+        }
+    }
     let pick = |cands: &[&str]| cands.iter().find(|c| fams.iter().any(|f| f.eq_ignore_ascii_case(c))).map(|c| c.to_string());
-    let mapped = if l.contains("courier") || l.contains("line printer") || l.contains("letter gothic") || l.contains("prestige") || l.contains("pica") || l.contains("elite") || l.contains("cpi") || l.contains("pitch") {
-        pick(&["Courier New", "Courier"])
-    } else if l.contains("times") || l.contains("roman") || l.contains("dutch") || l.contains("tms") || l.contains("century") || l.contains("serif") && !l.contains("sans") {
-        pick(&["Times New Roman", "Liberation Serif"])
-    } else if l.contains("helv") || l.contains("swiss") || l.contains("univers") || l.contains("arial") || l.contains("sans") || l.contains("optima") {
+    let fixed = typewriter(&l);
+    let mapped = if fixed {
+        pick(&["Courier New", "Courier", "Liberation Mono", "DejaVu Sans Mono"])
+    } else if let Some(sans) = noted(&l).1 {
+        if sans { pick(&["Arial", "Liberation Sans"]) } else { pick(&["Times New Roman", "Liberation Serif"]) }
+    } else if l.contains("helv") || l.contains("swiss") || l.contains("univers") || l.contains("arial") || l.contains("sans") || l.contains("optima") || l.contains("gothic") || l.contains("avant garde") || l.contains("futura") || l.contains("geneva") || l.contains("eurostile") {
         pick(&["Arial", "Liberation Sans"])
+    } else if l.contains("times") || l.contains("roman") || l.contains("dutch") || l.contains("tms") || l.contains("century") || l.contains("serif") {
+        pick(&["Times New Roman", "Liberation Serif"])
     } else if l.contains("symbol") {
         pick(&["Symbol"])
     } else if l.contains("garamond") {
@@ -212,10 +313,17 @@ pub fn resolve_family(name: &str) -> String {
         return m;
     }
     // longest installed family that the name starts with ("Arial 12pt")
-    if let Some(f) = fams.iter().filter(|f| l.starts_with(&f.to_lowercase())).max_by_key(|f| f.len()) {
+    // (a proportional font is not "Courier" for its name: "Courier PS"
+    // where a font Courier is installed, as on macOS)
+    if let Some(f) = fams.iter().filter(|f| l.starts_with(&f.to_lowercase()) && (fixed || !typewriter_name(f))).max_by_key(|f| f.len()) {
         return f.clone();
     }
-    pick(&["Courier New"]).unwrap_or_else(|| name.to_string())
+    // a font without a name of its own is the typewriter font, as it was;
+    // any other the serif one
+    if l.is_empty() || l.starts_with("font #") {
+        return pick(&["Courier New"]).unwrap_or_else(|| name.to_string());
+    }
+    pick(&["Times New Roman", "Liberation Serif", "Courier New"]).unwrap_or_else(|| name.to_string())
 }
 
 /// Best face for a family name (+ bold/italic).
@@ -345,11 +453,13 @@ pub struct TtfMetrics {
     fonts: RefCell<HashMap<String, Option<fontdue::Font>>>,
     /// family → (fast table for chars < 0x500, other chars)
     adv: RefCell<HashMap<String, (Vec<f32>, HashMap<char, f32>)>>,
+    /// small capitals by family, bold, italic and letter (None: as `adv`)
+    small: RefCell<HashMap<(String, bool, bool, char), Option<f32>>>,
 }
 
 impl TtfMetrics {
     pub fn new() -> TtfMetrics {
-        TtfMetrics { fonts: RefCell::new(HashMap::new()), adv: RefCell::new(HashMap::new()) }
+        TtfMetrics { fonts: RefCell::new(HashMap::new()), adv: RefCell::new(HashMap::new()), small: RefCell::new(HashMap::new()) }
     }
 
     fn compute(&self, family: &str, ch: char) -> Option<f32> {
@@ -365,7 +475,17 @@ impl TtfMetrics {
             if crate::cjk::is_wide(ch) {
                 return Some(1.0);
             }
-            font.metrics('n', 1000.0).advance_width / 1000.0
+            let own = font.metrics('n', 1000.0).advance_width / 1000.0;
+            let fixed = font.metrics('i', 1000.0).advance_width == font.metrics('W', 1000.0).advance_width;
+            drop(fonts);
+            // printed from another font (`font_for_char`): as wide as it is
+            // there, in a typewriter font at least the pitch
+            let other = if needs_fallback_check(ch) { font_for_char(family, ch, false) } else { family.to_string() };
+            if other == family {
+                return Some(own);
+            }
+            let w = self.compute(&other, ch).unwrap_or(own);
+            if fixed { w.max(own) } else { w }
         } else {
             font.metrics(ch, 1000.0).advance_width / 1000.0
         })
@@ -411,6 +531,21 @@ impl Metrics for TtfMetrics {
             None => (em_wpu * 0.6).round() as i32,
         }
     }
+
+    fn small_cap(&self, font: &FontSpec, size_cpt: u32, attrs: AttrSet, ch: char) -> i32 {
+        if !ch.is_lowercase() {
+            return self.width(font, size_cpt, ch);
+        }
+        let (bold, italic) = (attrs.has(Attr::Bold), attrs.has(Attr::Italic));
+        let small = *self.small.borrow_mut().entry((font.name.clone(), bold, italic, ch)).or_insert_with(|| {
+            let family = if needs_fallback_check(ch) { font_for_char(&font.name, ch, false) } else { font.name.clone() };
+            crate::pagerender::small_width(&family, bold, italic, ch)
+        });
+        match small {
+            Some(a) => (a * size_cpt as f32 * 12.0 / 72.0).round() as i32,
+            None => self.width(font, size_cpt, ch),
+        }
+    }
 }
 
 // --------------------------------------------------------- Base Font list
@@ -430,7 +565,13 @@ pub struct FontList {
 
 impl FontList {
     pub fn new(current: FontSpec) -> FontList {
-        let names = crate::fontsetup::visible(families(), &current.name);
+        let mut names = crate::fontsetup::visible(families(), &current.name);
+        // a font the document names that is not installed (a printer font
+        // of WordPerfect) is in the list under its own name, and current
+        if !current.name.trim().is_empty() && !current.name.starts_with("Font #") && !names.iter().any(|n| n.eq_ignore_ascii_case(&current.name)) {
+            let at = names.iter().position(|n| n.to_lowercase() > current.name.to_lowercase()).unwrap_or(names.len());
+            names.insert(at, current.name.clone());
+        }
         let sel = names.iter().position(|n| n.eq_ignore_ascii_case(&current.name)).unwrap_or(0);
         FontList { names, sel, top: usize::MAX, current, search: None, set_initial: false, all_new: false, homes: Default::default() }
     }
@@ -612,7 +753,7 @@ impl Screen for FontList {
         // column 2 behind a `*` at column 0 for the current font, a bar of
         // 62 columns on the chosen one, and the cursor at its start)
         let five = !crate::dlg::on();
-        g.text(0, 0, if self.all_new { "Initial Font (all new documents)" } else if self.set_initial { if five { "Document: Initial Font" } else { "Document Initial Font" } } else { "Base Font" }, st);
+        g.text(0, 0, if self.all_new { "Initial Font (all new documents)" } else if self.set_initial { if five { "Document: Initial Font" } else { "Document Initial Font" } } else { "Base Font" }, wp.strong());
         let vis = g.rows.saturating_sub(4);
         let top = self.top_for(vis);
         let mut on_sel = None;
@@ -646,7 +787,7 @@ impl Screen for FontList {
             }
         } else {
             let c = g.text_menu(0, fr, "1 ~Select; N ~Name search: ", st, wp.theme.bold);
-            g.text(c, fr, "1", st);
+            g.text(c, fr, "1", wp.strong());
             g.cursor = Some((c, fr));
         }
         if let Some(y) = on_sel {

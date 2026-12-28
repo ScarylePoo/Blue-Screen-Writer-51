@@ -400,7 +400,7 @@ On Windows you can also choose **Microsoft Print to PDF** as the printer (**Shif
 
 Which part of the system writes the PDF:
 
-- **Windows:** the "Microsoft Print to PDF" printer that comes with Windows 10 and 11. If it has been removed, Save As PDF uses the program's own PDF writer instead.
+- **Windows:** the "Microsoft Print to PDF" printer that comes with Windows 10 and 11. If it has been removed, Save As PDF uses the program's own PDF writer instead; so it does for a document with small capitals that come from the font itself (see [Formatting](Formatting)), because the Windows printer stores them in a way that cannot be searched or copied. Printing to that printer has this limit.
 - **Linux:** always the program's own PDF writer.
 - **macOS:** macOS itself.
 

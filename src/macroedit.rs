@@ -530,10 +530,10 @@ impl Screen for MacroEdit {
         g.clear(st);
         g.text(0, 0, &self.title, hi);
         g.text(5, 2, &self.file_label, st);
-        g.text(21, 2, &self.file, st);
+        g.text(21, 2, &self.file, wp.strong());
         g.text(2, 4, "1", hi);
         g.text_mn(3, 4, " - ~Description", st, wp.mnemonic_style());
-        g.text(21, 4, &self.desc, st);
+        g.text(21, 4, &self.desc, wp.strong());
         g.text(2, 6, "2", hi);
         g.text_mn(3, 6, " - ~Action", st, wp.mnemonic_style());
         wp.hit(4, 2, 60, crate::ui::HitAction::Input(Input::Char('1')));
@@ -570,7 +570,7 @@ impl Screen for MacroEdit {
             }
             Mode::Select => {
                 let c = g.text(0, r, "Selection: ", hi);
-                g.text(c, r, "0", st);
+                g.text(c, r, "0", wp.strong());
                 g.cursor = Some((c, r));
             }
         }

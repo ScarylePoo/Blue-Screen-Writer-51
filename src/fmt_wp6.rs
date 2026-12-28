@@ -203,6 +203,7 @@ use crate::fmt_build::{Builder, TableIn};
 const PT_GENERAL_TEXT: u8 = 0x08;
 const PT_INITIAL_FONT: u8 = 0x25;
 const PT_FONT_DESCRIPTOR: u8 = 0x55;
+const PT_PRINTER_FONTS: u8 = 0x20;
 const PT_LINE_STYLE: u8 = 0x42;
 const PT_FILL_STYLE: u8 = 0x43;
 const PT_BORDER_STYLE: u8 = 0x44;
@@ -797,7 +798,27 @@ impl<'a> Ctx<'a> {
         if p.ptype != PT_FONT_DESCRIPTOR {
             return None;
         }
-        font_descriptor_name(p.data)
+        font_descriptor_name(p.data).filter(|n| !n.is_empty()).or_else(|| self.printer_font_name(p.data))
+    }
+
+    /// The name of a font whose descriptor has none: the font the printer
+    /// starts with (a document typed in 6.x without choosing a font).  It
+    /// stands in the list of the printer's fonts the document uses
+    /// (packet 0x20: per font a descriptor of 22 bytes, the length of the
+    /// name, the name, one byte), under the same typeface numbers (the
+    /// bytes at +10 and +11).  Seen in files of the real 6.2.
+    fn printer_font_name(&self, desc: &[u8]) -> Option<String> {
+        let want = desc.get(10..12)?;
+        let pool = self.packets.iter().find(|p| p.ptype == PT_PRINTER_FONTS)?.data;
+        let mut o = 0;
+        while let (Some(d), Some(len)) = (pool.get(o..o + 22), u16_at(pool, o + 22)) {
+            let name = pool.get(o + 24..o + 24 + len as usize)?;
+            if &d[10..12] == want {
+                return Some(clean_font_name(&wp_words(name))).filter(|n| !n.is_empty());
+            }
+            o += 24 + len as usize + 1;
+        }
+        None
     }
 }
 

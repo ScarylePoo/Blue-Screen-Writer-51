@@ -1103,6 +1103,7 @@ impl Screen for SortScreen {
             line.push('-');
         }
         g.text(0, base, &line, st);
+        g.text(left, base, &title, wp.strong());
         // ---- key table header
         let labels = self.def.kind.labels();
         let mut head = String::from("Key Typ");
@@ -1126,7 +1127,7 @@ impl Screen for SortScreen {
         for (k, key) in self.def.keys.iter().enumerate() {
             let r = base + 3 + k / 3;
             let x0 = (k % 3) * block_w;
-            g.text(x0 + 1, r, &(k + 1).to_string(), st);
+            g.text(x0 + 1, r, &(k + 1).to_string(), wp.strong());
             let mut vals = vec![(k + 1).to_string(), if key.numeric { "n".into() } else { "a".into() }];
             vals.extend(key.values(self.def.kind).iter().map(|v| v.to_string()));
             for (c, v) in vals.iter().enumerate().skip(1) {
@@ -1186,7 +1187,7 @@ impl Screen for SortScreen {
                     8 => ("Case: ", &["~Lowercase First", "~Uppercase First", "~Ignore Case"]),
                     _ => ("Type: ", &["~Merge", "~Line", "~Paragraph"]),
                 };
-                let mut c = g.text(0, row, pre, st);
+                let mut c = g.text(0, row, pre, wp.strong());
                 for (k, it) in items.iter().enumerate() {
                     let c0 = c;
                     c = g.text(c, row, &format!("{} ", k + 1), hi);
@@ -1197,7 +1198,7 @@ impl Screen for SortScreen {
                     }
                 }
                 let c = g.text(c, row, ": ", st);
-                g.text(c, row, "0", st);
+                g.text(c, row, "0", wp.strong());
                 cursor = Some((c, row));
             }
             Mode::Menu => {
@@ -1213,7 +1214,7 @@ impl Screen for SortScreen {
                     }
                 }
                 let c = g.text(c, row, ": ", st);
-                g.text(c, row, "0", st);
+                g.text(c, row, "0", wp.strong());
                 cursor = Some((c, row));
             }
         }

@@ -250,6 +250,7 @@ pub const ERRORS: &[(&str, &str)] = &[
     ("No unused document — exit one of the documents first", "All nine documents hold text. Close one with F7."),
     ("Not a command macro", "This file is not a macro of the 6.x command language. Keystroke macros of 5.1 play with Alt-F10 too."),
     ("Not a date", "Type the date as month, day and year, as the prompt shows."),
+    ("Not available in a table", "Outline choices work on paragraphs outside tables. Move the cursor out of the table first."),
     ("Not in a spreadsheet link", "Move the cursor into the linked spreadsheet text first."),
     ("Not in a table", "This works only with the cursor in a table."),
     ("Nothing to retrieve — move or copy a block, a row or a column first", "Table Edit keeps what you moved or copied last; there is nothing yet."),

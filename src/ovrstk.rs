@@ -806,11 +806,11 @@ impl Screen for OvrPrompt {
                 }
             }
             c = g.text(c, row, ": ", st);
-            g.text(c, row, "0", st);
+            g.text(c, row, "0", wp.strong());
             g.cursor = Some((c, row));
             return;
         }
-        let c = g.text(0, row, self.other.as_ref().map_or("[Ovrstk] ", |o| o.prompt.as_str()), st);
+        let c = g.text(0, row, self.other.as_ref().map_or("[Ovrstk] ", |o| o.prompt.as_str()), wp.strong());
         let avail = g.cols.saturating_sub(c + 1);
         let start = col.saturating_sub(avail);
         let s: String = text.chars().skip(start).take(avail).collect();

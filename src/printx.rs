@@ -996,7 +996,7 @@ impl Screen for ControlPrinter {
         }
         let (st, hi) = (wp.theme.normal, wp.theme.bold);
         g.clear(st);
-        g.text(0, 0, "Print: Control Printer", st);
+        g.text(0, 0, "Print: Control Printer", wp.strong());
         g.text(0, 2, "Current Job", hi);
         for (k, (l, v)) in cur.iter().enumerate() {
             g.text(0, 4 + k, l, st);
@@ -1017,7 +1017,7 @@ impl Screen for ControlPrinter {
             g.text(0, g.rows - 3, m, st);
         }
         let c = g.text_menu(0, g.rows - 1, "1 ~Cancel Job(s); 2 ~Rush Job; 3 ~Display Jobs; 4 ~Go (start printer); 5 ~Stop: ", st, hi);
-        g.text(c, g.rows - 1, "0", st);
+        g.text(c, g.rows - 1, "0", wp.strong());
         g.cursor = Some((c, g.rows - 1));
     }
 }

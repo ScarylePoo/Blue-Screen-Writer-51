@@ -42,7 +42,7 @@ const IN_THE_WAY: &str = "ERROR: Joined cells in the way — split them first (8
 const NOTHING: &str = "ERROR: Nothing to retrieve — move or copy a block, a row or a column first";
 
 /// Codes that belong to the place, not to what stands in the cell.
-fn stays(el: &El) -> bool {
+pub(super) fn stays(el: &El) -> bool {
     matches!(el, El::Code(Code::NumType { scope: NumScope::Column | NumScope::Table, .. } | Code::TblName { .. } | Code::TblX(tblx::TblX::Col(_) | tblx::TblX::Row(_))))
 }
 
@@ -52,14 +52,14 @@ pub(super) fn lead(cell: &[El]) -> usize {
 }
 
 /// The `[Join]` of a cell: (index, columns, rows).
-fn lead_join(cell: &[El]) -> Option<(usize, usize, usize)> {
+pub(super) fn lead_join(cell: &[El]) -> Option<(usize, usize, usize)> {
     cell[..lead(cell)].iter().enumerate().find_map(|(i, el)| match el {
         El::Code(Code::Join { cols, rows }) => Some((i, (*cols).max(1) as usize, (*rows).max(1) as usize)),
         _ => None,
     })
 }
 
-fn put_join(cell: &mut Vec<El>, cols: usize, rows: usize) {
+pub(super) fn put_join(cell: &mut Vec<El>, cols: usize, rows: usize) {
     if let Some((i, _, _)) = lead_join(cell) {
         cell.remove(i);
     }
@@ -68,7 +68,7 @@ fn put_join(cell: &mut Vec<El>, cols: usize, rows: usize) {
     }
 }
 
-fn just_of(el: &El) -> Option<Justify> {
+pub(super) fn just_of(el: &El) -> Option<Justify> {
     match el {
         El::Code(Code::Just(j)) => Some(*j),
         _ => None,
@@ -87,7 +87,7 @@ fn strip_just(cell: &mut Vec<El>) {
 /// Every cell gets its justification as a code of its own at its start,
 /// so that it travels with the cell (in the text a cell only has one
 /// where its justification changes).
-fn explicit(e: &Editor, t: &Table, cells: &mut Cells) {
+pub(super) fn explicit(e: &Editor, t: &Table, cells: &mut Cells) {
     for (r, row) in cells.iter_mut().enumerate() {
         for (c, cell) in row.iter_mut().enumerate() {
             let at = t.cell_range(&e.doc.els, r, c).0 + lead(cell);
@@ -123,7 +123,7 @@ fn keep(cell: &mut Vec<El>, f: impl Fn(&El) -> bool) {
 
 /// Take row `k` out.  A joined cell that reaches over it gets shorter;
 /// one that starts in it goes on in the row below.
-fn take_row(cells: &mut Cells, k: usize) -> Vec<Vec<El>> {
+pub(super) fn take_row(cells: &mut Cells, k: usize) -> Vec<Vec<El>> {
     for (r, row) in cells.iter_mut().enumerate().take(k) {
         for cell in row.iter_mut() {
             if let Some((_, cs, rs)) = lead_join(cell).filter(|j| r + j.2 > k) {
@@ -157,7 +157,7 @@ fn put_row(cells: &mut Cells, k: usize, row: Vec<Vec<El>>) {
 }
 
 /// Take column `k` out: one cell per row.
-fn take_col(cells: &mut Cells, k: usize) -> Vec<Vec<El>> {
+pub(super) fn take_col(cells: &mut Cells, k: usize) -> Vec<Vec<El>> {
     let mut out = Vec::new();
     for row in cells.iter_mut() {
         if k >= row.len() {
@@ -195,7 +195,7 @@ fn put_col(cells: &mut Cells, k: usize, col: Vec<Vec<El>>) {
 
 /// Write the table back from `cells` (as `explicit` left them) with the
 /// column widths `cols`, and calculate it again.
-fn write(e: &mut Editor, t: &Table, mut cells: Cells, cols: Vec<i32>) {
+pub(super) fn write(e: &mut Editor, t: &Table, mut cells: Cells, cols: Vec<i32>) {
     let base = e.format_state_at(t.def).just;
     // the justification behind the table stays what it was
     let mut p = (t.off + 1).min(e.doc.els.len());
@@ -218,7 +218,7 @@ fn write(e: &mut Editor, t: &Table, mut cells: Cells, cols: Vec<i32>) {
 
 /// The cursor to cell (r, c) of the table at `def`, or the nearest there
 /// is; in a joined cell to where it starts.
-fn settle(e: &mut Editor, def: usize, r: usize, c: usize) {
+pub(super) fn settle(e: &mut Editor, def: usize, r: usize, c: usize) {
     let Some(t) = parse(&e.doc.els, def) else { return };
     let r = r.min(t.rows.len().saturating_sub(1));
     // (a table that is not whole: a row without cells, or none)

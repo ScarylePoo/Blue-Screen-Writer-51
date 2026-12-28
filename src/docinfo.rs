@@ -276,7 +276,7 @@ impl Screen for DocInfo {
             wp.hit(fr, c0, c, crate::ui::HitAction::Input(Input::Char(char::from(b'1' + k as u8))));
             c = g.text(c, fr, "; ", st);
         }
-        let c = g.text(c.saturating_sub(2), fr, ": 0", st);
+        let c = g.text_answer(c.saturating_sub(2), fr, "0", st, wp.strong());
         g.cursor = Some((c.saturating_sub(1), fr));
     }
 }

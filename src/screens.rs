@@ -100,6 +100,29 @@ impl Prompt {
     }
 }
 
+/// Shift-Ins, and Ctrl-V where it is Paste (the 6.2 shortcuts; in 5.1 it
+/// is Compose).
+pub(crate) fn is_paste(i: &Input) -> bool {
+    match i {
+        Input::Func(Func::Other(c)) => *c == crate::clipboard::CLIP_PASTE,
+        Input::Func(Func::CtrlLetter('V')) => crate::compat::is62("shortcuts"),
+        _ => false,
+    }
+}
+
+/// What Shift-Ins pastes into a prompt: the first line with text of the
+/// Windows clipboard, else of the block last moved or copied.
+pub(crate) fn paste_line(wp: &Wp, codes: bool) -> Option<String> {
+    let text = crate::clipboard::get_text().or_else(|| {
+        let mut d = crate::doc::Document::new();
+        d.els = wp.block_buffer.clone()?;
+        Some(d.plain_text(0, d.len()))
+    })?;
+    let line = text.split(['\r', '\n', '\u{c}']).find(|l| !l.trim().is_empty())?;
+    let line = line.replace('\t', if codes { "[Tab]" } else { " " });
+    Some(line.chars().filter(|c| !c.is_control()).collect())
+}
+
 impl Screen for Prompt {
     fn kind(&self) -> ScreenKind {
         ScreenKind::Prompt
@@ -162,9 +185,22 @@ impl Screen for Prompt {
                 self.first_key = first;
                 return Outcome::Push(crate::menus::compose());
             }
+            // Shift-Ins pastes a line of text, as if it was typed
+            i if is_paste(i) => {
+                self.first_key = first;
+                if let Some(s) = paste_line(wp, self.codes) {
+                    self.take_text(&s);
+                }
+            }
             Input::Func(Func::AltLetter(c)) if self.alt_letters => {
                 self.text = format!("ALT{}", c.to_ascii_uppercase()).chars().collect();
                 return self.finish(wp, true);
+            }
+            // (5.1, measured at "-> Srch:": an Alt-letter plays its macro
+            // here, and what it types goes into the prompt)
+            Input::Func(Func::AltLetter(c)) if !crate::dlg::on() => {
+                self.first_key = first;
+                ALT_IN_MENU.with(|a| a.set(Some(*c)));
             }
             // (5.1: F2 or Shift-F2 again at an empty search prompt leaves it,
             // measured at the keyboard; a playing macro keeps what it had: the
@@ -265,13 +301,20 @@ impl Screen for Prompt {
         let row = g.rows - 1;
         let st = wp.theme.normal;
         g.fill_row(row, 0, g.cols, ' ', st);
-        let c = g.text(0, row, &self.label, st);
+        let hi = wp.theme.bold;
+        let c = g.text(0, row, &self.label, hi);
         let c = if self.label.ends_with(' ') || self.label.is_empty() { c } else { g.text(c, row, " ", st) };
         // horizontal scroll if long
         let avail = g.cols.saturating_sub(c + 1);
         let start = if self.pos > avail { self.pos - avail } else { 0 };
         let s: String = self.text[start..].iter().take(avail).collect();
-        g.text(c, row, &s, st);
+        // (5.1: what is typed is bold as the label is; of a text to search
+        // for only the codes)
+        if self.codes {
+            g.text_codes(c, row, &s, st, hi);
+        } else {
+            g.text(c, row, &s, hi);
+        }
         // the extra keys of a search prompt are named while there is room (not part of 5.1)
         if self.codes && crate::dlg::extras() && c + s.chars().count() + 2 + SEARCH_HINT.len() <= g.cols {
             g.text(g.cols - SEARCH_HINT.len(), row, SEARCH_HINT, st);
@@ -403,14 +446,16 @@ impl Screen for YesNo {
         // (a question too long for the line, as one with a long folder
         // name, loses its middle: its end and the answer stay in view)
         let room = g.cols.saturating_sub(a.len() + b.len() + 5);
-        let c = g.text(0, row, &crate::ui::short_path(&self.question, room), st);
+        let hi = wp.theme.bold;
+        let c = g.text(0, row, &crate::ui::short_path(&self.question, room), hi);
         let c = g.text(c, row, " ", st);
-        let c2 = g.text(c, row, a, wp.theme.bold);
-        let c3 = g.text(c2, row, &format!(" ({b})"), st);
+        // (the letters that answer, as those of a menu)
+        let c2 = g.text_mn(c, row, &format!("~{a}"), st, hi);
+        let c3 = g.text_mn(c2, row, &format!(" (~{b})"), st, hi);
         // the remark at the right end of the line
         let n = self.note.chars().count();
         if n > 0 && c3 + 2 + n <= g.cols {
-            g.text(g.cols - n - 1, row, &self.note, st);
+            g.text_hint(g.cols - n - 1, row, &self.note, st, wp.theme.bold);
         }
         let key = |s: &str| crate::ui::HitAction::Input(Input::Char(if s == "Yes" { 'y' } else { 'n' }));
         wp.hit(row, c, c2, key(a));
@@ -1128,7 +1173,7 @@ impl Screen for MenuLine {
         g.fill_row(row, 0, g.cols, ' ', st);
         // (a prefix may hold a name, as LETTER~1.DOC: as it is; the one with a
         // choice in it, `R ~Run Merge; `, with its letters)
-        let mut c = if self.prefix_menu { g.text_menu(0, row, &self.prefix, st, wp.theme.bold) } else { g.text(0, row, &self.prefix, st) };
+        let mut c = if self.prefix_menu { g.text_menu(0, row, &self.prefix, st, wp.theme.bold) } else { g.text(0, row, &self.prefix, wp.theme.bold) };
         for (k, it) in self.items.iter().enumerate() {
             if c + len(it) + 4 > g.cols && row + 1 < g.rows {
                 row += 1;
@@ -1148,7 +1193,7 @@ impl Screen for MenuLine {
             }
         }
         c = g.text(c, row, ": ", st);
-        g.text(c, row, &self.default, st);
+        g.text(c, row, &self.default, wp.theme.bold);
         g.cursor = Some((c, row));
     }
 }

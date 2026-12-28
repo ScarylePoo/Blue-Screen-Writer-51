@@ -404,6 +404,15 @@ impl App {
             let min = LogicalSize::new(MIN_WINDOW.0, MIN_WINDOW.1).to_physical::<u32>(w.scale_factor());
             crate::winsize::hook::set(shape, (min.width, min.height));
         }
+        #[cfg(target_os = "macos")]
+        {
+            let min = LogicalSize::new(MIN_WINDOW.0, MIN_WINDOW.1).to_physical::<u32>(w.scale_factor());
+            let max = w.current_monitor().map_or((u32::MAX, u32::MAX), |m| (m.size().width, m.size().height));
+            // (a zoomed window, which counts as maximized here, can be dragged)
+            let zoomed = self.wp.settings.keep_proportions && w.fullscreen().is_none();
+            let shape = zoomed.then(|| crate::winsize::Shape { geo: self.geo(), cols: self.wp.cols, rows: self.wp.rows });
+            crate::winsize::mac::set(&w, shape, (min.width, min.height), max);
+        }
         let was = std::mem::replace(&mut self.keeps, self.wp.settings.keep_proportions);
         if let Some(s) = shape.filter(|_| !was && !self.sized) {
             if let Some(to) = s.correct(self.drawn, self.drawn, Self::largest(&w)) {
@@ -413,8 +422,9 @@ impl App {
     }
 
     /// The window was resized.  Windows keeps its shape while the mouse
-    /// drags the frame (`winsize::hook`); elsewhere it is put right when
-    /// the dragging has come to rest.
+    /// drags the frame (`winsize::hook`), macOS too (`winsize::mac`);
+    /// elsewhere, and where that did not act, it is put right when the
+    /// dragging has come to rest.
     fn resized(&mut self, to: (u32, u32)) {
         if !cfg!(windows) {
             self.settle.resized(to, self.shape, self.drawn, Instant::now());
@@ -426,6 +436,13 @@ impl App {
             return;
         }
         let Some(w) = &self.window else { return };
+        // (a size asked for while the mouse holds the frame does not last:
+        // the next step of the drag goes back to the one the mouse gives)
+        #[cfg(target_os = "macos")]
+        if crate::winsize::mac::dragging(w) {
+            self.settle.wait(now);
+            return;
+        }
         let free = self.wp.settings.keep_proportions && !w.is_maximized() && w.fullscreen().is_none();
         let size = w.inner_size();
         if let Some(to) = self.settle.over((size.width, size.height), Self::largest(w), free) {
@@ -524,6 +541,8 @@ impl ApplicationHandler for App {
         let surface = crate::present::Presenter::new(w.clone());
         #[cfg(windows)]
         crate::winsize::hook::install(&w);
+        #[cfg(target_os = "macos")]
+        crate::winsize::mac::install(&w);
         self.window = Some(w);
         self.surface = Some(surface);
         el.set_control_flow(ControlFlow::WaitUntil(self.next_blink));
@@ -810,4 +829,8 @@ pub fn run(wp: Wp) {
     };
     let _ = default_map;
     el.run_app(&mut app).expect("run");
+    // (left by Exit or the close button, not ended from outside)
+    if app.wp.quit || app.wp.may_close_at_once() {
+        crate::history::left_cleanly();
+    }
 }

@@ -2146,7 +2146,7 @@ impl Screen for AssignVar {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let row = g.rows - 1;
         g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
-        let c = g.text(0, row, "Variable: ", wp.theme.normal);
+        let c = g.text(0, row, "Variable: ", wp.strong());
         g.cursor = Some((c, row));
     }
 }

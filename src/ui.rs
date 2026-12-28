@@ -148,6 +148,11 @@ pub trait Screen {
     fn wheel(&mut self, _wp: &mut Wp, _n: i32) -> bool {
         false
     }
+    /// The mouse where no choice or button is, with this screen on top
+    /// (Table Edit: on a cell of the table): true when the screen takes it.
+    fn mouse_at(&mut self, _wp: &mut Wp, _kind: MouseKind, _col: usize, _row: usize) -> bool {
+        false
+    }
     /// A `Form` (tests that walk the menus press keys in those only).
     #[cfg(test)]
     fn is_form(&self) -> bool {
@@ -709,16 +714,28 @@ impl Wp {
 
     /// Offer recovery copies left by a crash or power failure.
     pub fn offer_recoveries(&mut self) {
-        let list = crate::history::pending_recoveries();
+        let mut list = crate::history::pending_recoveries();
+        // (a copy of an empty document without a name, as versions up to
+        // 2.0.12 could leave behind: nothing to ask about)
+        list.retain(|r| {
+            let blank = r.path.is_none() && r.doc.els.is_empty() && r.doc.styles.is_empty();
+            if blank {
+                crate::history::remove_recovery_file(&r.file);
+            }
+            !blank
+        });
         // keep every copy in the history before asking anything, so no
         // answer (or another crash right now) can lose it
         for r in &list {
             crate::history::record(&r.doc, r.path.as_deref(), "crash");
         }
-        for r in list.into_iter().rev() {
+        let n = list.len();
+        for (k, r) in list.into_iter().enumerate().rev() {
             let name = r.path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "(unnamed document)".into());
             let (d, t) = crate::filelist::fmt_time(r.when);
-            let q = format!("Recover {name} (autosaved {d} {t})?");
+            // (several questions one after the other are told apart)
+            let of = if n > 1 { format!("{} of {n}: ", k + 1) } else { String::new() };
+            let q = format!("Recover {of}{name} (autosaved {d} {t})?");
             self.push(YesNo::new(&q, true, move |wp, yes| {
                 if yes {
                     // into an empty document (Doc 1 … 9); if all are in
@@ -896,7 +913,7 @@ impl Wp {
 
     /// The message put up by `flash`, if it is still on the screen and is
     /// news rather than a state or a prompt that waits for an answer.
-    fn passing_message(&self) -> Option<&(String, std::time::Instant)> {
+    pub(crate) fn passing_message(&self) -> Option<&(String, std::time::Instant)> {
         let f = self.flashed.as_ref()?;
         let m = &f.0;
         let state = m.contains("press Enter to retrieve") || m.starts_with("QuickFormat on") || m.contains("Please wait") || m.starts_with("Press Macro Define");
@@ -1014,6 +1031,7 @@ impl Wp {
         crate::outline::after_key(self, moved);
         // (Table Edit of 6.2 shows the table from the top of the screen)
         crate::tables::table62::hold_view(self);
+        crate::tables::tblcells::tidy(self);
         // keep the view in place after anything (a retrieved file, a closed
         // screen, a font change…), not just after typing; the same in a
         // footnote, header or other text open in its editor with no menu
@@ -1202,14 +1220,21 @@ impl Wp {
         if crate::summary62::before_save(self, false) {
             return;
         }
-        let elsewhere = p.exists() && crate::history::file_stamp(&p) != self.ed_ref().disk_stamp;
-        if elsewhere || (p.exists() && format_loss(&p, &self.ed_ref().doc, true).is_some()) {
+        if self.save_would_lose(&p) {
             if let Some(n) = self.save_to(p, false) {
                 self.push(n);
             }
             return;
         }
         self.do_save(&p);
+    }
+
+    /// Would saving the document at once into its own file `p` lose
+    /// something: the file was changed elsewhere since it was opened here,
+    /// or its format cannot hold everything?  Also when it is read-only
+    /// (`save_to` then refuses it).
+    pub(crate) fn save_would_lose(&self, p: &Path) -> bool {
+        p.exists() && (fileio::read_only(p) || crate::history::file_stamp(p) != self.ed_ref().disk_stamp || format_loss(p, &self.ed_ref().doc, true).is_some())
     }
 
     pub(crate) fn shortcut62(&mut self, c: char) {
@@ -1234,13 +1259,12 @@ impl Wp {
                 if c == 'X' { crate::move62::cut(self) } else { crate::move62::copy(self) }
                 self.flash(if c == 'X' { "Cut: Ctrl-V pastes it" } else { "Copied: Ctrl-V pastes it" });
             }
-            'V' if !block && crate::dlg::on() => crate::move62::paste(self),
+            'V' if !block => crate::move62::paste(self),
             'X' | 'C' if block => {
                 keys(self, &[Input::Func(Func::Move), Input::Char('1'), Input::Char(if c == 'X' { '1' } else { '2' }), Input::Func(Func::Cancel)]);
                 self.flash(if c == 'X' { "Cut: Ctrl-V pastes it" } else { "Copied: Ctrl-V pastes it" });
             }
             'X' | 'C' => self.flash("Block the text first (Alt-F4 or Shift with a cursor key)"),
-            'V' if !block => keys(self, &[Input::Func(Func::Move), Input::Char('4'), Input::Char('1')]),
             'A' | 'W' => self.push(crate::menus::compose()),
             'R' => self.edit_func(Func::Esc, 0),
             'T' if !block => crate::outline::toggle_item(self),
@@ -1435,7 +1459,7 @@ impl Wp {
     /// Text lines on one page of the current document (for "fit page").
     pub fn page_lines(&self) -> usize {
         let d = &self.ed_ref().doc;
-        let lh = (d.init.font.size_cpt as i64 * 12 / 72).max(1) as i32;
+        let lh = crate::layout::auto_line_height(self.ed_ref().metrics(), &d.init.font).max(1);
         ((d.init.page_height - d.init.top - d.init.bottom).max(lh) / lh) as usize
     }
 
@@ -1645,13 +1669,21 @@ impl Wp {
         if self.timers.last_recovery.elapsed() >= crate::history::RECOVERY_EVERY {
             self.timers.last_recovery = std::time::Instant::now();
             let mut failed = None;
+            let fresh = crate::history::fingerprint(&self.fresh_editor().doc);
             for k in 0..self.docs.len() {
                 if sub && k == self.cur {
                     continue;
                 }
                 let e = &mut self.docs[k];
-                // safety net: the text changed although nothing marked it
                 let fp = crate::history::fingerprint(&e.doc);
+                // an empty document as new has nothing to recover (what it
+                // held before was deleted)
+                if e.is_empty() && e.path.is_none() && fp == fresh {
+                    e.clean_fp = Some(fp);
+                    crate::history::clear_recovery(e, k);
+                    continue;
+                }
+                // safety net: the text changed although nothing marked it
                 match e.clean_fp {
                     None if !e.modified => e.clean_fp = Some(fp),
                     Some(c) if !e.modified && c != fp => e.modified = true,
@@ -1867,10 +1899,13 @@ impl Wp {
                 }
             }
             Up => {
+                let paged = crate::pagemode::active(self);
                 let rows = self.doc_rows();
                 let e = self.ed();
                 match home {
                     0 => e.up(),
+                    // (with line spacing: by the rows of the screen)
+                    1 if !paged && crate::rowspace::screen_move(e, rows, false) => {}
                     1 => {
                         // top of screen, then up a screen
                         let li = e.cur_line();
@@ -1893,10 +1928,12 @@ impl Wp {
                 }
             }
             Down => {
+                let paged = crate::pagemode::active(self);
                 let rows = self.doc_rows();
                 let e = self.ed();
                 match home {
                     0 => e.down(),
+                    1 if !paged && crate::rowspace::screen_move(e, rows, true) => {}
                     1 => {
                         let li = e.cur_line();
                         let bottom = (top_line_of(e) + rows).saturating_sub(1).min(e.layout.lines.len() - 1);
@@ -2475,7 +2512,12 @@ impl Wp {
         }
         if crate::dlg::on() { return crate::save62::open(self, then_exit); } // (the box Save Document)
         let label = save_label(self.ed_ref().path.as_deref());
-        self.push(crate::fileprompt::FilePrompt::new(Prompt::new("Document to be saved:", &label, move |wp, s| {
+        self.save_prompt(&label, then_exit);
+    }
+
+    /// "Document to be saved:" of 5.1 with the name `label`.
+    fn save_prompt(&mut self, label: &str, then_exit: bool) {
+        self.push(crate::fileprompt::FilePrompt::new(Prompt::new("Document to be saved:", label, move |wp, s| {
             let s = s?;
             if s.trim().is_empty() {
                 return None;
@@ -2490,6 +2532,17 @@ impl Wp {
         {
             let wp = self;
             let same = wp.ed_ref().path.as_ref() == Some(&p);
+            // (a read-only file: this error and no question, then the name is
+            // asked for again, measured on 5.1 and 6.2)
+            if fileio::read_only(&p) {
+                if crate::dlg::on() {
+                    wp.save_flow(then_exit);
+                } else {
+                    wp.save_prompt(&p.display().to_string(), then_exit);
+                }
+                wp.flash("ERROR: File creation error — the file is read-only");
+                return None;
+            }
             if p.exists() {
                 // warn when the file was saved by another window or program
                 // since it was opened here
@@ -2507,11 +2560,7 @@ impl Wp {
                 let _ = same;
                 return Some(YesNo::new(&q, false, move |wp, yes| {
                     if yes {
-                        wp.do_save(&p2);
-                        if then_exit {
-                            return wp.exit_question();
-                        }
-                        None
+                        wp.save_and_go_on(&p2, then_exit)
                     } else {
                         // WP asks again for a name
                         wp.save_flow(then_exit);
@@ -2519,18 +2568,29 @@ impl Wp {
                     }
                 }));
             }
-            wp.do_save(&p);
-            if then_exit {
-                return wp.exit_question();
-            }
-            None
+            wp.save_and_go_on(&p, then_exit)
         }
     }
 
-    pub fn do_save(&mut self, p: &Path) {
+    /// Save into `p`, then the question of Exit (`then_exit`).  Not saved:
+    /// the message says why and the document stays; 5.1 asks for a name again.
+    fn save_and_go_on(&mut self, p: &Path, then_exit: bool) -> Next {
+        if self.do_save(p) {
+            return if then_exit { self.exit_question() } else { None };
+        }
+        // (asked again only behind an error that says why: nothing was tried
+        // while the text of a note is in front)
+        if !crate::dlg::on() && self.message.as_deref().is_some_and(|m| m.starts_with("ERROR")) {
+            self.save_prompt(&p.display().to_string(), then_exit);
+        }
+        None
+    }
+
+    /// Save the document into `p`; false: it is not saved (the message says why).
+    pub fn do_save(&mut self, p: &Path) -> bool {
         // (never the text of a footnote or header as the document)
         if crate::subedit::note_in_front(self) {
-            return;
+            return false;
         }
         crate::bookmarks::before_save(self);
         self.flash(&format!("Saving {}", p.display()));
@@ -2593,8 +2653,12 @@ impl Wp {
                     }
                 }
             }
-            Err(e) => self.flash(&format!("ERROR: Can't save file — {e}")),
+            Err(e) => {
+                self.flash(&format!("ERROR: Can't save file — {e}"));
+                return false;
+            }
         }
+        true
     }
 
     pub fn exit_flow(&mut self) {
@@ -2605,6 +2669,11 @@ impl Wp {
         }
         if self.ed_ref().block_anchor.is_some() {
             self.ed().block_anchor = None;
+        }
+        if crate::dlg::on() {
+            // (the box Document 1 of 6.2)
+            let b = crate::exit62::save_question(self);
+            return self.push(b);
         }
         let modified = self.ed_ref().modified;
         let q = "Save document?";
@@ -2617,13 +2686,8 @@ impl Wp {
             }
         });
         // whether the text changed since it was retrieved or saved: 5.1
-        // says so when it did not, 6.x when it did
-        let note = match (crate::dlg::on(), modified) {
-            (false, false) => "(Text was not modified)",
-            (true, true) => "Document has been modified.",
-            _ => "",
-        };
-        self.push(ask.note(note));
+        // says so when it did not
+        self.push(ask.note(if modified { "" } else { "(Text was not modified)" }));
     }
 
     pub(crate) fn exit_question(&mut self) -> Next {
@@ -2631,45 +2695,56 @@ impl Wp {
             return None;
         }
         let others = (0..self.docs.len()).any(|k| k != self.cur && self.doc_in_use(k));
+        if crate::dlg::on() {
+            return Some(crate::exit62::leave_question(self, others));
+        }
         let q = if !others {
             "Exit Blue Screen Writer 51?".to_string()
         } else {
             format!("Exit doc {}?", self.cur + 1)
         };
         Some(YesNo::new(&q, false, move |wp, yes| {
-            // leaving this document: unsaved changes are kept in the
-            // history as "discarded" so nothing is ever truly lost
-            let cur = wp.cur;
-            if wp.docs[cur].modified && !wp.docs[cur].is_empty() {
-                let p = wp.docs[cur].path.clone();
-                crate::history::record(&wp.docs[cur].doc, p.as_deref(), "discarded");
-            }
-            crate::history::clear_recovery(&wp.docs[cur], cur);
-            if wp.docs[cur].path.is_none() && wp.docs[cur].modified && !wp.docs[cur].is_empty() {
-                // deliberately not saved: the BSW-Unsaved file stays, with
-                // the text as it is now (it is also in the history)
-                wp.autosave_unnamed(cur);
-            }
-            if yes {
-                // on to the document Switch would go to, or the next one
-                // that is in use; none left = leave the program
-                let next = Some(wp.prev).filter(|&k| wp.doc_in_use(k)).or_else(|| (0..wp.docs.len()).find(|&k| k != wp.cur && wp.doc_in_use(k)));
-                match next {
-                    None => wp.quit = true,
-                    Some(k) => {
-                        let old = wp.cur;
-                        wp.docs[old] = wp.fresh_editor();
-                        let _ = wp.switch_to(k);
-                        // Switch then goes to another document in use,
-                        // or back to the one just emptied
-                        wp.prev = (0..wp.docs.len()).find(|&j| j != k && wp.doc_in_use(j)).unwrap_or(old);
-                    }
-                }
-            } else {
-                wp.docs[wp.cur] = wp.fresh_editor();
-            }
+            wp.leave_document(yes);
             None
         }))
+    }
+
+    /// The document is left without (more) saving, after F7: `yes` also
+    /// leaves the program, or goes on to another document in use; else the
+    /// screen is empty for the next document.
+    pub(crate) fn leave_document(&mut self, yes: bool) {
+        let wp = self;
+        // leaving this document: unsaved changes are kept in the
+        // history as "discarded" so nothing is ever truly lost
+        let cur = wp.cur;
+        if wp.docs[cur].modified && !wp.docs[cur].is_empty() {
+            let p = wp.docs[cur].path.clone();
+            crate::history::record(&wp.docs[cur].doc, p.as_deref(), "discarded");
+        }
+        crate::history::clear_recovery(&wp.docs[cur], cur);
+        if wp.docs[cur].path.is_none() && wp.docs[cur].modified && !wp.docs[cur].is_empty() {
+            // deliberately not saved: the BSW-Unsaved file stays, with
+            // the text as it is now (it is also in the history)
+            wp.autosave_unnamed(cur);
+        }
+        if yes {
+            // on to the document Switch would go to, or the next one
+            // that is in use; none left = leave the program
+            let next = Some(wp.prev).filter(|&k| wp.doc_in_use(k)).or_else(|| (0..wp.docs.len()).find(|&k| k != wp.cur && wp.doc_in_use(k)));
+            match next {
+                None => wp.quit = true,
+                Some(k) => {
+                    let old = wp.cur;
+                    wp.docs[old] = wp.fresh_editor();
+                    let _ = wp.switch_to(k);
+                    // Switch then goes to another document in use,
+                    // or back to the one just emptied
+                    wp.prev = (0..wp.docs.len()).find(|&j| j != k && wp.doc_in_use(j)).unwrap_or(old);
+                }
+            }
+        } else {
+            wp.docs[wp.cur] = wp.fresh_editor();
+        }
     }
 
     pub fn retrieve_prompt(&mut self) {
@@ -2677,6 +2752,12 @@ impl Wp {
         let p = Prompt::new("Document to be retrieved:", "", |wp, s| {
             let s = s?;
             if s.trim().is_empty() {
+                // (5.1, measured: no name is the block last moved or copied,
+                // as Ctrl-F4, 4 Retrieve, 1 Block, any number of times;
+                // without one nothing happens)
+                if let Some(c) = crate::carry::block_for(wp) {
+                    wp.ed().insert_els(&c);
+                }
                 return None;
             }
             let p = wp.resolve_path(&s);
@@ -2969,7 +3050,7 @@ impl Screen for GoTo {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let row = g.rows - 1;
         g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
-        let c = g.text(0, row, "Go to ", wp.theme.normal);
+        let c = g.text(0, row, "Go to ", wp.strong());
         g.cursor = Some((c, row));
     }
 }
@@ -3005,9 +3086,9 @@ impl Screen for ReplaceConfirm {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let row = g.rows - 1;
         g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
-        let c = g.text(0, row, "Confirm? ", wp.theme.normal);
-        let c2 = g.text(c, row, "No", wp.theme.bold);
-        g.text(c2, row, " (Yes)", wp.theme.normal);
+        let c = g.text(0, row, "Confirm? ", wp.strong());
+        let c = g.text_mn(c, row, "~No", if crate::dlg::on() { wp.theme.bold } else { wp.theme.normal }, wp.theme.bold);
+        g.text_mn(c, row, " (~Yes)", wp.theme.normal, wp.strong());
     }
 }
 
@@ -3055,9 +3136,9 @@ impl Screen for Undelete {
         }
         let row = g.rows - 1;
         g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
-        let mut c = g.text(0, row, "Undelete: ", wp.theme.normal);
+        let mut c = g.text(0, row, "Undelete: ", wp.strong());
         c = g.text_menu(c, row, "1 ~Restore; 2 ~Previous Deletion: ", wp.theme.normal, wp.theme.bold);
-        g.text(c, row, "0", wp.theme.normal);
+        g.text(c, row, "0", wp.strong());
         g.cursor = Some((c, row));
     }
 }
@@ -3068,19 +3149,11 @@ fn top_line_of(e: &Editor) -> usize {
     // first line whose display row is at or below top_row
     let l = &e.layout;
     for d in e.top_row..l.drows.len() {
-        if let crate::layout::DRow::V(v) = l.drows[d] {
-            if let Some(crate::layout::VRow::Lines(ls)) = l.vrows.get(v) {
-                if let Some(&li) = ls.iter().min() {
-                    return li;
-                }
-            }
+        if let Some(&li) = l.lines_at(d).iter().min() {
+            return li;
         }
     }
     l.lines.len().saturating_sub(1)
-}
-
-fn display_row_of_line(e: &Editor, li: usize) -> usize {
-    e.layout.drow_of_line(li)
 }
 
 /// What the status line shows of `text` in `room` cells: a message keeps
@@ -3131,7 +3204,7 @@ pub fn scroll_into_view(e: &mut Editor, rows: usize, cols: i32) {
     let page_cols = (e.doc.init.page_width / COL_WPU + 1).max(widest + lm_col + 1);
     let base_left = if cols > page_cols { -((cols - page_cols) / 2) } else { ((page_cols - cols) / 2).min(lm_col) };
     let li = e.layout.line_of(e.cursor);
-    let r = display_row_of_line(e, li);
+    let r = e.layout.drow_of(e.cursor);
     if r < e.top_row {
         e.top_row = r;
     } else if r >= e.top_row + rows {
@@ -3228,6 +3301,7 @@ impl Wp {
         self.mouse_inner(kind, col, row);
         // (Table Edit of 6.2 keeps its own view of the table)
         crate::tables::table62::hold_view(self);
+        crate::tables::tblcells::tidy(self);
         // (a choice clicked in a menu over a footnote or header changed
         // its text: shown at once, as after a key)
         if self.screens.last().is_some_and(|s| s.sub_edit().is_some()) {
@@ -3274,6 +3348,11 @@ impl Wp {
             return;
         }
         let mut hit = self.hits.borrow().iter().rev().find(|h| h.row == row && col >= h.c0 && col < h.c1).cloned();
+        // (dragging in Table Edit goes on over its choices and buttons)
+        if !self.screens.is_empty() && (hit.is_none() || matches!(kind, MouseKind::Drag | MouseKind::Up)) && self.top_screen(|s, wp| s.mouse_at(wp, kind, col, row)) {
+            self.after_edit();
+            return;
+        }
         // Reveal Codes: a double-click is on what its first click was on
         if matches!(kind, MouseKind::Down | MouseKind::Double) {
             let before = self.reveal_click.take().filter(|c| kind == MouseKind::Double && (c.0, c.1) == (col, row));
@@ -3592,8 +3671,8 @@ impl Wp {
         let e = self.ed_ref();
         let lay = &e.layout;
         let d = e.top_row + row;
-        let crate::layout::DRow::V(v) = *lay.drows.get(d)? else { return None };
-        let crate::layout::VRow::Lines(ls) = &lay.vrows[v] else { return None };
+        // (a blank row of the line spacing: the line above it)
+        let ls = lay.lines_over(d);
         let c = col as i32 + e.left_col;
         let li = *ls.iter().min_by_key(|&&l| {
             let line = &lay.lines[l];
@@ -3601,7 +3680,9 @@ impl Wp {
             let b = line.caret.last().map(|x| x.0).unwrap_or(a);
             if c < a { a - c } else if c > b { c - b } else { 0 }
         })?;
-        Some(lay.idx_at_col(li, c))
+        // (a line parted by the box of a subdocument: the part in this row)
+        let (_, from, to) = lay.piece(d).unwrap_or((0, 0, usize::MAX));
+        Some(lay.idx_at_col(li, c).clamp(from, to))
     }
 
     pub fn draw(&self, g: &mut Grid) {
@@ -3619,7 +3700,9 @@ impl Wp {
         // draw screens bottom-up (only from the last full screen)
         let start = self.screens[base..].iter().rposition(|s| s.full_screen()).map_or(base, |k| base + k);
         // (6.2: a box under another one is drawn inactive)
+        crate::grid::set_menu51((!crate::dlg::on()).then(|| [self.theme.normal, self.theme.bold, self.mnemonic_style()]));
         crate::dlg::draw_stack(self, &self.screens[start..], g);
+        crate::grid::set_menu51(None);
         // the box of a running coach floats over it all
         crate::coach::draw(self, g);
         // the black-and-white screen: menus, boxes and bars too (not the
@@ -3728,7 +3811,9 @@ impl Wp {
         for r in top..(top + height).min(g.rows) {
             g.fill_row(r, 0, g.cols, ' ', th.normal);
         }
-        let block = e.block_range();
+        // (Table Edit marks cells, not the text from the block's start on)
+        let cells = if k == self.cur { crate::tables::tblcells::shown(self) } else { None };
+        let block = e.block_range().filter(|_| cells.is_none());
         let cursor_li = e.layout.line_of(e.cursor);
         let left = e.left_col;
         // ---- document text rows (by display row: text, table borders, page breaks)
@@ -3743,7 +3828,8 @@ impl Wp {
                     g.fill_row(row, 0, g.cols, ch, th.page_break);
                 }
                 crate::layout::DRow::Comment { el, row: r } => crate::comments::draw_row(g, &e.doc, el, r as usize, row, left, th.normal),
-                crate::layout::DRow::V(v) => match &lay.vrows[v] {
+                crate::layout::DRow::Subdoc { el, row: r } => crate::comments::draw_subdoc_row(g, &e.doc, el, r as usize, row, left, (th.normal, th.bold)),
+                crate::layout::DRow::V(v) | crate::layout::DRow::Part { v, .. } | crate::layout::DRow::Rest { v, .. } => match &lay.vrows[v] {
                     crate::layout::VRow::Border { table, kind, row: trow } => {
                         use crate::layout::BorderKind;
                         let geom = &lay.tables[*table];
@@ -3773,11 +3859,10 @@ impl Wp {
                         }
                     }
                     crate::layout::VRow::Gap(_) => {}
-                    crate::layout::VRow::Lines(ls) => {
+                    crate::layout::VRow::Lines(_) => {
+                        let ls = lay.lines_at(d);
                         // table rows get vertical rules
-                        let tbl = ls.first().and_then(|&li| {
-                            let t = lay.lines[li].start;
-                            let _ = t;
+                        let tbl = Some(()).filter(|_| !ls.is_empty() || matches!(dr, crate::layout::DRow::Part { .. })).and_then(|_| {
                             lay.vrows[..v].iter().rev().find_map(|vr| match vr {
                                 crate::layout::VRow::Border { table, kind, row } if *kind != crate::layout::BorderKind::Bottom => Some((*table, *row)),
                                 crate::layout::VRow::Border { .. } => Some((usize::MAX, 0)),
@@ -3798,10 +3883,12 @@ impl Wp {
                                 }
                             }
                         }
+                        // (a line parted by the box of a subdocument)
+                        let part = lay.piece(d).map_or((0, usize::MAX), |p| (p.1, p.2));
                         for &li in ls {
                             let l = &lay.lines[li];
-                            self.draw_line(g, e, l, row, left, block, th);
-                            if li == cursor_li && with_cursor {
+                            self.draw_line(g, e, l, row, left, block, th, part);
+                            if li == cursor_li && with_cursor && (part.0..=part.1).contains(&e.cursor) {
                                 let (cc, _) = l.caret_of(e.cursor);
                                 let x = (cc - left).clamp(0, g.cols as i32 - 1) as usize;
                                 cursor_screen = Some((x, row));
@@ -3831,6 +3918,9 @@ impl Wp {
                 },
             }
         }
+        if let Some(cells) = &cells {
+            crate::tables::tblcells::paint(self, g, cells, top, height, th.block);
+        }
         if top == self.doc_top() {
             crate::gfx::draw_outlines(g, e, top, height, th.normal);
         }
@@ -3838,7 +3928,11 @@ impl Wp {
         cursor_screen
     }
 
-    fn draw_line(&self, g: &mut Grid, e: &Editor, l: &crate::layout::Line, row: usize, left: i32, block: Option<(usize, usize)>, th: &Theme) {
+    /// `part`: only the elements from the first to in front of the second
+    /// (a line parted by the box of a subdocument); else (0, MAX).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_line(&self, g: &mut Grid, e: &Editor, l: &crate::layout::Line, row: usize, left: i32, block: Option<(usize, usize)>, th: &Theme, part: (usize, usize)) {
+        let here = |el: usize| el >= part.0 && el < part.1;
         let mut jp: Option<bool> = None;
         // a tabular column or rectangle is highlighted in place of the block
         let pieces = if block.is_some() && std::ptr::eq(e, self.ed_ref()) { crate::colmove::highlight() } else { None };
@@ -3850,7 +3944,7 @@ impl Wp {
         let colors = crate::pcolor::colors_for(e, l.start, l.end);
         for c in &l.cells {
             let x = c.col - left;
-            if x < 0 || x as usize >= g.cols {
+            if x < 0 || x as usize >= g.cols || !here(c.el) {
                 continue;
             }
             let mut st = th.for_attrs(c.attrs);
@@ -3874,7 +3968,7 @@ impl Wp {
         // Display Characters (Setup): a sign for every space and hard return
         let (space, ret) = crate::envx::display_chars(self);
         if space.is_some() || ret.is_some() {
-            for c in l.cells.iter().filter(|c| c.ch == ' ' && matches!(e.doc.els.get(c.el), Some(El::Ch(' ')))) {
+            for c in l.cells.iter().filter(|c| c.ch == ' ' && here(c.el) && matches!(e.doc.els.get(c.el), Some(El::Ch(' ')))) {
                 let x = c.col - left;
                 if let (Some(s), true) = (space, x >= 0) {
                     if let Some(cell) = g.get_mut(x as usize, row) {
@@ -3882,7 +3976,7 @@ impl Wp {
                     }
                 }
             }
-            if let Some(r) = ret.filter(|_| l.term == LineEnd::Hard && l.end > l.start) {
+            if let Some(r) = ret.filter(|_| l.term == LineEnd::Hard && l.end > l.start && here(l.end - 1)) {
                 let x = l.caret_of(l.end - 1).0 - left;
                 if matches!(e.doc.els.get(l.end - 1), Some(El::Code(Code::HRt))) && x >= 0 && (x as usize) < g.cols {
                     g.put(x as usize, row, r, th.normal);
@@ -3891,7 +3985,7 @@ impl Wp {
         }
         // spell check as you type: red wavy underline
         for idx in crate::aids::misspelled(self, l.start, l.end) {
-            for c in l.cells.iter().filter(|c| c.el == idx) {
+            for c in l.cells.iter().filter(|c| c.el == idx && here(idx)) {
                 let x = c.col - left;
                 if x >= 0 && (x as usize) < g.cols {
                     if let Some(cell) = g.get_mut(x as usize, row) {
@@ -3903,7 +3997,7 @@ impl Wp {
         // block highlight across tab gaps / line ends
         if let Some((bs, be)) = block {
             for idx in l.start..l.end {
-                if in_block(idx, bs, be) {
+                if in_block(idx, bs, be) && here(idx) {
                     if let El::Code(Code::Tab | Code::Indent | Code::DblIndent | Code::HRt) = e.doc.els[idx] {
                         let (c0, _) = l.caret_of(idx);
                         let (c1, _) = if idx + 1 <= l.end { l.caret_of(idx + 1) } else { (c0 + 1, 0) };

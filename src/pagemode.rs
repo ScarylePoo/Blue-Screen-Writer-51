@@ -294,7 +294,9 @@ struct View {
     lefts: Vec<i32>,
     geo: Geo,
     layer: Vec<u32>,
-    layer_key: (u64, (u32, u32), i32, i32, u64, i32, i32, Option<(usize, usize)>),
+    layer_key: (u64, (u32, u32), i32, i32, u64, i32, i32, Option<(usize, usize)>, Option<(usize, usize, i32, i32)>),
+    /// Table Edit: the cells shown as selected (`tblcells::shown_on_paper`)
+    cells: Option<(usize, usize, i32, i32)>,
     pointer: Option<(f64, f64)>,
     /// the caret as last painted
     caret: Pos,
@@ -536,6 +538,24 @@ impl View {
         v
     }
 
+    /// What is marked on page `pg`: the cells of Table Edit, else the block.
+    fn marked_on_page(&mut self, e: &Editor, pg: usize, block: Option<(usize, usize)>) -> Vec<(i32, i32, i32, i32)> {
+        let Some((s, t, x0, x1)) = self.cells else {
+            return block.map_or(vec![], |(s, t)| self.block_on_page(e, pg, s, t));
+        };
+        if pg >= self.pages.len() {
+            return vec![];
+        }
+        let (a, b) = self.page_lines.get(pg).copied().unwrap_or((0, 0));
+        let ix = self.index(e, pg);
+        let lines = &e.layout.lines;
+        let span = (a..b.min(lines.len()))
+            .filter(|&li| lines[li].page as usize == pg + 1 && lines[li].start >= s && lines[li].start < t)
+            .map(|li| (lines[li].y + ix.shift_of(li), lines[li].height))
+            .fold(None, |m: Option<(i32, i32)>, (y, h)| Some(m.map_or((y, y + h), |m| (m.0.min(y), m.1.max(y + h)))));
+        span.map_or(vec![], |(y0, y1)| vec![(x0, y0, x1 - x0, y1 - y0)])
+    }
+
     /// Scale and page positions for a window of `rw`×`rh` pixels, and the
     /// view moved so that the caret is in it.  Returns the caret.
     /// Graphics Mode: the text area of page `pg` on paper — top and bottom
@@ -661,7 +681,7 @@ impl View {
     fn render_galley(&mut self, e: &Editor) {
         let Geo { w: rw, h: rh, scale, .. } = self.geo;
         let block = e.block_range();
-        let key = (self.built, self.have, self.scroll, self.sx, scale.to_bits(), rw, rh, block);
+        let key = (self.built, self.have, self.scroll, self.sx, scale.to_bits(), rw, rh, block, self.cells);
         if key == self.layer_key && self.layer.len() == (rw * rh) as usize {
             return;
         }
@@ -702,8 +722,7 @@ impl View {
             for row in band.chunks_mut(rw as usize) {
                 row[edge as usize..].fill(0xFF_FFFF);
             }
-            let Some((s, t)) = block else { continue };
-            for (x, y, w, h) in self.block_on_page(e, pg, s, t) {
+            for (x, y, w, h) in self.marked_on_page(e, pg, block) {
                 let x0 = (left + (x as f64 * scale).round() as i32).max(0);
                 let x1 = (left + ((x + w) as f64 * scale).round() as i32).min(rw);
                 let y0 = (top + (y as f64 * scale).round() as i32).max(r0);
@@ -796,7 +815,7 @@ impl View {
         if let (Some(a), Some(b)) = ((0..n).find(seen), (0..n).rev().find(seen)) {
             self.want(e, a, b);
         }
-        let key = (self.built, self.have, self.scroll, self.sx, scale.to_bits(), rw, rh, block);
+        let key = (self.built, self.have, self.scroll, self.sx, scale.to_bits(), rw, rh, block, self.cells);
         if key == self.layer_key && self.layer.len() == (rw * rh) as usize {
             return;
         }
@@ -813,8 +832,7 @@ impl View {
                 continue;
             }
             crate::pagerender::render_page(p, &mut layer, rw as usize, rh as usize, left, top, scale);
-            let Some((s, t)) = block else { continue };
-            for (x, y, w, h) in self.block_on_page(e, pg, s, t) {
+            for (x, y, w, h) in self.marked_on_page(e, pg, block) {
                 let x0 = (left + (x as f64 * scale).round() as i32).max(0);
                 let x1 = (left + ((x + w) as f64 * scale).round() as i32).min(rw);
                 let y0 = (top + (y as f64 * scale).round() as i32).max(0);
@@ -886,6 +904,7 @@ pub fn paint(wp: &Wp, g: &Grid, buf: &mut [u32], w: usize, h: usize, cell: (usiz
         v.geo.cell = cell;
         let pos = v.place(wp, w as i32, rh as i32);
         v.caret = pos;
+        v.cells = crate::tables::tblcells::shown_on_paper(wp);
         v.render(e);
         // the layer shows through the marker cells; the first and the last
         // column reach to the window's edges

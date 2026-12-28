@@ -843,21 +843,22 @@ impl Screen for Find {
         let msg = MSG.with(|m| m.borrow().clone());
         let key = |c: char| HitAction::Input(Input::Char(c));
         if !crate::dlg::on() {
-            let (st, hi) = (wp.theme.normal, wp.mnemonic_style());
+            let (st, hi) = (wp.theme.normal, wp.menu_style());
             g.clear(st);
-            g.text(1, 0, "QuickFinder: Find Files", st);
+            g.text(1, 0, "QuickFinder: Find Files", wp.strong());
             g.fill_row(1, 0, g.cols, '─', st);
             for (k, (n, label, value)) in rows().iter().enumerate() {
                 let row = 3 + 2 * k;
-                g.text_mn(5, row, &format!("~{n} - {label}"), st, hi);
-                g.text(32, row, &value.chars().take(g.cols.saturating_sub(33)).collect::<String>(), st);
+                let c = g.text_key(5, row, n, st, hi);
+                g.text_mn(c, row, label, st, hi);
+                g.text(32, row, &value.chars().take(g.cols.saturating_sub(33)).collect::<String>(), wp.strong());
                 wp.hit(row, 5, g.cols, key(*n));
             }
             g.text(5, 16, "Without an index the files are read one by one; an index is faster.", st);
             g.text(1, g.rows - 3, &msg.chars().take(g.cols.saturating_sub(2)).collect::<String>(), st);
             g.text(1, g.rows - 2, "Enter or F7 Search; F2 Operators; F4 Indexes; F6 QuickList; L Clear; Cancel leaves", st);
-            let c = g.text(1, g.rows - 1, "Selection: ", st);
-            g.text(c, g.rows - 1, "0", st);
+            let c = g.text(1, g.rows - 1, "Selection: ", wp.strong());
+            g.text(c, g.rows - 1, "0", wp.strong());
             g.cursor = Some((c, g.rows - 1));
             return;
         }

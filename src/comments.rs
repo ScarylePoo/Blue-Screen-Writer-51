@@ -82,6 +82,44 @@ pub fn draw_row(g: &mut Grid, doc: &Document, el: usize, r: usize, row: usize, l
     }
 }
 
+/// Draw row `r` of the box that shows the subdocument code at element
+/// `el`: in 5.1 as wide as the screen, in 6.2 as the text between the
+/// margins (both measured on the real programs).
+pub fn draw_subdoc_row(g: &mut Grid, doc: &Document, el: usize, r: usize, row: usize, left: i32, (st, bold): (Style, Style)) {
+    let Some(El::Code(Code::Mark(m))) = doc.els.get(el) else { return };
+    let six = crate::dlg::on();
+    let (word, name) = match m {
+        Mark::Subdoc(f) => ("Subdoc:", f),
+        Mark::SubdocStart(f) => (if six { "Subdoc Begin:" } else { "Subdoc Start:" }, f),
+        Mark::SubdocEnd(f) => ("Subdoc End:", f),
+        _ => return,
+    };
+    let (c0, c1) = if six {
+        let c0 = doc.init.left / COL_WPU;
+        (c0 - left, ((doc.init.page_width - doc.init.right) / COL_WPU - 1).max(c0 + 12) - left)
+    } else {
+        (0, g.cols as i32 - 1)
+    };
+    let mut put = |c: i32, ch: char, st: Style| {
+        if c >= 0 && (c as usize) < g.cols {
+            g.put(c as usize, row, ch, st);
+        }
+    };
+    let (a, m, b) = [('┌', '─', '┐'), ('│', ' ', '│'), ('└', '─', '┘')][r.min(2)];
+    put(c0, a, st);
+    for c in c0 + 1..c1 {
+        put(c, m, st);
+    }
+    put(c1, b, st);
+    if r == 1 {
+        let from = c0 + if six { 1 } else { 2 };
+        let text = word.chars().map(|c| (c, bold)).chain([(' ', st)]).chain(name.chars().map(|c| (c, st)));
+        for (c, (ch, s)) in (from..c1).zip(text) {
+            put(c, ch, s);
+        }
+    }
+}
+
 pub fn text_to_els(s: &str) -> Vec<El> {
     Document::from_text(s).els
 }

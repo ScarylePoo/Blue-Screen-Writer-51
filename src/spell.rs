@@ -769,7 +769,8 @@ pub(crate) fn bottom(wp: &Wp, g: &mut Grid, text: &str) -> usize {
     if text.contains("; ") {
         g.text_menu(0, row, text, wp.theme.normal, wp.theme.bold)
     } else {
-        g.text_mn(0, row, text, wp.theme.normal, wp.theme.bold)
+        // (a prompt or a message: all of it bold)
+        g.text(0, row, text, wp.strong())
     }
 }
 

@@ -66,7 +66,7 @@ Before anything is asked, every recovery copy is also stored in the revision his
 
 If all nine documents are already in use, each further copy you accept opens in a new program window of its own.
 
-Recovery copies are kept in `%APPDATA%\Blue Screen Writer 51\Recovery`, in one folder per open program window. A normal save, or leaving a document with "don't save", removes its recovery copy. Only copies of windows that are no longer running are offered: if you start the program a second time (for example by double-clicking a document while it is already open), the second window does not offer the first window's copies.
+Recovery copies are kept in `%APPDATA%\Blue Screen Writer 51\Recovery`, in one folder per open program window. A normal save, or leaving a document with "don't save", removes its recovery copy, and leaving the program removes all of this window. An empty document is never kept. If several copies are offered, they are counted (`Recover 1 of 3: …`). Only copies of windows that are no longer running are offered: if you start the program a second time (for example by double-clicking a document while it is already open), the second window does not offer the first window's copies.
 
 If no recovery copy can be written (for example because the disk is full), the status line says so once; save your work with F10.
 

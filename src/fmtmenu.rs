@@ -166,7 +166,7 @@ pub fn format_line() -> Box<dyn Screen> {
                         ins(wp, Fmt::LnHeight(None));
                     } else {
                         let f = fs(wp);
-                        let cur = fx(wp).ln_height.unwrap_or((f.font.size_cpt as i32 * 12 / 72).max(1));
+                        let cur = fx(wp).ln_height.unwrap_or(crate::layout::auto_line_height(wp.ed_ref().metrics(), &f.font).max(1));
                         wp.push(Prompt::new("", &fmt_inches(cur), |wp, s| {
                             if let Some(h) = s.and_then(|s| parse_measure(&s)).filter(|h| *h > 0) {
                                 ins(wp, Fmt::LnHeight(Some(h)));
@@ -893,12 +893,15 @@ impl Screen for PagePos {
             "",
             "",
         ];
-        // (the numbers bold, as 5.1 has them)
+        // (the numbers, the title and the captions bold, as 5.1 has them)
         let hi = wp.theme.bold;
         for (r, t) in rows.iter().enumerate() {
             g.text(0, r, t, st);
             for (c, ch) in t.chars().enumerate().filter(|x| x.1.is_ascii_digit()) {
                 g.put(c, r, ch, hi);
+            }
+            for (c, ch) in t.chars().enumerate().filter(|x| x.1.is_ascii_alphabetic() || x.1 == ':') {
+                g.put(c, r, ch, wp.strong());
             }
         }
         let c = g.text_key(5, 15, '9', st, hi);
@@ -906,8 +909,8 @@ impl Screen for PagePos {
         for (d, c, r) in [('1', 7, 5), ('2', 11, 5), ('3', 15, 5), ('4', 27, 5), ('5', 7, 11), ('6', 11, 11), ('7', 15, 11), ('8', 27, 11), ('9', 5, 15)] {
             wp.hit(r, c, c + 1, crate::ui::HitAction::Input(Input::Char(d)));
         }
-        g.text(0, 18, "Selection: ", st);
-        g.text(11, 18, "0", st);
+        g.text(0, 18, "Selection: ", wp.strong());
+        g.text(11, 18, "0", wp.strong());
         g.cursor = Some((11, 18));
     }
 }
@@ -1167,8 +1170,8 @@ impl Screen for PaperList {
         let defs = load_papers();
         let st = wp.theme.normal;
         g.clear(st);
-        g.text(0, 0, "Format: Paper Size/Type", st);
-        g.text(0, 2, "Paper type and Orientation     Paper Size        Type          Labels", st);
+        g.text(0, 0, "Format: Paper Size/Type", wp.strong());
+        g.text(0, 2, "Paper type and Orientation     Paper Size        Type          Labels", wp.strong());
         let top = 3;
         let room = g.rows.saturating_sub(top + 2);
         let first = self.sel.saturating_sub(room.saturating_sub(1));
@@ -1178,7 +1181,7 @@ impl Screen for PaperList {
             wp.hit(top + r, 0, g.cols, crate::ui::HitAction::Select(k));
         }
         let c = g.text_menu(0, g.rows - 1, "1 ~Select; 2 ~Add; 3 ~Copy; 4 ~Delete; 5 ~Edit; N ~Name Search: ", st, wp.theme.bold);
-        g.text(c, g.rows - 1, "1", st);
+        g.text(c, g.rows - 1, "1", wp.strong());
         g.cursor = Some((c, g.rows - 1));
     }
 }
@@ -1241,7 +1244,7 @@ impl Screen for PickList {
         }
         let st = wp.theme.normal;
         g.clear(st);
-        g.text(0, 0, &self.title, st);
+        g.text(0, 0, &self.title, wp.strong());
         let letters = self.letters();
         for (k, (key, _)) in self.rows.iter().enumerate() {
             let r = 2 + 2 * k;
@@ -1252,8 +1255,8 @@ impl Screen for PickList {
             g.text_mn(c, r, &letters[k], st, wp.theme.bold);
             wp.hit(r, 5, 60, crate::ui::HitAction::Input(Input::Char(*key)));
         }
-        let c = g.text(0, g.rows - 1, "Selection: ", st);
-        g.text(c, g.rows - 1, "0", st);
+        let c = g.text(0, g.rows - 1, "Selection: ", wp.strong());
+        g.text(c, g.rows - 1, "0", wp.strong());
         g.cursor = Some((c, g.rows - 1));
     }
 }

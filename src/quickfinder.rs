@@ -1367,7 +1367,7 @@ impl Screen for Pick {
         let vis = self.visible(g.rows);
         let title = if self.kind == Kind::Finder { "QuickFinder: Indexes" } else { "QuickList" };
         let menu = self.menu();
-        let (st, hi, sel_st) = if box_look { (crate::dlg::BOX, crate::dlg::MN, crate::dlg::SEL) } else { (wp.theme.normal, wp.mnemonic_style(), wp.theme.block) };
+        let (st, hi, sel_st) = if box_look { (crate::dlg::BOX, crate::dlg::MN, crate::dlg::SEL) } else { (wp.theme.normal, wp.menu_style(), wp.theme.block) };
         // where the list, the message and the menu stand
         let (x, y, w, menu_row) = if box_look {
             let (w, h) = (g.cols.saturating_sub(2).min(78), vis + 6);
@@ -1376,7 +1376,7 @@ impl Screen for Pick {
             (x + 2, y + 1, w - 4, y + h - 2)
         } else {
             g.clear(st);
-            g.text(1, 0, title, st);
+            g.text(1, 0, title, wp.strong());
             g.fill_row(1, 0, g.cols, '─', st);
             (1, 2, g.cols - 2, g.rows - 1)
         };
@@ -1413,7 +1413,7 @@ impl Screen for Pick {
             wp.hit(menu_row, hx, hx + pw, crate::ui::HitAction::Input(Input::Char(key)));
             hx += pw + 2;
         }
-        g.text(c, menu_row, "1", st);
+        g.text(c, menu_row, "1", if box_look { st } else { wp.strong() });
         g.cursor = Some((c, menu_row));
     }
 }

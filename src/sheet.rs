@@ -629,7 +629,7 @@ impl Screen for SsForm {
             Action::Link => ("Spreadsheet: Create Link", "~Perform Link"),
             Action::EditLink(..) => ("Spreadsheet: Edit Link", "~Perform Link"),
         };
-        g.text(0, 0, title, st);
+        g.text(0, 0, title, wp.strong());
         let range_shown = if self.range.is_empty() && !self.file.is_empty() { "(All)".to_string() } else { self.range.clone() };
         let items: [(&str, String); 4] = [
             ("~Filename", self.file.clone()),
@@ -653,19 +653,19 @@ impl Screen for SsForm {
                 }
                 _ => crate::ui::short_path(val, room),
             };
-            g.text(40, row, &v, st);
+            g.text(40, row, &v, wp.strong());
         }
         let fr = g.rows - 1;
         if self.choosing {
             let c = g.text_menu(0, fr, crate::dlg::by_ui("Type: 1 T~able; 2 T~ext: ", "Type: 1 ~Table; 2 Te~xt: "), st, hi);
-            g.text(c, fr, "0", st);
+            g.text(c, fr, "0", wp.strong());
             cursor = Some((c, fr));
         } else if let Some(e) = self.error.as_ref().filter(|_| cursor.is_none()) {
             let c = g.text(0, fr, &e.chars().take(g.cols - 1).collect::<String>(), hi);
             cursor = Some((c.min(g.cols - 1), fr));
         } else if cursor.is_none() {
-            let c = g.text(0, fr, "Selection: ", st);
-            g.text(c, fr, "0", st);
+            let c = g.text(0, fr, "Selection: ", wp.strong());
+            g.text(c, fr, "0", wp.strong());
             cursor = Some((c, fr));
         }
         // 6.x: the file from File List or QuickList

@@ -27,7 +27,7 @@ pub const KEYS62: &[(&str, &str, &str)] = &[
     ("Counters", "Shft-F8,6,4", "Counters"),
     ("Dot Leader Character", "Shft-F8,6,3", "=Dot Leader Character"),
     ("End Centering/Alignment", "Shft-F8,7,4", "=End Centering/Alignment"),
-    ("Exit All Documents", "Alt-=,F,L", "Save document?"),
+    ("Exit All Documents", "Alt-=,F,L", "Save (Untitled)?"),
     ("Filename, Insert", "Shft-F8,7,5", "Insert Filename"),
     ("Font Setup", "Ctrl-F8,Shft-F1", "Font Setup"),
     ("Framed Window", "Shft-F1,2,3,4,1", "=Framed Window"),

@@ -167,6 +167,11 @@ pub fn dir_prompt(text: &str) -> Box<dyn Screen> {
     Box::new(DirPrompt { text: text.chars().collect(), first: true, change_default: false, back: None, drop: None, focus62: crate::dlg::Focus::new(0) })
 }
 
+/// The Dir prompt over the list `back`: Cancel goes back to it.
+pub(crate) fn dir_prompt_over(text: &str, back: &FileList) -> Box<dyn Screen> {
+    Box::new(DirPrompt { text: text.chars().collect(), first: true, change_default: false, back: Some(Box::new(back.clone())), drop: None, focus62: crate::dlg::Focus::new(0) })
+}
+
 /// "Dir C:\WP51\*.*" — typing '=' first switches to "New directory =".
 struct DirPrompt {
     text: Vec<char>,
@@ -183,8 +188,33 @@ struct DirPrompt {
 }
 
 thread_local! {
+    /// The first row shown of the list shown last (F5, F5 brings it back
+    /// as it was left, as 5.1 does).
+    static LAST_TOP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The marked files of the list shown last (F5 Redo brings them back).
     static LAST_MARKS: std::cell::RefCell<(PathBuf, Vec<String>)> = std::cell::RefCell::new((PathBuf::new(), vec![]));
+}
+
+/// 5.1, a new directory that is not there: "Create <as typed>? No (Yes)".
+/// Yes makes it (one level, as DOS did); the default directory stays what
+/// it was.  Then back to the list the question was asked from.
+fn create_question(typed: &str, p: PathBuf, back: Option<FileList>) -> Box<dyn Screen> {
+    let again = |l: &FileList| Box::new(l.again()) as Box<dyn Screen>;
+    let (list, back2) = (back.clone(), back.clone());
+    let q = YesNo::new(&format!("Create {}?", typed.trim()), false, move |wp, yes| {
+        if yes {
+            if let Err(e) = std::fs::create_dir(&p) {
+                let denied = e.kind() == std::io::ErrorKind::PermissionDenied;
+                wp.flash(if denied { "ERROR: Access denied" } else { "ERROR: Invalid drive/path specification" });
+            }
+        }
+        back.as_ref().map(again)
+    })
+    .on_cancel(move |_| back2.as_ref().map(again));
+    match list {
+        Some(l) => over_list(&l, q),
+        None => q,
+    }
 }
 
 /// The directories and patterns listed before (the `↓` of Specify File Manager List).
@@ -332,8 +362,7 @@ impl Screen for DirPrompt {
                         self.first = true;
                         return Outcome::Keep;
                     } else {
-                        wp.flash(&format!("ERROR: Invalid drive/path specification"));
-                        return Outcome::Close;
+                        return Outcome::Replace(create_question(&s, p, None));
                     }
                 }
                 crate::fileprompt::remember(wp, DIRS_KIND, &s);
@@ -359,12 +388,12 @@ impl Screen for DirPrompt {
             (true, false) => "New directory = ",
             _ => "Dir ",
         };
-        let c = g.text(0, row, label, st);
+        let c = g.text(0, row, label, wp.strong());
         let s: String = self.text.iter().collect();
         let avail = g.cols.saturating_sub(c + 1);
         let shown: String = if s.chars().count() > avail { s.chars().skip(s.chars().count() - avail).collect() } else { s.clone() };
-        let end = g.text(c, row, &shown, st);
-        if self.first && !self.change_default {
+        let end = g.text(c, row, &shown, wp.strong());
+        if self.first && !self.change_default && self.back.is_none() {
             let hint = if home { "(Type = to change home Dir" } else { "(Type = to change default Dir" };
             // the longest hint that fits
             for more in ["; F4 QuickFinder; F6 QuickList; F8 Tree)", "; F4 QuickFinder; F6 QuickList)", ")"].into_iter().skip(2 * usize::from(!crate::dlg::extras())) {
@@ -412,12 +441,18 @@ impl FileList {
         Some(f)
     }
 
-    /// The list again after a file operation, as it is on disk now.
-    fn again(&self) -> FileList {
+    /// The list again after a file operation, as it is on disk now.  The
+    /// marks stay on the files that are still there (5.1, measured: after
+    /// a Cancel, and after Copy).
+    pub(crate) fn again(&self) -> FileList {
+        let marked = self.marked_paths();
         let mut f = self.clone();
         f.name_search = None;
         f.reload();
+        f.marked = f.entries.iter().map(|e| !e.special && marked.contains(&f.path_of(e))).collect();
         f.sel = f.sel.min(f.entries.len().saturating_sub(1));
+        // (a list that got shorter never starts below its cursor)
+        f.top = f.top.min(f.sel / f.cols());
         f
     }
 
@@ -607,9 +642,11 @@ impl Screen for FileList {
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         if crate::dlg::on() {
-            return self.draw62(wp, g);
+            self.draw62(wp, g);
+        } else {
+            self.draw_list(wp, g);
         }
-        self.draw_list(wp, g)
+        self.draw_error(wp, g);
     }
 }
 
@@ -619,6 +656,62 @@ impl Screen for FileList {
 struct OverList {
     list: FileList,
     inner: Box<dyn Screen>,
+}
+
+/// Is there a file `dst` that a rename or copy of `src` would replace?  (Not `src`
+/// itself in small or capital letters where these are one name.)
+fn other_file(src: &Path, dst: &Path) -> bool {
+    if !std::fs::symlink_metadata(dst).is_ok_and(|m| !m.is_dir()) {
+        return false;
+    }
+    let (Some(a), Some(b), Some(da), Some(db)) = (src.file_name(), dst.file_name(), src.parent(), dst.parent()) else { return true };
+    let listed = || std::fs::read_dir(db).map_or(true, |r| r.flatten().any(|e| e.file_name() == b));
+    a.to_string_lossy().to_lowercase() != b.to_string_lossy().to_lowercase() || !crate::history::same_path(da, db) || listed()
+}
+
+/// 3 Move/Rename: `src` becomes `dst` (on another drive by a copy).
+fn move_file(wp: &mut Wp, src: &Path, dst: &Path) {
+    if let Err(e) = std::fs::rename(src, dst).or_else(|e| {
+        // (the file itself, or one that cannot be renamed there: never copied over itself)
+        if crate::history::same_path(src, dst) {
+            return Err(e);
+        }
+        std::fs::copy(src, dst).and_then(|_| std::fs::remove_file(src))
+    }) {
+        wp.flash(&format!("ERROR: {e}"));
+    }
+}
+
+/// 8 Copy: the files `srcs` to `dst` (a directory or a name), then the
+/// list `back` again.  As 5.1 (measured): a question for each file that is
+/// there, No leaves that one out, Cancel ends the copying.
+fn copy_files(wp: &mut Wp, back: FileList, mut srcs: Vec<PathBuf>, dst: PathBuf) -> Next {
+    while !srcs.is_empty() {
+        let src = srcs.remove(0);
+        let d = if dst.is_dir() { dst.join(src.file_name().unwrap()) } else { dst.clone() };
+        if crate::history::same_path(&src, &d) {
+            wp.flash("ERROR: File can't be copied onto itself");
+        } else if other_file(&src, &d) {
+            let (list, stay) = (back.clone(), back.clone());
+            let q = YesNo::new(&format!("Replace {}?", d.display()), false, move |wp, yes| {
+                if yes {
+                    copy_file(wp, &src, &d);
+                }
+                copy_files(wp, back, srcs, dst)
+            })
+            .on_cancel(move |_| Some(Box::new(stay.again())));
+            return Some(over_list(&list, q));
+        } else {
+            copy_file(wp, &src, &d);
+        }
+    }
+    Some(Box::new(back.again()))
+}
+
+fn copy_file(wp: &mut Wp, src: &Path, dst: &Path) {
+    if let Err(e) = std::fs::copy(src, dst) {
+        wp.flash(&format!("ERROR: {e}"));
+    }
 }
 
 /// `inner` over (a copy of) the list; in the 6.2 interface as it is (a box).
@@ -659,6 +752,29 @@ impl Screen for OverList {
 }
 
 impl FileList {
+    /// An error (a directory that can't be made, a file that can't be
+    /// renamed) until the next key: in the place of the menu lines as in
+    /// 5.1, in a box in the 6.2 interface.
+    fn draw_error(&self, wp: &Wp, g: &mut Grid) {
+        let Some(m) = wp.message.as_deref().filter(|m| m.starts_with("ERROR")) else { return };
+        if crate::dlg::on() {
+            let (w, h) = ((crate::grid::width(m) + 6).min(g.cols), 5.min(g.rows));
+            let (x, y) = crate::dlg::place(g, w, h);
+            crate::dlg::frame(g, x, y, w, h, "");
+            let shown: String = m.chars().take(w.saturating_sub(4)).collect();
+            g.text(x + 3.min(w / 2), y + h / 2, &shown, crate::dlg::BOX);
+            g.cursor = None;
+            return;
+        }
+        let from = g.rows.saturating_sub(2 + self.extra_rows());
+        for r in from..g.rows {
+            g.fill_row(r, 0, g.cols, ' ', wp.theme.normal);
+        }
+        wp.hits.borrow_mut().retain(|h| h.row < from);
+        g.text(0, g.rows - 1, m, wp.strong());
+        g.cursor = None;
+    }
+
     fn remember(&self, wp: &mut Wp) {
         if self.found.is_some() {
             return;
@@ -666,6 +782,7 @@ impl FileList {
         let name = self.entries.get(self.sel).map(|e| e.name.clone()).unwrap_or_default();
         wp.last_list = Some((self.dir.clone(), self.pattern.clone(), name));
         let marks: Vec<String> = self.entries.iter().zip(&self.marked).filter(|(_, m)| **m).map(|(e, _)| e.name.clone()).collect();
+        LAST_TOP.set(self.top);
         LAST_MARKS.with(|m| *m.borrow_mut() = (self.dir.clone(), marks));
     }
 
@@ -688,7 +805,10 @@ impl FileList {
                 }
             }
         });
-        f.top = (f.sel + 1).saturating_sub(f.list_rows(wp.rows).max(1));
+        // (in rows of the list: Short Display has two files on each; the
+        // cursor in view also after a change of the window or the display)
+        let row = f.sel / f.cols();
+        f.top = LAST_TOP.get().clamp((row + 1).saturating_sub(f.list_rows(wp.rows).max(1)), row);
         Some(f)
     }
 
@@ -842,17 +962,19 @@ impl FileList {
             Input::Char('7') | Input::Char('o') | Input::Char('O') => {
                 let start = self.cur_path();
                 let start = if self.cur().is_dir { start } else { self.dir.clone() };
-                let q = Prompt::new("New directory =", &format!("{}", start.display()), |wp, s| {
-                    let s = s?;
+                let back = self.clone();
+                let q = Prompt::new("New directory =", &format!("{}", start.display()), move |wp, s| {
+                    let Some(s) = s.filter(|s| !s.trim().is_empty()) else { return Some(Box::new(back.again())) };
                     let p = normalize(&wp.resolve_path(&s));
-                    if p.is_dir() {
-                        wp.cwd = p;
-                    } else {
-                        wp.flash("ERROR: Invalid drive/path specification");
+                    if !p.is_dir() {
+                        return Some(create_question(&s, p, Some(back)));
                     }
-                    None
+                    // the default directory from now on, and "Dir <it>\*.*":
+                    // Enter lists it, Cancel goes back to this list (5.1)
+                    wp.cwd = p.clone();
+                    Some(over_list(&back, dir_prompt_over(&p.join("*.*").display().to_string(), &back)))
                 });
-                return Outcome::Push(over_list(self, q.keep_text()));
+                return Outcome::Replace(over_list(self, q));
             }
             // (5.1: the Delete key is choice 2, measured on the real 5.1)
             Input::Char('2') | Input::Char('d') | Input::Char('D') => return self.delete_files(),
@@ -866,18 +988,32 @@ impl FileList {
                 return Outcome::Replace(over_list(
                     self,
                     Prompt::new("New name:", &format!("{}", src.display()), move |wp, s| {
-                        if let Some(s) = s {
-                            let dst = wp.resolve_path(&s);
-                            let dst = if dst.is_dir() { dst.join(src.file_name().unwrap()) } else { dst };
-                            if let Err(e) = std::fs::rename(&src, &dst).or_else(|_| {
-                                std::fs::copy(&src, &dst).and_then(|_| std::fs::remove_file(&src))
-                            }) {
-                                wp.flash(&format!("ERROR: {e}"));
-                            }
+                        let Some(s) = s.filter(|s| !s.trim().is_empty()) else { return Some(Box::new(back.again())) };
+                        // (a name without a directory: in the directory of
+                        // the file, not the default one; 5.1 and 6.2, measured)
+                        let dir = src.parent().unwrap_or(&back.dir);
+                        let dst = wp.resolve_path(&dir.join(s.trim().trim_matches('"')).display().to_string());
+                        let dst = if dst.is_dir() { dst.join(src.file_name().unwrap()) } else { dst };
+                        // (its own name again: nothing, as in 5.1)
+                        let own = dst.file_name() == src.file_name() && dst.parent().is_some_and(|d| crate::history::same_path(d, dir));
+                        if own {
+                            return Some(Box::new(back.again()));
                         }
+                        // (a file of that name: 5.1 and 6.2 ask, measured)
+                        if other_file(&src, &dst) {
+                            let (list, stay) = (back.clone(), back.clone());
+                            let q = YesNo::new(&format!("Replace {}?", dst.display()), false, move |wp, yes| {
+                                if yes {
+                                    move_file(wp, &src, &dst);
+                                }
+                                Some(Box::new(back.again()))
+                            })
+                            .on_cancel(move |_| Some(Box::new(stay.again())));
+                            return Some(over_list(&list, q));
+                        }
+                        move_file(wp, &src, &dst);
                         Some(Box::new(back.again()))
-                    })
-                    .keep_text(),
+                    }),
                 ));
             }
             Input::Char('8') | Input::Char('c') | Input::Char('C') => {
@@ -893,16 +1029,10 @@ impl FileList {
                 let label = if srcs.len() == 1 { "Copy this file to:" } else { "Copy marked files to:" };
                 let back = self.clone();
                 return Outcome::Replace(over_list(self, Prompt::new(label, "", move |wp, s| {
-                    if let Some(s) = s {
-                        let dst = wp.resolve_path(&s);
-                        for src in &srcs {
-                            let d = if dst.is_dir() { dst.join(src.file_name().unwrap()) } else { dst.clone() };
-                            if let Err(e) = std::fs::copy(src, &d) {
-                                wp.flash(&format!("ERROR: {e}"));
-                            }
-                        }
-                    }
-                    Some(Box::new(back.again()))
+                    let Some(s) = s.filter(|s| !s.trim().is_empty()) else { return Some(Box::new(back.again())) };
+                    // (a name without a directory: in the directory listed, as 5.1, measured)
+                    let dst = wp.resolve_path(&back.dir.join(s.trim().trim_matches('"')).display().to_string());
+                    copy_files(wp, back, srcs, dst)
                 })));
             }
             Input::Char('9') | Input::Char('f') | Input::Char('F') => {
@@ -1089,7 +1219,7 @@ impl FileList {
                     x += w + 2;
                 }
             }
-            g.text(c, row, "6", st);
+            g.text(c, row, "6", wp.strong());
             g.cursor = Some((c, row));
         }
     }
@@ -1216,7 +1346,7 @@ impl Screen for Look {
         }
         let st = wp.theme.normal;
         g.clear(st);
-        g.text(0, 0, &self.title, st);
+        g.text(0, 0, &self.title, wp.strong());
         g.fill_row(1, 0, g.cols, '─', st);
         for (r, l) in self.lines.iter().skip(self.top).take(g.rows.saturating_sub(3)).enumerate() {
             g.text(1, 2 + r, l, st);

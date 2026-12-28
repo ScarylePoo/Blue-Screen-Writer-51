@@ -10,6 +10,7 @@
 
 use crate::doc::Attr;
 use crate::page::{Page, Run};
+use crate::smallcaps::{Form, SHRINK};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -33,12 +34,12 @@ fn u32at(b: &[u8], o: usize) -> Option<u32> {
 }
 
 /// The tables of one face of a font file (a collection holds several).
-struct Sfnt<'a> {
-    tables: Vec<([u8; 4], &'a [u8])>,
+pub(crate) struct Sfnt<'a> {
+    pub(crate) tables: Vec<([u8; 4], &'a [u8])>,
 }
 
 impl<'a> Sfnt<'a> {
-    fn open(data: &'a [u8], index: u32) -> Option<Sfnt<'a>> {
+    pub(crate) fn open(data: &'a [u8], index: u32) -> Option<Sfnt<'a>> {
         let base = if data.starts_with(b"ttcf") { u32at(data, 12 + index as usize * 4)? as usize } else { 0 };
         let n = u16at(data, base + 4)? as usize;
         let mut tables = vec![];
@@ -52,7 +53,7 @@ impl<'a> Sfnt<'a> {
         }
         Some(Sfnt { tables })
     }
-    fn table(&self, tag: &[u8; 4]) -> Option<&'a [u8]> {
+    pub(crate) fn table(&self, tag: &[u8; 4]) -> Option<&'a [u8]> {
         self.tables.iter().find(|t| &t.0 == tag).map(|t| t.1)
     }
 }
@@ -66,7 +67,7 @@ fn checksum(data: &[u8]) -> u32 {
 }
 
 /// A font file of its own from these tables, with the checksums right.
-fn build_sfnt(version: u32, mut tables: Vec<([u8; 4], Vec<u8>)>) -> Vec<u8> {
+pub(crate) fn build_sfnt(version: u32, mut tables: Vec<([u8; 4], Vec<u8>)>) -> Vec<u8> {
     tables.sort_by_key(|t| t.0);
     let n = tables.len() as u16;
     let pow = if n == 0 { 0 } else { 15 - n.leading_zeros() as u16 };
@@ -371,6 +372,8 @@ struct Face {
     widths: Vec<i32>,
     /// glyphs drawn, with the character each stands for
     used: BTreeMap<u16, char>,
+    /// the font's own small capitals, by the glyph of the small letter
+    caps: HashMap<u16, u16>,
     /// the licence asks for the whole font
     whole: bool,
     /// in 1/1000 em: bounding box, ascent, descent, underline position and
@@ -383,6 +386,14 @@ struct Face {
     slant: f64,
     fixed: bool,
     obj: usize,
+}
+
+/// (For tests.)  The highest small capital of its own the face has (0:
+/// none), and whether each is a glyph the face holds.
+#[cfg(test)]
+pub(crate) fn caps_held(data: Vec<u8>, index: u32) -> Option<(u16, bool)> {
+    let f = Face::load(data, index).ok()?;
+    Some((f.caps.values().copied().max().unwrap_or(0), f.caps.values().all(|g| (*g as usize) < f.widths.len())))
 }
 
 impl Face {
@@ -417,9 +428,18 @@ impl Face {
         let (bbox, ascent, descent, widths, under, slant, fixed) = parts().ok_or(Why::Unusable)?;
         let name = ps_name(&f).unwrap_or_else(|| "Font".into());
         let whole = fs & 0x100 != 0;
+        let mut caps = f.table(b"GSUB").map(crate::smallcaps::substitutions).unwrap_or_default();
+        // (a small capital the font does not hold is none)
+        caps.retain(|_, g| (*g as usize) < widths.len());
         let font = crate::fonts::load_font(data.clone(), index).ok_or(Why::Unusable)?;
         let x_height = font.metrics('x', 1000.0).height as f64;
-        Ok(Face { data, index, font, cff, name, widths, used: BTreeMap::new(), whole, bbox, ascent, descent, under, x_height: if x_height > 0.0 { x_height } else { 500.0 }, slant, fixed, obj: 0 })
+        Ok(Face { data, index, font, cff, name, widths, used: BTreeMap::new(), caps, whole, bbox, ascent, descent, under, x_height: if x_height > 0.0 { x_height } else { 500.0 }, slant, fixed, obj: 0 })
+    }
+
+    /// How `ch` is drawn in small capitals.
+    fn caps_form(&self, ch: char) -> Form {
+        let own = self.caps.get(&self.font.lookup_glyph_index(ch)).copied();
+        crate::smallcaps::form(ch, own, &|c| (self.font.lookup_glyph_index(c) != 0).then(|| self.font.metrics(c, 1.0).advance_width))
     }
 
     /// The code that draws glyph `g` in a content stream.
@@ -728,37 +748,43 @@ impl Writer {
             if ch.is_control() || (ch.is_whitespace() && ch != ' ') {
                 continue;
             }
-            let shown = if small_caps { ch.to_uppercase().next().unwrap_or(ch) } else { ch };
-            let points = if small_caps && ch.is_lowercase() { size * 0.8 } else { size };
-            let Some((p, g)) = self.glyph(main, shown, bold, italic) else { continue };
-            let key = (p, (points * 100.0).round() as u32);
-            if seg != Some(key) {
-                if seg.is_some() {
-                    text.push_str(">] TJ\n");
+            // (the character, its size and place, its glyph if known)
+            let parts = match if small_caps { self.faces[main.face].caps_form(ch) } else { Form::Plain } {
+                Form::Plain => vec![(ch, size, at, None)],
+                Form::Glyph(g) => vec![(ch, size, at, Some((main, g)))],
+                Form::Shrunk(v) => v.into_iter().map(|(u, o)| (u, size * SHRINK, at + o * adv as f64 * PT, None)).collect(),
+            };
+            for (shown, points, at, known) in parts {
+                let Some((p, g)) = known.or_else(|| self.glyph(main, shown, bold, italic)) else { continue };
+                let key = (p, (points * 100.0).round() as u32);
+                if seg != Some(key) {
+                    if seg.is_some() {
+                        text.push_str(">] TJ\n");
+                    }
+                    let _ = writeln!(text, "/F{} {} Tf {} {} {} Tm", p.face, num(points, 2), if p.slant { "1 0 0.2 1" } else { "1 0 0 1" }, num(at, 2), num(base, 2));
+                    if p.bold {
+                        let _ = writeln!(text, "2 Tr {} w", num(points * 0.03, 3));
+                    } else if stroked {
+                        text.push_str("0 Tr\n");
+                    }
+                    stroked = p.bold;
+                    text.push_str("[<");
+                    seg = Some(key);
+                    pen = at;
+                    res.fonts.insert(p.face);
+                } else {
+                    // move the pen when it is off by 2/1000 of the size
+                    let units = ((at - pen) * 1000.0 / points).round();
+                    if units.abs() >= 2.0 {
+                        let _ = write!(text, "> {} <", -units as i64);
+                        pen += units * points / 1000.0;
+                    }
                 }
-                let _ = writeln!(text, "/F{} {} Tf {} {} {} Tm", p.face, num(points, 2), if p.slant { "1 0 0.2 1" } else { "1 0 0 1" }, num(at, 2), num(base, 2));
-                if p.bold {
-                    let _ = writeln!(text, "2 Tr {} w", num(points * 0.03, 3));
-                } else if stroked {
-                    text.push_str("0 Tr\n");
-                }
-                stroked = p.bold;
-                text.push_str("[<");
-                seg = Some(key);
-                pen = at;
-                res.fonts.insert(p.face);
-            } else {
-                // move the pen when it is off by 2/1000 of the size
-                let units = ((at - pen) * 1000.0 / points).round();
-                if units.abs() >= 2.0 {
-                    let _ = write!(text, "> {} <", -units as i64);
-                    pen += units * points / 1000.0;
-                }
+                let face = &mut self.faces[p.face];
+                face.used.entry(g).or_insert(shown);
+                let _ = write!(text, "{:04X}", face.code(g));
+                pen += face.width(g) as f64 * points / 1000.0;
             }
-            let face = &mut self.faces[p.face];
-            face.used.entry(g).or_insert(shown);
-            let _ = write!(text, "{:04X}", face.code(g));
-            pen += face.width(g) as f64 * points / 1000.0;
         }
         if seg.is_some() {
             Self::ink(c, res, &ink);

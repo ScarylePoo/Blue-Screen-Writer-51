@@ -688,7 +688,7 @@ impl PrintScreen {
         let st = wp.theme.normal;
         let hi = wp.theme.bold;
         g.clear(st);
-        g.text(0, 0, "Print", st);
+        g.text(0, 0, "Print", wp.strong());
         let items = [
             "1 - ~Full Document",
             "2 - ~Page",
@@ -702,7 +702,7 @@ impl PrintScreen {
             let end = g.text_menu(5, 2 + k, it, st, hi);
             wp.hit(2 + k, 5, end, crate::ui::HitAction::Input(Input::Char((b'1' + k as u8) as char)));
         }
-        g.text(0, 11, "Options", st);
+        g.text(0, 11, "Options", wp.strong());
         let printer = wp.printer_name();
         let (binding, booklet) = crate::pagex::print_values(wp);
         let opts = [
@@ -723,13 +723,13 @@ impl PrintScreen {
             let end = g.text_menu(5, 13 + k, l, st, hi);
             let key = l.chars().next().unwrap_or(' ').to_ascii_lowercase();
             wp.hit(13 + k, 5, end, crate::ui::HitAction::Input(Input::Char(key)));
-            g.text(44, 13 + k, v, st);
+            g.text(44, 13 + k, v, wp.strong());
         }
         // what a choice had to say (Initialize Printer, print quality)
         if let Some(m) = &wp.message {
             g.text(0, g.rows - 2, m, st);
         }
-        let c = g.text(0, g.rows - 1, "Selection: 0", st);
+        let c = g.text(0, g.rows - 1, "Selection: 0", wp.strong());
         g.cursor = Some((c - 1, g.rows - 1));
     }
 }
@@ -820,7 +820,7 @@ impl Screen for SelectPrinter {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let st = wp.theme.normal;
         g.clear(st);
-        g.text(0, 0, "Print: Select Printer", st);
+        g.text(0, 0, "Print: Select Printer", wp.strong());
         let def = sysprint::default_printer().unwrap_or_default();
         let cur = wp.printer_name();
         for (k, n) in self.names.iter().enumerate() {
@@ -833,7 +833,7 @@ impl Screen for SelectPrinter {
             g.text(2, 2, &format!("No printers are installed in {OS}."), st);
         }
         let c = g.text_menu(0, g.rows - 1, "1 ~Select: ", st, wp.theme.bold);
-        g.text(c, g.rows - 1, "1", st);
+        g.text(c, g.rows - 1, "1", wp.strong());
     }
 }
 
@@ -847,14 +847,22 @@ pub fn save_pdf(wp: &mut Wp, path: &std::path::Path) {
     }
 }
 
+/// Is there text in small capitals of the font's own (after `print_effects`)?
+#[cfg(any(test, windows))]
+pub(crate) fn own_small_caps(pages: &[Page]) -> bool {
+    pages.iter().any(|p| p.runs.iter().any(|r| r.attrs.has(crate::doc::Attr::SmallCaps)))
+}
+
 /// Save the document as PDF: through Windows' built-in PDF printer, or
 /// with the program's own PDF writer where there is none (Linux; Windows
-/// without "Microsoft Print to PDF", or with BSW51_PDF=builtin set).
+/// without "Microsoft Print to PDF", or with BSW51_PDF=builtin set).  Text
+/// in the font's own small capitals goes to the program's writer too: the
+/// one of Windows notes other letters for them (searching finds nothing).
 #[cfg(not(target_os = "macos"))]
 pub fn save_pdf(wp: &mut Wp, path: &std::path::Path) {
     let pages = pages_of(wp);
     #[cfg(windows)]
-    if std::env::var_os("BSW51_PDF").is_none_or(|v| v != "builtin") {
+    if std::env::var_os("BSW51_PDF").is_none_or(|v| v != "builtin") && !own_small_caps(&pages) {
         let printers = sysprint::list_printers();
         let pdf = printers
             .iter()
@@ -903,6 +911,11 @@ pub fn send_to_printer(wp: &mut Wp, pages: &[Page], title: &str) {
     if pages.is_empty() {
         return;
     }
+    // (a block, an envelope, a file of the list: small capitals and shadow
+    // there too; pages that have been through it stay as they are)
+    let mut pages = pages.to_vec();
+    crate::page::print_effects(&mut pages);
+    let pages = &pages[..];
     let printer = wp.printer_name();
     if dry_run() {
         let what = if title.trim().is_empty() { String::new() } else { format!(" of {title}") };
@@ -939,7 +952,8 @@ pub fn send_to_printer(wp: &mut Wp, pages: &[Page], title: &str) {
 #[cfg(windows)]
 pub mod winprint {
     use crate::doc::Attr;
-    use crate::page::Page;
+    use crate::page::{Page, Run};
+    use std::collections::HashMap;
 
     #[repr(C)]
     struct DocInfoW {
@@ -1009,6 +1023,7 @@ pub mod winprint {
         fn SetTextAlign(hdc: isize, align: u32) -> u32;
         fn SetTextColor(hdc: isize, color: u32) -> u32;
         fn PatBlt(hdc: isize, x: i32, y: i32, w: i32, h: i32, rop: u32) -> i32;
+        fn GetFontData(hdc: isize, table: u32, offset: u32, buf: *mut core::ffi::c_void, size: u32) -> u32;
         fn ExtTextOutW(hdc: isize, x: i32, y: i32, opts: u32, rect: *const core::ffi::c_void, s: *const u16, n: u32, dx: *const i32) -> i32;
         fn SetStretchBltMode(hdc: isize, mode: i32) -> i32;
         fn StretchDIBits(
@@ -1183,6 +1198,67 @@ pub mod winprint {
         }
     }
 
+    /// The face Windows prints a run with (height `h` in device units).
+    unsafe fn run_font(run: &Run, h: i32) -> isize {
+        let weight = if run.attrs.has(Attr::Bold) { 700 } else { 400 };
+        let face = wide(&crate::fonts::resolve_family(&run.font));
+        unsafe {
+            CreateFontW(
+                -h,
+                0,
+                0,
+                0,
+                weight,
+                run.attrs.has(Attr::Italic) as u32,
+                (run.attrs.has(Attr::Underline) || run.attrs.has(Attr::DblUnderline)) as u32,
+                run.attrs.has(Attr::Strikeout) as u32,
+                1, // DEFAULT_CHARSET
+                4, // OUT_TT_PRECIS
+                0,
+                5, // CLEARTYPE_QUALITY
+                0,
+                face.as_ptr(),
+            )
+        }
+    }
+
+    /// The glyphs of a run of the font's own small capitals.  None: some
+    /// letter has none, or Windows prints this family with another file
+    /// than the one read here, where the numbers mean other glyphs (`seen`:
+    /// the faces looked at in this job).
+    unsafe fn cap_glyphs(hdc: isize, run: &Run, seen: &mut HashMap<(String, bool, bool), bool>) -> Option<Vec<u16>> {
+        let (bold, italic) = (run.attrs.has(Attr::Bold), run.attrs.has(Attr::Italic));
+        let glyphs = run.text.iter().map(|&c| match crate::pagerender::small_form(&run.font, bold, italic, c) {
+            crate::smallcaps::Form::Glyph(g) => Some(g),
+            _ => None,
+        });
+        let glyphs: Vec<u16> = glyphs.collect::<Option<_>>()?;
+        let same = *seen.entry((run.font.clone(), bold, italic)).or_insert_with(|| unsafe { same_file(hdc, run, bold, italic) }.unwrap_or(false));
+        same.then_some(glyphs)
+    }
+
+    /// Does Windows print this run with the font file that was read here?
+    unsafe fn same_file(hdc: isize, run: &Run, bold: bool, italic: bool) -> Option<bool> {
+        let file = crate::fonts::find_face(&run.font, bold, italic)?;
+        let data = std::fs::read(&file.path).ok()?;
+        let sfnt = crate::pdfw::Sfnt::open(&data, file.index)?;
+        unsafe {
+            let font = run_font(run, 100);
+            let old = SelectObject(hdc, font);
+            let same = [b"GSUB", b"cmap"].iter().all(|tag| {
+                let Some(ours) = sfnt.table(tag) else { return false };
+                let mut theirs = vec![0u8; ours.len()];
+                let id = u32::from_le_bytes(**tag);
+                GetFontData(hdc, id, 0, std::ptr::null_mut(), 0) as usize == ours.len()
+                    && GetFontData(hdc, id, 0, theirs.as_mut_ptr().cast(), ours.len() as u32) as usize == ours.len()
+                    && theirs == ours
+            });
+            SelectObject(hdc, old);
+            DeleteObject(font);
+            Some(same)
+        }
+    }
+
     pub fn print_pages(printer: &str, title: &str, pages: &[Page]) -> Result<(), String> {
         print_pages_to(printer, title, pages, None)
     }
@@ -1223,6 +1299,7 @@ pub mod winprint {
             let mut dpiy = GetDeviceCaps(hdc, 90) as f64; // LOGPIXELSY
             let mut offx = GetDeviceCaps(hdc, 112) as f64; // PHYSICALOFFSETX
             let mut offy = GetDeviceCaps(hdc, 113) as f64;
+            let mut seen = HashMap::new();
             for page in pages {
                 // [Paper Sz/Typ] changes: switch orientation/paper between pages
                 if size_of(page) != cur_size {
@@ -1249,29 +1326,26 @@ pub mod winprint {
                     let dh = ((h as f64 * dpiy / 1200.0) as i32).max(1);
                     PatBlt(hdc, dx, dy, dw, dh, 0x0000_0042); // BLACKNESS
                 }
+                // (small capitals of the font go by the numbers of their
+                // glyphs; where that cannot be, as smaller capitals)
+                let mut runs: Vec<(std::borrow::Cow<Run>, Option<Vec<u16>>)> = vec![];
                 for run in &page.runs {
+                    let glyphs = if run.attrs.has(Attr::SmallCaps) { cap_glyphs(hdc, run, &mut seen) } else { None };
+                    if glyphs.is_none() && run.attrs.has(Attr::SmallCaps) {
+                        runs.extend(crate::page::small_caps(run.clone(), false).into_iter().map(|r| (std::borrow::Cow::Owned(r), None)));
+                    } else {
+                        runs.push((std::borrow::Cow::Borrowed(run), glyphs));
+                    }
+                }
+                for (run, glyphs) in &runs {
                     let h = (run.size_cpt as f64 / 100.0 / 72.0 * dpiy).round() as i32;
-                    let weight = if run.attrs.has(Attr::Bold) { 700 } else { 400 };
-                    let face = wide(&crate::fonts::resolve_family(&run.font));
-                    let font = CreateFontW(
-                        -h,
-                        0,
-                        0,
-                        0,
-                        weight,
-                        run.attrs.has(Attr::Italic) as u32,
-                        (run.attrs.has(Attr::Underline) || run.attrs.has(Attr::DblUnderline)) as u32,
-                        run.attrs.has(Attr::Strikeout) as u32,
-                        1, // DEFAULT_CHARSET
-                        4, // OUT_TT_PRECIS
-                        0,
-                        5, // CLEARTYPE_QUALITY
-                        0,
-                        face.as_ptr(),
-                    );
+                    let font = run_font(run, h);
                     let old = SelectObject(hdc, font);
                     SetTextColor(hdc, if run.gray > 0 { run.gray as u32 * 0x010101 } else if run.attrs.has(Attr::Redline) { 0x0000C0 } else { (run.color & 0xFF) << 16 | run.color & 0xFF00 | run.color >> 16 & 0xFF });
-                    let text: Vec<u16> = run.text.iter().collect::<String>().encode_utf16().collect();
+                    let text: Vec<u16> = match glyphs {
+                        Some(g) => g.clone(),
+                        None => run.text.iter().collect::<String>().encode_utf16().collect(),
+                    };
                     // per-UTF16-unit advances in device units
                     let mut dx: Vec<i32> = Vec::with_capacity(text.len());
                     let mut acc = run.x as f64 * dpix / 1200.0;
@@ -1280,7 +1354,7 @@ pub mod winprint {
                         acc += run.adv[ci] as f64 * dpix / 1200.0;
                         let nx = acc.round() as i32;
                         dx.push(nx - prev);
-                        if ch.len_utf16() == 2 {
+                        if ch.len_utf16() == 2 && glyphs.is_none() {
                             dx.push(0);
                         }
                         prev = nx;
@@ -1289,7 +1363,8 @@ pub mod winprint {
                     let y = (run.y as f64 * dpiy / 1200.0 - offy).round() as i32;
                     // Arabic arrives already shaped and in visual order: stop
                     // Windows from reordering/reshaping it (ETO_IGNORELANGUAGE)
-                    let opts = if run.text.iter().any(|&c| crate::bidi::is_rtl_char(c)) { 0x1000 } else { 0 };
+                    // (0x10: glyph numbers, ETO_GLYPH_INDEX)
+                    let opts = if glyphs.is_some() { 0x10 } else if run.text.iter().any(|&c| crate::bidi::is_rtl_char(c)) { 0x1000 } else { 0 };
                     ExtTextOutW(hdc, x, y, opts, std::ptr::null(), text.as_ptr(), text.len() as u32, dx.as_ptr());
                     SelectObject(hdc, old);
                     DeleteObject(font);

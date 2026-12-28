@@ -5,6 +5,12 @@ use crate::doc::*;
 use crate::layout::{self, Layout, LineEnd, Metrics, MonoMetrics};
 use std::path::PathBuf;
 
+/// A subdocument code shown as a box on the screen: the cursor stops in
+/// front of it (above the box) and behind it (below), as in 5.1.
+fn boxed(e: &El) -> bool {
+    matches!(e, El::Code(Code::Mark(Mark::Subdoc(_) | Mark::SubdocStart(_) | Mark::SubdocEnd(_)))) && crate::layout::COMMENTS_DISPLAY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Codes that occupy no space on screen.  In the normal (non-Reveal)
 /// editing screen the cursor glides past them, like WP 5.1.
 pub fn is_invisible(e: &El) -> bool {
@@ -265,6 +271,9 @@ pub struct Editor {
     /// Table Edit of 6.2 shows the table at the top of the screen: the
     /// view (top row, left column) it had before, given back at the end.
     pub table_view: Option<(usize, i32)>,
+    /// Table Edit with Block on (also while a menu opened from it is up):
+    /// the cell where the block of cells starts; for the screen only.
+    pub cell_block: Option<(usize, usize)>,
 }
 
 impl Editor {
@@ -272,7 +281,8 @@ impl Editor {
         let doc = Document::new();
         let metrics: Box<dyn Metrics> = Box::new(crate::fonts::TtfMetrics::new());
         let _ = MonoMetrics;
-        let layout = layout::layout(&doc, metrics.as_ref());
+        let mut layout = layout::layout(&doc, metrics.as_ref());
+        crate::rowspace::apply(&mut layout);
         Editor {
             doc,
             path: None,
@@ -300,6 +310,7 @@ impl Editor {
             layout_gen: crate::pagemode::next_gen(),
             outline: Default::default(),
             table_view: None,
+            cell_block: None,
         }
     }
 
@@ -341,6 +352,7 @@ impl Editor {
         // (what a [Filename] code shows)
         self.doc.file_path = self.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         self.layout = layout::layout(&self.doc, self.metrics.as_ref());
+        crate::rowspace::apply(&mut self.layout);
         self.outline.end(folded);
         self.layout_dirty = false;
         self.layout_gen = crate::pagemode::next_gen();
@@ -462,7 +474,7 @@ impl Editor {
         let folded = self.outline.flags(&self.doc, self.cursor);
         while c < self.doc.els.len() {
             let e = &self.doc.els[c];
-            if cells && matches!(e, El::Code(Code::Cell | Code::Row | Code::TblOff | Code::TblDef { .. })) {
+            if cells && matches!(e, El::Code(Code::Cell | Code::Row | Code::TblOff | Code::TblDef { .. })) || boxed(e) {
                 break;
             }
             if let (true, Some((Attr::Hidden, on))) = (hide, e.code().and_then(|x| x.attr())) {
@@ -483,7 +495,7 @@ impl Editor {
         let folded = self.outline.flags(&self.doc, self.cursor);
         while c > 0 {
             let e = &self.doc.els[c - 1];
-            if !(is_invisible(e) || (hid || folded.as_ref().is_some_and(|f| f[c - 1])) && !matches!(e, El::Code(Code::HPg))) {
+            if boxed(e) || !(is_invisible(e) || (hid || folded.as_ref().is_some_and(|f| f[c - 1])) && !matches!(e, El::Code(Code::HPg))) {
                 break;
             }
             if let (true, Some((Attr::Hidden, on))) = (hide, e.code().and_then(|x| x.attr())) {
@@ -608,6 +620,11 @@ impl Editor {
         self.cursor = self.layout.idx_at_col(target, goal);
         let g = self.goal_col;
         self.settle_on_line(target);
+        // (Reveal Codes: the place in front of the line can be the end of a
+        // column too, and count as that line: Down went back up from there)
+        if self.reveal && self.cursor < self.layout.lines[target].end && self.layout.line_of(self.cursor) < target {
+            self.cursor += 1;
+        }
         // (never among the codes that start a table)
         self.cursor = past_table_start(&self.doc.els, self.cursor);
         self.goal_col = g;

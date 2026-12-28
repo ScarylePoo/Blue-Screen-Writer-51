@@ -291,7 +291,7 @@ fn font_desc(f: &FontSpec) -> [u8; 27] {
     d[2..4].copy_from_slice(&((size / 5).clamp(1, 0xFFFF) as u16).to_le_bytes());
     d[24..26].copy_from_slice(&(size as u16).to_le_bytes());
     let n = f.name.to_lowercase();
-    let fixed = ["courier", "mono", "consolas", "typewriter", "pitch", "cpi", "terminal"].iter().any(|x| n.contains(x));
+    let fixed = crate::fonts::typewriter(&f.name);
     d[26] = if n.contains("bold") { 0x80 } else { 0x40 } | if n.contains("ital") || n.contains("oblique") { 0x08 } else { 0 } | if fixed { 0 } else { 0x10 };
     d
 }
@@ -622,6 +622,13 @@ impl Writer {
             Code::Mark(Mark::Ref { kind: 9..=11, text, .. }) => {
                 self.lose("cross-references to secondary page, chapter and volume numbers (written as text)");
                 o.extend(wps(text));
+            }
+            // the full form of a table of authorities: a text with codes
+            Code::Mark(Mark::ToA { section, short, full }) => {
+                let mut t = wps(short);
+                t.push(0);
+                t.extend(self.nested(&crate::marktext::full_els(full), depth));
+                Pay::new(6).b(4, if *section == 0 { 0x20 } else { (*section - 1).min(15) }).tail(&t).put(o, 0xD7, 4);
             }
             Code::Mark(m) => mark(m, o),
             Code::Fmt(f) => self.fmt(f, st, o),
@@ -1291,14 +1298,15 @@ fn mark(m: &Mark, o: &mut Vec<u8>) {
         Mark::Begin { list, n } => Pay::new(5).b(4, level(*list, *n)).put(o, 0xD7, 0),
         Mark::End { list, n } => Pay::new(5).b(4, level(*list, *n)).put(o, 0xD7, 1),
         Mark::Index { heading, sub } => Pay::new(4).tail(&two(heading, sub)).put(o, 0xD7, 3),
-        // the section counts from 0 (0x20: a short form only); a
-        // byte, then the short form and the full form
-        Mark::ToA { section, short, full } => Pay::new(6).b(4, if *section == 0 { 0x20 } else { (*section - 1).min(15) }).tail(&two(short, full)).put(o, 0xD7, 4),
+        // (the section counts from 0, 0x20: a short form only; a byte, then
+        // the short form and the full form: written where this is called)
+        Mark::ToA { .. } => {}
         // definitions: kind and level, then the page number style of five levels
         Mark::DefToc { levels, styles, .. } => Pay::new(10).b(4, levels.clamp(&1, &5) - 1).s(5, styles, 5).put(o, 0xD7, 2),
         Mark::DefList { n, style } => Pay::new(10).b(4, 0x20 | n.clamp(&1, &16) - 1).s(5, &[*style; 5], 5).put(o, 0xD7, 2),
         Mark::DefIndex { style, concordance } => Pay::new(10).b(4, 0x10).s(5, &[*style; 5], 5).tail(&wps(concordance)).tail(&[0]).put(o, 0xD7, 2),
-        Mark::DefToA { section, dots, .. } => Pay::new(10).b(4, 0x30 | section.clamp(&1, &16) - 1).s(5, &[if *dots { 4 } else { 3 }; 5], 5).put(o, 0xD7, 2),
+        // (one byte: 1 underlining allowed, 2 dot leaders, 0x10 a blank line)
+        Mark::DefToA { section, dots, underline, blank } => Pay::new(10).b(4, 0x30 | section.clamp(&1, &16) - 1).b(5, *underline as u8 | (*dots as u8) << 1 | (*blank as u8) << 4).put(o, 0xD7, 2),
         Mark::EndDef => o.push(0x9B),
         Mark::Ref { name, kind, text } => Pay::new(5).b(4, (*kind).min(8)).tail(&two(name, text)).put(o, 0xD7, 7),
         Mark::Target { name } => Pay::new(4).tail(&wps(name)).tail(&[0]).put(o, 0xD7, 8),

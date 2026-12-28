@@ -133,7 +133,7 @@ impl Screen for Tutorial {
             (x + 2, y + 1)
         } else {
             g.clear(st);
-            g.text(0, 0, "Help: Tutorial", st);
+            g.text(0, 0, "Help: Tutorial", wp.strong());
             (2, 2)
         };
         let intro = ["A short course in nine lessons.  Each lesson is a coach", "that takes you through one task in your own document;", "an empty document (Shift-F3) is best.  √: lesson done."];

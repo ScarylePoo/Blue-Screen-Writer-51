@@ -173,6 +173,7 @@ impl Grid {
     /// Write text where `~x` marks a mnemonic letter shown in `hi` style
     /// (WP shows the mnemonic letter of menu items bold).
     pub fn text_mn(&mut self, col: usize, row: usize, s: &str, st: Style, hi: Style) -> usize {
+        let letter = menu51(st, hi).unwrap_or(hi);
         let mut c = col;
         let mut hot = false;
         for ch in s.chars() {
@@ -181,7 +182,8 @@ impl Grid {
                 continue;
             }
             // (`~~`: a `~` that belongs to a name)
-            self.put(c, row, ch, if hot && ch != '~' { hi } else { st });
+            // (a digit is the key of a choice, not its letter)
+            self.put(c, row, ch, if !hot || ch == '~' { st } else if ch.is_ascii_digit() { hi } else { letter });
             hot = false;
             c += 1;
         }
@@ -198,7 +200,9 @@ impl Grid {
     /// A line of numbered choices, `Zoom: 1 ~In; N ~Name Search: `: the
     /// letters marked with `~` and the key of each choice (one digit or
     /// capital letter at the start, after `;`, `:`, `(`, two blanks or
-    /// another key, before a blank) in `hi`, as 5.1 shows them.
+    /// another key, before a blank) in `hi`, as 5.1 shows them.  In the 5.1
+    /// menus also the name in front of a key (`Zoom:`, not that of a
+    /// full-screen menu's row) and the answer at the end (`: 0`).
     pub fn text_menu(&mut self, col: usize, row: usize, s: &str, st: Style, hi: Style) -> usize {
         let end = self.text_mn(col, row, s, st, hi);
         let v = shown(s);
@@ -210,7 +214,55 @@ impl Grid {
                 last = k;
             }
         }
+        if menu51(st, hi).is_some() {
+            let key = |k: usize| (v[k].is_ascii_digit() || v[k].is_ascii_uppercase()) && v.get(k + 1) == Some(&' ');
+            let mut from = 0;
+            while from < v.len() {
+                let to = (from..v.len()).find(|&k| v[k] == ';').unwrap_or(v.len());
+                let name = (from + 2..to).find(|&k| v[k - 2] == ':' && v[k - 1] == ' ' && key(k));
+                for k in from..name.unwrap_or(from) {
+                    self.put(col + k, row, v[k], hi);
+                }
+                from = to + 1;
+            }
+            if let [.., ':', ' ', c] = v[..] {
+                self.put(col + v.len() - 1, row, c, hi);
+            }
+        }
         end
+    }
+
+    /// The end of a line of choices, `: 0`: the answer Enter gives in `hi`.
+    pub fn text_answer(&mut self, col: usize, row: usize, answer: &str, st: Style, hi: Style) -> usize {
+        let c = self.text(col, row, ": ", st);
+        self.text(c, row, answer, hi)
+    }
+
+    /// A hint beside a menu or a question, `(Cancel to return to document)`:
+    /// the names of its keys in `hi`.
+    pub fn text_hint(&mut self, col: usize, row: usize, s: &str, st: Style, hi: Style) -> usize {
+        let end = self.text(col, row, s, st);
+        for (k, _) in s.match_indices(" to ") {
+            let from = s[..k].rfind(['(', ' ', ';']).map_or(0, |a| a + 1);
+            if s[..from].trim_end().ends_with(['(', ';']) {
+                self.text(col + width(&s[..from]), row, &s[from..k], hi);
+            }
+        }
+        end
+    }
+
+    /// Text with codes in it, `[Note Num].`: the codes in `hi`, what stands
+    /// between them in `st`, as 5.1 shows them in its menus and prompts.
+    pub fn text_codes(&mut self, col: usize, row: usize, s: &str, st: Style, hi: Style) -> usize {
+        let mut c = col;
+        let mut code = false;
+        for (k, ch) in s.char_indices() {
+            code = code || ch == '[' && s[k..].contains(']');
+            self.put(c, row, ch, if code { hi } else { st });
+            code = code && ch != ']';
+            c += 1;
+        }
+        c
     }
 
     pub fn fill_row(&mut self, row: usize, from: usize, to: usize, ch: char, st: Style) {
@@ -248,6 +300,23 @@ impl Grid {
         self.put(x0, y1, bl, st);
         self.put(x1, y1, br, st);
     }
+}
+
+thread_local! {
+    /// The 5.1 interface, while a screen is drawn: its text, its bold, and
+    /// the letters of its choices (Menu Letter Display).
+    static MENU51: std::cell::Cell<Option<[Style; 3]>> = const { std::cell::Cell::new(None) };
+}
+
+/// The styles of the 5.1 menus (`ui.rs`, around the drawing of the screens).
+pub fn set_menu51(s: Option<[Style; 3]>) {
+    MENU51.with(|m| m.set(s));
+}
+
+/// A 5.1 menu in its own colours, `st` and `hi`: the style of its letters.
+/// The keys of the choices stay bold whatever the letters look like (5.1).
+fn menu51(st: Style, hi: Style) -> Option<Style> {
+    MENU51.with(|m| m.get()).filter(|m| m[0] == st && m[1] == hi).map(|m| m[2])
 }
 
 /// Number of display columns a string takes (one per char in text mode).

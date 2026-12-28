@@ -176,7 +176,7 @@ impl Screen for ListPick {
         } else {
             let st = wp.theme.normal;
             g.clear(st);
-            g.text(0, 0, &self.title, st);
+            g.text(0, 0, &self.title, wp.strong());
             for r in 0..rows {
                 let k = top + r;
                 g.text(4, 2 + r, &line(k), if k == self.cur { st.reverse() } else { st });

@@ -280,7 +280,7 @@ fn a_tilde_in_a_name_stays_on_a_menu_line() {
     assert_eq!(last(&wp), "LETTER~1 2 ~X.DOC exists: 1 Replace; 2 LETTER~1: 0");
     let g = draw(&wp);
     let on: String = (0..80).filter(|&c| bold(&wp, &g, c, 24)).map(|c| g.get(c, 24).unwrap().ch).filter(|c| *c != ' ').collect();
-    assert_eq!(on, "1R2");
+    assert_eq!(on, "LETTER~12~X.DOCexists:1R20");
     // the one prefix that is a choice keeps its letter
     let mut wp = own.wp();
     wp.push(crate::screens::MenuLine::new(&["~Merge"], |_, _| None).prefix_menu("R ~Run Merge; "));

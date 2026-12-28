@@ -108,7 +108,9 @@ The first time in a document, the box **Merge Codes** asks what the document is:
 | | | **7** Delete a Column |
 | | | **8** Display of Merge Codes |
 
-In all three boxes **M** Merge Codes... (or **Shift-F9** again) opens the box **All Merge Codes**, and **T** Change File Type... brings back the first box. **1** Field opens the box **Field**: type the field name or number and press **Enter**. **2** Keyboard inserts the keyboard stop (`{INPUT}` or `KEYBOARD`, depending on Work Like row G).
+The boxes are laid out as in 6.2. *Display of Merge Codes* stands open in its frame with the choice in force marked; its number gives the three choices their numbers (**1** Show Full Codes, **2** Show Codes as Icons, **3** Hide Codes). In a text data file **P** Print prints the records one below the other, without the page breaks between them.
+
+In all three boxes **M** Merge Codes... (or **Shift-F9** again) opens the box **All Merge Codes**, and **T** Change File Type... brings back the first box; the choice there closes the boxes, and the next Shift-F9 opens the box of the new kind. Cancel in a box opened from Merge Codes goes back to it. **1** Field opens the box **Field**: type the field name or number and press **Enter**. **2** Keyboard inserts the keyboard stop (`{INPUT}` or `KEYBOARD`, depending on Work Like row G).
 
 ## The merge commands of 6.x
 
