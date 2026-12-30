@@ -22,6 +22,8 @@ pub(crate) fn clips_line_deleted(key: u64, k: usize) {
 }
 #[path = "tblx.rs"]
 pub(crate) mod tblx;
+#[path = "tblnav.rs"]
+mod tblnav;
 #[path = "tblui.rs"]
 mod tblui;
 #[path = "tblcells.rs"]
@@ -149,20 +151,9 @@ impl Table {
 /// where it should go instead: `forward` = keep moving right (the next
 /// visible cell, or behind the table), `Some(false)` = keep moving left
 /// (the end of the previous visible cell), `None` = the joined cell itself.
-pub fn leave_covered(els: &[El], cursor: usize, forward: Option<bool>) -> Option<usize> {
-    // cheap test first: is there a [Join] in the table around the cursor?
-    let mut d = cursor.min(els.len());
-    loop {
-        if d == 0 {
-            return None;
-        }
-        d -= 1;
-        match els[d] {
-            El::Code(Code::TblOff) => return None,
-            El::Code(Code::TblDef { .. }) => break,
-            _ => {}
-        }
-    }
+/// `d`: the `[Tbl Def]` of the table open at the cursor (`Editor::table_def_before`:
+/// a long text is not read for it at every key).
+pub fn leave_covered_in(els: &[El], d: usize, cursor: usize, forward: Option<bool>) -> Option<usize> {
     let t = parse(els, d)?;
     if cursor > t.off || !t.has_joins(els) {
         return None;
@@ -236,16 +227,14 @@ fn write_fmt(els: &mut Vec<El>, t: &Table, r: usize, c: usize, f: CellFmt) {
 
 /// The table containing position `pos`, if any.
 pub fn table_at(els: &[El], pos: usize) -> Option<Table> {
-    // find the last [Tbl Def] before pos that is not closed before pos
-    let mut def = None;
-    for (i, e) in els.iter().enumerate().take(pos.min(els.len())) {
-        match e {
-            El::Code(Code::TblDef { .. }) => def = Some(i),
-            El::Code(Code::TblOff) => def = None,
-            _ => {}
-        }
-    }
-    let def = def?;
+    // find the last [Tbl Def] before pos that is not closed before pos:
+    // going back from pos, a [Tbl Def] comes before any [Tbl Off] (a long
+    // text is not read from its start at every key)
+    let def = (0..pos.min(els.len())).rev().find_map(|i| match &els[i] {
+        El::Code(Code::TblDef { .. }) => Some(Some(i)),
+        El::Code(Code::TblOff) => Some(None),
+        _ => None,
+    })??;
     parse(els, def)
 }
 
@@ -320,13 +309,14 @@ pub fn table_name(els: &[El], t: &Table) -> String {
 }
 
 /// 6.2: while the cursor is in a table, the status line starts with the
-/// table and the cell (`Table_A.B2 `).
+/// table and the cell (`Table_A.B2 `); in 5.1 with the cell (`Cell B2 `,
+/// measured).
 pub fn status_cell(e: &Editor) -> Option<String> {
-    if !crate::dlg::on() {
-        return None;
-    }
-    let t = table_at(&e.doc.els, e.cursor)?;
+    let t = parse(&e.doc.els, e.table_def_before(e.cursor)?)?;
     let (r, c) = t.locate(e.cursor)?;
+    if !crate::dlg::on() {
+        return Some(format!("{} ", tblnav::name51(&e.doc.els, e.cursor, r, c)));
+    }
     Some(format!("{}.{}{} ", table_name(&e.doc.els, &t), col_letter(c), r + 1))
 }
 
@@ -553,6 +543,57 @@ fn put_cells(els: &mut Vec<El>, at: usize, incoming: Justify, cells: Vec<NewCell
         }
     }
     els.splice(at..at, v);
+}
+
+/// Codes that take no room in front of a `[Tbl Def]`: with nothing else
+/// before it on its line the table starts in that very line, on the screen
+/// and on paper (measured on 5.1 with margins, justification, a header,
+/// Center Page, a comment, and behind a [HRt] or [HPg]; on 6.2 with Bold).
+pub fn takes_no_room(e: &El) -> bool {
+    use crate::fmt::Fmt;
+    matches!(
+        e,
+        El::Code(
+            Code::AttrOn(_)
+                | Code::AttrOff(_)
+                | Code::Font(_)
+                | Code::LRMargin { .. }
+                | Code::TBMargin { .. }
+                | Code::LineSpacing(_)
+                | Code::Just(_)
+                | Code::TabSet(_)
+                | Code::CenterPage
+                | Code::Comment(_)
+                | Code::Hyphenation(_)
+                | Code::WidowOrphan(_)
+                | Code::PageNumber(_)
+                | Code::PageNumberPos(_)
+                | Code::Suppress(_)
+                | Code::HeadFoot { .. }
+                | Code::StyleOn(_)
+                | Code::StyleOff(_)
+                | Code::OpenStyle(_)
+                | Code::Bookmark(_)
+                | Code::Fmt(
+                    Fmt::HZone { .. }
+                        | Fmt::LnHeight(_)
+                        | Fmt::LnNum(_)
+                        | Fmt::JustLim { .. }
+                        | Fmt::PgNumRoman(_)
+                        | Fmt::PgNumStyle(_)
+                        | Fmt::Paper(_)
+                        | Fmt::BlockPro(_)
+                        | Fmt::DecAlign { .. }
+                        | Fmt::Lang(_)
+                        | Fmt::Kern(_)
+                        | Fmt::NumForm { .. }
+                        | Fmt::WrdLtr { .. }
+                        | Fmt::LeadingAdj { .. }
+                        | Fmt::Undrln { .. }
+                        | Fmt::Color(..)
+                )
+        )
+    )
 }
 
 /// Is element `i` a table structure code that must not be deleted by
@@ -886,6 +927,11 @@ pub struct TableEdit {
     parked: std::rc::Rc<std::cell::Cell<Option<(usize, usize)>>>,
     /// The cell where the mouse button went down (dragging blocks cells).
     drag: Option<(usize, usize)>,
+    /// (5.1) 2 Format is open: the line above the menu shows how the cell
+    /// and its column are set.
+    format: bool,
+    /// (5.1) How often Home was pressed in front of the next key.
+    home: u8,
 }
 
 /// All cell contents of a table (rows × cells).
@@ -1563,6 +1609,7 @@ pub(crate) fn insert_rows_at(wp: &mut Wp, n: usize, after: bool) {
         let incoming = justs_at(e, &[at])[0];
         let cells = row_pattern(e, &t, r, n, after);
         let r = r + usize::from(after);
+        joins_grow(&mut e.doc.els, &t, r, n, true);
         // (formulas follow their cells)
         tblops::shift(&mut e.doc.els, t.def, tblops::Shift::Rows { at: r, n: n as isize });
         put_cells(&mut e.doc.els, at, incoming, cells);
@@ -1610,6 +1657,7 @@ pub(crate) fn insert_cols_at(wp: &mut Wp, n: usize, after: bool) {
         let points: Vec<Option<usize>> = t.rows.iter().enumerate().map(|(k, row)| row.get(c).copied().or_else(|| (after && row.len() == c).then(|| end(k)))).collect();
         let srcs: Vec<Option<usize>> = t.rows.iter().map(|row| (old < row.len()).then_some(old)).collect();
         let (mut news, incoming) = col_pattern(e, &t, &srcs, &points, old, n, after);
+        joins_grow(&mut e.doc.els, &t, c, n, false);
         tblops::shift(&mut e.doc.els, t.def, tblops::Shift::Cols { at: c, n: n as isize });
         for _ in 0..n {
             cols.insert(c, w);
@@ -1726,6 +1774,55 @@ fn append_cols(wp: &mut Wp, n: usize) {
 
 const KEEP_ONE: &str = "ERROR: A table needs one row and one column — to remove the table, delete its [Tbl Def] code";
 
+/// Rows or columns go: the joins they are in get shorter (measured on
+/// 5.1).  The text is in the first row and column of a join: it goes with
+/// them, and the join goes on, empty, over the cells that stay; one that
+/// is left with a single cell is none.  Before the cells are taken out.
+fn joins_shrink(els: &mut Vec<El>, t: &Table, rows: std::ops::Range<usize>, cols: std::ops::Range<usize>) {
+    let mut puts: Vec<(usize, bool, Option<Code>)> = vec![];
+    for (r, row) in t.slots(els).iter().enumerate() {
+        for (c, s) in row.iter().enumerate() {
+            let Slot::Anchor { cols: cs, rows: rs } = *s else { continue };
+            let left = |gone: &std::ops::Range<usize>, at: usize, len: usize| len - gone.end.min(at + len).saturating_sub(gone.start.max(at));
+            let (rl, cl) = (left(&rows, r, rs), left(&cols, c, cs));
+            if (rl, cl) == (rs, cs) || rl * cl == 0 {
+                continue;
+            }
+            let join = (rl * cl > 1).then(|| Code::Join { cols: cl.min(255) as u8, rows: rl.min(255) as u8 });
+            let first = (if rows.contains(&r) { rows.end } else { r }, if cols.contains(&c) { cols.end } else { c });
+            if first == (r, c) {
+                if let Some((at, ..)) = t.join_of(els, r, c) {
+                    puts.push((at, true, join));
+                }
+            } else if let Some(cell) = t.rows.get(first.0).and_then(|x| x.get(first.1)) {
+                puts.push((cell + 1, false, join));
+            }
+        }
+    }
+    puts.sort_by(|x, y| y.0.cmp(&x.0));
+    for (at, over, join) in puts {
+        els.splice(at..at + usize::from(over), join.map(El::Code));
+    }
+}
+
+/// `n` rows or columns come in front of row or column `at`: a join that
+/// has cells on both sides takes them in (measured on 5.1).
+fn joins_grow(els: &mut [El], t: &Table, at: usize, n: usize, by_rows: bool) {
+    for (r, row) in t.slots(els).iter().enumerate() {
+        for (c, s) in row.iter().enumerate() {
+            let Slot::Anchor { cols: cs, rows: rs } = *s else { continue };
+            let (from, len) = if by_rows { (r, rs) } else { (c, cs) };
+            if from < at && at < from + len {
+                if let Some((k, ..)) = t.join_of(els, r, c) {
+                    let more = (len + n).min(255) as u8;
+                    let (cols, rows) = if by_rows { (cs.min(255) as u8, more) } else { (more, rs.min(255) as u8) };
+                    els[k] = El::Code(Code::Join { cols, rows });
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn delete_rows(wp: &mut Wp, n: usize) {
     let refused = TableEdit::with_table(wp, |e, t, r, _| {
         // as many as there are from this row down, but not the whole table
@@ -1736,7 +1833,16 @@ pub(crate) fn delete_rows(wp: &mut Wp, n: usize) {
         e.snapshot();
         crate::math::keep_types(&mut e.doc.els, t.def, r..r + n, 0..0);
         tblx::keep(&mut e.doc.els, t.def, r..r + n, 0..0);
-        let Some(t) = parse(&e.doc.els, t.def) else { return false };
+        // (a table that no longer reads: the text may have changed, the editor is told)
+        let Some(t) = parse(&e.doc.els, t.def) else {
+            e.dirty();
+            return false;
+        };
+        joins_shrink(&mut e.doc.els, &t, r..r + n, 0..0);
+        let Some(t) = parse(&e.doc.els, t.def) else {
+            e.dirty();
+            return false;
+        };
         let a = t.row_codes[r];
         let b = t.row_codes.get(r + n).copied().unwrap_or(t.off);
         let removed: Vec<El> = e.doc.els.drain(a..b).collect();
@@ -1765,7 +1871,16 @@ pub(crate) fn delete_cols(wp: &mut Wp, n: usize) {
         let def = t.def;
         crate::math::keep_types(&mut e.doc.els, def, 0..0, c..c + n);
         tblx::keep(&mut e.doc.els, def, 0..0, c..c + n);
-        let Some(t) = parse(&e.doc.els, def) else { return false };
+        // (a table that no longer reads: the text may have changed, the editor is told)
+        let Some(t) = parse(&e.doc.els, def) else {
+            e.dirty();
+            return false;
+        };
+        joins_shrink(&mut e.doc.els, &t, 0..0, c..c + n);
+        let Some(t) = parse(&e.doc.els, def) else {
+            e.dirty();
+            return false;
+        };
         // remove cells c..c+n in every row, from the end backwards
         let mut ranges: Vec<(usize, usize)> = vec![];
         for (ri, row) in t.rows.iter().enumerate() {
@@ -1938,31 +2053,10 @@ pub(crate) fn justify_cells(wp: &mut Wp, scope: usize, from: Option<(usize, usiz
 impl TableEdit {
     /// The keys of Table Edit in 5.1, and what both interfaces share.
     fn input51(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        let moved = |wp: &mut Wp, dr: isize, dc: isize| {
-            TableEdit::with_table(wp, |e, t, r, c| {
-                // step over the cells that belong to the same joined cell
-                let slots = t.slots(&e.doc.els);
-                let owner = |r: usize, c: usize| match slots[r][c.min(slots[r].len() - 1)] {
-                    Slot::Covered { r, c } => (r, c),
-                    _ => (r, c.min(slots[r].len() - 1)),
-                };
-                let here = owner(r, c);
-                let (mut nr, mut nc) = (r as isize, c as isize);
-                loop {
-                    let (tr, tc) = (nr + dr, nc + dc);
-                    if tr < 0 || tc < 0 || tr >= t.rows.len() as isize || tc >= t.cols.len() as isize {
-                        break;
-                    }
-                    (nr, nc) = (tr, tc);
-                    if owner(nr as usize, nc as usize) != here {
-                        break;
-                    }
-                }
-                let (nr, nc) = owner(nr as usize, nc as usize);
-                goto_cell(e, &t, nr, nc);
-            });
-            wp.after_edit();
-        };
+        self.format = false;
+        if let Some(out) = self.navigate(wp, i) {
+            return out;
+        }
         match i {
             // after Move or Copy: Enter retrieves at the cursor
             Input::Func(Func::Enter) if self.pending.get().is_some() => {
@@ -2044,10 +2138,10 @@ impl TableEdit {
             Input::Char('8') | Input::Char('p') | Input::Char('P') => {
                 return Outcome::Push(if crate::dlg::on() { table62::split_box(wp) } else { tblcells::split_menu51() });
             }
-            Input::Func(Func::Up) => moved(wp, -1, 0),
-            Input::Func(Func::Down) => moved(wp, 1, 0),
-            Input::Func(Func::Left) | Input::Func(Func::MarRel) => moved(wp, 0, -1),
-            Input::Func(Func::Right) | Input::Func(Func::Tab) => moved(wp, 0, 1),
+            Input::Func(Func::Up) => tblnav::move_cell(wp, -1, 0),
+            Input::Func(Func::Down) => tblnav::move_cell(wp, 1, 0),
+            Input::Func(Func::Left) | Input::Func(Func::MarRel) => tblnav::move_cell(wp, 0, -1),
+            Input::Func(Func::Right) | Input::Func(Func::Tab) => tblnav::move_cell(wp, 0, 1),
             Input::Func(Func::WordLeft) | Input::Func(Func::WordRight) => {
                 let grow = matches!(i, Input::Func(Func::WordRight));
                 tblx::set_width(wp, |_, t, c| t.cols[c] + if grow { 120 } else { -120 });
@@ -2091,55 +2185,14 @@ impl TableEdit {
                         resize(wp, k, n);
                         None
                     }) as Box<dyn Screen>)
-                }));
+                }).prefix("Table Size: "));
             }
             Input::Char('2') | Input::Char('f') | Input::Char('F') => {
                 // (the block ends with the menu; the cell settings work on it)
                 let from = self.block.take();
                 wp.ed().block_anchor = None;
-                return Outcome::Push(MenuLine::new(&["~Cell", crate::dlg::by_ui("Co~lumn", "C~olumn"), "~Row Height"], move |_wp, scope| {
-                    if scope == 2 {
-                        return Some(tblui::row_height51(from));
-                    }
-                    // behind the justification of 5.1: what 6.x has in
-                    // Cell Format and Column Format; the attributes of
-                    // 5.1 come last there, and fifth without the extras
-                    let extras = crate::dlg::extras();
-                    let items: &[&str] = match (scope, extras) {
-                        (_, false) => &["~Left", "~Center", "~Right", "~Full", "~Attributes"],
-                        (0, _) => &["~Left", "~Center", "~Right", "~Full", crate::dlg::by_ui("Number ~Type", "~Number Type"), "Loc~k", "~Ignore When Calculating", "~Vertical Alignment", "~Attributes"],
-                        _ => &["~Left", "~Center", "~Right", "~Full", "~Number Type", "~Attributes", "~Decimal Align", "Decimal ~Position", "Fi~xed Width"],
-                    };
-                    Some(MenuLine::new(items, move |wp, k| match k {
-                        0..=3 => {
-                            // (a justification ends the decimal alignment)
-                            if tblui::cur_dec(wp, scope) {
-                                tblui::pick_just(wp, scope, from, k);
-                            } else {
-                                justify_cells(wp, scope, from, [Justify::Left, Justify::Center, Justify::Right, Justify::Full][k]);
-                            }
-                            None
-                        }
-                        4 if !extras => Some(tblui::attributes51(scope, from)),
-                        8 if scope == 0 => Some(tblui::attributes51(0, from)),
-                        5 if scope == 1 => Some(tblui::attributes51(1, from)),
-                        6 if scope == 1 => Some(tblui::on_off("Decimal Align", move |wp, on| tblui::pick_just(wp, 1, from, if on { 5 } else { 0 }))),
-                        7 if scope == 1 => Some(tblui::dec_pos51(from)),
-                        8 if scope == 1 => Some(tblui::on_off("Fixed Width", move |wp, on| tblx::change_cols(wp, from, |x| x.fixed = on))),
-                        4 => Some(num_type_screen(if scope == 0 { NumScope::Cell } else { NumScope::Column }, from)),
-                        5 | 6 => Some(MenuLine::new(&["~On", "O~ff"], move |wp, on| {
-                            change_cell_opt(wp, from, |o| if k == 5 { o.lock = on == 0 } else { o.ignore = on == 0 });
-                            None
-                        })
-                        .prefix(if k == 5 { "Lock: " } else { "Ignore When Calculating: " }) as Box<dyn Screen>),
-                        _ => Some(MenuLine::new(&["~Top", "~Center", "~Bottom"], move |wp, v| {
-                            change_cell_opt(wp, from, |o| o.valign = [VAlign::Top, VAlign::Center, VAlign::Bottom][v.min(2)]);
-                            None
-                        })
-                        .prefix("Vertical Alignment: ") as Box<dyn Screen>),
-                    })
-                    .prefix(if scope == 0 { "Cell: " } else { "Column: " }) as Box<dyn Screen>)
-                }).prefix("Format: "));
+                self.format = true;
+                return Outcome::Push(tblui::format51(from));
             }
             Input::Char('3') | Input::Char('l') | Input::Char('L') => {
                 // (the block ends with the menu, as with Join)
@@ -2229,17 +2282,22 @@ impl TableEdit {
     fn draw51(&self, wp: &Wp, g: &mut Grid) {
         let st = wp.theme.normal;
         let e = wp.ed_ref();
-        let status_row = wp.status_row();
         let rows = g.rows;
+        // (5.1, measured on 25 lines: the status line above a line of ═ and
+        // the two lines of the menu; not on a very low screen)
+        let own = rows >= wp.doc_top() + 10;
+        let status_row = if own { rows - 4 } else { wp.status_row() };
+        if own {
+            wp.draw_status(g, status_row);
+            g.fill_row(rows - 3, 0, g.cols, '═', st);
+        }
         let addr = table_at(&e.doc.els, e.cursor)
             .and_then(|t| t.locate(e.cursor))
-            .map(|(r, c)| format!("Cell {}{}", col_letter(c), r + 1))
+            .map(|(r, c)| tblnav::name51(&e.doc.els, e.cursor, r, c))
             .unwrap_or_default();
         // WP shows the table edit status at the status line position
         g.fill_row(status_row, 0, g.cols / 2, ' ', st);
-        g.text(0, status_row, "Table Edit: Press Exit when done", st);
-        let c = g.cols.saturating_sub(addr.len() + 32);
-        g.text(c, status_row, &addr, st);
+        wp.press_line(g, status_row, "Table Edit:  Press Exit when done");
         if rows >= 3 {
             g.fill_row(rows - 2, 0, g.cols, ' ', st);
             g.fill_row(rows - 1, 0, g.cols, ' ', st);
@@ -2250,6 +2308,8 @@ impl TableEdit {
                 // what Lines and Join work on
                 let c = g.text(0, rows - 2, "Block on", wp.theme.bold);
                 g.text(c, rows - 2, "; move to the last cell, then 2 Format, 3 Lines, 5 Math or 7 Join", st);
+            } else if let Some(l) = tblui::state51(wp).filter(|_| self.format && wp.screens.last().is_some_and(|s| s.kind() != self.kind())) {
+                g.text(0, rows - 2, &l, st);
             } else if let Some(m) = &wp.message {
                 // (the status line is covered: messages are shown here)
                 g.text(0, rows - 2, m, st);
@@ -2280,6 +2340,9 @@ impl TableEdit {
 const RETRIEVE_HINT: &str = "Move cursor; press Enter to retrieve.";
 
 impl Screen for TableEdit {
+    fn hides_reveal(&self) -> bool {
+        true
+    }
     fn kind(&self) -> crate::ui::ScreenKind {
         crate::ui::ScreenKind::Menu(298)
     }
@@ -2510,7 +2573,7 @@ mod tests {
         f(&mut wp, Func::Up);
         wp.input(Input::Func(Func::MarRel)); // Shift-Tab: b2
         f(&mut wp, Func::ColumnsTable);
-        keys(&mut wp, "2cr");
+        keys(&mut wp, "2cjr");
         f(&mut wp, Func::Exit);
         let c = codes(&wp);
         assert!(c.contains("[Cell][Just:Right]b2[Cell][Just:"), "{c}");
@@ -2820,8 +2883,9 @@ mod tests {
         assert!(row(4).contains("━┼╌╌") , "{text:#?}");
         assert!(row(5).starts_with("║a3") && row(5).contains("╎c3") && row(5).ends_with('╎'), "{text:#?}");
         assert!(row(6).starts_with("╚═") && row(6).contains("╧╌╌"), "{text:#?}");
-        // the footer says that Block is on, and which cell the cursor is in
-        assert!(text[23].starts_with("Block on") && text[23].ends_with("Cell C3"), "{}", text[23]);
+        // the footer says that Block is on; the cell of the cursor is on the
+        // status line above it (measured on 5.1, round 2.0.14)
+        assert!(text[23].starts_with("Block on") && text[21].contains(" Cell C3 Doc 1 "), "{} {}", text[21], text[23]);
         assert!(text[24].starts_with("1 Size; 2 Format; 3 Lines; 4 Header; 5 Math; 6 Options; 7 Join; 8 Split:"), "{}", text[24]);
     }
 
@@ -3396,14 +3460,14 @@ mod tests {
         let mut wp = typed33(&["1234.567", "-2", "3", "4", "5", "6", "7", "8", "9"]);
         go(&mut wp, 1, 1);
         f(&mut wp, Func::ColumnsTable);
-        // 2 Format, 1 Cell: the justification of 5.1 first, then what 6.x has
+        // 2 Format, 1 Cell: the five choices of 5.1 first, then what 6.x has
         keys(&mut wp, "2");
         assert!(shown(&mut wp).contains("Format: 1 Cell; 2 Column; 3 Row Height: 0"), "{}", shown(&mut wp));
         keys(&mut wp, "1");
         let s = shown(&mut wp);
-        assert!(s.contains("Cell: 1 Left; 2 Center; 3 Right; 4 Full; 5 Number Type; 6 Lock;") && s.contains("7 Ignore When Calculating; 8 Vertical Alignment; 9 Attributes: 0"), "{s}");
-        // 5 Number Type: the screen; 1 Type: the list, C goes to Currency
-        keys(&mut wp, "5");
+        assert!(s.contains("Cell: 1 Type; 2 Attributes; 3 Justify; 4 Vertical Alignment; 5 Lock;") && s.contains("6 Number Type: 0") && s.contains("Cell: Top;Full;Normal") && s.contains("Col: 2.17\";Full;Normal"), "{s}");
+        // 6 Number Type: the screen; 1 Type: the list, C goes to Currency
+        keys(&mut wp, "6");
         let s = shown(&mut wp);
         assert!(s.contains("Number Type: Cell") && s.contains("1 - Type") && s.contains("None") && s.contains("8 - Round for Calculation"), "{s}");
         keys(&mut wp, "1");
@@ -3452,7 +3516,7 @@ mod tests {
         assert_eq!((text_of(&wp, 0, 0), text_of(&wp, 0, 1), text_of(&wp, 0, 2), text_of(&wp, 2, 2)), ("1234.57".into(), "-200.00%".into(), "3.00".into(), "9.00".into()));
         // the cell goes back to its column: 1 Type, Use Column
         go(&mut wp, 1, 1);
-        keys(&mut wp, "2151u");
+        keys(&mut wp, "2161u");
         f(&mut wp, Func::Enter);
         assert_eq!(text_of(&wp, 1, 1), "500.00%");
         let s = shown(&mut wp);
@@ -3462,7 +3526,7 @@ mod tests {
         go(&mut wp, 0, 0);
         f(&mut wp, Func::Block);
         f(&mut wp, Func::Down);
-        keys(&mut wp, "215");
+        keys(&mut wp, "216");
         assert!(shown(&mut wp).contains("Number Type: Block of Cells"));
         keys(&mut wp, "1i");
         f(&mut wp, Func::Enter);
@@ -3541,7 +3605,7 @@ mod tests {
         // a number is no formula, and nothing is recognized in a Text cell
         go(&mut wp, 1, 2);
         f(&mut wp, Func::ColumnsTable);
-        keys(&mut wp, "2151t");
+        keys(&mut wp, "2161t");
         f(&mut wp, Func::Enter);
         f(&mut wp, Func::Exit);
         f(&mut wp, Func::Exit);
@@ -3566,7 +3630,7 @@ mod tests {
         }
         keys(&mut wp, "A1*3");
         f(&mut wp, Func::Enter);
-        keys(&mut wp, "2161");
+        keys(&mut wp, "2151");
         f(&mut wp, Func::Exit);
         let before = codes(&wp);
         assert!(before.contains("[Cell][Cell Opt:Lock][Formula:A1*3]15.00[Cell]c1"), "{before}");
@@ -3592,7 +3656,7 @@ mod tests {
         assert_eq!(text_of(&wp, 0, 1), "21.00");
         // 2 Format, 1 Cell, 6 Lock, 2 Off
         go(&mut wp, 0, 1);
-        keys(&mut wp, "2162");
+        keys(&mut wp, "2152");
         f(&mut wp, Func::Exit);
         assert!(!codes(&wp).contains("[Cell Opt"));
         keys(&mut wp, "x");
@@ -3615,41 +3679,41 @@ mod tests {
         };
         let (top, bottom) = (line_y(&wp, 0, 0).0, line_y(&wp, 0, 1).0);
         assert!(bottom > top && line_y(&wp, 0, 2).0 == top);
-        // 2 Format, 1 Cell, 8 Vertical Alignment: 3 Bottom, 2 Center, 1 Top
+        // 2 Format, 1 Cell, 4 Vertical Alignment: 2 Bottom, 3 Center, 1 Top
         go(&mut wp, 0, 2);
         f(&mut wp, Func::ColumnsTable);
-        keys(&mut wp, "218");
-        assert!(shown(&mut wp).contains("Vertical Alignment: 1 Top; 2 Center; 3 Bottom: 0"));
-        keys(&mut wp, "3");
+        keys(&mut wp, "214");
+        assert!(shown(&mut wp).contains("Vertical Alignment: 1 Top; 2 Bottom; 3 Center: 1"));
+        keys(&mut wp, "2");
         assert!(codes(&wp).contains("[Cell][Cell Opt:Bottom]c"), "{}", codes(&wp));
         assert_eq!(line_y(&wp, 0, 2).0, bottom);
-        // (on the screen too: c stands in the third line of the row)
+        // (on the text screen of 5.1 it stays at the top: measured)
         let s = shown(&mut wp);
         let rows: Vec<&str> = s.lines().filter(|l| l.contains('║') || l.contains('│')).collect();
-        assert!(rows[0].contains('b') && !rows[0].contains('c') && rows[2].contains('c') && !rows[2].contains('b'), "{s}");
-        keys(&mut wp, "2182");
+        assert!(rows[0].contains('b') && rows[0].contains('c') && !rows[2].contains('c'), "{s}");
+        keys(&mut wp, "2143");
         assert_eq!(line_y(&wp, 0, 2).0, (top + bottom) / 2);
         // in print the text stands where the layout has it
         let e = wp.ed_ref();
         let pages = crate::page::build_pages(&e.doc, &e.layout, &MonoMetrics);
         let y_of = |ch: char| pages[0].runs.iter().find(|r| r.text.contains(&ch)).map(|r| r.y);
         assert!(y_of('c') > y_of('b') && y_of('b').is_some(), "{:?} {:?}", y_of('b'), y_of('c'));
-        keys(&mut wp, "2181");
+        keys(&mut wp, "2141");
         assert_eq!(line_y(&wp, 0, 2).0, top);
         assert!(!codes(&wp).contains("[Cell Opt"));
         // a cell as high as its row stays where it is
         go(&mut wp, 0, 1);
-        keys(&mut wp, "2183");
+        keys(&mut wp, "2142");
         assert_eq!(line_y(&wp, 0, 1).0, bottom);
-        // 7 Ignore When Calculating: A2 = 2 is passed over by the subtotal in A3
+        // 1 Type, 2 Text: A2 = 2 is passed over by the subtotal in A3
         go(&mut wp, 2, 0);
         keys(&mut wp, "54");
         assert_eq!(text_of(&wp, 2, 0), "5.00");
         go(&mut wp, 1, 0);
-        keys(&mut wp, "2171");
+        keys(&mut wp, "2112");
         assert!(codes(&wp).contains("[Cell Opt:Ignore]2"), "{}", codes(&wp));
         assert_eq!(text_of(&wp, 2, 0), "3.00");
-        keys(&mut wp, "2172");
+        keys(&mut wp, "2111");
         assert_eq!(text_of(&wp, 2, 0), "5.00");
     }
 
@@ -3668,7 +3732,7 @@ mod tests {
         f(&mut wp, Func::Enter);
         f(&mut wp, Func::Exit);
         go(&mut wp, 1, 0);
-        keys(&mut wp, "2161");
+        keys(&mut wp, "2151");
         // lines of a cell with a formula and a number type are still its lines
         go(&mut wp, 0, 0);
         keys(&mut wp, "315");
@@ -3678,8 +3742,8 @@ mod tests {
         assert_eq!(t.fmt_of(&wp.ed_ref().doc.els, 0, 0).unwrap().1.lines[0], Some(LineStyle::Dotted));
         assert_eq!(text_of(&wp, 0, 0), "6.00");
         // justification finds its code among the others
-        keys(&mut wp, "213");
-        keys(&mut wp, "212");
+        keys(&mut wp, "2133");
+        keys(&mut wp, "2132");
         let c = codes(&wp);
         assert!(c.matches("[Just:Center]").count() == 1 && !c.contains("[Just:Right]"), "{c}");
         // deleting the first row and the first column keeps table and column types

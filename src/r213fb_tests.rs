@@ -171,8 +171,7 @@ fn random_run(seed: u64) -> Result<(), String> {
             if wp.cur == 0 && e.doc.els != els { return Err(format!("step {step}: text changed")); }
             if e.cursor > e.doc.els.len() { return Err(format!("step {step}: cursor out")); }
             match g.cursor {
-                // (not looked at in the split window of three rows: a click there can leave it out of view)
-                None if seed % 6 != 2 => return Err(format!("step {step} key {k}: no cursor on screen (cursor {} top_row {})", e.cursor, e.top_row)),
+                None => return Err(format!("step {step} key {k}: no cursor on screen (cursor {} top_row {})", e.cursor, e.top_row)),
                 Some((_, y)) if y >= rows => return Err(format!("step {step}: cursor row {y}")),
                 _ => {}
             }
@@ -398,7 +397,9 @@ fn list_files_keeps_the_marks_and_the_new_name_replaces_the_old() {
     assert_eq!(stars(&wp), 2, "{}", screen(&wp).join("\n"));
     assert!(!dir.join("nowhere").exists());
     // Copy: the marks stay on the same files, also when others come before them
-    keys(&mut wp, "8sub");
+    // (the real 5.1 asks "Copy marked files? No (Yes)" first, measured in
+    // round 2.0.14, rig runs MSl3 and MSc3: y goes on to "Copy all marked files to:")
+    keys(&mut wp, "8ysub");
     f(&mut wp, F::Enter);
     assert!(dir.join("sub").join("f1.txt").exists());
     assert_eq!(stars(&wp), 2);
@@ -409,12 +410,14 @@ fn list_files_keeps_the_marks_and_the_new_name_replaces_the_old() {
     assert_eq!(stars(&wp), 2);
     assert!(s.iter().any(|l| l.contains("a.txt") && !l.contains('*')), "{}", s.join("\n"));
     // 3 Move/Rename: the first letter replaces the name shown; a cursor key keeps it
-    keys(&mut wp, "3");
+    // (behind "Move marked files? No (Yes)" and its No, as measured on the
+    // real 5.1 in round 2.0.14, rig runs MSl4 and MSs3: then it is the file at the bar)
+    keys(&mut wp, "3n");
     f(&mut wp, F::End);
     keys(&mut wp, "Q");
-    assert!(screen(&wp).pop().unwrap().ends_with("f1.txtQ"), "{}", screen(&wp).join("\n"));
+    assert!(screen(&wp).pop().unwrap().ends_with(".txtQ"), "{}", screen(&wp).join("\n"));
     f(&mut wp, F::Cancel);
-    keys(&mut wp, "3Z");
+    keys(&mut wp, "3nZ");
     assert_eq!(screen(&wp).pop().unwrap(), "New name: Z");
     f(&mut wp, F::Cancel);
     let _ = std::fs::remove_dir_all(&dir);
@@ -493,9 +496,16 @@ fn page_ranges_join_only_pages_that_follow_each_other() {
         d.els.push(c(Code::Mark(Mark::DefToA { section: 1, dots: false, underline: true, blank: false })));
         crate::marktext::generate_with(&mut d, &mut |d| layout(d, &MonoMetrics), &|_| None);
         let s = d.plain_text(0, d.len());
-        let of = |w: &str| s.split(['\n', '\u{c}']).rev().find(|l| l.contains(w)).unwrap_or("").replace(w, "").trim_matches([' ', '(', ')']).to_string();
-        assert_eq!(of("Apple"), of("Roe"));
-        of("Apple")
+        // the whole entry without its heading
+        let of = |w: &str| s.split(['\n', '\u{c}']).rev().find(|l| l.contains(w)).unwrap_or("").replace(w, "").trim().to_string();
+        // the index is defined with "(Page #) follows entry": the real 5.1
+        // puts every page and every row of pages in parentheses of its
+        // own, `(1), (2), (4), (5)` (measured in round 2.0.14, real 5.1,
+        // an index of this definition generated there); the table of
+        // authorities has the same pages without them
+        let pages = of("Roe");
+        assert_eq!(of("Apple"), pages.split(", ").map(|p| format!("({p})")).collect::<Vec<_>>().join(", "));
+        pages
     };
     let (y, n) = ((false, true), (false, false));
     assert_eq!(index(&[y, y, y, y, n, y, y]), "1-4, 6, 7");

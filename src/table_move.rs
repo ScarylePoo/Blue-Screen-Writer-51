@@ -260,7 +260,11 @@ pub(crate) fn move_copy(wp: &mut Wp, part: Part, act: usize, from: Option<(usize
             crate::math::keep_types(&mut e.doc.els, def, rows.clone(), cols.clone());
             tblx::keep(&mut e.doc.els, def, rows, cols);
         }
-        let Some(t) = parse(&e.doc.els, def) else { return Ok(()) };
+        // (a table that no longer reads: the text may have changed, the editor is told)
+        let Some(t) = parse(&e.doc.els, def) else {
+            e.dirty();
+            return Ok(());
+        };
         let mut cells = contents(&e.doc.els, &t);
         explicit(e, &t, &mut cells);
         let mut cols = t.cols.clone();
@@ -345,6 +349,10 @@ pub(crate) fn move_copy(wp: &mut Wp, part: Part, act: usize, from: Option<(usize
                 Part::Row => tblops::shift(&mut e.doc.els, def, tblops::Shift::Rows { at: r0, n: -((r1 - r0 + 1) as isize) }),
                 Part::Column => tblops::shift(&mut e.doc.els, def, tblops::Shift::Cols { at: c0, n: -((c1 - c0 + 1) as isize) }),
                 Part::Block => {}
+            }
+            // (the formulas were rewritten in place: the editor is told)
+            if part != Part::Block {
+                e.relayout();
             }
             // (the cursor stays in its row when columns go, in its column when rows go)
             let (tr, tc) = match part {
@@ -912,7 +920,7 @@ mod tests {
     fn justification_of_a_cell_travels_with_it() {
         // b2 flush right
         let mut wp = edit33(false, 1, 1);
-        keys(&mut wp, "2cr");
+        keys(&mut wp, "2cjr");
         let just = |wp: &Wp, r: usize, c: usize| {
             let e = wp.ed_ref();
             let t = parse(&e.doc.els, 0).unwrap();

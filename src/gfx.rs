@@ -763,6 +763,20 @@ pub fn text_height(doc: &Document, els: &[El], w: i32, m: &dyn Metrics) -> i32 {
     crate::layout::block_height(&d, els, m)
 }
 
+/// The width of this box is that of its text (5.1: Auto Both)?
+pub fn text_width_auto(b: &GBox) -> bool {
+    b.x.out && b.auto & 3 == 3 && b.contents == Contents::Text && !b.text.is_empty() && (b.anchor == Anchor::Char || b.hpos != HPos::Full)
+}
+
+/// Width of the longest line of nested text in a column of width `most`.
+fn text_width(doc: &Document, els: &[El], most: i32, m: &dyn Metrics) -> i32 {
+    let mut d = Document::new();
+    d.init = doc.init.clone();
+    d.init.left = 0;
+    d.init.right = (d.init.page_width - most.max(COL_WPU * 4)).max(0);
+    crate::layout::block_width(&d, els, m).min(most)
+}
+
 /// Runs of nested text laid out in the column (x, w) with its top at y.
 pub fn runs_in(doc: &Document, els: &[El], m: &dyn Metrics, x: i32, y: i32, w: i32) -> Vec<Run> {
     let mut d = Document::new();
@@ -779,23 +793,47 @@ fn eq_size(doc: &Document) -> u32 {
     doc.init.font.size_cpt.max(1000)
 }
 
+/// The room the border of a box takes on each side: what is in the box
+/// starts inside it, and an automatic height counts it (measured on 5.1,
+/// screen and print: single, dashed and dotted 0.013", double 0.04", thick
+/// 0.063", extra thick 0.125").  Nothing for a box that is not one of 5.1.
+pub fn border_room(b: &GBox, o: &BoxOpts) -> [i32; 4] {
+    if !b.x.out {
+        return [0; 4];
+    }
+    o.border.map(|s| match s {
+        0 => 0,
+        2 => 48,
+        5 => 75,
+        6 => 150,
+        _ => 16,
+    })
+}
+
 /// Frame (border box) size for a box: (width, height).  `avail` is the
 /// width between the margins, `body_h` the height between top and bottom
 /// margins (for Full Page boxes).
 pub fn frame_size(doc: &Document, b: &GBox, o: &BoxOpts, avail: i32, body_h: i32, m: &dyn Metrics) -> (i32, i32) {
     let mut w = if b.anchor != Anchor::Char && b.hpos == HPos::Full { avail } else { b.width };
+    let br = border_room(b, o);
+    if text_width_auto(b) {
+        // (measured on 5.1, Auto Both: as wide as the text, at most 3.25"
+        // or what the box was given)
+        let side = o.inside[0] + o.inside[1] + br[0] + br[1];
+        w = side + text_width(doc, &b.text, w.max(3900) - side, m);
+    }
     w = w.max(COL_WPU * 2);
-    let inner_w = (w - o.inside[0] - o.inside[1]).max(COL_WPU);
+    let inner_w = (w - o.inside[0] - o.inside[1] - br[0] - br[1]).max(COL_WPU);
     let mut h = b.height;
     if b.auto & 1 != 0 {
         h = match b.contents {
             // (a text box with no text keeps the height it was given: a
             // user box that is only a border, as in PRINTER.TST)
             Contents::Text if b.text.is_empty() => b.height,
-            Contents::Text => text_height(doc, &b.text, inner_w, m) + o.inside[2] + o.inside[3],
+            Contents::Text => text_height(doc, &b.text, inner_w, m) + o.inside[2] + o.inside[3] + br[2] + br[3],
             Contents::Equation => {
                 let e = crate::equation::layout_fit(&b.equation, eq_size(doc), inner_w, m);
-                e.asc + e.desc + o.inside[2] + o.inside[3]
+                e.asc + e.desc + o.inside[2] + o.inside[3] + br[2] + br[3]
             }
             Contents::Image => match b.data.as_ref().and_then(|d| crate::raster::dims(d)) {
                 Some((iw, ih)) if iw > 0 => (w as i64 * ih as i64 / iw as i64) as i32,
@@ -803,12 +841,22 @@ pub fn frame_size(doc: &Document, b: &GBox, o: &BoxOpts, avail: i32, body_h: i32
             },
             Contents::Empty => b.height,
         };
-        h = h.max(240);
+        if !b.x.out {
+            h = h.max(240);
+        }
     }
     if b.anchor == Anchor::Page && b.vpos == VPos::Full {
-        h = body_h - o.outside[2] - o.outside[3];
+        // (measured on 5.1: a full page box stands on the margins, the
+        // space outside its border is not taken off)
+        h = if b.x.out { body_h } else { body_h - o.outside[2] - o.outside[3] };
     }
     (w, h.max(COL_WPU))
+}
+
+/// Frame size of a character box, no larger than a page.
+fn char_size(doc: &Document, b: &GBox, o: &BoxOpts, m: &dyn Metrics) -> (i32, i32) {
+    let (w, h) = frame_size(doc, b, o, b.width, 0, m);
+    (w.min(doc.init.page_width), h.min(doc.init.page_height))
 }
 
 /// Caption height incl. the gap to the frame (0 if no caption).
@@ -855,6 +903,18 @@ pub struct BoxGeom {
     pub wash: bool,
     /// A box at a fixed place: the page it stays on (0 = not fixed).
     pub fixed: u32,
+    /// From the top of the room the box takes from the text down to the
+    /// top of its frame.
+    pub lead: i32,
+    /// The text runs through the box (Wrap Text Around Box: No).
+    pub through: bool,
+    /// A box of 5.1.
+    pub five: bool,
+    /// A page box: how many pages behind its code it stands.
+    pub later: u32,
+    /// The left and right edge of the room the box takes from the text,
+    /// not further out than the margins (the outline on the text screen).
+    pub room: (i32, i32),
 }
 
 impl BoxGeom {
@@ -866,6 +926,10 @@ impl BoxGeom {
     }
 }
 
+/// The least room beside a box that 5.1 puts text in: two letters of ten
+/// to the inch (measured: 0.23" is used, 0.13" is not).
+const SIDE_MIN: i32 = 240;
+
 struct Zone {
     x0: i32,
     x1: i32,
@@ -873,11 +937,16 @@ struct Zone {
     remaining: i32,
     /// page zones: (page, y0, y1)
     page: Option<(u32, i32, i32)>,
+    /// paragraph zones: from the top of the zone down to where the box
+    /// begins, the lines of the paragraph above it keep their full width
+    skip: i32,
     /// the rows of the caption, from the top of the frame
     cap_rows: (i32, i32),
     /// paragraph zones: the whole height
     total: i32,
     flow: crate::gbox::Flow,
+    /// a box of 5.1
+    five: bool,
     /// contour: the outline of the picture and how far below the top of
     /// the zone the top of the frame is
     bands: Option<(crate::gbox::Bands, i32)>,
@@ -896,6 +965,8 @@ pub enum Narrow {
 /// Page/margin context for laying out a box.
 #[derive(Clone)]
 pub struct Ctx {
+    /// Inside text columns: the edges of the column.
+    pub col: Option<(i32, i32)>,
     pub left: i32,
     pub right: i32,
     pub top: i32,
@@ -908,6 +979,17 @@ pub struct Ctx {
     pub line: usize,
 }
 
+/// Pass 1 counts the lines of newspaper columns as if they stood one below
+/// the other; the boxes of 5.1 need the place they get in the end.
+struct News {
+    block: usize,
+    col: usize,
+    /// the top of the columns on this page
+    top: i32,
+    page: u32,
+    y: i32,
+}
+
 /// Per-layout state: numbering, options, wrap zones, geometry.
 #[derive(Default)]
 pub struct LayoutState {
@@ -918,6 +1000,16 @@ pub struct LayoutState {
     active: HashSet<usize>,
     zones: Vec<Zone>,
     pub boxes: Vec<BoxGeom>,
+    /// the height of the last line; from the line of the code down to the
+    /// place it counts from (`activate_range`)
+    last_h: i32,
+    /// the first and the last place of text on the page
+    margins: (i32, i32),
+    behind: i32,
+    /// newspaper columns: where the line really stands (`column`)
+    news: Option<News>,
+    /// the text columns in force: their number, their edges
+    col_x: Option<(usize, Vec<(i32, i32)>)>,
     /// the document's box styles (gbox.rs)
     styles: Vec<crate::gbox::BoxStyle>,
 }
@@ -987,6 +1079,11 @@ impl LayoutState {
 
     /// For a document: its box styles are known, and the boxes at a
     /// fixed place on a page are there before the text is laid out.
+    /// `for_doc` of a document known to have no graphics boxes.
+    pub fn without_boxes(doc: &Document) -> LayoutState {
+        LayoutState { styles: doc.box_styles.clone(), ..LayoutState::new() }
+    }
+
     pub fn for_doc(doc: &Document, m: &dyn Metrics) -> LayoutState {
         let mut st = LayoutState { styles: doc.box_styles.clone(), ..LayoutState::new() };
         if !doc.els.iter().any(|e| matches!(e, El::Code(Code::GBox(b)) if b.x.fixed && b.x.fixed_page > 0)) {
@@ -1002,7 +1099,7 @@ impl LayoutState {
                 if b.x.fixed && b.x.fixed_page > 0 && b.anchor == Anchor::Page {
                     st.opts = dry.opts.clone();
                     st.nums.insert(k, dry.num(k));
-                    let cx = Ctx { left: i.left, right: i.right, top: i.top, bottom: i.bottom, page_w: i.page_width, page_h: i.page_height, page: b.x.fixed_page, y: i.top, vrow: None, line: 0 };
+                    let cx = Ctx { col: None, left: i.left, right: i.right, top: i.top, bottom: i.bottom, page_w: i.page_width, page_h: i.page_height, page: b.x.fixed_page, y: i.top, vrow: None, line: 0 };
                     st.activate(doc, k, b, &cx, m);
                 }
             }
@@ -1013,10 +1110,50 @@ impl LayoutState {
 
     /// Paragraph/page boxes among the codes starting a line take effect
     /// for this line already.
+    /// A line begins in the current column of `run`, or outside of columns.
+    pub fn column(&mut self, run: Option<&crate::columns::ColRun>, page: u32, y: i32, margins: (i32, i32)) {
+        self.margins = margins;
+        let page_top = margins.0;
+        if run.map(|r| r.block) != self.col_x.as_ref().map(|c| c.0) {
+            self.col_x = run.map(|r| (r.block, r.x.clone()));
+        }
+        let Some((block, col)) = run.filter(|r| !r.parallel()).map(|r| (r.block, r.cur)) else {
+            self.news = None;
+            return;
+        };
+        match &mut self.news {
+            Some(n) if n.block == block => {
+                if col != n.col {
+                    if col < n.col {
+                        (n.page, n.top) = (n.page + 1, page_top);
+                    }
+                    (n.col, n.y) = (col, n.top);
+                }
+            }
+            n => *n = Some(News { block, col, top: y, page, y }),
+        }
+    }
+
+    /// Page and height of a line `lh` high for a box of 5.1.
+    fn at5(&self, page: u32, y: i32, lh: i32) -> (u32, i32) {
+        let (page, y) = self.news.as_ref().map_or((page, y), |n| (n.page, n.y));
+        // (the first line of a page is placed before the page begins)
+        if self.news.is_none() && y + lh > self.margins.1 && y > self.margins.0 { (page + 1, self.margins.0) } else { (page, y) }
+    }
+
+    /// Are the boxes in the way here and those in front of the text at `k`
+    /// all boxes of 5.1 (and is there one)?
+    pub fn only_five(&self, doc: &Document, k: usize) -> bool {
+        let ahead = doc.els[k..].iter().map_while(|e| if let El::Code(c) = e { leading_code(c).then_some(c) } else { None });
+        let mut all = self.zones.iter().map(|z| z.five).chain(ahead.filter_map(|c| if let Code::GBox(b) = c { (b.anchor != Anchor::Char).then_some(b.x.out) } else { None })).peekable();
+        all.peek().is_some() && all.all(|x| x)
+    }
+
     pub fn activate_leading(&mut self, doc: &Document, i: usize, cx: &Ctx, m: &dyn Metrics) {
         // (a box goes by the margins of the [L/R Mar] codes before it:
         // `[L/R Mar][Usr Box][L/R Mar][Usr Box]` places two boxes at two
         // different margins)
+        self.behind = 0;
         let mut here = cx.clone();
         let mut k = i;
         while let Some(El::Code(c)) = doc.els.get(k) {
@@ -1035,6 +1172,7 @@ impl LayoutState {
 
     /// Boxes inside the line just finished take effect from the next line.
     pub fn activate_range(&mut self, doc: &Document, r: std::ops::Range<usize>, cx: &Ctx, m: &dyn Metrics) {
+        self.behind = self.last_h;
         for k in r {
             if let Some(El::Code(c @ Code::GBox(b))) = doc.els.get(k) {
                 self.visit(k, c);
@@ -1050,13 +1188,60 @@ impl LayoutState {
         if b.anchor == Anchor::Char || !self.active.insert(k) {
             return;
         }
+        // a box of 5.1: what was measured there is for these only, boxes
+        // of other formats stand where they stood before 2.0.14
+        let five = b.x.out;
+        // (measured on 5.1, printed: in text columns a paragraph box and a
+        // page box go by the column their code is in)
+        let mut here = cx.clone();
+        // (… `Columns`: by the columns named)
+        let named = || {
+            let x = &self.col_x.as_ref()?.1;
+            let at = |n: u8| x.get(n as usize - 1).or(x.last());
+            (b.anchor == Anchor::Page && b.x.hcol && b.x.cols.0 > 0).then(|| Some((at(b.x.cols.0)?.0, at(b.x.cols.1.max(b.x.cols.0))?.1)))?
+        };
+        if let Some((a, z)) = cx.col.filter(|_| five).map(|c| named().unwrap_or(c)) {
+            (here.left, here.right) = (a, cx.page_w - z);
+        }
+        if five {
+            (here.page, here.y) = self.at5(cx.page, cx.y, self.last_h);
+        }
+        // (measured on 5.1, printed: a second box, of the same paragraph or
+        // of a later one, stands beside the first, at the room that takes)
+        if five && b.anchor == Anchor::Para {
+            let off = if let VPos::Set(v) = b.vpos { v } else { 0 };
+            for z in self.zones.iter().filter(|z| z.five && z.page.is_none() && z.remaining > off) {
+                let (a, r) = (here.left, here.page_w - here.right);
+                let (la, lr) = if z.x0 - a < r - z.x1 { (z.x1.max(a), r) } else { (a, z.x0.min(r)) };
+                if lr - la >= 1200 {
+                    (here.left, here.right) = (la, here.page_w - lr);
+                }
+            }
+        }
+        let cx = &here;
         let lk = self.look(b);
         let o = lk.o.clone();
         let num = self.num(k);
         let avail = (cx.page_w - cx.left - cx.right).max(COL_WPU * 4);
         let body_h = (cx.page_h - cx.top - cx.bottom).max(1200);
         let fixed = b.x.fixed && b.anchor == Anchor::Page;
-        let (w, mut h) = frame_size(doc, b, &o, avail, body_h, m);
+        let (mut w, mut h) = frame_size(doc, b, &o, avail, body_h, m);
+        if five && b.hpos != HPos::Full {
+            // (measured on 5.1, printed: a box is never wider than the room
+            // between the margins without the space on its other side)
+            let most = match b.hpos {
+                HPos::Right => avail - o.outside[0],
+                HPos::Center => avail - o.outside[0] - o.outside[1],
+                HPos::Set(x) => cx.page_w - x,
+                _ => avail - o.outside[1],
+            }
+            .max(COL_WPU * 2);
+            if w > most {
+                (w, h) = frame_size(doc, &GBox { width: most, auto: b.auto & 1, ..b.clone() }, &o, avail, body_h, m);
+            }
+        }
+        // (a size that no page has, from a damaged file)
+        (w, h) = (w.min(cx.page_w), h.min(cx.page_h));
         // the caption: its text set as wide as its options say
         let th = if b.caption.is_empty() { 0 } else { text_height(doc, &expand_caption(&b.caption, &o, &num), gbox::cap_col(&lk.cap, w), m) };
         let mut cap = gbox::cap_geom(&lk.cap, w, h, th);
@@ -1080,18 +1265,25 @@ impl LayoutState {
         let above = e[2];
         let outer_h = o.outside[2] + e[2] + h + e[3] + o.outside[3];
         let mut bumped = false;
+        let mut later = 0;
         let (mut dy, mut zone_page) = if b.anchor == Anchor::Para {
             let off = match b.vpos {
                 VPos::Set(v) => v.max(0),
                 _ => 0,
             };
             // below boxes of earlier paragraphs that are still in the way
-            let (ox0, ox1) = (x - o.outside[0] - e[0], x + w + o.outside[1] + e[1]);
+            let (ox0, ox1) = if five { (x - e[0], x + w + e[1]) } else { (x - o.outside[0] - e[0], x + w + o.outside[1] + e[1]) };
             let push = self.zones.iter().filter(|z| z.page.is_none() && z.x0 < ox1 && z.x1 > ox0).map(|z| z.remaining).max().unwrap_or(0);
-            // (the frame stands at its offset from the top of the
+            // (without an offset the frame stands at the top of the
             // paragraph: the space outside the border keeps the text
             // away, it does not move the box down)
-            (off + push + above, None)
+            // (measured on 5.1, screen and print: with an offset the space
+            // outside the border counts from there on; not in 6.2)
+            // (… and a box that would not fit on the page with it stands
+            // as low as it can)
+            let most = cx.page_h - cx.bottom - cx.y - push - outer_h;
+            let off = if five && off > most && most >= 0 { most } else { off };
+            (off + push + b.room_above(&o) + above, None)
         } else if fixed {
             // from the top edge of the page to the top of the frame
             let v = match b.vpos {
@@ -1107,17 +1299,42 @@ impl LayoutState {
                 VPos::Set(v) => v,
                 VPos::Baseline => cx.top,
             } + if matches!(b.vpos, VPos::Top | VPos::Center | VPos::Bottom) { b.x.voff } else { 0 };
-            (top + o.outside[2] + above, Some((cx.page, top, top + outer_h)))
+            // (measured on 5.1: at the top, in the middle and at the bottom
+            // the frame itself stands on the margin; from a set distance on
+            // the space outside the border counts)
+            let out = if !five { o.outside[2] } else if b.vpos == VPos::Bottom { o.outside[2] + o.outside[3] } else if matches!(b.vpos, VPos::Full | VPos::Top) { 0 } else { o.outside[2] };
+            let y = top + out + above;
+            (y, Some((cx.page, if five { (y - above - o.outside[2]).max(top.min(y)) } else { top }, y + h + e[3] + o.outside[3])))
         };
         // WP bumps a paragraph box that does not fit to the next page
-        if b.anchor == Anchor::Para && cx.y > cx.top + 10 && outer_h <= body_h && cx.y + dy - o.outside[2] - above + outer_h > cx.page_h - cx.bottom {
+        if b.anchor == Anchor::Para && cx.y > cx.top + 10 && outer_h <= body_h && cx.y + dy + h + e[3] + o.outside[3] > cx.page_h - cx.bottom {
             bumped = true;
-            dy = cx.top + o.outside[2] + above;
-            zone_page = Some((cx.page + 1, cx.top, cx.top + outer_h));
+            // (measured on 5.1: there the frame stands on the margin)
+            let out = if five { 0 } else { o.outside[2] };
+            dy = cx.top + out + above;
+            zone_page = Some((cx.page + 1, cx.top, dy + h + e[3] + o.outside[3]));
+        }
+        // (measured on 5.1, printed: a page box whose place the text has
+        // passed already stands on the next page)
+        if five && b.anchor == Anchor::Page && !fixed && cx.y - self.behind > dy - above {
+            later = 1;
+        }
+        if five && b.anchor == Anchor::Page && !fixed {
+            later += b.x.skip as u32;
+            zone_page = zone_page.map(|(p, a, z)| (p + later, a, z));
         }
         let flow = b.flow();
+        // (measured on 5.1: the lines above a box that stands lower in its
+        // paragraph keep their full width)
+        let skips = five && matches!(b.vpos, VPos::Set(v) if v > 0);
+        let lead = match zone_page {
+            Some((_, y0, _)) => dy - y0,
+            None if skips => o.outside[2] + above,
+            None => above,
+        };
         if flow != Flow::Through {
-            let remaining = if zone_page.is_some() { 0 } else { dy - o.outside[2] - above + outer_h };
+            let remaining = if zone_page.is_some() { 0 } else { dy + h + e[3] + o.outside[3] };
+            let skip = if zone_page.is_none() && skips { (dy - above - o.outside[2]).max(0) } else { 0 };
             // (how far below the top of the zone the frame begins)
             let off = match zone_page {
                 Some((_, y0, _)) => dy - y0,
@@ -1125,8 +1342,9 @@ impl LayoutState {
             };
             let bands = gbox::contour_bands(b, &lk, x, w, h).map(|bd| (bd, off));
             let cap_rows = if th > 0 { (cap.rect.1, cap.rect.1 + cap.rect.3) } else { (0, 0) };
-            self.zones.push(Zone { x0: x - o.outside[0] - e[0], x1: x + w + o.outside[1] + e[1], remaining, page: zone_page, total: remaining, flow, bands, cap_rows });
+            self.zones.push(Zone { x0: x - o.outside[0] - e[0], x1: x + w + o.outside[1] + e[1], remaining, page: zone_page, skip, total: remaining, flow, five, bands, cap_rows });
         }
+        let room = ((x - o.outside[0] - e[0]).max(cx.left.min(x)), (x + w + o.outside[1] + e[1]).min((cx.page_w - cx.right).max(x + w)));
         self.boxes.push(BoxGeom {
             el: k,
             kind: b.kind,
@@ -1148,6 +1366,11 @@ impl LayoutState {
             button: lk.button,
             wash: lk.wash,
             fixed: if fixed { cx.page } else { 0 },
+            lead,
+            through: flow == Flow::Through,
+            five,
+            later,
+            room,
         });
     }
 
@@ -1157,10 +1380,13 @@ impl LayoutState {
         use crate::gbox::Flow;
         let (mut l, mut r) = (lm, rm);
         let mut second: Option<(i32, i32)> = None;
+        // the least room a line of text needs
+        let mut min = 720;
         for z in &self.zones {
+            let (page, y) = if z.five { self.at5(page, y, lh) } else { (page, y) };
             let (hit, rel) = match z.page {
                 Some((p, y0, y1)) => (p == page && y < y1 && y + lh > y0, y - y0),
-                None => (z.remaining > 0, z.total - z.remaining),
+                None => (z.remaining > 0 && z.total - z.remaining + lh > z.skip, z.total - z.remaining),
             };
             if !hit {
                 continue;
@@ -1179,7 +1405,18 @@ impl LayoutState {
             }
             match z.flow {
                 Flow::Neither => return Narrow::None,
-                Flow::Left => r = r.min(zx0),
+                Flow::Left if !z.five => r = r.min(zx0),
+                // (5.1: where the left has no room for two letters, the
+                // text goes on the right)
+                Flow::Left if zx0 - l >= SIDE_MIN => {
+                    r = r.min(zx0);
+                    min = SIDE_MIN;
+                }
+                Flow::Left if r - zx1 >= SIDE_MIN => {
+                    l = l.max(zx1);
+                    min = SIDE_MIN;
+                }
+                Flow::Left => return Narrow::None,
                 Flow::Right => l = l.max(zx1),
                 Flow::Both if second.is_none() && zx0 - l >= 720 && r - zx1 >= 720 => {
                     second = Some((zx1, r));
@@ -1197,7 +1434,7 @@ impl LayoutState {
                 }
             }
         }
-        match (r - l >= 720, second) {
+        match (r - l >= min, second) {
             (true, Some(s)) => Narrow::Two((l, r), s),
             (true, None) => Narrow::One(l, r),
             (false, Some((a, b))) => Narrow::One(a, b),
@@ -1206,6 +1443,11 @@ impl LayoutState {
     }
 
     pub fn consume(&mut self, h: i32, page: u32) {
+        let page = self.news.as_ref().map_or(page, |n| n.page.min(page));
+        if let Some(n) = &mut self.news {
+            n.y += h;
+        }
+        self.last_h = h;
         for z in &mut self.zones {
             if z.page.is_none() {
                 z.remaining -= h;
@@ -1220,9 +1462,13 @@ impl LayoutState {
     /// A character box in the line: (width, height, screen columns, label).
     pub fn char_box(&mut self, doc: &Document, i: usize, b: &GBox, m: &dyn Metrics) -> (i32, i32, i32, String) {
         let o = self.look(b).o;
-        let (w, h) = frame_size(doc, b, &o, b.width, 0, m);
+        let (w, h) = char_size(doc, b, &o, m);
         let cols = ((w + COL_WPU / 2) / COL_WPU).max(1);
-        let label = format!("{} {}", b.kind.label(), self.num(i));
+        // (real 5.1 and 6.2 show such a box as one letter, a full block)
+        if !self.look(b).button {
+            return (w, h, 1, "█".into());
+        }
+        let label = format!("[{} {}", b.kind.label(), self.num(i));
         (w, h, cols, label)
     }
 
@@ -1235,9 +1481,9 @@ impl LayoutState {
                 }
                 let lk = self.look(b);
                 let o = lk.o;
-                let (w, h) = frame_size(doc, b, &o, b.width, 0, m);
+                let (w, h) = char_size(doc, b, &o, m);
                 let (_, x) = line.caret_of(k);
-                self.boxes.push(BoxGeom { el: k, kind: b.kind, anchor: Anchor::Char, num: self.num(k), opts: o, x, y: 0, w, h, cap_h: 0, page: line.page, dy: desc, vrow: None, line: li, bumped: false, deco: lk.deco, cap: Default::default(), button: lk.button, wash: lk.wash, fixed: 0 });
+                self.boxes.push(BoxGeom { el: k, kind: b.kind, anchor: Anchor::Char, num: self.num(k), opts: o, x, y: 0, w, h, cap_h: 0, page: line.page, dy: desc, vrow: None, line: li, bumped: false, deco: lk.deco, cap: Default::default(), button: lk.button, wash: lk.wash, fixed: 0, lead: 0, through: false, five: b.x.out, later: 0, room: (x, x + w) });
             }
         }
     }
@@ -1252,7 +1498,9 @@ pub fn finish(l: &mut Layout) {
     let mut boxes = std::mem::take(&mut l.boxes);
     for b in &mut boxes {
         let anchor_row = || -> (u32, i32) {
-            if let Some(v) = b.vrow {
+            // (newspaper columns are put side by side later)
+            let news = b.five && l.line_col.get(b.line).copied().flatten().is_some_and(|c| l.col_blocks[c.block].kind.newspaper());
+            if let Some(v) = b.vrow.filter(|_| !news) {
                 if v < l.vrow_y.len() {
                     return (l.vrow_page[v], l.vrow_y[v]);
                 }
@@ -1271,7 +1519,7 @@ pub fn finish(l: &mut Layout) {
                 b.y = y + b.dy;
             }
             Anchor::Page => {
-                b.page = if b.fixed > 0 { b.fixed } else { anchor_row().0 };
+                b.page = if b.fixed > 0 { b.fixed } else { anchor_row().0 + b.later };
                 b.y = b.dy;
             }
             Anchor::Char => {
@@ -1438,55 +1686,102 @@ pub fn border_sides(p: &mut Page, x: i32, y: i32, w: i32, h: i32, bs: [u8; 4]) {
 // ================================================================ edit screen
 
 /// Box outlines on the text-mode editing screen (`┌FIG 1───┐`), in the
-/// `doc_rows` screen rows from `top` (below the menu bar and the bars).
+/// `doc_rows` screen rows from `top` (below the menu bar and the bars): as
+/// real 5.1 and 6.2 show them, the room the box takes from the text, with
+/// the label in the upper line.  A box the text runs through (Wrap Text
+/// Around Box: No) is not shown.
 pub fn draw_outlines(g: &mut crate::grid::Grid, e: &crate::editor::Editor, top: usize, doc_rows: usize, st: crate::grid::Style) {
+    use crate::layout::{DRow, VRow};
     let lay = &e.layout;
     let left = e.left_col;
+    // the visual row of a screen row
+    let row_v = |d: usize| match lay.drows.get(d) {
+        Some(DRow::V(v) | DRow::Part { v, .. } | DRow::Rest { v, .. }) => Some(*v),
+        _ => None,
+    };
+    let lines = |v: usize| match lay.vrows.get(v) {
+        Some(VRow::Lines(ls)) => ls.as_slice(),
+        _ => &[],
+    };
+    let extent = |v: usize| -> Option<(u32, i32, i32)> {
+        let (&pg, &y) = (lay.vrow_page.get(v)?, lay.vrow_y.get(v)?);
+        let h = match &lay.vrows[v] {
+            VRow::Gap(h) => *h,
+            _ => lines(v).iter().map(|&li| lay.lines[li].height).max().unwrap_or(0),
+        };
+        Some((pg, y, y + h.max(1)))
+    };
     for b in &lay.boxes {
-        if b.anchor == Anchor::Char {
+        if b.anchor == Anchor::Char || b.through {
             continue;
         }
-        let (_, oy0, _, oy1) = b.outer();
+        let (y0, y1) = (b.y - b.lead, b.outer().3);
+        let mut c0 = b.room.0 / COL_WPU - left;
+        let mut c1 = ((b.room.1 - 1) / COL_WPU - 1 - left).max(c0 + 1);
+        // the row beside the box: in text columns those of the column it
+        // stands in, between them of the one in front of it
+        let in_front = |li: usize| {
+            lay.line_col.get(li).copied().flatten().is_some_and(|c| {
+                let x = &lay.col_blocks[c.block].x;
+                let at = x.iter().rposition(|e| e.0 / COL_WPU - left <= c0).unwrap_or(0);
+                c.col == at
+            })
+        };
+        let beside = |v: usize| {
+            extent(v).is_some_and(|(pg, a, z)| pg == b.page && z > y0 && a < y1) && {
+                let mut cols = lines(v).iter().filter(|&&li| lay.line_col.get(li).is_some_and(|c| c.is_some())).peekable();
+                cols.peek().is_none() || cols.any(|&li| in_front(li))
+            }
+        };
         let mut rows = vec![];
         for row in 0..doc_rows {
-            let Some(crate::layout::DRow::V(v)) = lay.drows.get(e.top_row + row).copied() else { continue };
-            let (Some(&pg), Some(&vy)) = (lay.vrow_page.get(v), lay.vrow_y.get(v)) else { continue };
-            if pg == b.page && vy + 10 >= oy0 && vy < oy1 - 10 {
-                rows.push(top + row);
+            if let Some(v) = row_v(e.top_row + row).filter(|&v| beside(v)) {
+                rows.push((top + row, v));
             }
         }
-        if rows.is_empty() {
-            continue;
+        let (Some(&(first, first_v)), Some(&(last, last_v))) = (rows.first(), rows.last()) else { continue };
+        let cut_above = (0..e.top_row).rev().find_map(row_v).is_some_and(|v| v != first_v && beside(v));
+        let cut_below = (e.top_row + doc_rows..lay.drows.len()).find_map(row_v).is_some_and(|v| v != last_v && beside(v));
+        let closed = !cut_below && extent(last_v).is_some_and(|x| x.2 >= y1 - 10);
+        let in_col = lines(last_v).iter().any(|&li| lay.line_col.get(li).is_some_and(|c| c.is_some()));
+        // text that takes more columns on the screen than on paper is not
+        // covered: the side moves out of its way
+        let (want0, want1) = (c0, c1);
+        let mut limit = i32::MAX;
+        for &(_, v) in &rows {
+            for &li in lines(v) {
+                let cells = &lay.lines[li].cells;
+                let mut seen = cells.iter().filter(|c| c.ch != ' ' && c.ch != '\0').map(|c| c.col - left);
+                let Some(a) = seen.next() else { continue };
+                let z = seen.last().unwrap_or(a);
+                if a < want0 && z >= c0 && z < want0 + 8 {
+                    c0 = z + 1;
+                } else if a > want1 - 8 {
+                    limit = limit.min(a - 1);
+                }
+            }
         }
-        let c0 = b.x / COL_WPU - left;
-        let c1 = ((b.x + b.w) / COL_WPU - left - 1).max(c0 + 1);
-        let label = format!("{} {}", b.kind.label(), b.num);
+        // (the box keeps its width, as far as the text on its right lets it)
+        c1 = (want1 + c0 - want0).min(limit);
+        if c1 <= c0 {
+            (c0, c1) = (want0, want1);
+        }
         let put = |g: &mut crate::grid::Grid, c: i32, r: usize, ch: char| {
             if c < 0 || c as usize >= g.cols {
                 return;
             }
-            if let Some(cell) = g.get_mut(c as usize, r) {
-                if cell.ch == ' ' || "┌┐└┘─│".contains(cell.ch) {
-                    g.put(c as usize, r, ch, st);
-                }
+            if g.get_mut(c as usize, r).is_some_and(|cell| cell.ch == ' ' || "┌┐└┘─│".contains(cell.ch)) {
+                g.put(c as usize, r, ch, st);
             }
         };
-        let (first, last) = (rows[0], *rows.last().unwrap());
-        if first == last {
-            put(g, c0, first, '[');
-            for (k, ch) in label.chars().enumerate() {
-                if c0 + 1 + (k as i32) < c1 {
-                    put(g, c0 + 1 + k as i32, first, ch);
-                }
-            }
-            put(g, c1, first, ']');
-            continue;
-        }
-        for &r in &rows {
-            let (lc, mc, rc) = if r == first {
+        for r in first..=last {
+            let (lc, mc, rc) = if r == first && !cut_above {
                 ('┌', '─', '┐')
-            } else if r == last {
+            } else if r == last && closed {
                 ('└', '─', '┘')
+            } else if r == last && !cut_below && in_col {
+                // (the text beside the box ends before the box does)
+                ('▼', ' ', '▼')
             } else {
                 ('│', ' ', '│')
             };
@@ -1498,16 +1793,10 @@ pub fn draw_outlines(g: &mut crate::grid::Grid, e: &crate::editor::Editor, top: 
             }
             put(g, c1, r, rc);
         }
-        let lr = rows[1.min(rows.len() - 1)];
-        let lr = if lr == last { first } else { lr };
-        for (k, ch) in label.chars().enumerate() {
-            let c = c0 + 1 + k as i32;
-            if c < c1 {
-                if let Some(cell) = (c >= 0).then(|| g.get_mut(c as usize, lr)).flatten() {
-                    if cell.ch == ' ' || "─".contains(cell.ch) {
-                        g.put(c as usize, lr, ch, st);
-                    }
-                }
+        if !cut_above {
+            let label = format!("{} {}", b.kind.label(), b.num);
+            for (k, ch) in label.chars().enumerate() {
+                put(g, c0 + 1 + k as i32, first, ch);
             }
         }
     }

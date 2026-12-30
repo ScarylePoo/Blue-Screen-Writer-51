@@ -78,7 +78,7 @@ The function keys are the same in both interfaces, except those in the table abo
 | **Ctrl-F7** Notes | 1 Footnote; 2 Endnote; 3 Endnote Placement. Under Footnote and Endnote: 1 Create; 2 Edit; 3 New Number; 4 Options | 1 Footnote; 2 Comment; 3 Endnote; 4 Endnote Placement |
 | **Alt-F7** | 1 Columns; 2 Tables; 3 Math (1 On; 2 Off; 3 Define; 4 Calculate; 5 Floating Cell°). In a table: Table Edit | 1 Columns (the Text Columns box); 2 Tables (1 Create; 2 Edit); 3 Math; 4 Floating Cell; 5 Spreadsheet. In a table the same box, 2 Tables with the focus on Edit (Alt-F11: Table Edit at once) |
 | **Shift-F8** Format | 1 Line; 2 Page; 3 Document; 4 Other; M Make It Fit°; Q QuickFormat° | 1 Line; 2 Margins; 3 Page; 4 Document; 5 Header/Footer/Watermark; 6 Character; 7 Other; 8 Make It Fit; 9 QuickFormat |
-| **Ctrl-F8** Font | 1 Size; 2 Appearance; 3 Normal; 4 Base Font; 5 Print Color; 6 Other° (1 Hidden Text; 2 Show All Hidden Text; 3 Drop Cap; 4 Font Setup) | The Font box (it opens on OK): 1 or F Font (list with name search; arrows preview, Enter takes, Esc restores, Tab to Size); 2 or S Size (field; Down: list); 3 or A Appearance; 4 or R Relative Size; 5 or P Position; 6 or U Underline (Spaces, Tabs); buttons N Normal, C Color... (Color Selection: 1 Select, 2 Shade, 3 Custom Color, N Name Search), OK, Cancel; Setup Shift-F1 (Font Setup; F7 comes back) |
+| **Ctrl-F8** Font | 1 Size; 2 Appearance; 3 Normal; 4 Base Font; 5 Print Color; 6 Other° (1 Hidden Text; 2 Show All Hidden Text; 3 Drop Cap; 4 Font Setup; 5 Number Form) | The Font box (it opens on OK): 1 or F Font (list with name search; arrows preview, Enter takes, Esc restores, Tab to Size); 2 or S Size (field; Down: list); 3 or A Appearance; 4 or R Relative Size; 5 or P Position; 6 or U Underline (Spaces, Tabs); buttons N Normal, C Color... (Color Selection: 1 Select, 2 Shade, 3 Custom Color, N Name Search), OK, Cancel; Setup Shift-F1 (Font Setup; F7 comes back) |
 | **Alt-F8** Styles | 1 On; 2 Off; 3 Create; 4 Edit; 5 Delete; 6 Save; 7 Retrieve; 8 Update; L List from°; P Copy° | The Style List: 1 Select; 2 Create; 3 Edit; 4 Delete; 5 Copy; 6 Options; 7 Save; 8 Retrieve; 9 Mark; N Name Search; F Off; U Update |
 | **Shift-F9** Merge Codes | 1 Field; 2 End Record; 3 Input; 4 Page Off; 5 Next Record; 6 More; 7 Field Names°; 8 Data Table°; 9 Display of Codes° | In a new document: 1 Form; 2 Data [Text]; 3 Data [Table]. In a form file: 1 Field; 2 Keyboard; 3 Page Off; 4 Comment; 5 Variable; 6 Display of Merge Codes; M Merge Codes; T Change File Type. See [Merge and Sort](Merge-and-Sort) |
 | **Ctrl-F9** Merge/Sort | R Run Merge°; 1 Merge; 2 Sort; 3 Convert Old Merge Codes | 1 Merge (the Run Merge box); 2 Sort; C Convert Old Merge Codes |
@@ -274,6 +274,7 @@ These functions were not in WordPerfect 5.1. The first table is the program's ow
 | POSTNET Bar Code | **Shift-F8**, **4**, **R** | **Shift-F8**, **7**, **8** |
 | Drop Cap | **Ctrl-F8**, **6**, **3** | **Font**, **Drop Cap...**; **Shift-F8**, **6**, **8** |
 | Font Setup | **Ctrl-F8**, **6**, **4** | **Ctrl-F8**, **Shift-F1** |
+| Number Form (lining, old style, proportional, tabular figures) | **Ctrl-F8**, **6**, **5** | **Font**, **Number Form...** |
 | Color Printing Palettes | **Ctrl-F8**, **6**, **4**, **4** | **Shift-F1**, **6** |
 | Make It Fit | **Shift-F8**, **M** | **Shift-F8**, **8** |
 | QuickFormat | **Shift-F8**, **Q** | **Shift-F8**, **9** |
@@ -350,6 +351,7 @@ These functions were not in WordPerfect 5.1. The first table is the program's ow
 | **F7** (Exit) | Accept a typed value; leave all menus and return to the document |
 | **Y**, **N** at a `No (Yes)` or `Yes (No)` question | Yes, No; **Enter** means the answer shown first |
 | **Up**, **Down** at `Document to be retrieved:` | Recent documents |
+| **Ctrl-V** or **Shift-Ins** where a file or directory name is typed (F5, F10, Shift-F10 …) | Paste a path copied elsewhere (Compose is **Ctrl-2** there) |
 | **Enter** at `Document to be retrieved:` with no name | Retrieves the block last moved or copied |
 
 **At the Search prompt** (`-> Srch:` and `<- Srch:`, 5.1 interface):

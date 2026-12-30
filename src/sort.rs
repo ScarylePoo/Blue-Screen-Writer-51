@@ -599,14 +599,38 @@ fn split_records(els: &[El], kind: RecType) -> (Vec<El>, Vec<Vec<El>>, Vec<Vec<E
 
 /// Sort (and/or select) a range of elements.  For tables pass the rows
 /// (from the first [Row] to before [Tbl Off]).
+#[allow(dead_code)] // tests
 pub fn sort_els(els: &[El], def: &SortDef) -> Result<Vec<El>, String> {
+    sort_from(els, def, AttrSet::default(), false)
+}
+
+/// The same for a part of a text, where the attributes `open` are on.
+/// Every record keeps the attributes its letters have.  `in_place`: it goes
+/// back where it was, and what stands behind it must not change either.
+pub(crate) fn sort_from(els: &[El], def: &SortDef, open: AttrSet, in_place: bool) -> Result<Vec<El>, String> {
     let sel = if def.select.trim().is_empty() { None } else { Some(parse_select(&def.select)?) };
     let (prefix, bodies, seps) = split_records(els, def.kind);
+    // (the parts in their order are the whole text: what is on at each)
+    let mut on = open;
+    let mut from = |part: &[El]| {
+        let was = on;
+        for (a, o) in part.iter().filter_map(|e| e.code()?.attr()) {
+            on.set(a, o);
+        }
+        was
+    };
+    let prefix = (from(&prefix), prefix);
+    let (mut bodies2, mut seps2) = (vec![], vec![]);
+    for (b, s) in bodies.into_iter().zip(seps) {
+        bodies2.push((from(&b), b));
+        seps2.push((from(&s), s));
+    }
+    let (bodies, seps) = (bodies2, seps2);
     let keys = if def.keys.is_empty() { vec![Key::new()] } else { def.keys.clone() };
-    let mut recs: Vec<(Vec<String>, Vec<El>)> = bodies
+    let mut recs: Vec<(Vec<String>, (AttrSet, Vec<El>))> = bodies
         .into_iter()
-        .filter(|b| sel.as_ref().is_none_or(|s| sel_eval(s, def.kind, b, &keys)))
-        .map(|b| (keys.iter().map(|k| key_text(def.kind, &b, k)).collect(), b))
+        .filter(|b| sel.as_ref().is_none_or(|s| sel_eval(s, def.kind, &b.1, &keys)))
+        .map(|b| (keys.iter().map(|k| key_text(def.kind, &b.1, k)).collect(), b))
         .collect();
     if !(def.select_only && sel.is_some()) {
         recs.sort_by(|a, b| {
@@ -620,23 +644,24 @@ pub fn sort_els(els: &[El], def: &SortDef) -> Result<Vec<El>, String> {
             if def.descending { o.reverse() } else { o }
         });
     }
-    let mut out = prefix;
-    let default_sep = seps.iter().find(|s| !s.is_empty()).cloned().unwrap_or_default();
+    let mut out = vec![prefix];
+    let default_sep = seps.iter().find(|s| !s.1.is_empty()).cloned().unwrap_or_default();
     let nrec = recs.len();
     for (k, (_, b)) in recs.into_iter().enumerate() {
-        out.extend(b);
+        out.push(b);
         // separators stay in place; a record that moves off the end gets one
         let sep = match seps.get(k) {
-            Some(s) if !s.is_empty() || k + 1 == nrec => s.clone(),
+            Some(s) if !s.1.is_empty() || k + 1 == nrec => s.clone(),
             _ => default_sep.clone(),
         };
         if k + 1 == nrec && seps.len() > nrec {
-            out.extend(seps.last().cloned().unwrap_or_default());
+            out.push(seps.last().cloned().unwrap_or_default());
         } else {
-            out.extend(sep);
+            out.push(sep);
         }
     }
-    Ok(out)
+    let around = if in_place { (open, on) } else { Default::default() };
+    Ok(crate::editor::attrs_flow(&out, around.0, around.1))
 }
 
 // ================================================================ UI
@@ -842,21 +867,21 @@ impl SortScreen {
         LAST.with(|l| *l.borrow_mut() = Some(self.def.clone()));
         // (`from`: the document of the text, whose line and border
         // styles go with it into another file or document)
-        let (els, range, from) = match &self.src {
+        let (els, range, from, open) = match &self.src {
             Src::Screen => {
                 let all = &wp.ed_ref().doc.els;
                 let (a, b) = self.range.unwrap_or((0, all.len()));
-                (all[a..b].to_vec(), Some((a, b)), None)
+                (all[a..b].to_vec(), Some((a, b)), None, crate::editor::attrs_open(&wp.ed_ref().doc, a))
             }
             Src::File(p) => match crate::fileio::load(p) {
-                Ok(mut d) => (std::mem::take(&mut d.els), None, Some(d)),
+                Ok(mut d) => (std::mem::take(&mut d.els), None, Some(d), AttrSet::default()),
                 Err(e) => {
                     wp.flash(&format!("ERROR: {e}"));
                     return;
                 }
             },
         };
-        let sorted = match sort_els(&els, &self.def) {
+        let sorted = match sort_from(&els, &self.def, open, range.is_some() && self.dst.is_none()) {
             Ok(s) => s,
             Err(e) => {
                 wp.flash(&format!("ERROR: Select statement — {e}"));
@@ -953,6 +978,9 @@ impl SortScreen {
 }
 
 impl Screen for SortScreen {
+    fn hides_reveal(&self) -> bool {
+        true
+    }
     fn mouse_select(&mut self, _wp: &mut Wp, n: usize, _double: bool) -> Outcome {
         // (6.x interface) a click on a key of the list
         if n < self.def.keys.len() {
@@ -1176,7 +1204,7 @@ impl Screen for SortScreen {
                 g.text(0, row, "+(OR), *(AND), =, <>, >, <, >=, <=;  Press Exit when done", st);
             }
             Mode::View => {
-                g.text(0, row, "Press Exit when done", st);
+                wp.press_line(g, row, "Press Exit when done");
                 cursor = g.cursor;
             }
             Mode::Choice(which) => {

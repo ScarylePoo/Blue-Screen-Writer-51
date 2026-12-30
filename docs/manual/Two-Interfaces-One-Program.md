@@ -220,7 +220,7 @@ Hidden means not drawn and not answering:
 - **In Print:** **O** Booklet, **J** Print Job Graphically, **L** Collate Copies, **R** Printer Properties.
 - **In List Files:** the line with Tree, Sort/Setup and Print List, and QuickList and QuickFinder.
 - **At the Search prompt:** the hint, with the options and the code lists.
-- **On the menu bar:** New, Open as Copy, Template and Exit All Docs in File; Tile, Cascade and Window Frame in Edit; Grammar and the outline tools in Tools; Hidden Text and Drop Cap in Font; Borders in Graphics; Tutorial, Macros and System Information in Help.
+- **On the menu bar:** New, Open as Copy, Template and Exit All Docs in File; Tile, Cascade and Window Frame in Edit; Grammar and the outline tools in Tools; Hidden Text, Drop Cap and Number Form in Font; Borders in Graphics; Tutorial, Macros and System Information in Help.
 - **In Help:** the six topics on the first screen.
 
 What is still there, because it never was in a 5.1 menu:

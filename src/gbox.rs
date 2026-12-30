@@ -24,9 +24,10 @@ use std::sync::Arc;
 /// Where the text of the document goes when it meets a box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub enum Flow {
-    /// on the side with more room (what 5.1 does)
+    /// on the side with more room
     #[default]
     Larger,
+    /// on the left, where there is room (what 5.1 does)
     Left,
     Right,
     Both,
@@ -141,16 +142,38 @@ pub struct BoxX {
     pub cv: u8,
     /// a picture fills the box, its proportions are not kept
     pub stretch: bool,
+    /// the distance from the top of the paragraph goes to the space around
+    /// the border, as in 5.1 (its files, boxes made in its interface); off:
+    /// to the border itself, as in 6.2 (both printed) and as this program
+    /// had it before 2.0.14
+    pub out: bool,
+    /// 5.1, a page box: the pages between its code and its place
+    pub skip: u16,
+    /// 5.1, `hcol`: the first and the last column (from 1) the box goes
+    /// by; 0 = the one its code is in
+    pub cols: (u8, u8),
 }
 
 impl BoxX {
-    /// Nothing of 6.x set: a box of 5.1.
+    /// Nothing of 6.x set: a box of 5.1 (where the text stands left of a
+    /// box, and a page box may go by the columns).
     pub fn is_plain(&self) -> bool {
-        *self == BoxX::default()
+        let five = self.out && self.flow == Flow::Left;
+        *self == BoxX { flow: if five { Flow::Left } else { Flow::Larger }, hcol: self.out && self.hcol, cols: self.cols, skip: self.skip, out: self.out, ..Default::default() }
     }
 }
 
 impl GBox {
+    /// From the distance set for a paragraph box down to its border.
+    pub fn room_above(&self, o: &BoxOpts) -> i32 {
+        if self.x.out && matches!(self.vpos, VPos::Set(v) if v > 0) { o.outside[2] } else { 0 }
+    }
+    /// The distance that puts the border `down` below the top of the
+    /// paragraph (with the room of 5.1 not every place can be had).
+    pub fn vpos_for(&self, o: &BoxOpts, down: i32) -> VPos {
+        let out = if self.x.out { o.outside[2] } else { 0 };
+        VPos::Set(if down > out { down - out } else { (down * 2 > out && down > 0) as i32 })
+    }
     /// How the text flows around this box.
     pub fn flow(&self) -> Flow {
         if self.wrap { self.x.flow } else { Flow::Through }
@@ -667,10 +690,11 @@ pub fn contour_bands(b: &GBox, lk: &Look, x: i32, w: i32, h: i32) -> Option<Band
     const N: usize = 48;
     let sil = silhouette(&r, N)?;
     let o = &lk.o;
-    let (iw, ih) = ((w - o.inside[0] - o.inside[1]).max(1), (h - o.inside[2] - o.inside[3]).max(1));
+    let br = crate::gfx::border_room(b, o);
+    let (iw, ih) = ((w - o.inside[0] - o.inside[1] - br[0] - br[1]).max(1), (h - o.inside[2] - o.inside[3] - br[2] - br[3]).max(1));
     let nat = crate::raster::dims(data).unwrap_or((r.w as u32, r.h as u32));
-    let (dx, dy, dw, dh) = image_rect(b, nat, x + o.inside[0], o.inside[2], iw, ih);
-    let (c0, c1) = (x + o.inside[0], x + o.inside[0] + iw);
+    let (dx, dy, dw, dh) = image_rect(b, nat, x + o.inside[0] + br[0], o.inside[2] + br[2], iw, ih);
+    let (c0, c1) = (x + o.inside[0] + br[0], x + o.inside[0] + br[0] + iw);
     let ext = sil
         .iter()
         .map(|e| {
@@ -682,6 +706,90 @@ pub fn contour_bands(b: &GBox, lk: &Look, x: i32, w: i32, h: i32) -> Option<Band
         })
         .collect();
     Some(Bands { y0: dy, bh: (dh / N as i32).max(1), ext })
+}
+
+// ================================================================ boxes of 5.1
+
+/// Is there a box of 5.1 in the text, also in headers, notes and boxes?
+fn any_five(els: &[El]) -> bool {
+    els.iter().any(|e| match e {
+        El::Code(Code::GBox(b)) => b.x.out || any_five(&b.text),
+        El::Code(Code::HeadFoot { els, .. } | Code::Note { els, .. }) => any_five(els),
+        _ => false,
+    })
+}
+
+thread_local! {
+    /// The last document `five_moves` was asked about and the answer: a
+    /// save asks before and after it.
+    static MOVES: std::cell::RefCell<Option<(Document, bool)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Do boxes of 5.1 in the text `els` of `doc`, or the text beside them,
+/// stand visibly elsewhere once they are boxes of another format
+/// (`BoxX::out`)?  Laid out on copies; `doc` is only read.
+pub fn five_moves(doc: &Document, els: &[El]) -> bool {
+    if !any_five(els) {
+        return false;
+    }
+    let known = MOVES.with(|m| m.borrow().as_ref().filter(|(d, _)| d.init == doc.init && d.initial_codes == doc.initial_codes && d.opts == doc.opts && d.els == els).map(|x| x.1));
+    known.unwrap_or_else(|| {
+        let d = Document { els: els.to_vec(), ..doc.clone() };
+        let r = moves_in(&d, els);
+        MOVES.with(|m| *m.borrow_mut() = Some((d, r)));
+        r
+    })
+}
+
+/// `five_moves` for one text.
+fn moves_in(doc: &Document, els: &[El]) -> bool {
+    let five = |e: &El| matches!(e, El::Code(Code::GBox(b)) if b.x.out);
+    if els.iter().any(five) {
+        let mut other = els.to_vec();
+        for k in 0..other.len() {
+            if five(&els[k]) {
+                let El::Code(Code::GBox(b)) = &mut other[k] else { continue };
+                if let (Anchor::Para, VPos::Set(y)) = (b.anchor, b.vpos) {
+                    b.vpos = VPos::Set(y + b.room_above(&crate::gfx::opts_before(els, k, b.kind)));
+                }
+                b.x.out = false;
+            }
+        }
+        let lay = |els: Vec<El>| crate::layout::layout_flat(&Document { els, ..doc.clone() }, &crate::layout::MonoMetrics);
+        if apart(&lay(els.to_vec()), &lay(other)) {
+            return true;
+        }
+    }
+    els.iter().any(|e| match e {
+        El::Code(Code::HeadFoot { els, .. } | Code::Note { els, .. }) => moves_in(doc, els),
+        El::Code(Code::GBox(b)) => moves_in(doc, &b.text),
+        _ => false,
+    })
+}
+
+/// Does something stand visibly elsewhere?  A box or text on another page
+/// or more than a line up or down, a box to the side or of another size (in
+/// height by more than a line), two lines or more beside other edges.
+fn apart(a: &crate::layout::Layout, b: &crate::layout::Layout) -> bool {
+    const LINE: i32 = 200;
+    let far = |x: i32, y: i32| (x - y).abs() > 60;
+    let box_far = |p: &crate::gfx::BoxGeom, q: &crate::gfx::BoxGeom| p.page != q.page || far(p.x, q.x) || far(p.w, q.w) || (p.y - q.y).abs() > LINE || (p.h - q.h).abs() > LINE;
+    if a.boxes.len() != b.boxes.len() || a.boxes.iter().zip(&b.boxes).any(|(p, q)| box_far(p, q)) {
+        return true;
+    }
+    let left = |l: &crate::layout::Line| l.caret.first().map_or(0, |c| c.1);
+    let mut rows: std::collections::HashMap<(u32, i32), Vec<(i32, i32)>> = Default::default();
+    for l in &b.lines {
+        rows.entry((l.page, l.y)).or_default().push((left(l), l.right));
+    }
+    let mut edges = 0;
+    a.lines.iter().any(|l| {
+        if rows.get(&(l.page, l.y)).is_some_and(|r| r.iter().all(|r| far(r.0, left(l)) || far(r.1, l.right))) {
+            edges += 1;
+        }
+        let there = b.lines[..b.lines.partition_point(|o| o.start <= l.start)].last();
+        edges > 1 || there.is_some_and(|o| l.page != o.page || (l.y - o.y).abs() > l.height.max(o.height).max(LINE))
+    })
 }
 
 // ================================================================ reveal codes
@@ -700,7 +808,8 @@ pub fn reveal_more(b: &GBox) -> String {
             s.push_str(&format!(" Pg {}", x.fixed_page));
         }
     }
-    if (b.wrap && x.flow != Flow::Larger) || x.contour {
+    // (text on the left is what every box of 5.1 has)
+    if (b.wrap && x.flow != Flow::Larger && !(x.out && x.flow == Flow::Left)) || x.contour {
         let f = ["Larger", "Left", "Right", "Both", "Neither", "Through"][b.flow().idx()];
         s.push_str(&format!(";Flow:{f}{}", if x.contour { ",Contour" } else { "" }));
     }
@@ -786,6 +895,15 @@ pub fn x_to_str(x: &BoxX) -> String {
     if x.hcol {
         p.push("hc=1".into());
     }
+    if x.out {
+        p.push("o=1".into());
+    }
+    if x.skip != 0 {
+        p.push(format!("sk={}", x.skip));
+    }
+    if x.cols != (0, 0) {
+        p.push(format!("co={},{}", x.cols.0, x.cols.1));
+    }
     if let Some(d) = &x.deco {
         p.push(format!("d={}", crate::linefill::deco_to_str(d)));
     }
@@ -816,6 +934,12 @@ pub fn x_from_str(s: &str) -> BoxX {
             "ho" => x.hoff = n(),
             "vo" => x.voff = n(),
             "hc" => x.hcol = v == "1",
+            "o" => x.out = v == "1",
+            "sk" => x.skip = n().clamp(0, 999) as u16,
+            "co" => {
+                let q: Vec<u8> = v.split(',').map(|t| t.parse().unwrap_or(0)).collect();
+                x.cols = (q.first().copied().unwrap_or(0), q.get(1).copied().unwrap_or(0));
+            }
             "d" => x.deco = crate::linefill::deco_from_str(v),
             "s" => x.style = unpct(v),
             "cap" => x.cap = Some(cap_from(v)),
@@ -999,7 +1123,8 @@ pub fn draw_box(doc: &Document, b: &GBox, g: &BoxGeom, p: &mut Page, m: &dyn Met
         p.images.push(Placed::solid(x, y, w, h, (o.gray.min(100) as u32 * 255 / 100) << 24));
     }
     // ---- the content
-    let ins = g.cap.inset;
+    let br = crate::gfx::border_room(b, o);
+    let ins: [i32; 4] = std::array::from_fn(|k| g.cap.inset[k] + br[k]);
     let (ix, iy) = (x + o.inside[0] + ins[0], y + o.inside[2] + ins[2]);
     let iw = (w - o.inside[0] - o.inside[1] - ins[0] - ins[1]).max(1);
     let ih = (h - o.inside[2] - o.inside[3] - ins[2] - ins[3]).max(1);

@@ -373,7 +373,7 @@ struct Face {
     /// glyphs drawn, with the character each stands for
     used: BTreeMap<u16, char>,
     /// the font's own small capitals, by the glyph of the small letter
-    caps: HashMap<u16, u16>,
+    caps: crate::smallcaps::Shapes,
     /// the licence asks for the whole font
     whole: bool,
     /// in 1/1000 em: bounding box, ascent, descent, underline position and
@@ -393,7 +393,8 @@ struct Face {
 #[cfg(test)]
 pub(crate) fn caps_held(data: Vec<u8>, index: u32) -> Option<(u16, bool)> {
     let f = Face::load(data, index).ok()?;
-    Some((f.caps.values().copied().max().unwrap_or(0), f.caps.values().all(|g| (*g as usize) < f.widths.len())))
+    let caps = f.caps.glyphs();
+    Some((caps.last().copied().unwrap_or(0), caps.iter().all(|g| (*g as usize) < f.widths.len())))
 }
 
 impl Face {
@@ -428,18 +429,16 @@ impl Face {
         let (bbox, ascent, descent, widths, under, slant, fixed) = parts().ok_or(Why::Unusable)?;
         let name = ps_name(&f).unwrap_or_else(|| "Font".into());
         let whole = fs & 0x100 != 0;
-        let mut caps = f.table(b"GSUB").map(crate::smallcaps::substitutions).unwrap_or_default();
         // (a small capital the font does not hold is none)
-        caps.retain(|_, g| (*g as usize) < widths.len());
+        let caps = f.table(b"GSUB").map(|t| crate::smallcaps::Shapes::read(t, widths.len())).unwrap_or_default();
         let font = crate::fonts::load_font(data.clone(), index).ok_or(Why::Unusable)?;
         let x_height = font.metrics('x', 1000.0).height as f64;
         Ok(Face { data, index, font, cff, name, widths, used: BTreeMap::new(), caps, whole, bbox, ascent, descent, under, x_height: if x_height > 0.0 { x_height } else { 500.0 }, slant, fixed, obj: 0 })
     }
 
-    /// How `ch` is drawn in small capitals.
-    fn caps_form(&self, ch: char) -> Form {
-        let own = self.caps.get(&self.font.lookup_glyph_index(ch)).copied();
-        crate::smallcaps::form(ch, own, &|c| (self.font.lookup_glyph_index(c) != 0).then(|| self.font.metrics(c, 1.0).advance_width))
+    /// How `ch` is drawn in small capitals, with the number forms.
+    fn shape(&self, attrs: crate::doc::AttrSet, ch: char) -> Form {
+        self.caps.shape(attrs, ch, self.font.lookup_glyph_index(ch), &|c| (self.font.lookup_glyph_index(c) != 0).then(|| self.font.metrics(c, 1.0).advance_width))
     }
 
     /// The code that draws glyph `g` in a content stream.
@@ -720,7 +719,6 @@ impl Writer {
             return;
         }
         let base = (page_h - run.y) as f64 * PT;
-        let small_caps = run.attrs.has(Attr::SmallCaps);
         let main = self.pick(&run.font, bold, italic);
         let ink = if run.gray > 0 {
             // watermark text: light gray
@@ -749,7 +747,7 @@ impl Writer {
                 continue;
             }
             // (the character, its size and place, its glyph if known)
-            let parts = match if small_caps { self.faces[main.face].caps_form(ch) } else { Form::Plain } {
+            let parts = match if run.attrs.shaped() { self.faces[main.face].shape(run.attrs, ch) } else { Form::Plain } {
                 Form::Plain => vec![(ch, size, at, None)],
                 Form::Glyph(g) => vec![(ch, size, at, Some((main, g)))],
                 Form::Shrunk(v) => v.into_iter().map(|(u, o)| (u, size * SHRINK, at + o * adv as f64 * PT, None)).collect(),

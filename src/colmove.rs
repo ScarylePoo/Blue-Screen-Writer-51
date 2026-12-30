@@ -150,15 +150,16 @@ pub(crate) fn refused(wp: &mut Wp, shape: Shape, p: &[Piece]) -> bool {
     true
 }
 
-pub(crate) fn rows_of(els: &[El], p: &[Piece]) -> Vec<Vec<El>> {
-    p.iter().map(|x| els[x.a..x.b].to_vec()).collect()
+/// (with the attributes the letters have there, whole pairs)
+pub(crate) fn rows_of(e: &Editor, p: &[Piece]) -> Vec<Vec<El>> {
+    p.iter().map(|x| e.range_els(x.a, x.b)).collect()
 }
 
 pub(crate) fn cut(e: &mut Editor, p: &[Piece]) {
     e.snapshot();
     let first = p.first().map_or(e.cursor, |x| x.cut.0);
     for x in p.iter().rev() {
-        e.doc.els.drain(x.cut.0..x.cut.1);
+        crate::editor::drain_whole(&mut e.doc, x.cut.0, x.cut.1);
     }
     e.block_anchor = None;
     e.cursor = first.min(e.doc.els.len());
@@ -242,7 +243,7 @@ pub fn unhighlight() {
 /// delete, 3 append to a file, 4 (6.2) delete and append.
 pub fn act(wp: &mut Wp, shape: Shape, p: &[Piece], k: usize) -> Next {
     set_highlight(None);
-    let rows = rows_of(&wp.ed_ref().doc.els, p);
+    let rows = rows_of(wp.ed_ref(), p);
     match k {
         0 | 1 => {
             if k == 0 {
@@ -295,8 +296,8 @@ pub fn retrieve(wp: &mut Wp, shape: Shape) {
 /// behind text), line by line; lines are added when the document ends.
 pub fn insert_column(e: &mut Editor, rows: &[Vec<El>]) {
     e.snapshot();
-    let els = &mut e.doc.els;
-    let cur = e.cursor.min(els.len());
+    let cur = e.cursor.min(e.doc.els.len());
+    let els = &e.doc.els;
     let (ls, le) = line_bounds(els, cur);
     let m = els[ls..cur].iter().filter(|x| is_tab(x)).count();
     let col_start = els[ls..cur].iter().rposition(is_tab).map_or(ls, |p| ls + p + 1);
@@ -306,10 +307,11 @@ pub fn insert_column(e: &mut Editor, rows: &[Vec<El>]) {
     let mut pos = ls;
     let mut first = None;
     for row in rows {
-        if pos > els.len() {
-            els.push(El::Code(Code::HRt));
-            pos = els.len();
+        if pos > e.doc.els.len() {
+            e.doc.els.push(El::Code(Code::HRt));
+            pos = e.doc.els.len();
         }
+        let els = &e.doc.els;
         let (ls, le) = line_bounds(els, pos);
         let tabs: Vec<usize> = (ls..le).filter(|&i| is_tab(&els[i])).collect();
         let mut ins: Vec<El> = vec![];
@@ -317,10 +319,10 @@ pub fn insert_column(e: &mut Editor, rows: &[Vec<El>]) {
         if target > tabs.len() {
             at = le;
             ins.extend(std::iter::repeat_n(tab.clone(), target - tabs.len()));
-            ins.extend(row.iter().cloned());
+            ins.extend(crate::editor::attrs_fitted(&e.doc, row, at));
         } else {
             at = if target == 0 { ls } else { tabs[target - 1] + 1 };
-            ins.extend(row.iter().cloned());
+            ins.extend(crate::editor::attrs_fitted(&e.doc, row, at));
             // (nothing behind it: no tab needed)
             if at < le {
                 ins.push(tab.clone());
@@ -328,7 +330,7 @@ pub fn insert_column(e: &mut Editor, rows: &[Vec<El>]) {
         }
         first.get_or_insert(at);
         let n = ins.len();
-        els.splice(at..at, ins);
+        e.doc.els.splice(at..at, ins);
         // the next line starts behind this one's hard return
         pos = le + n + 1;
     }
@@ -359,17 +361,18 @@ pub fn insert_rect(e: &mut Editor, rows: &[Vec<El>]) {
         spots.push((at, pad));
     }
     e.snapshot();
-    let els = &mut e.doc.els;
     // rows the document has no line for: new lines at its end
     for row in &rows[spots.len()..] {
+        let row = crate::editor::attrs_fitted(&e.doc, row, e.doc.els.len());
+        let els = &mut e.doc.els;
         els.push(El::Code(Code::HRt));
         els.extend(std::iter::repeat_n(El::Ch(' '), (col - margin).max(0) as usize));
-        els.extend(row.iter().cloned());
+        els.extend(row);
     }
     for (row, &(at, pad)) in rows.iter().zip(&spots).rev() {
         let mut ins: Vec<El> = std::iter::repeat_n(El::Ch(' '), pad).collect();
-        ins.extend(row.iter().cloned());
-        els.splice(at..at, ins);
+        ins.extend(crate::editor::attrs_fitted(&e.doc, row, at));
+        e.doc.els.splice(at..at, ins);
     }
     e.cursor = spots.first().map_or(cur, |s| s.0 + s.1);
     e.doc.normalize_attrs_keep(&mut e.cursor);
@@ -409,6 +412,12 @@ mod tests {
         wp.input(Input::Func(Func::Block));
         wp.ed().cursor = t;
         wp.input(Input::Func(Func::Move));
+    }
+
+    fn rows_of(els: &[El], p: &[Piece]) -> Vec<Vec<El>> {
+        let mut wp = start("");
+        wp.ed().set_els(els.to_vec());
+        super::rows_of(wp.ed_ref(), p)
     }
 
     const TABLE: &str = "a1\tb1\tc1\na2\tb2\tc2\na3\tb3\tc3\n";

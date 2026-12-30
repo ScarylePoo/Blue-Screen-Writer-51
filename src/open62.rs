@@ -65,6 +65,21 @@ impl Field {
                 }
             }
             Input::Func(Func::DelEol) => self.text.truncate(self.pos),
+            // Shift-Ins, Ctrl-V: a path copied elsewhere, as if typed
+            i if crate::screens::is_paste(i) => {
+                let Some(s) = crate::fileprompt::clip_name() else {
+                    self.fresh = fresh;
+                    return true;
+                };
+                if fresh {
+                    self.text.clear();
+                    self.pos = 0;
+                }
+                let s: Vec<char> = s.chars().collect();
+                let n = s.len();
+                self.text.splice(self.pos..self.pos, s);
+                self.pos += n;
+            }
             _ => {
                 self.fresh = fresh;
                 return false;
@@ -186,7 +201,7 @@ pub fn open_file(wp: &mut Wp, p: &Path, method: usize) {
                     crate::carry::adopt_from(wp, &doc, &mut els);
                     wp.ed().insert_els(&els);
                 }
-                Err(e) => wp.flash(&format!("ERROR: File not found — {} ({e})", p.display())),
+                Err(e) => wp.flash(&crate::fileio::open_error(p, &e)),
             }
         }
         2 => {
@@ -214,7 +229,7 @@ pub fn open_file(wp: &mut Wp, p: &Path, method: usize) {
 /// boxes of 6.2 it does nothing while the focus is on a button or a
 /// choice, not on the field (checked on the real program).
 pub fn types_into_field(i: &Input) -> bool {
-    matches!(i, Input::Char(_) | Input::Func(Func::Backspace | Func::Del | Func::DelWord | Func::DelEol))
+    matches!(i, Input::Char(_) | Input::Func(Func::Backspace | Func::Del | Func::DelWord | Func::DelEol)) || crate::screens::is_paste(i)
 }
 
 /// (the names typed in the box, for its list with the files opened last)
@@ -223,6 +238,9 @@ const KIND: &str = "open";
 impl Screen for OpenBox {
     fn kind(&self) -> ScreenKind {
         ScreenKind::Prompt
+    }
+    fn pastes(&self) -> bool {
+        true
     }
     fn takes_file(&self) -> bool {
         true

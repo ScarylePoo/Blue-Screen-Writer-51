@@ -485,6 +485,7 @@ mod edit_code_tests {
                 Fmt::Undrln { .. } => Shows("Underline"),
                 Fmt::Adv(..) => Shows("Advance"),
                 Fmt::Kern(_) => Shows("Kerning"),
+                Fmt::NumForm { .. } => Shows("Number Form"),
                 Fmt::PtrCmnd(_) => Shows("Printer Command"),
                 Fmt::WrdLtr { .. } => Shows("Word Spacing"),
                 Fmt::JustLim { .. } => Shows("Justification Limits"),
@@ -665,6 +666,7 @@ mod edit_code_tests {
             Fmt::Lang("DE".into()),
             Fmt::Ovrstk("a`".into()),
             Fmt::Kern(true),
+            Fmt::NumForm { figures: 2, width: 0 },
             Fmt::PtrCmnd("x".into()),
             Fmt::WrdLtr { word: Spacing::Normal, letter: Spacing::Normal },
             Fmt::Bline(true),
@@ -827,7 +829,7 @@ mod edit_code_tests {
                 let top = wp.screens.last().map(|x| x.kind());
                 let ok = match want(&code, boxes) {
                     Shows(t) => wp.has_screens() && s.contains(t),
-                    Editor => top == Some(ScreenKind::SubEdit) && s.contains("Press Exit when done"),
+                    Editor => top == Some(ScreenKind::SubEdit) && s.contains(if boxes { "Press F7 when done" } else { "Press Exit when done" }),
                     Message => !wp.has_screens() && wp.message.as_deref().is_some_and(|m| m.starts_with("This code has no dialog")),
                 };
                 if !ok {

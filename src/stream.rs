@@ -88,7 +88,7 @@ fn parse_tabs(s: &str) -> TabSet {
         if p.is_empty() {
             continue;
         }
-        let (num, k) = p.split_at(p.len() - 1);
+        let (num, k) = p.split_at(p.char_indices().next_back().map_or(0, |(at, _)| at));
         let kind = match k {
             "C" => TabKind::Center,
             "R" => TabKind::Right,
@@ -126,7 +126,11 @@ pub fn code_to_str(c: &Code) -> String {
         Code::Just(j) => format!("J|{}", just_code(*j)),
         Code::TabSet(t) => format!("TS|{}", tabs_str(t)),
         Code::CenterPage => "CPg".into(),
-        Code::Comment(s) => format!("Cmt|{}", esc(s)),
+        // (bold and the like behind the plain text, which 2.0.13 and older read)
+        Code::Comment(s) => match crate::comments::plain(s) {
+            t if t == *s => format!("Cmt|{}", esc(s)),
+            t => format!("Cmt|{}|{}", esc(&t), esc(s)),
+        },
         Code::DateCode(s) => format!("Date|{}", esc(s)),
         Code::Hyphenation(b) => format!("Hyph|{}", *b as u8),
         Code::WidowOrphan(b) => format!("WO|{}", *b as u8),
@@ -274,7 +278,7 @@ pub fn str_to_code(s: &str) -> Option<Code> {
         "J" => Code::Just(parse_just(p(1))),
         "TS" => Code::TabSet(parse_tabs(p(1))),
         "CPg" => Code::CenterPage,
-        "Cmt" => Code::Comment(unesc(p(1))),
+        "Cmt" => Code::Comment(if p(2).is_empty() { crate::comments::plain(&unesc(p(1))) } else { crate::comments::tidy(&unesc(p(2))) }),
         "Date" => Code::DateCode(unesc(p(1))),
         "Hyph" => Code::Hyphenation(p(1) == "1"),
         "WO" => Code::WidowOrphan(p(1) == "1"),
@@ -295,7 +299,11 @@ pub fn str_to_code(s: &str) -> Option<Code> {
             },
             els: string_to_els(&unesc(p(3))),
         },
-        "Tbl" => Code::TblDef { cols: p(1).split(',').filter_map(|x| x.parse().ok()).collect() },
+        "Tbl" => {
+            // (a table has a column, also in a damaged file)
+            let cols: Vec<i32> = p(1).split(',').filter_map(|x| x.parse().ok()).collect();
+            Code::TblDef { cols: if cols.is_empty() { vec![7800] } else { cols } }
+        }
         "Row" => Code::Row,
         "Join" => Code::Join { cols: p(1).parse().unwrap_or(1), rows: p(2).parse().unwrap_or(1) },
         "TblOpt" => {
@@ -424,7 +432,8 @@ pub fn str_to_code(s: &str) -> Option<Code> {
         "Outl" => Code::Outline(p(1) == "1"),
         "Unk" => {
             let hex = p(2);
-            let data = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect();
+            // (a damaged file may have anything here, `é` too)
+            let data = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()).collect();
             Code::Unknown { name: unesc(p(1)), data }
         }
         "GBox" | "BOpt" | "BNum" | "BoxNum" | "GLine" => crate::gfx::from_stream(&parts)?,

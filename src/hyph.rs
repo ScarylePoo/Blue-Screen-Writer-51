@@ -163,7 +163,7 @@ pub fn hyphenate(lang: &str, word: &str) -> Vec<usize> {
 }
 
 /// Setup: Prompt for Hyphenation — 0 Never, 1 When Required, 2 Always.
-pub static PROMPT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+pub static PROMPT: crate::doc::Setting = crate::doc::Setting::new(1);
 
 pub fn prompt_mode() -> u8 {
     PROMPT.load(std::sync::atomic::Ordering::Relaxed)
@@ -200,6 +200,10 @@ pub struct Zone {
     pub rm: i32,
     /// `[HZone]` left, percent of the line width.
     pub left_pct: u8,
+    /// How far past `rm` the part in front of the hyphen may end with its
+    /// hyphen: the right zone of a fully justified line (5.1, measured:
+    /// such lines of 66 characters in a line of 65), else 0.
+    pub over: i32,
 }
 
 pub enum Decision {
@@ -254,7 +258,7 @@ pub fn decide(els: &[El], line_start: usize, ws: usize, i: usize, caret: &[(i32,
     }
     let fits = |idx: usize| {
         let e = letters[idx].0;
-        e <= i && e > line_start && pos_at(e) + hw <= z.rm
+        e <= i && e > line_start && pos_at(e) + hw <= z.rm + z.over
     };
     let word: String = letters.iter().map(|x| x.1).collect();
     let pts = hyphenate(lang, &word);

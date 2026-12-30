@@ -75,6 +75,9 @@ Version 1.7.0 wrote the 5.1 password protection in a way WordPerfect does not ac
 **A file opens as strange text.**
 The program opens any file. If it does not recognise the format, it shows the readable text in it, like Notepad. Saving it creates a new .docx; the original is never changed.
 
+**A file does not open: "ERROR: File cannot be read".**
+The file is damaged. The document in the window stays as it was. Try the backup or an earlier revision of the file.
+
 **I forgot the password of a document.**
 There is no way to open an encrypted document without its password. Keep a note of your passwords in a safe place.
 

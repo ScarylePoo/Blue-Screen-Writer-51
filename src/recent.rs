@@ -40,7 +40,8 @@ pub struct RecentPrompt {
 }
 
 impl RecentPrompt {
-    pub fn new(wp: &Wp, inner: Box<Prompt>) -> Box<RecentPrompt> {
+    pub fn new(wp: &Wp, mut inner: Box<Prompt>) -> Box<RecentPrompt> {
+        inner.file = true;
         Box::new(RecentPrompt { inner, list: recent_files(wp), k: None })
     }
     fn show(&mut self) {
@@ -56,6 +57,13 @@ impl RecentPrompt {
 }
 
 impl Screen for RecentPrompt {
+    // (what Compose, Ctrl-2, makes comes back here, not into the document)
+    fn take_text(&mut self, s: &str) -> bool {
+        self.inner.take_text(s)
+    }
+    fn pastes(&self) -> bool {
+        true
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         match i {
             Input::Func(Func::Up) if !self.list.is_empty() => {

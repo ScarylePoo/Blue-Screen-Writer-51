@@ -64,6 +64,17 @@ impl View {
         self.on() || has_hidden_family(&doc.els)
     }
 
+    /// `begin` for a text of which the editor knows that it has no hidden
+    /// family (`Editor::no_family`): with no outline collapsed either,
+    /// nothing is folded, and a long text is not read to find that out.
+    pub fn begin_known(&mut self, doc: &Document, cursor: usize, no_family: bool) -> Scope {
+        if no_family && !self.on() {
+            *self.cache.borrow_mut() = None;
+            return Scope(None);
+        }
+        self.begin(doc, cursor)
+    }
+
     /// For every element: is it not shown?  None = everything is shown.
     /// (After a change of the text the flags are made anew; the paragraph
     /// of the cursor is then shown in any case, so that what is being
@@ -233,11 +244,25 @@ fn para_end(els: &[El], s: usize) -> usize {
     els[s.min(els.len())..].iter().position(is_end).map_or(els.len(), |i| s + i + 1)
 }
 
-/// What the hidden families hide: from behind the paragraph of each
-/// marked item to the end of its family.
+/// What a hidden family hides of `s..t`: from its first sub-level on.  The
+/// text right under the item stays on the screen, as in 6.2 (measured).
+fn family_hides(els: &[El], s: usize, t: usize) -> usize {
+    let mut p = para_end(els, s);
+    while p < t {
+        let e = para_end(els, p);
+        if els[p..e.min(t)].iter().any(is_num) {
+            return p;
+        }
+        p = e;
+    }
+    t
+}
+
+/// What the hidden families hide: the sub-levels of each marked item, to
+/// the end of its family.
 fn family_ranges(doc: &Document) -> Vec<(usize, usize)> {
     let els = &doc.els;
-    (0..els.len()).filter(|&k| is_family_mark(&els[k])).filter_map(|k| family_range(doc, k).map(|(s, t)| (para_end(els, s), t))).filter(|(a, b)| a < b).collect()
+    (0..els.len()).filter(|&k| is_family_mark(&els[k])).filter_map(|k| family_range(doc, k).map(|(s, t)| (family_hides(els, s, t), t))).filter(|(a, b)| a < b).collect()
 }
 
 pub(crate) fn is_end(e: &El) -> bool {
@@ -333,7 +358,7 @@ pub fn is_move(wp: &Wp, i: &Input) -> bool {
     use Func::*;
     let sel = crate::keys::SEL_KEYS;
     !wp.has_screens()
-        && wp.ed_ref().outline.active(&wp.ed_ref().doc)
+        && wp.ed_ref().outline_active()
         && match i {
             Input::Func(Left | Right | Up | Down | WordLeft | WordRight | Home | End | PgUp | PgDn | ScreenUp | ScreenDown | ParaUp | ParaDown | ItemLeft | ItemRight | ItemUp | ItemDown | AltHome) => true,
             Input::Func(Other(c)) => (sel..sel + 9).contains(c),
@@ -367,7 +392,7 @@ pub fn keep_out(e: &mut Editor) {
 /// leaving Reveal Codes) gets the paragraph of the cursor shown.
 pub fn after_key(wp: &mut Wp, moved: bool) {
     let e = wp.ed();
-    if e.reveal || !e.outline.active(&e.doc) {
+    if e.reveal || !e.outline_active() {
         return;
     }
     if moved {
@@ -461,7 +486,7 @@ pub(crate) fn put(wp: &mut Wp, els: Vec<El>, cur: usize) {
     if e.outline.active(&e.doc) {
         e.relayout();
     }
-    e.settle();
+    e.settle_kept();
     wp.after_edit();
 }
 
@@ -536,29 +561,48 @@ pub fn move_family(wp: &mut Wp, down: bool) {
     let (mut first, mut second) = (els[a..b].to_vec(), els[b..c].to_vec());
     // the last paragraph of the document has no return: it gets one, and
     // the paragraph that is last now gives its own away
-    if second.last().is_some_and(|x| !is_end(x)) {
+    let attr = |x: &El| x.code().is_some_and(|c| c.attr().is_some());
+    if second.iter().rfind(|x| !attr(x)).is_some_and(|x| !is_end(x)) {
         second.push(El::Code(Code::HRt));
-        if first.last() == Some(&El::Code(Code::HRt)) {
-            first.pop();
+        if let Some(k) = first.iter().rposition(|x| !attr(x)).filter(|&k| first[k] == El::Code(Code::HRt)) {
+            first.remove(k);
         }
     }
+    // (counted without the attribute codes: those change)
+    let count = |v: &[El]| v.iter().filter(|x| !attr(x)).count();
     let cur = e.cursor;
-    let cur = if (b..c).contains(&cur) || cur == c && !down {
-        cur - (b - a)
+    let left = count(&els[..cur]);
+    let left = if (b..c).contains(&cur) || cur == c && !down {
+        left - count(&els[a..b])
     } else if (a..b).contains(&cur) {
-        cur + second.len()
+        left + count(&second)
     } else {
-        cur
+        left
     };
+    // (every letter keeps its attributes, those behind the two as well)
+    let on = |p: usize| crate::editor::attrs_open(&e.doc, p);
+    let was = on(cur);
     let mut new = els[..a].to_vec();
-    new.extend(second);
-    new.extend(first);
+    new.extend(crate::editor::attrs_flow(&[(on(b), second), (on(a), first)], on(a), on(c)));
     new.extend_from_slice(&els[c..]);
+    // the cursor behind the same element, with the attributes it had
+    let mut cur = new.iter().enumerate().filter(|(_, x)| !attr(x)).nth(left).map_or(new.len(), |(i, _)| i);
+    let mut set = crate::editor::attrs_open(&crate::doc::Document { els: new[..cur].to_vec(), nest_start: e.doc.nest_start.clone(), ..Default::default() }, cur);
+    let mut k = cur;
+    while set != was && k > 0 && attr(&new[k - 1]) {
+        k -= 1;
+        if let Some((a, o)) = new[k].code().and_then(|c| c.attr()) {
+            set.set(a, !o);
+        }
+    }
+    if set == was {
+        cur = k;
+    }
     put(wp, new, cur);
 }
 
-/// `-`: what stands under the item of the cursor (its sub-levels and body
-/// text) is hidden, not deleted.  It stays hidden in the saved document
+/// `-`: the sub-levels of the item of the cursor (with their body text) are
+/// hidden, not deleted; the text right under the item stays.  It stays hidden in the saved document
 /// and does not print.
 pub fn hide_family(wp: &mut Wp) {
     let e = wp.ed_ref();
@@ -568,14 +612,15 @@ pub fn hide_family(wp: &mut Wp) {
     if els[s..he].iter().any(is_family_mark) {
         return wp.flash("The family is hidden already (+ shows it)");
     }
-    if he >= t {
+    let hides = family_hides(els, s, t);
+    if hides >= t {
         return wp.flash("There is nothing under this item to hide");
     }
     let Some(k) = (s..he).find(|&k| is_num(&els[k])) else { return wp.flash(NO_OUTLINE) };
     let mut new = els.clone();
     new.insert(k + 1, family_mark());
-    // the cursor stays on the item
-    let cur = if e.cursor > k { (e.cursor + 1).min(he) } else { e.cursor };
+    // (the cursor out of what is hidden: onto the item)
+    let cur = if e.cursor >= hides { he } else { e.cursor + usize::from(e.cursor > k) };
     put(wp, new, cur);
     wp.message = Some("The family is hidden, not deleted (+ shows it)".into());
 }
@@ -684,7 +729,7 @@ fn set_view(wp: &mut Wp, levels: u8, hide_body: bool) {
     e.outline.set(&e.doc, levels, hide_body);
     debug_assert_eq!(e.outline.id, doc_id);
     e.relayout();
-    e.settle();
+    e.settle_kept();
     let refused = std::mem::take(&mut e.outline.refused);
     wp.after_edit();
     let e = wp.ed_ref();
@@ -870,7 +915,9 @@ impl Screen for OutlineEdit {
             Input::Func(RevealCodes) => {
                 let e = wp.ed();
                 e.reveal = !e.reveal;
-                e.settle();
+                if !e.reveal {
+                    e.reveal_closed();
+                }
                 wp.after_edit();
             }
             Input::Char(c) => match c.to_ascii_lowercase() {
@@ -1396,17 +1443,18 @@ mod tests {
     fn one_family_hides_is_saved_and_does_not_print() {
         let mut wp = outline_wp(OUTLINE);
         let whole = codes(&wp);
-        // the cursor in the body of One: the family of One hides, One stays
+        // the cursor in the body of One: the sub-levels of One hide, One and
+        // the text right under it stay (6.2, measured)
         go(&mut wp, "body of one");
         hide_family(&mut wp);
         assert!(codes(&wp).contains("[Par Num:Auto][Hidden Family]One[HRt]"), "{}", codes(&wp));
-        assert_eq!(screen(&wp), ["Title", "I.One", "II.Two", "body of two", "A.Two A"]);
+        assert_eq!(screen(&wp), ["Title", "I.One", "body of one", "II.Two", "body of two", "A.Two A"]);
         assert!(wp.ed_ref().cursor <= at(&wp, "body of one"), "the cursor is on the item");
         hide_family(&mut wp);
         assert!(wp.message.as_deref().is_some_and(|m| m.contains("already")));
         // the cursor glides over it
         f(&mut wp, Func::Down);
-        assert!(wp.ed_ref().cursor >= at(&wp, "Two") && wp.ed_ref().cursor <= at(&wp, "body of two"), "{}", wp.ed_ref().cursor);
+        assert!(wp.ed_ref().cursor + 1 >= at(&wp, "Two") && wp.ed_ref().cursor <= at(&wp, "body of two"), "{}", wp.ed_ref().cursor);
         // an item with nothing under it
         go(&mut wp, "Two A");
         hide_family(&mut wp);
@@ -1421,7 +1469,7 @@ mod tests {
         }
         let pr = printed(&wp.ed_ref().doc).unwrap();
         let t = pr.plain_text(0, pr.len());
-        assert!(t.contains("One") && t.contains("Two A") && !t.contains("body of one") && !t.contains("Deep") && !t.contains("One B"), "{t:?}");
+        assert!(t.contains("One") && t.contains("Two A") && t.contains("body of one") && !t.contains("Deep") && !t.contains("One B"), "{t:?}");
         assert!(printed(&Document::from_text("x")).is_none());
         // + shows it again
         go(&mut wp, "One");
@@ -1434,7 +1482,7 @@ mod tests {
         go(&mut wp, "One A");
         f(&mut wp, Func::CtrlLetter('O'));
         wp.input(Input::Char('-'));
-        assert_eq!(screen(&wp), ["Title", "I.One", "body of one", "A.One A", "B.One B", "II.Two", "body of two", "A.Two A"]);
+        assert_eq!(screen(&wp), ["Title", "I.One", "body of one", "A.One A", "body of a", "B.One B", "II.Two", "body of two", "A.Two A"]);
         wp.input(Input::Char('+'));
         assert_eq!(codes(&wp), whole);
         f(&mut wp, Func::Exit);

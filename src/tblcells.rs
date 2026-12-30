@@ -4,7 +4,7 @@
 
 use super::table_move::{explicit, just_of, lead, put_join, stays, take_col, take_row, write};
 use super::*;
-use crate::layout::{BorderKind, COL_WPU, Layout, VRow};
+use crate::layout::{BorderKind, Layout, VRow};
 
 /// Is Table Edit open (under menus and boxes opened from it too)?
 fn edit_open(wp: &Wp) -> bool {
@@ -83,8 +83,8 @@ pub(crate) fn paint(wp: &Wp, g: &mut Grid, (t, s): &(Table, Shown), top: usize, 
         }
         // (from the line at the left of column a to the one at the right of b)
         let mut fill = |a: usize, b: usize| {
-            let x0 = geom.x[a] / COL_WPU - e.left_col + geom.rule_v(r, a) as i32;
-            let x1 = geom.x[b + 1] / COL_WPU - e.left_col - geom.rule_v(r, b + 1) as i32;
+            let x0 = geom.rule_col(a) - e.left_col + geom.rule_v(r, a) as i32;
+            let x1 = geom.rule_col(b + 1) - e.left_col - geom.rule_v(r, b + 1) as i32;
             for x in x0.max(0)..=x1.min(g.cols as i32 - 1) {
                 let cell = &mut g.cells[row * g.cols + x as usize];
                 (cell.fg, cell.bg) = (hi.fg, hi.bg);
@@ -138,13 +138,14 @@ fn cell_at(wp: &Wp, col: usize, row: usize) -> Option<(usize, usize)> {
         return None;
     }
     let (col, mut row) = crate::frames::to_doc(wp, col, row)?;
-    if let Some(n) = wp.split.filter(|_| !e.reveal) {
+    if let Some((n, low, _)) = wp.windows() {
         let lower = wp.pair().1 == wp.cur;
-        if (row > n) != lower || row == n {
+        let top = wp.doc_top();
+        if if lower { row < low } else { row >= top + n } {
             return None;
         }
         if lower {
-            row -= n + 1;
+            row = row + top - low;
         }
     }
     let col = col.checked_sub(crate::bbar::doc_x(wp)).filter(|&c| c < wp.doc_cols())?;
@@ -154,7 +155,7 @@ fn cell_at(wp: &Wp, col: usize, row: usize) -> Option<(usize, usize)> {
         return None;
     }
     let x = col as i32 + e.left_col;
-    let at = |k: usize| geom.x[k] / COL_WPU;
+    let at = |k: usize| geom.rule_col(k);
     let c = (0..geom.x.len().saturating_sub(1)).find(|&c| x >= at(c) + geom.rule_v(r, c) as i32 && x <= at(c + 1) - geom.rule_v(r, c + 1) as i32)?;
     // (a line between two rows is no cell, but inside a joined one)
     if line && (r == 0 || owner(r - 1, c) != owner(r, c)) {
@@ -254,7 +255,11 @@ pub(crate) fn join_cells(wp: &mut Wp, a: (usize, usize), b: (usize, usize)) {
             crate::math::keep_types(&mut e.doc.els, def, r.clone(), c.clone());
             tblx::keep(&mut e.doc.els, def, r, c);
         }
-        let Some(t) = parse(&e.doc.els, def) else { return true };
+        // (a table that no longer reads: the text may have changed, the editor is told)
+        let Some(t) = parse(&e.doc.els, def) else {
+            e.dirty();
+            return true;
+        };
         let mut cells = contents(&e.doc.els, &t);
         explicit(e, &t, &mut cells);
         let just = cells[r0][c0].first().cloned();

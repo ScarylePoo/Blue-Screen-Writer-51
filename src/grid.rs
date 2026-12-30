@@ -258,6 +258,7 @@ impl Grid {
         let mut code = false;
         for (k, ch) in s.char_indices() {
             code = code || ch == '[' && s[k..].contains(']');
+            let ch = if ch == crate::search62::TYPED { '[' } else { ch };
             self.put(c, row, ch, if code { hi } else { st });
             code = code && ch != ']';
             c += 1;

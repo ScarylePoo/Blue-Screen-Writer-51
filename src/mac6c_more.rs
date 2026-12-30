@@ -56,7 +56,7 @@ fn reselect(wp: &mut Wp, _: &Args) -> R {
     if let Some((a, c)) = e.last_block {
         let n = e.doc.els.len();
         e.cursor = c.min(n);
-        e.settle();
+        e.settle_kept();
         e.block_anchor = Some(a.min(n));
         e.dirty();
     }
@@ -288,7 +288,7 @@ pub const CMDS: &[(&str, H)] = &[
     ("ReselectLastSelection", reselect),
     // ---- Repeat (Ctrl-R of 6.2, Esc of 5.1): the count is asked for, the next key is repeated
     ("RepeatDlg", |wp, _| {
-        wp.pending_repeat = Some(u32::MAX);
+        wp.pending_repeat = Some(u64::MAX);
         wp.message = Some(format!("Repeat Value = {}", wp.repeat_value));
         ok()
     }),

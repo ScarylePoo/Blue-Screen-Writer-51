@@ -156,6 +156,15 @@ For **Mark Both**: put the cursor where the reference goes before you start. Aft
 
 Codes: **[Ref(name):…]** and **[Target(name)]**. Until you generate, an unresolved reference shows `?`, for example **[Ref(name):Chap ?]**.
 
+What a reference shows after Generate, as in 5.1:
+
+| Tied to | Shows |
+|---|---|
+| Page Number | The number of the page the target is on. |
+| Paragraph/Outline Number | The last paragraph number at or before the target, with the numbers of the levels above it: `I.A.1` for the third level of an outline, `1.a.i.(1)` for the fourth level of the Paragraph definition, `2.3` in the Legal one. A target with no paragraph number before it, or inside a note, leaves `?`. |
+| Footnote or Endnote Number | The number of the note the target is in, or of the last note before the target. |
+| Graphics Box Number | The number of the last box of that kind at or before the target, in its caption number style: `Figure 1`. |
+
 ### Secondary page, chapter and volume number
 
 *From WordPerfect 6.*
@@ -183,9 +192,9 @@ The reference shows the number as it is written at the target, for example `IV`.
 A master document combines several documents (for example the chapters of a book) so you can number pages, make one table of contents and print them together.
 
 1. In the master document, put the cursor where a chapter belongs and press **Alt-F5**, **2** (Subdoc). Type its file name at `Subdoc Filename:`. A **[Subdoc:name]** code is inserted, and the screen shows a box `Subdoc: name` in its place, as in 5.1. Repeat for each chapter.
-2. **Expand**: **Alt-F5**, **6** (Generate), **3** (Expand Master Document). The text of each subdocument is brought in between **[Subdoc Start]** and **[Subdoc End]** codes, shown as boxes `Subdoc Start: name` and `Subdoc End: name` (*Subdoc Begin* in the 6.2 interface).
+2. **Expand**: **Alt-F5**, **6** (Generate), **3** (Expand Master Document). The text of each subdocument is brought in between **[Subdoc Start]** and **[Subdoc End]** codes, shown as boxes `Subdoc Start: name` and `Subdoc End: name` (*Subdoc Begin* in the 6.2 interface). For a file that is not there you are asked `Subdoc not found (Press Enter to skip):` with its name, as in 5.1: **Enter** leaves it out, another name takes its place in the document, **F1** ends Expand there (what was found before it is expanded).
 3. Work with the whole book: generate, print, check.
-4. **Condense**: **Alt-F5**, **6**, **4** (Condense Master Document). Answer `Save Subdocs?` with **Y** to save your changes back to the chapter files, or **N** to discard them. The text is replaced by the [Subdoc] codes again. A chapter whose file cannot be saved (a read-only file, for example) stays expanded, and the error is shown.
+4. **Condense**: **Alt-F5**, **6**, **4** (Condense Master Document). Answer `Save Subdocs?` with **Y** to save your changes back to the chapter files, or **N** to discard them. The text is replaced by the [Subdoc] codes again. A chapter whose file cannot be saved (a read-only file, or one that cannot be read, such as a file with a password) stays expanded, and the error is shown.
 
 The boxes are on the editing screen only: they are not printed, and Page Mode and Print Preview do not show them. Setup, **Comments Display** *No* hides them together with the comment boxes.
 
@@ -198,7 +207,7 @@ File names without a folder are looked for in the master document's folder.
 The *Mark Text: Generate* screen offers:
 
 1. **Remove Redline Markings and Strikeout Text from Document**: after asking `Delete redline markings and strikeout text? No (Yes)`, removes all redline marks (the text stays) and all text marked as strikeout (the text goes). Use this when corrections are final.
-2. **Compare Screen and Disk Documents and Add Redline and Strikeout**: type the name of the other document at `Other Document:` (the current file name is offered). Differences are marked as tracked changes, which you can accept or reject with **Alt-F5**, **7**. See [Track Changes and Comments](Track-Changes-and-Comments).
+2. **Compare Screen and Disk Documents and Add Redline and Strikeout**: type the name of the other document at `Other Document:` (the current file name is offered). Differences are marked as tracked changes, which you can accept or reject with **Alt-F5**, **7**. See [Track Changes and Comments](Track-Changes-and-Comments). Documents of any length are compared, word by word; two documents of several hundred pages take a second or two. Where two long documents differ in thousands of places, they are first compared paragraph by paragraph and then word by word inside the paragraphs that changed.
 3. **Expand Master Document**: see above.
 4. **Condense Master Document**: see above.
 5. **Generate Tables, Indexes, Cross-References, etc.**: asks `Existing tables, lists, and indexes will be replaced.  Continue? Yes (No)`. Press **Y**.
@@ -206,6 +215,18 @@ The *Mark Text: Generate* screen offers:
 *6.2 interface: there is no Generate screen with five choices. **Alt-F5**, **4** Generate asks the question of choice 5 at once; choice 1 is **Alt-F5**, **9** Remove Markings; choice 2 is **Alt-F5**, **8** Add Markings; Expand and Condense are **Alt-F5**, **3**, **1** and **2**.*
 
 When generating, the program fills every [Def Mark] … [End Def] area with the entries and their real page numbers, and updates every cross-reference. Because the inserted text can move pages, it repeats the work until everything is correct.
+
+The entries are written with the codes 5.1 writes, so they stand as they do there:
+
+- **Table of contents and lists.** An entry begins with **[→Indent←]**, one **[→Indent]** for each level below the first, and **[←Mar Rel]**. Its first line stands at its level, the lines a long entry runs over to stand one tab stop further in, and no line of the text comes nearer to the right margin than one tab stop, which leaves the page numbers a column of their own. A flush right page number stands at the right margin itself; with leaders, the number is set at the right of three columns, so the dots end in one line down the page for numbers up to 999 (`  1`, ` 10`, `100`). A page number that follows the entry comes after two spaces, one in parentheses after one. A table of contents has an empty line before every entry of the first level. The last level in wrapped format is one paragraph for the entries that follow each other, with `; ` between them.
+- **Index.** A heading stands at the margin, a subheading at the first tab stop; the lines either runs over to stand at the second. In the style with parentheses every page or range has its own: `(1), (2), (4-6)`.
+- **Table of authorities.** The full form stands as you marked it, with its own codes; nothing is put in front of it. For a hanging indent, begin the full form with **[→Indent]** and **[←Mar Rel]** (**F4**, **Shift-Tab**) in the full form's editing screen.
+
+Pages numbered in roman numerals (**Shift-F8**, **2**, **6** with `iv` typed) show so in every table and in references to a page. Three or more arabic page numbers in a row are written as a range (`1000-1002`); roman numbers are written one by one (`iv, v, vi`), as in 5.1.
+
+A 5.1 file that was generated in 5.1 shows its tables the same way here. A table of contents whose last level is in wrapped format keeps that setting when it is saved as a 5.1 file and when a 5.1 file is retrieved.
+
+Generate is one step for **Undo**: Undo takes the generated tables back and leaves what you typed before.
 
 **Generate again** whenever you have changed the text, before printing.
 

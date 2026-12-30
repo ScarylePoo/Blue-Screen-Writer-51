@@ -164,7 +164,7 @@ impl Renderer {
         let jp = face & 4 != 0;
         let face = face & 3;
         let key = (ch, face | if jp { 4 } else { 0 }, self.px.to_bits());
-        if let Some(own) = self.own.as_ref().filter(|o| !self.cache.contains_key(&key) && o.faces[0].lookup_glyph_index(ch) != 0) {
+        if let Some(own) = self.own.as_ref().filter(|o| !self.cache.contains_key(&key) && o.faces[0].lookup_glyph_index(ch) != 0 && (ch != '\\' || o.backslash)) {
             let (w, h, xmin, ymin, bitmap) = own.draw(ch, face, self.px);
             self.cache.insert(key, Glyph { w, h, xmin, ymin, bitmap });
         }

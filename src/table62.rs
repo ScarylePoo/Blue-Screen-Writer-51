@@ -24,7 +24,7 @@ const UPPER: [(&str, Input); 7] = [
 const LOWER: [&str; 8] = ["~Cell", "C~olumn", "~Row", "~Table", "~Formula", "~Lines/Fill", "~Join", "~Split"];
 
 /// How many rows of the document the frame covers above the two lines 5.1 has.
-const FRAME: usize = 5;
+pub(crate) const FRAME: usize = 5;
 
 /// A box opened from Table Edit with Block on: the block is off while it
 /// is open; when it closes without changing anything (Cancel, Esc), the
@@ -92,6 +92,9 @@ impl Screen for KeepBlock {
     }
     fn take_text(&mut self, s: &str) -> bool {
         self.inner.take_text(s)
+    }
+    fn pastes(&self) -> bool {
+        self.inner.pastes()
     }
     fn takes_file(&self) -> bool {
         self.inner.takes_file()
@@ -538,7 +541,7 @@ pub(crate) fn hold_view(wp: &mut Wp) {
     let lay = &e.layout;
     let ti = e.doc.els[..t.def.min(e.doc.els.len())].iter().filter(|el| matches!(el, El::Code(Code::TblDef { .. }))).count();
     let Some(x0) = lay.tables.get(ti).and_then(|g| g.x.first()).copied() else { return };
-    let d0 = lay.drows.iter().position(|d| matches!(d, DRow::V(v) if matches!(lay.vrows.get(*v), Some(VRow::Border { table, kind: BorderKind::Top, .. }) if *table == ti)));
+    let d0 = lay.drows.iter().position(|d| matches!(d, DRow::V(v) | DRow::Part { v, .. } if matches!(lay.vrows.get(*v), Some(VRow::Border { table, kind: BorderKind::Top, .. }) if *table == ti)));
     let li = lay.line_of(e.cursor);
     let Some(d) = (li < lay.lines.len()).then(|| lay.drow_of_line(li)) else { return };
     let caret = lay.lines.get(li).map_or(0, |l| l.caret_of(e.cursor).0);
@@ -590,7 +593,7 @@ fn letters_and_numbers(wp: &Wp, g: &mut Grid, t: &Table, below: usize) {
     let mut past = false;
     // (the first line on the screen the first of a row whose line above
     // it is scrolled away: its number all the same)
-    if let Some(DRow::V(v)) = e.top_row.checked_sub(1).and_then(|d| lay.drows.get(d)) {
+    if let Some(DRow::V(v) | DRow::Part { v, .. }) = e.top_row.checked_sub(1).and_then(|d| lay.drows.get(d)) {
         if let Some(VRow::Border { table, kind, row: tr }) = lay.vrows.get(*v) {
             if *table == ti && *kind != BorderKind::Bottom {
                 next = Some(*tr);

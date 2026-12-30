@@ -10,7 +10,7 @@
 //! stays in the private stream only.
 
 use crate::doc::{Code, Document, El, Occurrence};
-use crate::fmt::{Fmt, SUP_PG_BC, SUP_PGNUM};
+use crate::fmt::{Fmt, NumMethod, NumOp, SUP_PG_BC, SUP_PGNUM};
 
 /// How many elements at the start of `els` come before the first text
 /// (a character, a table, columns, a box, a note).
@@ -57,7 +57,7 @@ pub fn page_setup(doc: &Document) -> Option<Document> {
 
 /// A stretch of the main text that is a section in Word because of what
 /// its first page asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct PageSect {
     /// Index of its first element (0, or the one behind a `[HPg]`).
     pub start: usize,
@@ -65,33 +65,93 @@ pub struct PageSect {
     pub suppress: u8,
     /// `[Center Pg]`: the section is that page alone.
     pub center: bool,
+    /// `[Cntr Pgs:On]` in force.
+    pub pages: bool,
+    /// `[Force:Odd]` (true) or `[Force:Even]` at its top (not for the first).
+    pub force: Option<bool>,
     /// `[Pg Num:n]` at its top (not for the first: `start_numbering`).
     pub number: Option<u32>,
+    /// How its page numbers are written.
+    pub method: NumMethod,
+    /// The headers and footers of its first page and of the pages behind
+    /// it (indices of their codes).
+    pub top: Vec<usize>,
+    pub heads: Vec<usize>,
+}
+
+/// A header or footer code changes what is in force.
+fn head(els: &[El], k: usize, now: &mut Vec<usize>) {
+    let which = |k: usize| if let El::Code(Code::HeadFoot { which, .. }) = &els[k] { *which } else { 255 };
+    match &els[k] {
+        El::Code(Code::HeadFoot { which: w, occ, .. }) if *w < crate::doc::HF_WATERMARK => match now.iter().position(|x| which(*x) == *w) {
+            Some(p) if *occ == Occurrence::Discontinue => {
+                now.remove(p);
+            }
+            Some(p) => now[p] = k,
+            None if *occ == Occurrence::Discontinue => {}
+            None => now.push(k),
+        },
+        _ => {}
+    }
+}
+
+/// How page numbers are written, and `[Cntr Pgs]`, behind the code `c`.
+fn follow(c: &Code, method: &mut NumMethod, pages: &mut bool) {
+    match c {
+        Code::PageNumber(_) => *method = NumMethod::Numbers,
+        Code::Fmt(Fmt::PgNumRoman(_)) => *method = NumMethod::LowerRoman,
+        Code::Fmt(Fmt::PgNum { which: 0, op: NumOp::Method(m) }) => *method = *m,
+        Code::Fmt(Fmt::CenterPages(on)) => *pages = *on,
+        _ => {}
+    }
 }
 
 /// The sections of the main text: the first, and one at every `[HPg]`
-/// behind which a `[Suppress]`, `[Center Pg]` or `[Pg Num]` stands before
-/// the text of the page, or in front of which a centred page ends.
-pub fn plan(els: &[El]) -> Vec<PageSect> {
+/// behind which the page asks for something of its own before its text,
+/// has other headers, footers or page numbers than the page before, or
+/// in front of which a centred page ends.  `method`, `pages`: what is in
+/// force at the start.
+pub fn plan(els: &[El], method: NumMethod, pages: bool) -> Vec<PageSect> {
     let mut out: Vec<PageSect> = vec![];
     let mut start = 0;
     let mut cols = false;
+    let (mut method, mut pages, mut heads) = (method, pages, vec![]);
     loop {
         let mut s = PageSect { start, ..Default::default() };
-        for c in els[start..start + lead_len(&els[start..])].iter().filter_map(|e| e.code()) {
-            match c {
-                Code::Suppress(b) => s.suppress |= *b,
-                Code::CenterPage => s.center = true,
-                Code::PageNumber(n) if start > 0 => s.number = Some(*n),
-                Code::HPg => break,
-                _ => {}
+        let mut lead = start + lead_len(&els[start..]);
+        for k in start..lead {
+            match els[k].code() {
+                Some(Code::Suppress(b)) => s.suppress |= *b,
+                Some(Code::CenterPage) => s.center = true,
+                Some(Code::Fmt(Fmt::Force { odd })) if start > 0 => s.force = Some(*odd),
+                Some(Code::HPg) => {
+                    lead = k;
+                    break;
+                }
+                Some(c) => {
+                    // (those of the first are in `method` and `pages`)
+                    if start > 0 {
+                        s.number = match c {
+                            Code::PageNumber(n) | Code::Fmt(Fmt::PgNumRoman(n) | Fmt::PgNum { which: 0, op: NumOp::Set(n) }) => Some(*n),
+                            _ => s.number,
+                        };
+                        follow(c, &mut method, &mut pages);
+                    }
+                    head(els, k, &mut heads);
+                }
+                None => {}
             }
         }
-        if start == 0 || s.suppress != 0 || s.center || s.number.is_some() || out.last().is_some_and(|p| p.center) {
-            out.push(s);
-        }
-        // the next [HPg] that is a page break (not one between columns)
+        // the next [HPg] that is a page break (not one between columns),
+        // and what the text up to it changes for the pages behind; a
+        // header behind the first lines is that of the second page
+        s.top = heads.clone();
+        let mut near = None;
         let mut next = None;
+        let mut text = 0;
+        // (still the first line of the page, as far as that can be told
+        // here: a header in it is that of this page)
+        let mut line = true;
         for (k, e) in els.iter().enumerate().skip(start) {
             match e {
                 El::Code(Code::ColOn) => cols = true,
@@ -100,8 +160,31 @@ pub fn plan(els: &[El]) -> Vec<PageSect> {
                     next = Some(k + 1);
                     break;
                 }
+                El::Ch(_) => {
+                    text += 1;
+                    line &= text <= 60;
+                }
+                // (a table takes lines of its own)
+                El::Code(Code::HRt | Code::TblDef { .. }) => line = false,
+                El::Code(Code::HeadFoot { .. }) if k >= lead => {
+                    head(els, k, &mut heads);
+                    if line {
+                        s.top = heads.clone();
+                    } else if text < 2500 {
+                        near = Some(heads.clone());
+                    }
+                }
                 _ => {}
             }
+        }
+        s.heads = near.unwrap_or_else(|| s.top.clone());
+        (s.method, s.pages) = (method, pages);
+        for c in els[lead..next.unwrap_or(els.len())].iter().filter_map(|e| e.code()) {
+            follow(c, &mut method, &mut pages);
+        }
+        let own = s.suppress != 0 || s.center || s.force.is_some() || s.number.is_some() || s.top != s.heads;
+        if start == 0 || own || out.last().is_some_and(|p| p.center || p.pages != s.pages || p.method != s.method || p.heads != s.top) {
+            out.push(s);
         }
         match next {
             Some(n) => start = n,
@@ -109,6 +192,11 @@ pub fn plan(els: &[El]) -> Vec<PageSect> {
         }
     }
     out
+}
+
+/// Do all sections have the same headers and footers on all pages?
+pub fn same_heads(plan: &[PageSect]) -> bool {
+    plan.iter().all(|s| s.top == s.heads && s.heads == plan[0].heads)
 }
 
 /// `[Pg Numbering]` in force at the top of the document: the position
@@ -275,7 +363,13 @@ pub fn resolve_first(doc: &Document, body: &str, plain: &[(u8, Occurrence, Strin
         let k = hf.len();
         hf.push((0, Occurrence::Every, head));
         hf.push((2, Occurrence::Every, foot));
-        out = out.replace(&mark, &format!("<w:headerReference w:type=\"first\" r:id=\"rIdHF{k}\"/><w:footerReference w:type=\"first\" r:id=\"rIdHF{}\"/>", k + 1));
+        out = out.replace(&mark, &first_refs(k));
     }
     out
+}
+
+/// The references to the header part `k` and the footer part behind it,
+/// for a first page.
+pub fn first_refs(k: usize) -> String {
+    format!("<w:headerReference w:type=\"first\" r:id=\"rIdHF{k}\"/><w:footerReference w:type=\"first\" r:id=\"rIdHF{}\"/>", k + 1)
 }

@@ -492,10 +492,10 @@ fn full_doc(r: &mut Rng, prop: bool) -> Document {
 /// Per line of the layout: its Full justified soft lines, as 2.0.9
 /// justified them (`a66737f:src/page.rs`): the x of every character, and
 /// whether 2.0.9 had a space go backwards there.
-fn oracle_209(d: &Document, l: &crate::layout::Layout, m: &dyn crate::layout::Metrics) -> Vec<Option<(Vec<(usize, i32)>, bool)>> {
+fn oracle_209(d: &Document, l: &crate::layout::Layout, m: &dyn crate::layout::Metrics) -> Vec<Option<(Vec<(usize, i32)>, bool, bool)>> {
     let mut font = d.init.font.clone();
     let mut scan = 0;
-    let (_, expand) = crate::fmt::FmtState::default().just_lim;
+    let (compress, expand) = crate::fmt::FmtState::default().just_lim;
     let scaled = |a: crate::doc::AttrSet, b: u32| crate::fontsetup::scaled(a, b);
     l.lines
         .iter()
@@ -526,10 +526,21 @@ fn oracle_209(d: &Document, l: &crate::layout::Layout, m: &dyn crate::layout::Me
             let spaces = line.cells[..ln].iter().filter(|c| c.ch == ' ').count();
             let rm = line.right;
             let mut extra = 0f64;
+            // (round 2.0.14: a line whose spaces would pass a limit of
+            // [Just Lim] prints as real 5.1 does, the rest between the
+            // letters; 2.0.9 left it short or shrank the spaces further.
+            // Such a line is not held to the places 2.0.9 printed at:
+            // r214xr_tests.  It is still held to the two properties, no
+            // negative advance and nothing past the edge.  The limits are
+            // those in force, the standard ones: the documents here have
+            // no [Just Lim])
+            let mut at_limit = false;
             if spaces > 0 && (end > rm || soft && end < rm) {
                 extra = (rm - end) as f64 / spaces as f64;
+                let sw = m.width(&font, font.size_cpt, ' ') as f64;
+                at_limit = extra < -sw * (100.0 - compress.min(100) as f64) / 100.0;
                 if expand > 100 && !all_lines && extra > 0.0 {
-                    let sw = m.width(&font, font.size_cpt, ' ') as f64;
+                    at_limit = extra > sw * (expand as f64 - 100.0) / 100.0;
                     extra = extra.min(sw * (expand as f64 - 100.0) / 100.0);
                 }
             }
@@ -564,7 +575,7 @@ fn oracle_209(d: &Document, l: &crate::layout::Layout, m: &dyn crate::layout::Me
                     (c.el, x)
                 })
                 .collect();
-            soft.then_some((xs, backwards))
+            soft.then_some((xs, backwards, at_limit))
         })
         .collect()
 }
@@ -614,7 +625,7 @@ fn full_battery(n: usize, seed: u64) -> (usize, usize, usize, Vec<String>) {
             }
         }
         for (li, o) in oracle_209(&d, &l, m).into_iter().enumerate() {
-            let Some((xs, backwards)) = o else { continue };
+            let Some((xs, backwards, at_limit)) = o else { continue };
             lines += 1;
             if neg.contains(&Some(li)) && !backwards {
                 bad.push(format!("#{k}: negative advance in line {li}, 2.0.9 had none"));
@@ -632,6 +643,9 @@ fn full_battery(n: usize, seed: u64) -> (usize, usize, usize, Vec<String>) {
                 }
             }
             for (el, x) in xs {
+                if at_limit {
+                    break;
+                }
                 if let Some(&got) = at.get(&el) {
                     if got != x {
                         bad.push(format!("#{k} prop {prop} line {li}: el {el} at {got}, 2.0.9 {x}: {}", prompt(&d.els[line.start..line.end])));

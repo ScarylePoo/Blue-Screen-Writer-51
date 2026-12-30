@@ -774,9 +774,14 @@ impl Screen for OutlineBox {
 
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         let before = self.show.is_some().then(|| g.cells.clone());
-        let (w, h) = (72.min(g.cols), 18.min(g.rows));
+        // (a narrow screen: the four groups without their frames, Hide/Show
+        // and Move/Copy beside each other)
+        let slim = g.cols < 72;
+        let (w, h) = if slim { (40.min(g.cols), 21.min(if g.rows >= 20 { g.rows - 1 } else { g.rows })) } else { (72, 18.min(g.rows)) };
         // (one column left of the middle, as in 6.2)
         let (_, y) = dlg::place(g, w, h);
+        // (the status line stays in view)
+        let y = if slim && g.rows >= 20 { y.min(g.rows - 1 - h) } else { y };
         let x = g.cols.saturating_sub(w + 1) / 2;
         dlg::frame(g, x, y, w, h, "Outline");
         // (a group or a field open: the numbers of the rest are hidden)
@@ -785,11 +790,14 @@ impl Screen for OutlineBox {
         // (on a small screen nothing over the frame at the bottom)
         let last = (y + h).saturating_sub(1);
         let mut cursor = None;
-        dlg::group(g, x + 2, y + 2, 40, 7, "Outline Options");
+        let oy = if slim { y + 1 } else { y + 3 };
+        if !slim {
+            dlg::group(g, x + 2, y + 2, 40, 7, "Outline Options");
+        }
         let rows = [(P::Begin, '1', "~Begin New Outline..."), (P::Level, '2', "~Insert Outline Level (1-8):"), (P::Style, '3', "~Outline Style..."), (P::Number, '4', "~Set Paragraph Number:"), (P::End, '5', "~End Outline")];
         let name: String = style_name(wp).chars().take(12).collect();
         for (k, (p, n, label)) in rows.into_iter().enumerate() {
-            let ry = y + 3 + k;
+            let ry = oy + k;
             if ry >= last {
                 break;
             }
@@ -806,7 +814,7 @@ impl Screen for OutlineBox {
             };
             let e = match p {
                 P::Level if !typing => g.text(x + 36, ry, &level_now(wp).to_string(), dlg::MN),
-                P::Style => g.text(x + 28, ry, &name, dlg::BOX),
+                P::Style => g.text(if slim { x + 25 } else { x + 28 }, ry, &name, dlg::BOX),
                 P::Number if !typing => g.text(x + 30, ry, "1", dlg::MN),
                 _ => e,
             };
@@ -815,12 +823,23 @@ impl Screen for OutlineBox {
                 cursor = Some((x + 7, ry));
             }
         }
-        for (p, n, title, gx, gy, gw) in [(P::Adjust, '6', "~Adjust Levels", x + 2, y + 9, 40), (P::Hide, '9', "~Hide/Show", x + 43, y + 2, 27), (P::Move, 'M', "~Move/Copy", x + 43, y + 9, 27)] {
+        let at3 = if slim { [(x, y + 6), (x, y + 11), (x + 19, y + 11)] } else { [(x + 2, y + 9), (x + 43, y + 2), (x + 43, y + 9)] };
+        for ((p, n, title, gw), (gx, gy)) in [(P::Adjust, '6', "~Adjust Levels", 40), (P::Hide, '9', "~Hide/Show", 27), (P::Move, 'M', "~Move/Copy", 27)].into_iter().zip(at3) {
             let list = entries(wp, p);
             let title62 = if nums { format!("{n}. {title}") } else { dlg::unnumbered(title) };
-            dlg::group(g, gx, gy, gw, list.len() + 2, &title62);
+            if !slim {
+                dlg::group(g, gx, gy, gw, list.len() + 2, &title62);
+            }
             if gy >= last {
                 continue;
+            }
+            if slim {
+                if nums {
+                    g.text(gx + 2, gy, &format!("{n}."), dlg::MN);
+                    dlg::label(g, gx + 5, gy, title, false);
+                } else {
+                    g.text(gx + 5, gy, &title.replace('~', ""), dlg::BOX);
+                }
             }
             if self.focus == p && nums {
                 dlg::label(g, gx + 5, gy, title, true);
@@ -856,30 +875,32 @@ impl Screen for OutlineBox {
             }
         }
         for (k, (p, n, on, label)) in [(P::Bar, '7', wp.settings.outline_bar, "~Display Outline Bar"), (P::Edit, '8', self.in_edit, "Edi~t in Outline Mode (Ctrl+O)")].into_iter().enumerate() {
-            let ry = y + 15 + k;
-            if ry >= last {
+            let (ry, tx) = if slim { (y + 17 + k, x + 5) } else { (y + 15 + k, x + 7) };
+            // (no room for them on 20 lines: 7 and 8 work all the same)
+            if ry >= last || slim && ry + 2 >= y + h {
                 break;
             }
             if nums {
-                g.text(x + 4, ry, &format!("{n}."), dlg::MN);
+                g.text(tx - 3, ry, &format!("{n}."), dlg::MN);
             }
             let label = format!("[{}] {label}", if on { 'X' } else { ' ' });
-            let e = if nums { dlg::label(g, x + 7, ry, &label, self.focus == p) } else { g.text(x + 7, ry, &label.replace('~', ""), dlg::BOX) };
-            wp.hit(ry, x + 4, e, hit(p));
+            let e = if nums { dlg::label(g, tx, ry, &label, self.focus == p) } else { g.text(tx, ry, &label.replace('~', ""), dlg::BOX) };
+            wp.hit(ry, tx - 3, e, hit(p));
             if self.focus == p && nums {
-                cursor = Some((x + 7, ry));
+                cursor = Some((tx, ry));
             }
         }
         // the number being typed: in a frame, over the lines around it
         if let Some(f) = &self.field {
             if self.focus == P::Level {
-                cursor = Some((x + 36, y + 4));
-                g.text(x + 36, y + 4, &f.string(), dlg::SEL);
+                cursor = Some((x + 36, oy + 1));
+                g.text(x + 36, oy + 1, &f.string(), dlg::SEL);
             } else {
-                dlg::inner(g, x + 29, y + 5, 12, 3, "");
-                let c = f.draw(g, x + 30, y + 6, 10, if f.fresh { dlg::SEL } else { dlg::BOX });
+                let fx = if slim { x + 27 } else { x + 30 };
+                dlg::inner(g, fx - 1, oy + 2, 12, 3, "");
+                let c = f.draw(g, fx, oy + 3, 10, if f.fresh { dlg::SEL } else { dlg::BOX });
                 // (at its start until something is typed, measured)
-                cursor = Some((if f.fresh { x + 30 } else { c }, y + 6));
+                cursor = Some((if f.fresh { fx } else { c }, oy + 3));
             }
         }
         let by = (y + h).saturating_sub(2);

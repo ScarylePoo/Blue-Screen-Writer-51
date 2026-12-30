@@ -63,15 +63,17 @@ pub fn mouse(wp: &mut Wp, i: usize, kind: MouseKind) -> bool {
             }
             let copy = CTRL.with(|c| c.get());
             let block = ed.block_els().unwrap_or_default();
-            let mut els = ed.doc.els.clone();
-            let mut at = i.min(els.len());
+            let mut d = crate::doc::Document { els: ed.doc.els.clone(), nest_start: ed.doc.nest_start.clone(), ..Default::default() };
+            let mut at = i.min(d.els.len());
             if !copy {
-                els.drain(s..e);
+                let codes = crate::editor::drain_whole(&mut d, s, e);
                 if at > e {
-                    at -= e - s;
+                    at = at + codes - (e - s);
                 }
             }
+            let block = crate::editor::attrs_fitted(&d, &block, at);
             let n = block.len();
+            let mut els = d.els;
             els.splice(at..at, block);
             // (one step for Undo)
             ed.block_anchor = None;

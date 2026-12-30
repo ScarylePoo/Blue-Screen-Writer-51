@@ -27,6 +27,13 @@ impl Spacing {
             Spacing::Percent(p) => format!("{p}%"),
         }
     }
+    /// As Reveal Codes and the menu show it: 5.1 writes `80% of Optimal`.
+    pub fn shown(self) -> String {
+        match self {
+            Spacing::Percent(p) if !crate::dlg::on() => format!("{p}% of Optimal"),
+            s => s.name(),
+        }
+    }
     fn parse(s: &str) -> Spacing {
         match s {
             "Normal" => Spacing::Normal,
@@ -428,6 +435,12 @@ pub enum Fmt {
     Ovrstk(String),
     /// `[Kern:On]` / `[Kern:Off]`
     Kern(bool),
+    /// `[Num Form:Old Style,Tabular]` / `[Num Form:Default]` — the
+    /// figures of the font to use (an addition of this program, the
+    /// OpenType features `lnum`, `onum`, `pnum`, `tnum`): `figures` 0 as
+    /// the font has them, 1 lining, 2 old style; `width` 0 as the font has
+    /// them, 1 proportional, 2 tabular.
+    NumForm { figures: u8, width: u8 },
     /// `[Ptr Cmnd:…]`
     PtrCmnd(String),
     /// `[Wrd/Ltr Spacing:Optimal,Optimal]`
@@ -571,6 +584,8 @@ impl Fmt {
             Fmt::LnHeight(None) => "[Ln Height:Auto]".into(),
             Fmt::LnHeight(Some(h)) => format!("[Ln Height:{}]", fmt_inches(*h)),
             Fmt::LnNum(n) => format!("[Ln Num:{}]", if n.is_some() { "On" } else { "Off" }),
+            // (0: no limit, which 5.1 shows as `Unl`)
+            Fmt::JustLim { compress, expand: 0 } => format!("[Just Lim:{compress},Unl]"),
             Fmt::JustLim { compress, expand } => format!("[Just Lim:{compress},{expand}]"),
             Fmt::Force { odd } => format!("[Force:{}]", if *odd { "Odd" } else { "Even" }),
             Fmt::PgNumRoman(n) => format!("[Pg Num:{}]", roman(*n)),
@@ -587,8 +602,12 @@ impl Fmt {
             Fmt::Lang(l) => format!("[Lang:{l}]"),
             Fmt::Ovrstk(s) => format!("[Ovrstk:{}]", crate::ovrstk::reveal(s)),
             Fmt::Kern(on) => format!("[Kern:{}]", if *on { "On" } else { "Off" }),
+            Fmt::NumForm { figures, width } => {
+                let v: Vec<&str> = [["", "Lining", "Old Style"][(*figures).min(2) as usize], ["", "Proportional", "Tabular"][(*width).min(2) as usize]].into_iter().filter(|s| !s.is_empty()).collect();
+                format!("[Num Form:{}]", if v.is_empty() { "Default".into() } else { v.join(",") })
+            }
             Fmt::PtrCmnd(s) => format!("[Ptr Cmnd:{s}]"),
-            Fmt::WrdLtr { word, letter } => format!("[Wrd/Ltr Spacing:{},{}]", word.name(), letter.name()),
+            Fmt::WrdLtr { word, letter } => format!("[Wrd/Ltr Spacing:{},{}]", word.shown(), letter.shown()),
             Fmt::Bline(on) => format!("[Bline:{}]", if *on { "On" } else { "Off" }),
             Fmt::LeadingAdj { primary, secondary } => format!("[Leading Adj:{},{}]", fmt_inches(*primary), fmt_inches(*secondary)),
             Fmt::Undrln { spaces, tabs } => {
@@ -678,6 +697,7 @@ impl Fmt {
             Fmt::Lang(l) => format!("LG;{}", esc(l)),
             Fmt::Ovrstk(s) => format!("OS;{}", esc(s)),
             Fmt::Kern(on) => format!("KE;{}", b(*on)),
+            Fmt::NumForm { figures, width } => format!("NF;{figures};{width}"),
             Fmt::PtrCmnd(s) => format!("PC;{}", esc(s)),
             Fmt::WrdLtr { word, letter } => format!("WL;{};{}", word.name(), letter.name()),
             Fmt::Bline(on) => format!("BL;{}", b(*on)),
@@ -791,6 +811,7 @@ impl Fmt {
             "LG" => Fmt::Lang(g(1).into()),
             "OS" => Fmt::Ovrstk(g(1).into()),
             "KE" => Fmt::Kern(b(1)),
+            "NF" => Fmt::NumForm { figures: u(1).min(2) as u8, width: u(2).min(2) as u8 },
             "PC" => Fmt::PtrCmnd(g(1).into()),
             "WL" => Fmt::WrdLtr { word: Spacing::parse(g(1)), letter: Spacing::parse(g(2)) },
             "BL" => Fmt::Bline(b(1)),
@@ -1041,6 +1062,8 @@ pub struct FmtState {
     pub thou: char,
     pub lang: String,
     pub kern: bool,
+    /// `[Num Form]`: its figures and width.
+    pub num_form: (u8, u8),
     pub wrd_ltr: (Spacing, Spacing),
     pub bline: bool,
     pub leading: (i32, i32),
@@ -1085,6 +1108,7 @@ impl Default for FmtState {
             thou: ',',
             lang: crate::spell::base_lang(),
             kern: false,
+            num_form: (0, 0),
             wrd_ltr: (Spacing::Optimal, Spacing::Optimal),
             bline: false,
             leading: (0, 0),
@@ -1124,6 +1148,7 @@ impl FmtState {
             }
             Fmt::Lang(l) => self.lang = l.clone(),
             Fmt::Kern(k) => self.kern = *k,
+            Fmt::NumForm { figures, width } => self.num_form = (*figures, *width),
             Fmt::WrdLtr { word, letter } => self.wrd_ltr = (*word, *letter),
             Fmt::Bline(b) => self.bline = *b,
             Fmt::LeadingAdj { primary, secondary } => self.leading = (*primary, *secondary),
@@ -1148,6 +1173,11 @@ impl FmtState {
             _ => {}
         }
     }
+}
+
+/// The bits of an `AttrSet` for the choices of a `[Num Form]`.
+pub fn num_forms(figures: u8, width: u8) -> u32 {
+    [0, AttrSet::LINING, AttrSet::OLD_STYLE][figures.min(2) as usize] | [0, AttrSet::PROPORTIONAL, AttrSet::TABULAR][width.min(2) as usize]
 }
 
 pub fn state_at(doc: &Document, idx: usize) -> FmtState {
@@ -1319,7 +1349,11 @@ pub fn page_num_at(doc: &Document, layout: &crate::layout::Layout, idx: usize) -
     let cares = |e: &El| matches!(e, El::Code(c) if NumState::cares(c));
     // (the status line is drawn on every key: the codes are looked for
     // once a layout, not in the whole text each time)
-    let codes = layout.num_codes.get_or_init(|| doc.els.iter().enumerate().filter(|(_, e)| cares(e)).map(|(k, _)| k).collect());
+    // (a long text: from the codes the layout lists, not from all its characters)
+    let codes = layout.num_codes.get_or_init(|| match layout.codes.of_kind(&doc.els, crate::layout::K_NUM).filter(|_| layout.lines.last().is_some_and(|l| l.end == doc.els.len())) {
+        Some(v) => v,
+        None => doc.els.iter().enumerate().filter(|(_, e)| cares(e)).map(|(k, _)| k).collect(),
+    });
     let before = &codes[..codes.partition_point(|&k| k < idx)];
     if before.is_empty() && !doc.initial_codes.iter().any(cares) {
         return page;
@@ -1585,15 +1619,17 @@ pub fn from_wp5(name: &str, data: &[u8]) -> Option<Code> {
         "Bline" => Fmt::Bline(arg == "On"),
         "Wrd/Ltr Spacing" => {
             let (w, l) = arg.split_once(',')?;
+            // (a 5.1 file: 0 is Normal, 100 is Optimal, measured)
             let sp = |s: &str| match s.trim_end_matches('%').parse::<u16>() {
-                Ok(0) | Err(_) => Spacing::Optimal,
+                Ok(0) => Spacing::Normal,
+                Ok(100) | Err(_) => Spacing::Optimal,
                 Ok(p) => Spacing::Percent(p),
             };
             Fmt::WrdLtr { word: sp(w), letter: sp(l) }
         }
         "Just Lim" => {
             let (a, b) = arg.split_once(',')?;
-            Fmt::JustLim { compress: a.parse().ok()?, expand: b.parse().ok()? }
+            Fmt::JustLim { compress: a.parse().ok()?, expand: if b == "Unl" { 0 } else { b.parse().ok()? } }
         }
         "Lang" if !arg.is_empty() => Fmt::Lang(arg.to_string()),
         "Pg Num Style" => Fmt::PgNumStyle(arg.to_string()),
@@ -1639,6 +1675,8 @@ mod tests {
             Fmt::Lang("DE".into()),
             Fmt::Ovrstk("e\u{301}".into()),
             Fmt::Kern(true),
+            Fmt::NumForm { figures: 2, width: 1 },
+            Fmt::NumForm { figures: 0, width: 0 },
             Fmt::PtrCmnd("<27>E".into()),
             Fmt::WrdLtr { word: Spacing::Percent(120), letter: Spacing::Normal },
             Fmt::Bline(true),

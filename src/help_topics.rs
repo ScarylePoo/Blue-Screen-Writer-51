@@ -338,6 +338,9 @@ fn sysinfo(wp: &Wp) -> Vec<String> {
         }
     };
     put("Program", format!("Blue Screen Writer 51, version {}", env!("CARGO_PKG_VERSION")));
+    if let Some(n) = crate::newversion::known(wp) {
+        put("", n);
+    }
     put("Operating system", format!("{} ({}, {})", os_name(), std::env::consts::ARCH, std::env::consts::FAMILY));
     put("Settings folder", crate::settings::config_dir().display().to_string());
     let px = WINDOW.lock().ok().and_then(|g| *g);

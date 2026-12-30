@@ -97,11 +97,11 @@ fn v2_initial_codes_title_of_5_1() {
     keys(&mut wp, "11");
     assert!(lines(&wp)[24].contains("Doc 1 Pg 1"), "{}", screen(&wp));
     f(&mut wp, F::Exit);
-    // 6.2: the box, as before
+    // 6.2: its own words (round 2.0.14, as its other editing screens)
     let mut wp = fresh(true);
     f(&mut wp, F::Format);
     keys(&mut wp, "41");
-    assert!(!screen(&wp).contains("Initial Codes:  Press"), "{}", screen(&wp));
+    assert!(screen(&wp).contains("Initial Codes:  Press F7 when done.") && !screen(&wp).contains("Press Exit"), "{}", screen(&wp));
     wp.close_menus();
     crate::dlg::set(false);
 }

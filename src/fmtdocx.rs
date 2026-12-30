@@ -94,9 +94,9 @@ pub fn start_numbering(doc: &Document) -> (Option<u32>, NumMethod, bool) {
 
 const WORD_NUM_FMT: [&str; 5] = ["decimal", "lowerLetter", "upperLetter", "lowerRoman", "upperRoman"];
 
-/// `<w:pgNumType …/>` and `<w:vAlign w:val="center"/>` for the section.
-pub fn pg_num_xml(doc: &Document) -> String {
-    let (n, m, centre) = start_numbering(doc);
+/// `<w:pgNumType …/>` and `<w:vAlign w:val="center"/>` for a section
+/// (of the first: `start_numbering`).
+pub fn pg_num_xml((n, m, centre): (Option<u32>, NumMethod, bool)) -> String {
     let mut s = String::new();
     if n.is_some() || m != NumMethod::Numbers {
         s.push_str("<w:pgNumType");
@@ -167,13 +167,19 @@ fn wp_lang(bcp: &str) -> Option<&'static str> {
     })
 }
 
-/// The document language for styles.xml.
+/// The language of a document without a `[Lang]` code, as its dates show it.
+fn no_lang() -> &'static str {
+    if crate::layout::GERMAN_DATES.load(std::sync::atomic::Ordering::Relaxed) { "DE" } else { "US" }
+}
+
+/// The document language for styles.xml (its date fields are worked out
+/// in it).
 pub fn doc_lang(doc: &Document) -> &'static str {
     let l = doc.initial_codes.iter().chain(doc.els.iter()).find_map(|e| match e {
         El::Code(Code::Fmt(Fmt::Lang(l))) => Some(l.clone()),
         _ => None,
     });
-    bcp47(l.as_deref().unwrap_or("DE"))
+    bcp47(l.as_deref().unwrap_or(no_lang()))
 }
 
 /// Paragraph properties driven by codes, tracked across paragraphs.
@@ -250,18 +256,41 @@ pub fn any_hyph(doc: &Document) -> bool {
     doc.initial_codes.iter().chain(doc.els.iter()).any(|e| matches!(e, El::Code(Code::Hyphenation(true))))
 }
 
+/// The highest number a file can start pages or notes at, or name for lines: as roman
+/// numbers or letters a higher one is a text of millions of characters.
+pub const MAX_NUM: u32 = 32_767;
+
+/// The page numbering of a section (`w:sectPr`) as codes; `was`: how
+/// numbers are written before it (`first`: it is the first section).
+pub fn section_numbers(sect: &str, was: &mut NumMethod, first: bool) -> Vec<El> {
+    let t = tag(sect, "pgNumType").unwrap_or_default();
+    let m = attr(&t, "w:fmt").and_then(|f| WORD_NUM_FMT.iter().position(|x| *x == f)).map(NumMethod::from_index).unwrap_or_default();
+    // (a start at 1 in numbers says nothing at the start of the document)
+    let n = attr(&t, "w:start").and_then(|v| v.parse::<u32>().ok()).map(|n| n.min(MAX_NUM)).filter(|n| !first || *n != 1 || m != NumMethod::Numbers);
+    let was = std::mem::replace(was, m);
+    match (n, m) {
+        (Some(n), NumMethod::LowerRoman) => vec![El::Code(Code::Fmt(Fmt::PgNumRoman(n)))],
+        (n, m) => {
+            // ([Pg Num:n] writes numbers again)
+            let was = if n.is_some() { NumMethod::Numbers } else { was };
+            let method = (m != was).then_some(El::Code(Code::Fmt(Fmt::PgNum { which: 0, op: NumOp::Method(m) })));
+            n.map(|n| El::Code(Code::PageNumber(n))).into_iter().chain(method).collect()
+        }
+    }
+}
+
 /// Insert codes for what Word stored in the section, settings and styles
 /// (reading a .docx that has no private stream).
 pub fn after_read(d: &mut Document, docxml: &str, settings: Option<&str>, styles: Option<&str>) {
     let mut pre: Vec<El> = vec![];
     if let Some(t) = tag(docxml, "lnNumType") {
         let a = |k: &str| attr(&t, k).and_then(|v| v.parse::<i32>().ok());
-        let dist = a("w:distance").map(wpu).unwrap_or(360);
+        let dist = a("w:distance").filter(|d| d.abs() <= 31680).map(wpu).unwrap_or(360);
         pre.push(El::Code(Code::Fmt(Fmt::LnNum(Some(LineNum {
             count_blank: true,
-            every: a("w:countBy").unwrap_or(1).max(1) as u32,
+            every: a("w:countBy").unwrap_or(1).clamp(1, MAX_NUM as i32) as u32,
             pos: (d.init.left - dist).max(0),
-            start: a("w:start").unwrap_or(0).max(0) as u32 + 1,
+            start: a("w:start").unwrap_or(0).clamp(0, MAX_NUM as i32) as u32 + 1,
             restart: attr(&t, "w:restart").as_deref() != Some("continuous"),
         })))));
     }
@@ -275,30 +304,11 @@ pub fn after_read(d: &mut Document, docxml: &str, settings: Option<&str>, styles
         }
         if let Some(l) = st.find("<w:rPrDefault").and_then(|a| tag(&st[a..], "lang")).and_then(|t| attr(&t, "w:val")) {
             if let Some(w) = wp_lang(&l) {
-                if w != "DE" {
+                if w != no_lang() {
                     pre.push(El::Code(Code::Fmt(Fmt::Lang(w.into()))));
                 }
             }
         }
-    }
-    // the last section's page numbering and vertical alignment
-    if let Some(t) = docxml.rfind("<w:sectPr").and_then(|a| tag(&docxml[a..], "pgNumType")) {
-        let m = attr(&t, "w:fmt").and_then(|f| WORD_NUM_FMT.iter().position(|x| *x == f)).map(NumMethod::from_index).unwrap_or_default();
-        // (a start at 1 in numbers says nothing)
-        let n = attr(&t, "w:start").and_then(|v| v.parse::<u32>().ok()).filter(|n| *n != 1 || m != NumMethod::Numbers);
-        match (n, m) {
-            (Some(n), NumMethod::Numbers) => pre.push(El::Code(Code::PageNumber(n))),
-            (Some(n), NumMethod::LowerRoman) => pre.push(El::Code(Code::Fmt(Fmt::PgNumRoman(n)))),
-            (n, m) => {
-                pre.extend(n.map(|n| El::Code(Code::PageNumber(n))));
-                if m != NumMethod::Numbers {
-                    pre.push(El::Code(Code::Fmt(Fmt::PgNum { which: 0, op: NumOp::Method(m) })));
-                }
-            }
-        }
-    }
-    if docxml.rfind("<w:sectPr").and_then(|a| tag(&docxml[a..], "vAlign")).and_then(|t| attr(&t, "w:val")).as_deref() == Some("center") {
-        pre.push(El::Code(Code::Fmt(Fmt::CenterPages(true))));
     }
     crate::pagex::after_read(d, docxml, settings, &mut pre);
     if !pre.is_empty() {

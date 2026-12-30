@@ -111,7 +111,7 @@ fn copy(wp: &mut Wp, p: PathBuf, ext: &'static str, enc: Option<TextEnc>, then_e
         }
         wp.save_flow(then_exit);
         None
-    }))
+    }).names_file())
 }
 
 /// The document saved as WordPerfect 5.1 (`v5`) or 6 into a file whose
@@ -144,7 +144,7 @@ fn as_wp(wp: &mut Wp, p: PathBuf, v5: bool, then_exit: bool) -> Next {
         }
         wp.save_flow(then_exit);
         None
-    }))
+    }).names_file())
 }
 
 impl SaveBox {
@@ -225,6 +225,9 @@ impl SaveBox {
 impl Screen for SaveBox {
     fn kind(&self) -> ScreenKind {
         ScreenKind::Prompt
+    }
+    fn pastes(&self) -> bool {
+        true
     }
     fn takes_file(&self) -> bool {
         true

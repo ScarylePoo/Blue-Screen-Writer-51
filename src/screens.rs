@@ -32,9 +32,39 @@ pub struct Prompt {
     /// The 5.1 interface: keys that act as Enter here (as in 5.1: Space
     /// at the Para Num prompt, Shift-F9 at the Field prompt of Merge Codes).
     pub enter_keys: Vec<Input>,
+    /// Asks for the name of a file or directory: what is pasted loses the
+    /// quotation marks around it, and Ctrl-V pastes too.
+    pub file: bool,
+    /// The 5.1 interface: what Up (true) and Down do, and the text the
+    /// prompt has then (Number of lines in this window: they move the bar).
+    pub up_down: Option<fn(&mut Wp, bool) -> String>,
 }
 
 impl Prompt {
+    /// Ctrl-F3, 1 Window as it is in 5.1.
+    pub fn for_window(wp: &Wp) -> Box<Prompt> {
+        let mut p = Prompt::new("Number of lines in this window:", &wp.doc_rows().to_string(), |wp, s| {
+            if let Some(n) = s.and_then(|s| s.trim().parse::<usize>().ok()) {
+                wp.set_window(n);
+            }
+            None
+        });
+        // (measured: the cursor is on the first digit)
+        if !crate::dlg::on() {
+            p.pos = 0;
+        }
+        p.up_down = Some(|wp, up| {
+            wp.move_window_bar(up);
+            wp.doc_rows().to_string()
+        });
+        p
+    }
+    /// A prompt for the name of a file or directory (see `file`).
+    pub fn for_file(label: &str, initial: &str, f: impl FnOnce(&mut Wp, Option<String>) -> Next + 'static) -> Box<Prompt> {
+        let mut p = Prompt::new(label, initial, f);
+        p.file = true;
+        p
+    }
     pub fn new(label: &str, initial: &str, f: impl FnOnce(&mut Wp, Option<String>) -> Next + 'static) -> Box<Prompt> {
         let text: Vec<char> = initial.chars().collect();
         Box::new(Prompt {
@@ -48,6 +78,8 @@ impl Prompt {
             alt_letters: false,
             focus: 0,
             enter_keys: Vec::new(),
+            file: false,
+            up_down: None,
         })
     }
     /// The 5.1 interface: this key acts as Enter (see `enter_keys`).
@@ -80,6 +112,8 @@ impl Prompt {
             Func::Center => "[Center]".into(),
             Func::FlushRight => "[Flsh Rgt]".into(),
             Func::HardSpace => "[ ]".into(),
+            // (5.1: End Field)
+            Func::EndField => "[Mrg:END FIELD]".into(),
             Func::Bold => toggle("[BOLD]", "[bold]"),
             Func::Underline => toggle("[UND]", "[und]"),
             _ => return None,
@@ -118,7 +152,13 @@ pub(crate) fn paste_line(wp: &Wp, codes: bool) -> Option<String> {
         d.els = wp.block_buffer.clone()?;
         Some(d.plain_text(0, d.len()))
     })?;
+    first_line(&text, codes)
+}
+
+/// The first line of `text` that is not empty, without control characters.
+pub(crate) fn first_line(text: &str, codes: bool) -> Option<String> {
     let line = text.split(['\r', '\n', '\u{c}']).find(|l| !l.trim().is_empty())?;
+    let line = if codes { line.chars().map(crate::search62::typed).collect() } else { line.to_string() };
     let line = line.replace('\t', if codes { "[Tab]" } else { " " });
     Some(line.chars().filter(|c| !c.is_control()).collect())
 }
@@ -126,6 +166,9 @@ pub(crate) fn paste_line(wp: &Wp, codes: bool) -> Option<String> {
 impl Screen for Prompt {
     fn kind(&self) -> ScreenKind {
         ScreenKind::Prompt
+    }
+    fn pastes(&self) -> bool {
+        self.file
     }
     fn take_text(&mut self, s: &str) -> bool {
         if std::mem::replace(&mut self.first_key, false) && self.replace_on_type {
@@ -170,6 +213,12 @@ impl Screen for Prompt {
         if !crate::dlg::on() && self.enter_keys.contains(i) {
             return self.input(wp, &Input::Func(Func::Enter));
         }
+        if let (Some(f), Input::Func(k @ (Func::Up | Func::Down)), false) = (self.up_down, i, crate::dlg::on()) {
+            self.text = f(wp, *k == Func::Up).chars().collect();
+            self.pos = 0;
+            self.first_key = true;
+            return Outcome::Keep;
+        }
         let first = std::mem::replace(&mut self.first_key, false);
         match i {
             Input::Char(c) => {
@@ -177,7 +226,7 @@ impl Screen for Prompt {
                     self.text.clear();
                     self.pos = 0;
                 }
-                self.text.insert(self.pos, *c);
+                self.text.insert(self.pos, if self.codes { crate::search62::typed(*c) } else { *c });
                 self.pos += 1;
             }
             // (Compose: what it makes comes back through `take_text`)
@@ -188,7 +237,8 @@ impl Screen for Prompt {
             // Shift-Ins pastes a line of text, as if it was typed
             i if is_paste(i) => {
                 self.first_key = first;
-                if let Some(s) = paste_line(wp, self.codes) {
+                let s = if self.file { crate::fileprompt::paste_name(wp) } else { paste_line(wp, self.codes) };
+                if let Some(s) = s {
                     self.take_text(&s);
                 }
             }
@@ -342,11 +392,30 @@ pub struct YesNo {
     /// Only a typed Y or N answers; Enter (or another key) on the default
     /// leaves the question with nothing done.
     pub typed_only: bool,
+    /// The 5.1 interface: the characters of the question before and behind
+    /// the name in it that 5.1 underlines (measured: Replace and Delete).
+    pub under: Option<(usize, usize)>,
 }
 
 impl YesNo {
+    /// 5.1: all of the question but `before` and `behind` is the name of a
+    /// file, shown underlined.
+    pub fn underlined(mut self: Box<Self>, before: &str, behind: &str) -> Box<Self> {
+        self.under = Some((before.chars().count(), behind.chars().count()));
+        self
+    }
     pub fn new(question: &str, default_yes: bool, f: impl FnOnce(&mut Wp, bool) -> Next + 'static) -> Box<YesNo> {
-        Box::new(YesNo { question: question.into(), default_yes, on_done: Some(Box::new(f)), on_cancel: None, note: String::new(), focus_yes: default_yes, space_answers: false, typed_only: false })
+        Box::new(YesNo { question: question.into(), default_yes, on_done: Some(Box::new(f)), on_cancel: None, note: String::new(), focus_yes: default_yes, space_answers: false, typed_only: false, under: None })
+    }
+    /// `Replace NAME?` where NAME is a file: 5.1 underlines it (behind the
+    /// question mark a reason may stand).
+    pub fn names_file(self: Box<Self>) -> Box<Self> {
+        let q = self.question.clone();
+        let Some(r) = q.strip_prefix("Replace ") else { return self };
+        match r.rfind("? (").or_else(|| r.rfind('?')) {
+            Some(at) => self.underlined("Replace ", &r[at..]),
+            None => self,
+        }
     }
     /// The 5.1 interface: Space answers as the default here.
     pub fn space_answers(mut self: Box<Self>) -> Box<Self> {
@@ -447,7 +516,22 @@ impl Screen for YesNo {
         // name, loses its middle: its end and the answer stay in view)
         let room = g.cols.saturating_sub(a.len() + b.len() + 5);
         let hi = wp.theme.bold;
-        let c = g.text(0, row, &crate::ui::short_path(&self.question, room), hi);
+        let q = crate::ui::short_path(&self.question, room);
+        let mut c = 0;
+        if let Some((a, b)) = self.under {
+            let mut both = crate::doc::AttrSet::default();
+            both.set(crate::doc::Attr::Bold, true);
+            both.set(crate::doc::Attr::Underline, true);
+            let name = wp.theme.for_attrs(both);
+            // (a shortened question may have lost its first word)
+            let a = if q.starts_with('…') { 0 } else { a };
+            let n = q.chars().count();
+            for (k, ch) in q.chars().enumerate() {
+                c = g.text(c, row, &ch.to_string(), if (a..n.saturating_sub(b)).contains(&k) { name } else { hi });
+            }
+        } else {
+            c = g.text(0, row, &q, hi);
+        }
         let c = g.text(c, row, " ", st);
         // (the letters that answer, as those of a menu)
         let c2 = g.text_mn(c, row, &format!("~{a}"), st, hi);
@@ -496,6 +580,8 @@ pub struct MenuLine {
     /// The 5.1 line: a key that takes an item though it is not shown (5.1
     /// without the Shell: 5 is DOS Command as well as 2).
     also: Option<(char, usize)>,
+    /// The 5.1 line: what stands on the line above the menu.
+    above: Option<String>,
     /// `prefix` holds a choice with its letter marked (`~`), not plain text.
     prefix_menu: bool,
 }
@@ -511,7 +597,7 @@ impl MenuLine {
         // 5.1 choice.
         // The rules: how many choices 5.1 has, the last one, and the first
         // one behind it (so that only that very menu is cut).
-        const LAST_OF_51: [(usize, &str, &str); 14] = [
+        const LAST_OF_51: [(usize, &str, &str); 13] = [
             (4, "~Calculate", "Floating Ce~ll"),        // Alt-F7, Math: 5 Floating Cell
             (5, "Print ~Color", "~Other"),              // Ctrl-F8: 6 Other
             (2, "~Appearance", "~Hidden Text"),         // Ctrl-F8 with Block: 3 Hidden Text
@@ -519,13 +605,12 @@ impl MenuLine {
             (6, "~Equation", "B~orders"),               // Alt-F9: 7 Borders
             (3, "~Rewrite", "~Page Mode"),              // Ctrl-F3: 4 Page Mode (the way back, Text Mode, stays)
             (6, "~*", "F~unctions"),                     // Table Edit, Math: 7 Functions, 8 Names, 9 Fill
-            (4, "~Full", "~Number Type"),               // Table Edit, Format: 5 Number Type and the cell options
-            (4, "~Full", "Number ~Type"),               // the same for a cell
+            (5, "~Lock", "~Number Type"),               // Table Edit, Format, Cell: 6 Number Type
+            (4, "# ~Digits", "~Number Type"),           // the same for a column: 5 Number Type, 6 Fixed Width, 7 Decimal Distance
             (6, "~More", "Field N~ames"),               // Shift-F9: 7 Field Names, 8 Data Table, 9 Display of Codes
             (2, "~Columns", "~Join with Next Table"),   // Table Edit, Size: 3 Join, 4 Split (whole tables)
             (7, "~Extra Thick", "~More..."),            // Table Edit, Lines: 8 More (every style, colours)
             (2, "O~ff", "Fill ~Style..."),              // Table Edit, Lines, Shade: 3 Fill Style
-            (4, "~Reset", "~Decimal Align"),            // Table Edit, Format, Cell, Attributes: 5 Decimal Align
         ];
         let mut items = items;
         if !crate::dlg::extras() {
@@ -549,6 +634,7 @@ impl MenuLine {
             start_in: None,
             word: None,
             also: None,
+            above: None,
             prefix_menu: false,
         })
     }
@@ -560,6 +646,11 @@ impl MenuLine {
     /// The 5.1 line: `w` stands before item `k`.
     pub fn word_before(mut self: Box<Self>, k: usize, w: &'static str) -> Box<Self> {
         self.word = Some((k, w));
+        self
+    }
+    /// The 5.1 line: `line` stands above the menu.
+    pub fn above(mut self: Box<Self>, line: Option<String>) -> Box<Self> {
+        self.above = line;
         self
     }
     /// The 5.1 line: `key` takes item `k` too.
@@ -1171,6 +1262,10 @@ impl Screen for MenuLine {
         let st = wp.theme.normal;
         let hi = wp.mnemonic_style();
         g.fill_row(row, 0, g.cols, ' ', st);
+        if let (Some(l), true) = (&self.above, row > 1) {
+            g.fill_row(row - 1, 0, g.cols, ' ', st);
+            g.text(0, row - 1, l, st);
+        }
         // (a prefix may hold a name, as LETTER~1.DOC: as it is; the one with a
         // choice in it, `R ~Run Merge; `, with its letters)
         let mut c = if self.prefix_menu { g.text_menu(0, row, &self.prefix, st, wp.theme.bold) } else { g.text(0, row, &self.prefix, wp.theme.bold) };

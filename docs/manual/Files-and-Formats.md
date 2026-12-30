@@ -10,6 +10,10 @@ File names can be as long as you like and may contain spaces, umlauts and accent
 
 Folders work the same way: *Documents*, *Desktop*, mapped network drives such as *S:*, and network paths such as `\\server\share\Translations` all work. A name without a folder is taken from the **current folder**, which you set with F5 (see below) or permanently in **Shift-F1**, **6** Location of Files, **7** Documents.
 
+### Pasting a path
+
+Wherever a file or directory name is typed (List Files F5, Save F10, Retrieve Shift-F10, macros, the directories of Location of Files, the file boxes of the 6.2 interface) **Ctrl-V** or **Shift-Ins** pastes the first line of the clipboard: copy a folder in the address bar of Windows Explorer, or a file with *Copy as path*, press **F5** and **Ctrl-V**, then **Enter**. The quotation marks *Copy as path* puts around the path are left out. What you paste takes the place of the name suggested; type on behind it, for example `\letter.docx` after a folder. A special character at such a prompt is made with **Ctrl-2** (Compose); in the text Ctrl-V stays Compose in the 5.1 interface. On macOS and Linux only text copied inside the program can be pasted.
+
 ## Saving: documents are Word files
 
 **F10** (Save) and **F7** (Exit) save your document as a **Word document (.docx)**. This has big advantages:
@@ -159,13 +163,13 @@ Move with the **arrow keys** and **Page Up/Down**; **End** goes to the last file
 | Key | Action |
 |---|---|
 | **1** or **R** Retrieve | Opens the highlighted document. (Double-click does the same.) |
-| **2** or **D** Delete (or the **Delete** key) | Deletes the file (or the marked files) after asking. |
+| **2** or **D** Delete (or the **Delete** key) | Deletes the file after asking. With marked files see below. |
 | **3** or **M** Move/Rename | Type a new name, or a folder to move it there. What you type replaces the name shown; press a cursor key first to change that name instead. A name without a folder is one in the folder listed. If there is a file of that name, you are asked `Replace <name>? No (Yes)`; **8** Copy asks the same, for each file. |
-| **4** or **P** Print | Prints the file without opening it. |
+| **4** or **P** Print | Prints the file without opening it. `Page(s): (All)` asks for the pages: **Enter** prints all, or type for example `2-4`. |
 | **5** or **S** Short/Long Display | Switches between a compact list in two columns and a detailed one. The choice is remembered: the next list, and the list after the next start, show the same (as in 5.1, where it is a setting). |
 | **6** or **L** Look | Shows the text of the file without opening it. **Enter** does the same. On a folder, Enter or 6 lists that folder. |
 | **7** or **O** Other Directory | Changes the current folder: type its name or path at `New directory =` and press **Enter**; the prompt `Dir` shows it with `*.*`, and **Enter** again lists it (Cancel goes back to the old list). If the folder is not there, the program asks `Create <folder>? No (Yes)`; **Y** makes it and shows it in the list, as in 5.1. |
-| **8** or **C** Copy | Copies the file (or the marked files) to another name or folder. |
+| **8** or **C** Copy | Copies the file to another name or folder. |
 | **9** or **F** Find | Type a word or phrase; only the files that contain it remain in the list. |
 | **N** Name Search | Type the start of a file name; the highlight jumps there. **F2** does the same. |
 | **Q** QuickList (or **F6**) | Your list of folders and files with names of your own. From WordPerfect 6. See [QuickFinder, QuickList and Templates](QuickFinder-QuickList-and-Templates). |
@@ -173,9 +177,11 @@ Move with the **arrow keys** and **Page Up/Down**; **End** goes to the last file
 | **T** Tree (or **F8**) | The directory tree, to list another folder. From WordPerfect 6. See below. |
 | **U** Sort/Setup (or **Shift-F1**) | The order of the list and what it shows. From WordPerfect 6. See below. |
 | **I** Print List (or **Shift-F7**) | Prints the list as it stands. From WordPerfect 6. See below. |
-| **\*** | Marks or unmarks the highlighted file (for Delete or Copy of several files). |
+| **\*** | Marks or unmarks the highlighted file (for Copy, Delete, Move or Print of several files). |
 | **Alt-F5** or **Home**, **\*** | Marks all files, or unmarks all if some are marked. |
 | **Esc**, **F7**, **Space**, **0** | Leaves the list. |
+
+**With files marked**, Copy, Delete, Move and Print first ask whether you mean them, as in 5.1: `Copy marked files? No (Yes)`. **Y** takes all marked files (Copy asks `Copy all marked files to:`, Move `Move marked files to:`, a folder; Delete asks once more, `Marked files will be deleted.  Continue?`); **N** takes only the file at the bar.
 
 In **Look** (5.1 interface; for the 6.2 interface see Look at Document in [The 6.2 Interface](The-6.2-Interface)), use the **Up/Down arrows** and **Page Up/Down** to read; **Home**, **Home**, **Up** / **Down** shows the start / the end, **Home**, **Up** / **Down** a screen up / down. The bottom line shows `Look: 1 Next Doc; 2 Prev Doc: 0`: **1** (or **N**) shows the next file of the list, **2** (or **P**) the previous one, without going back to the list in between, so you can leaf through a folder until you find the right document. Folders are passed over; at the last (first) file the key does nothing. Any other key returns to the list, with its cursor on the file you looked at last, ready for **1 Retrieve**.
 
@@ -325,6 +331,19 @@ Pictures in other formats (for graphics boxes) are listed in [Graphics](Graphics
 
 ## Opening documents of other programs: the details
 
+### Word documents (.docx)
+
+This is what happens to a document that Word or LibreOffice made, or that was saved there after you wrote it here:
+
+- **Indents** of a paragraph, its own or those of its style, become `[→Indent]` codes when they end at a tab stop (`[→Indent←]` when the right side is indented by the same amount). A first line that begins a half inch or more further left becomes `[←Mar Rel]`. Any other indent becomes `[L/R Mar]`, and the next paragraph gets its own margins back. A first line indent is `[First Ln Ind]`. Your own indents and margin changes come back as the codes they were: where the measures alone would not tell, a hidden bookmark (its name begins with `_bsw`) in front of the paragraph says so; Word lists it only with Hidden bookmarks switched on. List items keep the indents of the numbering.
+- **Line spacing**, whether of the paragraph, its style, a table style or the document, becomes `[Ln Spacing]`: Word's single, 1.5 lines and double are 1, 1.5 and 2. Lines of an exact height become `[Ln Height]`; "at least" does too when it is more than the text needs, and is written back as an exact height. The space after a paragraph becomes `[Para Spacing]`, a multiple of our line height that gives the same room (8 points stay 8 points); in table cells it has no effect. The space before a paragraph is not read.
+- **Sections** with another paper size, other margins, page numbers, headers or footers get the codes for them (`[Paper Sz/Typ]`, `[T/B Mar]`, `[L/R Mar]`, `[Pg Num]`, `[Header A]`, `[Footer A]`) where they begin; one that begins on an odd or even page gets `[Force:Odd]` or `[Force:Even]`.
+- **A header or footer of its own on the first page** stands at the top of that page; the one for the other pages stands behind the first paragraph and begins on the next page. If the section starts with an even page and has headers for odd and even pages, that page prints neither.
+
+The other way round, Word gets a new section where a page that begins with `[HPg]` has another header, footer or page number than the page before, or a `[Force]`, `[Suppress]`, `[Center Pg]` or `[Cntr Pgs]` code at its top. A header or footer code a few lines down the first page becomes a different first page. A header that changes on a page that the text itself runs on to, and margins at the top and bottom or a paper size that change inside the document, are kept for this program only: Word shows the first ones.
+
+**Dates** (`[Date:…]`) are date fields in Word: Word works them out again in the language of the document. That is the language of its first `[Lang]` code; without one it is English, or German if the dates of this program are set to German. The same holds for OpenDocument files. A date or time field of Word that names no format of its own is shown the German way when the file is German.
+
 ### WordPerfect 5.1 files
 
 A WordPerfect 4.2, 5.0 or 5.1 file comes in with all its codes. An overstrike comes in as its `[Ovrstk]` code, with the attribute codes inside it. Codes the program does not know are kept as they are and go back into the file unchanged when you save it as a 5.1 file again.
@@ -458,6 +477,8 @@ Which format suits whom, and what each keeps, is in [Formats at a glance](#forma
 Besides text, attributes, fonts, margins, tabs, headers, footers, notes and tables, these two formats keep, when saving and when opening:
 
 - **print colour** (Ctrl-F8, 5);
+- **headers and footers**, for every page or for odd and even pages, with the page number in them. There is one set for the whole document: a Header B on the same pages as Header A, headers that change in the text, page numbers that are set in the text, `[Force]`, `[Suppress]` and the centring of single pages are left out, and the status line names them after saving. A Word document keeps them;
+- **line spacing**: from an RTF file in lines (single, 1.5, double) for the text and its tables; line heights in points, and line spacing inside its headers and notes, are not read;
 - the **numbering of footnotes and endnotes**: numbers, letters or characters, the first number, and footnote numbers that start again on each page (RTF also footnotes right below the text). These settings hold for the whole document: the first `[Ftn Opt]` and `[End Opt]` code counts, and after opening they stand at the top;
 - **paragraph borders** with their grey fill, and the **page border** (in OpenDocument one border for the whole document, with its fill; in RTF without a fill);
 - **drop caps** (in OpenDocument always in the text, not in the margin);
@@ -499,7 +520,7 @@ Choice **8** writes a WordPerfect 5.1 document, the format of WordPerfect 5.1 fo
 
 **Not kept:**
 
-- from WordPerfect 6: watermarks, hidden text, paragraph, page and column borders and border options, drop caps, first line indent, paragraph spacing, end of centring, the character of a dot leader, subdivided pages, delayed codes, double-sided printing, binding width, Center Pages for every page (Center Page of one page is kept), suppress for watermarks, the distance between header or footer and text, page numbering in letters or capital roman numerals, increasing and decreasing the page number, secondary page, chapter and volume numbers, POSTNET bar codes, counter settings, box styles and the borders, fills, shadows, round corners, caption and content options and position offsets of single boxes, brightness, contrast and fill of pictures, merge commands 5.1 does not have;
+- from WordPerfect 6: watermarks, hidden text, paragraph, page and column borders and border options, drop caps, first line indent, paragraph spacing, end of centring, the character of a dot leader, subdivided pages, delayed codes, double-sided printing, binding width, number forms (Num Form), Center Pages for every page (Center Page of one page is kept), suppress for watermarks, the distance between header or footer and text, page numbering in letters or capital roman numerals, increasing and decreasing the page number, secondary page, chapter and volume numbers, POSTNET bar codes, counter settings, box styles and the borders, fills, shadows, round corners, caption and content options and position offsets of single boxes, brightness, contrast and fill of pictures, merge commands 5.1 does not have;
 - in tables: formulas and floating cells (the results stay), names of cells, locked and ignored cells, vertical alignment in cells, colours and styles of lines and fills, the default line, border and fill of a whole table, fixed column widths, margins of single rows;
 - hyperlinks and bookmarks (the text stays), spreadsheet links (the text stays), math definitions;
 - the redline method and the merge file kind (form, data file or data table). The status line names both among the things not kept.
@@ -539,10 +560,10 @@ The files were checked in WordPerfect 6.2 for DOS itself: every kind of code in 
 - **Text columns** start at the left margin in WordPerfect 6.
 - **Labels**: the paper size is kept, the labels are not.
 - **Fonts**: WordPerfect chooses the nearest font of its own printer. Without a printer selected, WordPerfect 6 for DOS ignores the paper size.
-- A date code is written with the format `Month Day, Year`; a cross-reference as the text it shows; a dot leader in front of flush right text is not kept; a hard hyphen is read back as an ordinary hyphen.
+- A date code keeps its format; a cross-reference as the text it shows; a dot leader in front of flush right text is not kept; a hard hyphen is read back as an ordinary hyphen.
 - A character that WordPerfect does not have is written as its base letter, or as `?`.
 
-**Not kept:** the password (the file is not protected), Mark Text codes (tables of contents, lists, index), math columns, outline mode, spreadsheet links (the text stays), formulas with a function WordPerfect 6 does not have under that name and the 5.1 operators `+ = *` for totals (the results stay), names of table cells, box options and new box numbers, the border and fill of a single box, the counter and position offsets of boxes, brightness, contrast and fill of pictures, round corners and spacing of borders, round corners and shadow of a table border, fill patterns, gradients and colours of a whole table, the spacing of graphics lines, the font of a drop cap, footnote and endnote options and endnote placement, border options, word and letter spacing, kerning, leading and justification limits, baseline placement, underlining of spaces and tabs, printer commands, binding width, print colour, block protect, merge commands that WordPerfect 6 does not have (some 5.1 commands such as `{CASE}` and `{MID}`), page breaks inside a table, table columns beyond the 64th.
+**Not kept:** the password (the file is not protected), Mark Text codes (tables of contents, lists, index), math columns, outline mode, spreadsheet links (the text stays), formulas with a function WordPerfect 6 does not have under that name and the 5.1 operators `+ = *` for totals (the results stay), names of table cells, box options and new box numbers, the border and fill of a single box, the counter and position offsets of boxes, brightness, contrast and fill of pictures, round corners and spacing of borders, round corners and shadow of a table border, fill patterns, gradients and colours of a whole table, the spacing of graphics lines, the font of a drop cap, number forms, footnote and endnote options and endnote placement, border options, word and letter spacing, kerning, leading and justification limits, baseline placement, underlining of spaces and tabs, printer commands, binding width, print colour, block protect, merge commands that WordPerfect 6 does not have (some 5.1 commands such as `{CASE}` and `{MID}`), page breaks inside a table, table columns beyond the 64th.
 
 After saving, the status line names what was not kept, as for a 5.1 file.
 

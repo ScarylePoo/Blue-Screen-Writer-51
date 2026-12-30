@@ -30,8 +30,7 @@ fn set_attrs51(wp: &mut Wp, scope: usize, from: Option<(usize, usize)>, f: impl 
 
 /// 5.1: Table Edit, 2 Format, 1 Cell or 2 Column, Attributes.
 pub(super) fn attributes51(scope: usize, from: Option<(usize, usize)>) -> Box<dyn Screen> {
-    // (behind the four of 5.1: the decimal alignment of the cell alone)
-    let items: &[&str] = if scope == 0 { &["~Size", "~Appearance", "~Normal", "~Reset", "~Decimal Align"] } else { &["~Size", "~Appearance", "~Normal"] };
+    let items: &[&str] = if scope == 0 { &["~Size", "~Appearance", "~Normal", "~Reset"] } else { &["~Size", "~Appearance", "~Normal"] };
     MenuLine::new(items, move |wp, k| match k {
         0 => Some(MenuLine::new(&[crate::dlg::by_ui("Su~prscpt", "Sup~rscpt"), crate::dlg::by_ui("Su~bscpt", "~Subscpt"), "~Fine", crate::dlg::by_ui("~Small", "S~mall"), "~Large", "~Vry Large", "~Ext Large"], move |wp, n| {
             set_attrs51(wp, scope, from, |b| with_attr(b, SIZES[n.min(6)]));
@@ -47,21 +46,161 @@ pub(super) fn attributes51(scope: usize, from: Option<(usize, usize)>) -> Box<dy
             set_attrs51(wp, scope, from, |_| 0);
             None
         }
-        3 => {
+        _ => {
             // the attributes of the column again
             cell_attrs(wp, from, |_| None);
             None
         }
-        _ => Some(on_off("Decimal Align", move |wp, on| pick_just(wp, 0, from, if on { 5 } else { 0 }))),
     })
-    .prefix("Attributes: ")
     .title62("Attributes")
+}
+
+/// 5.1: Table Edit, 2 Format: Cell, Column, Row Height, arranged as the
+/// real 5.1 has them (measured, round 2.0.14); what 6.x has besides comes
+/// behind its choices.
+pub(super) fn format51(from: Option<(usize, usize)>) -> Box<dyn Screen> {
+    MenuLine::new(&["~Cell", "Co~lumn", "~Row Height"], move |wp, k| match k {
+        0 => Some(cell51(wp, from)),
+        1 => Some(column51(wp, from)),
+        _ => Some(row_height51(from)),
+    })
+    .prefix("Format: ")
+}
+
+fn cell51(wp: &Wp, from: Option<(usize, usize)>) -> Box<dyn Screen> {
+    MenuLine::new(&["~Type", "~Attributes", "~Justify", "~Vertical Alignment", "~Lock", "~Number Type"], move |_wp, k| {
+        Some(match k {
+            // (a Text cell counts for nothing in the math of the table:
+            // what 6.x calls Ignore When Calculating)
+            0 => MenuLine::new(&["~Numeric", "~Text"], move |wp, k| {
+                change_cell_opt(wp, from, |o| o.ignore = k == 1);
+                None
+            })
+            .prefix("Cell Type: ")
+            .default_choice("1") as Box<dyn Screen>,
+            1 => attributes51(0, from),
+            2 => justify51(0, from),
+            3 => MenuLine::new(&["~Top", "~Bottom", "~Center"], move |wp, k| {
+                change_cell_opt(wp, from, |o| o.valign = [VAlign::Top, VAlign::Bottom, VAlign::Center][k.min(2)]);
+                None
+            })
+            .prefix("Vertical Alignment: ")
+            .default_choice("1"),
+            4 => on_off("Lock", move |wp, on| change_cell_opt(wp, from, |o| o.lock = on)),
+            _ => num_type_screen(NumScope::Cell, from),
+        })
+    })
+    .prefix("Cell: ")
+    .above(state51(wp))
+}
+
+fn column51(wp: &Wp, from: Option<(usize, usize)>) -> Box<dyn Screen> {
+    let width = |wp: &Wp| {
+        let e = wp.ed_ref();
+        let t = table_at(&e.doc.els, e.cursor)?;
+        let (_, c) = t.locate(e.cursor)?;
+        t.cols.get(c).copied()
+    };
+    let width = width(wp).unwrap_or(1200);
+    MenuLine::new(&["~Width", "~Attributes", "~Justify", "# ~Digits", "~Number Type", "Fi~xed Width", "Decimal Di~stance"], move |wp, k| {
+        let pos = cur_info(wp).map(|(n, _, c)| n.col(c).pos).unwrap_or_default();
+        Some(match k {
+            0 => Prompt::new("Column width:", &fmt_inches(width), move |wp, s| {
+                let w = parse_measure(&s?).filter(|w| *w > 0)?;
+                set_widths(wp, from, w);
+                None
+            }) as Box<dyn Screen>,
+            1 => attributes51(1, from),
+            2 => justify51(1, from),
+            3 => {
+                let cur = if let DecPos::Digits(n) = pos { n } else { 2 };
+                Prompt::new("Number of decimal places (0-15):", &cur.to_string(), move |wp, s| {
+                    let n: u8 = s?.trim().parse().ok()?;
+                    change_cols(wp, from, |x| x.pos = DecPos::Digits(n.min(15)));
+                    None
+                })
+            }
+            4 => num_type_screen(NumScope::Column, from),
+            5 => on_off("Fixed Width", move |wp, on| change_cols(wp, from, |x| x.fixed = on)),
+            _ => {
+                let cur = if let DecPos::Dist(d) = pos { d } else { 600 };
+                Prompt::new("Distance of the decimal point from the right edge of the cell:", &fmt_inches(cur), move |wp, s| {
+                    let d = parse_measure(&s?)?.clamp(0, 12000);
+                    change_cols(wp, from, |x| x.pos = DecPos::Dist(d));
+                    None
+                })
+            }
+        })
+    })
+    .prefix("Column: ")
+    .above(state51(wp))
+}
+
+/// Justify of a cell or a column; Reset: the cell as its column again.
+fn justify51(scope: usize, from: Option<(usize, usize)>) -> Box<dyn Screen> {
+    let items: &[&str] = &["~Left", "~Center", "~Right", "~Full", "~Decimal Align", "Re~set"];
+    MenuLine::new(&items[..6 - scope], move |wp, k| {
+        match k {
+            // (a justification ends the decimal alignment)
+            0..=3 if cur_dec(wp, scope) || from.is_some() => pick_just(wp, scope, from, k),
+            0..=3 => justify_cells(wp, scope, from, [Justify::Left, Justify::Center, Justify::Right, Justify::Full][k]),
+            4 => pick_just(wp, scope, from, 5),
+            _ => reset_just(wp, from),
+        }
+        None
+    })
+    .prefix("Justification: ")
+    .default_choice("1")
+}
+
+/// The cells with the justification of their columns again.
+fn reset_just(wp: &mut Wp, from: Option<(usize, usize)>) {
+    let Some((_, r, c)) = cur_info(wp) else { return };
+    let at = from.unwrap_or((r, c));
+    for cc in at.1.min(c)..=at.1.max(c) {
+        // (each column has one of its own)
+        let go = |wp: &mut Wp, r: usize, c: usize| {
+            TableEdit::with_table(wp, |e, t, _, _| goto_cell(e, &t, r, c));
+        };
+        go(wp, r, cc);
+        let j = TableEdit::with_table(wp, |e, t, _, _| Info::of(&e.doc.els, &t).col(cc).just.unwrap_or(e.format_state_at(t.def).just)).unwrap_or(Justify::Left);
+        justify_cells(wp, 0, Some((at.0, cc)), j);
+        cell_dec(wp, Some((at.0, cc)), None);
+        go(wp, r, c);
+    }
+}
+
+/// The line 5.1 shows above the menu while Format is open: how the cell
+/// and the column of the cursor are set.
+pub(super) fn state51(wp: &Wp) -> Option<String> {
+    let e = wp.ed_ref();
+    let t = table_at(&e.doc.els, e.cursor)?;
+    let (n, r, c) = cur_info(wp)?;
+    let just = |j: Justify, dec: bool| match j {
+        _ if dec => "Dec Algn",
+        Justify::Left => "Left",
+        Justify::Center => "Center",
+        Justify::Right => "Right",
+        Justify::Full | Justify::FullAll => "Full",
+    };
+    let attrs = |a: u32| if a == 0 { "Normal".to_string() } else { attr_names(a) };
+    let (a, b) = t.cell_range(&e.doc.els, r, c);
+    let cell = e.format_state_at(a + table_move::lead(&e.doc.els[a..b])).just;
+    let col = n.col(c);
+    let valign = match crate::math::cell_opt(&e.doc.els, &t, r, c).valign {
+        VAlign::Top => "Top",
+        VAlign::Center => "Center",
+        VAlign::Bottom => "Bottom",
+    };
+    let left = format!("Cell: {valign};{};{}", just(cell, n.dec(r, c).is_some()), attrs(n.attrs(r, c)));
+    let right = format!("Col: {};{};{}", fmt_inches(*t.cols.get(c)?), just(col.just.unwrap_or(e.format_state_at(t.def).just), col.dec), attrs(col.attrs));
+    Some(format!("{left:<44}{right}"))
 }
 
 /// 5.1: Table Edit, 2 Format, 3 Row Height.
 pub(super) fn row_height51(from: Option<(usize, usize)>) -> Box<dyn Screen> {
     let cur = |wp: &Wp| cur_info(wp).map(|(n, r, _)| n.row(r)).unwrap_or_default();
-    MenuLine::new(&["Single ~Fixed", crate::dlg::by_ui("Single Au~to", "Single ~Auto"), "Multi-line Fi~xed", crate::dlg::by_ui("Multi-line ~Auto", "Multi-line A~uto")], move |wp, k| {
+    MenuLine::new(&["~Fixed", "Au~to", "Fi~xed", "~Auto"], move |wp, k| {
         let single = k < 2;
         if k % 2 == 1 {
             change_rows(wp, from, |x| (x.single, x.height) = (single, None));
@@ -81,8 +220,9 @@ pub(super) fn row_height51(from: Option<(usize, usize)>) -> Box<dyn Screen> {
             None
         }) as Box<dyn Screen>)
     })
-    .prefix("Row: ")
-    .title62("Row Height")
+    .prefix("Row Height -- Single line: ")
+    .word_before(2, "Multi-line:")
+    .default_choice("4")
 }
 
 /// The height of the cursor's row as laid out (`Layout::row_height`).
@@ -94,29 +234,6 @@ fn laid_out_height(wp: &Wp) -> Option<i32> {
     let ti = e.doc.els[..t.def.min(e.doc.els.len())].iter().filter(|el| matches!(el, El::Code(Code::TblDef { .. }))).count();
     e.layout.tables.get(ti).filter(|g| g.x.len() == t.cols.len() + 1)?;
     e.layout.row_height(ti, r)
-}
-
-/// 5.1: Table Edit, 2 Format, 2 Column, Decimal Position.
-pub(super) fn dec_pos51(from: Option<(usize, usize)>) -> Box<dyn Screen> {
-    MenuLine::new(&["~Digits", "Di~stance from the Right Edge"], move |wp, k| {
-        let pos = cur_info(wp).map(|(n, _, c)| n.col(c).pos).unwrap_or_default();
-        if k == 0 {
-            let cur = if let DecPos::Digits(n) = pos { n } else { 2 };
-            return Some(Prompt::new("Digits after the decimal point:", &cur.to_string(), move |wp, s| {
-                let n: u8 = s?.trim().parse().ok()?;
-                change_cols(wp, from, |x| x.pos = DecPos::Digits(n.min(15)));
-                None
-            }) as Box<dyn Screen>);
-        }
-        let cur = if let DecPos::Dist(d) = pos { d } else { 600 };
-        Some(Prompt::new("Distance from the right edge of the cell:", &fmt_inches(cur), move |wp, s| {
-            let d = parse_measure(&s?)?.clamp(0, 12000);
-            change_cols(wp, from, |x| x.pos = DecPos::Dist(d));
-            None
-        }) as Box<dyn Screen>)
-    })
-    .prefix("Decimal Position: ")
-    .title62("Decimal Align Position")
 }
 
 /// On / Off for a setting of the cells or the column.

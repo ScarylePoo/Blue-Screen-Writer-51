@@ -808,7 +808,7 @@ fn summary_lines(s: &crate::doc::Summary, ty: &str) -> Vec<String> {
 }
 
 /// What Look shows of a file: its text, and the summary or the picture.
-pub(super) fn look_load(p: &Path) -> (String, LookMore) {
+pub(crate) fn look_load(p: &Path) -> (String, LookMore) {
     let mut more = LookMore { path: p.to_path_buf(), ..Default::default() };
     if let Some(pic) = picture(p) {
         more.pic = Some(pic);

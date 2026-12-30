@@ -1158,6 +1158,8 @@ fn x8_battery_of_blocks_through_tables() {
 /// `x8r210_block209.txt`; where 2.0.9 stopped, nothing stops now.
 #[test]
 fn x8_block_with_undo_redo_and_deletes_as_2_0_9() {
+    // (ten lines have the cursor of 2.0.14: Bold on a block made backward
+    // leaves it at the start of the block, measured on 5.1 and 6.2)
     let data = include_str!("x8r210_block209.txt");
     let (mut same, mut stops, mut diff) = (0, 0, vec![]);
     for line in data.lines().filter(|l| !l.trim().is_empty()) {

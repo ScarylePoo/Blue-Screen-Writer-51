@@ -42,7 +42,22 @@ fn is_end_def(e: &El) -> bool {
 }
 
 /// Printed page number of every element (honouring `[Pg Num:n]`).
+#[allow(dead_code)] // tests
 pub fn printed_pages(doc: &Document, lay: &Layout) -> Vec<i64> {
+    pages_of(doc, lay).into_iter().map(|p| p.1 % ROMAN).collect()
+}
+
+/// A page number in roman numerals (`[Pg Num:iv]`) is kept as the number
+/// and this: it shows as `iv`, and it never makes a row with others.
+const ROMAN: i64 = 1 << 40;
+
+/// A page number as it prints: `4`, `iv`.
+fn page_text(x: i64) -> String {
+    if x >= ROMAN { crate::fmt::roman((x - ROMAN).clamp(0, u32::MAX as i64) as u32) } else { x.to_string() }
+}
+
+/// The page number of every element as `page_text` shows it.
+fn shown_pages(doc: &Document, lay: &Layout) -> Vec<i64> {
     pages_of(doc, lay).into_iter().map(|p| p.1).collect()
 }
 
@@ -53,12 +68,15 @@ fn pages_of(doc: &Document, lay: &Layout) -> Vec<PageNo> {
     let n = doc.els.len();
     let mut out = vec![(1i64, 1i64); n + 1];
     let mut off: i64 = 0;
+    let mut roman = false;
     for line in &lay.lines {
         for k in line.start..line.end.min(n) {
-            if let El::Code(Code::PageNumber(p)) = &doc.els[k] {
-                off = *p as i64 - line.page as i64;
+            match &doc.els[k] {
+                El::Code(Code::PageNumber(p)) => (off, roman) = (*p as i64 - line.page as i64, false),
+                El::Code(Code::Fmt(crate::fmt::Fmt::PgNumRoman(p))) => (off, roman) = (*p as i64 - line.page as i64, true),
+                _ => {}
             }
-            out[k] = (line.page as i64, line.page as i64 + off);
+            out[k] = (line.page as i64, line.page as i64 + off + if roman { ROMAN } else { 0 });
         }
     }
     if n > 0 {
@@ -88,19 +106,20 @@ fn text_els(s: &str) -> Vec<El> {
 /// The page numbers of an entry: three pages or more in a row as `1-3`,
 /// the others one by one (`1, 2`), as in 5.1.  They stand in the order of
 /// the document; only pages that follow each other in it make a row (5.1,
-/// measured, with the numbers starting again: `2, 3, 1, 3, 4`).
+/// measured, with the numbers starting again: `2, 3, 1, 3, 4`).  Roman
+/// numbers are never joined (5.1, measured: `1000-1002, iv, v, vi`).
 fn pages_str(p: &BTreeSet<PageNo>) -> String {
     let mut runs: Vec<(i64, i64)> = vec![];
     let mut before = None;
     for &(at, x) in p {
         match runs.last_mut() {
-            Some(r) if before == Some((at - 1, x - 1)) => r.1 = x,
+            Some(r) if x < ROMAN && before == Some((at - 1, x - 1)) => r.1 = x,
             _ => runs.push((x, x)),
         }
         before = Some((at, x));
     }
     let one = |&(a, b): &(i64, i64)| match b - a {
-        0 => a.to_string(),
+        0 => page_text(a),
         1 => format!("{a}, {b}"),
         _ => format!("{a}-{b}"),
     };
@@ -113,7 +132,9 @@ fn pages_str(p: &BTreeSet<PageNo>) -> String {
 // codes that count are characters of their own in it, from the block
 // U+FDD0..U+FDEF that is never text.
 
-const FULL_CODES: [Code; 4] = [Code::Indent, Code::DblIndent, Code::Center, Code::FlushRight];
+// (the margin release makes the hanging indent of an entry: an indent,
+// then back to the margin for the first line)
+const FULL_CODES: [Code; 5] = [Code::Indent, Code::DblIndent, Code::Center, Code::FlushRight, Code::MarRel];
 const FULL_ATTRS: [Attr; 8] = [Attr::Bold, Attr::Underline, Attr::DblUnderline, Attr::Italic, Attr::SmallCaps, Attr::Superscript, Attr::Subscript, Attr::Shadow];
 const FULL_CODE: u32 = 0xFDD0;
 const FULL_ON: u32 = 0xFDD8;
@@ -182,28 +203,31 @@ pub fn full_plain(s: &str) -> String {
         .collect()
 }
 
-/// The page-number part after an entry, by style (0..4).
-fn page_part(style: u8, pages: &str) -> Vec<El> {
+/// The page-number part after an entry, by style (0..4), as 5.1 writes it
+/// (measured): two spaces and the number; a space and the number in
+/// parentheses; `[Flsh Rgt]` and the number; `[Flsh Rgt]` with dot leader,
+/// in a table of contents and a list (`gap`) two spaces before the number,
+/// which end the dots.
+fn page_part(style: u8, pages: &str, gap: bool) -> Vec<El> {
     if pages.is_empty() {
         return vec![];
     }
     let mut out = vec![];
     match style {
         0 => {}
-        1 => {
-            out.push(El::Ch(' '));
-            out.extend(text_els(pages));
-        }
-        2 => {
-            out.extend(text_els(&format!(" ({pages})")));
-        }
+        1 => out.extend(text_els(&format!("  {pages}"))),
+        2 => out.extend(text_els(&format!(" ({pages})"))),
         3 => {
             out.push(El::Code(Code::FlushRight));
             out.extend(text_els(pages));
         }
         _ => {
+            // (a table of contents and a list: the number stands at the
+            // right in three columns, `  1`, ` 10`, `100`, `1000`, ` iv`,
+            // measured; an index and a table of authorities, and flush
+            // right without the dots, have the number alone)
             out.push(El::Code(Code::FlushRightDot));
-            out.extend(text_els(pages));
+            out.extend(text_els(&if gap { format!("{pages:>3}") } else { pages.to_string() }));
         }
     }
     out
@@ -225,15 +249,22 @@ struct Collected {
     toa_short: BTreeMap<String, String>,
     /// target name → element index (a note index if the target is inside a note)
     targets: HashMap<String, usize>,
+    /// the targets that stand inside a note
+    in_note: std::collections::HashSet<String>,
 }
 
-fn find_targets(els: &[El], at: Option<usize>, out: &mut HashMap<String, usize>) {
+fn find_targets(els: &[El], at: Option<usize>, out: &mut HashMap<String, usize>, in_note: &mut std::collections::HashSet<String>) {
     for (i, e) in els.iter().enumerate() {
         match e {
             El::Code(Code::Mark(Mark::Target { name })) => {
-                out.entry(name.clone()).or_insert(at.unwrap_or(i));
+                if !out.contains_key(name) {
+                    out.insert(name.clone(), at.unwrap_or(i));
+                    if at.is_some() {
+                        in_note.insert(name.clone());
+                    }
+                }
             }
-            El::Code(Code::Note { els: nels, .. }) if at.is_none() => find_targets(nels, Some(i), out),
+            El::Code(Code::Note { els: nels, .. }) if at.is_none() => find_targets(nels, Some(i), out, in_note),
             _ => {}
         }
     }
@@ -253,7 +284,12 @@ fn collect_marks(els: &[El], page: &dyn Fn(usize) -> Option<PageNo>, c: &mut Col
             Mark::Begin { list, n: lv } => {
                 let end = (i + 1..n).find(|&j| matches!(&els[j], El::Code(Code::Mark(Mark::End { list: l2, n: n2 })) if l2 == list && n2 == lv));
                 let Some(j) = end else { continue };
-                let text = plain_of(&els[i + 1..j]);
+                // (a blank at the end of what was marked stays, as in 5.1,
+                // measured: the dots or the number begin one column on)
+                let mut text = plain_of(&els[i + 1..j]);
+                if !text.is_empty() && matches!(els[j - 1], El::Ch(' ')) {
+                    text.push(' ');
+                }
                 if *list {
                     c.lists.entry(*lv).or_default().push((text, pg.1));
                 } else {
@@ -281,7 +317,7 @@ fn collect(doc: &Document, pages: &[PageNo], in_region: &[bool], conc: &[String]
     let els = &doc.els;
     let mut c = Collected::default();
     collect_marks(els, &|i| (!in_region[i]).then(|| pages[i]), &mut c);
-    find_targets(els, None, &mut c.targets);
+    find_targets(els, None, &mut c.targets, &mut c.in_note);
     // concordance phrases: every occurrence in the text is an index entry
     if !conc.is_empty() {
         let mut chars: Vec<(char, usize)> = vec![];
@@ -318,7 +354,16 @@ fn collect(doc: &Document, pages: &[PageNo], in_region: &[bool], conc: &[String]
     c
 }
 
-fn toc_els(levels: u8, wrap_last: bool, styles: &[u8; 5], entries: &[(u8, String, i64)]) -> Vec<El> {
+/// The entries of a table of contents (or of a list: one level), with the
+/// codes 5.1 generates (measured): an entry of level L is
+/// `[→Indent←]`, L-1 times `[→Indent]`, `[←Mar Rel]`, its text and the
+/// page part: the first line stands at its level, the lines after it one
+/// tab stop further in, and none comes nearer to the right margin than
+/// one tab stop, which leaves the page numbers a column of their own.
+/// The last level in wrapped format is one paragraph for the entries that
+/// follow each other, `[→Indent←]` alone in front.  A table of contents
+/// has an empty line before every entry of the first level.
+fn toc_els(levels: u8, wrap_last: bool, styles: &[u8; 5], entries: &[(u8, String, i64)], list: bool) -> Vec<El> {
     let mut out = vec![];
     let mut k = 0;
     while k < entries.len() {
@@ -328,31 +373,49 @@ fn toc_els(levels: u8, wrap_last: bool, styles: &[u8; 5], entries: &[(u8, String
             continue;
         }
         let style = styles[(*lv as usize - 1).min(4)];
-        for _ in 1..*lv {
-            out.push(El::Code(Code::Indent));
+        if *lv == 1 && !list {
+            out.push(El::Code(Code::HRt));
         }
+        out.push(El::Code(Code::DblIndent));
         if wrap_last && levels > 1 && *lv == levels {
+            for _ in 2..*lv {
+                out.push(El::Code(Code::Indent));
+            }
             let mut first = true;
             while k < entries.len() && entries[k].0 == levels {
                 if !first {
                     out.extend(text_els("; "));
                 }
                 out.extend(text_els(&entries[k].1));
-                out.extend(page_part(style.min(2), &entries[k].2.to_string()));
+                out.extend(page_part(style.min(2), &page_text(entries[k].2), true));
                 first = false;
                 k += 1;
             }
             out.push(El::Code(Code::HRt));
             continue;
         }
+        for _ in 1..*lv {
+            out.push(El::Code(Code::Indent));
+        }
+        out.push(El::Code(Code::MarRel));
         out.extend(text_els(text));
-        out.extend(page_part(style, &pg.to_string()));
+        out.extend(page_part(style, &page_text(*pg), true));
         out.push(El::Code(Code::HRt));
         k += 1;
     }
     out
 }
 
+/// The page numbers of an index entry in parentheses: 5.1 puts every
+/// number or range in its own (`(1), (2), (4-6)`, measured).
+fn pages_in_parens(pages: &str) -> String {
+    pages.split(", ").map(|p| format!("({p})")).collect::<Vec<_>>().join(", ")
+}
+
+/// The entries of an index with the codes 5.1 generates (measured): a
+/// heading is `[→Indent][→Indent←][←Mar Rel][←Mar Rel]` and its text, at
+/// the margin, a subheading the same with one `[←Mar Rel]`, at the first
+/// tab stop; the lines either runs over to stand at the second.
 fn index_els(style: u8, entries: &[(String, String, PageNo)]) -> Vec<El> {
     // heading (lower) → (shown heading, pages, sub (lower) → (shown, pages))
     type Subs = BTreeMap<String, (String, BTreeSet<PageNo>)>;
@@ -361,22 +424,31 @@ fn index_els(style: u8, entries: &[(String, String, PageNo)]) -> Vec<El> {
         if head.trim().is_empty() {
             continue;
         }
-        let e = h.entry(head.trim().to_lowercase()).or_insert_with(|| (head.trim().to_string(), BTreeSet::new(), BTreeMap::new()));
+        let e = h.entry(head.trim().to_lowercase()).or_insert_with(|| (head.trim_start().to_string(), BTreeSet::new(), BTreeMap::new()));
         if sub.trim().is_empty() {
             e.1.insert(*pg);
         } else {
             e.2.entry(sub.trim().to_lowercase()).or_insert_with(|| (sub.trim().to_string(), BTreeSet::new())).1.insert(*pg);
         }
     }
+    let part = |p: &BTreeSet<PageNo>| {
+        let s = pages_str(p);
+        if style == 2 {
+            text_els(&format!(" {}", pages_in_parens(&s))).into_iter().filter(|_| !s.is_empty()).collect()
+        } else {
+            page_part(style, &s, false)
+        }
+    };
     let mut out = vec![];
     for (_, (shown, pages, subs)) in h {
+        out.extend([El::Code(Code::Indent), El::Code(Code::DblIndent), El::Code(Code::MarRel), El::Code(Code::MarRel)]);
         out.extend(text_els(&shown));
-        out.extend(page_part(style, &pages_str(&pages)));
+        out.extend(part(&pages));
         out.push(El::Code(Code::HRt));
         for (_, (s, p)) in subs {
-            out.push(El::Code(Code::Indent));
+            out.extend([El::Code(Code::Indent), El::Code(Code::DblIndent), El::Code(Code::MarRel)]);
             out.extend(text_els(&s));
-            out.extend(page_part(style, &pages_str(&p)));
+            out.extend(part(&p));
             out.push(El::Code(Code::HRt));
         }
     }
@@ -407,7 +479,7 @@ fn toa_els(section: u8, (dots, underline, blank): (bool, bool, bool), first: boo
             text.retain(|e| !matches!(e, El::Code(Code::AttrOn(Attr::Underline | Attr::DblUnderline) | Code::AttrOff(Attr::Underline | Attr::DblUnderline))));
         }
         out.extend(text);
-        out.extend(page_part(if dots { 4 } else { 3 }, &pages_str(&pages)));
+        out.extend(page_part(if dots { 4 } else { 3 }, &pages_str(&pages), false));
         out.push(El::Code(Code::HRt));
         if blank {
             out.push(El::Code(Code::HRt));
@@ -416,38 +488,70 @@ fn toa_els(section: u8, (dots, underline, blank): (bool, bool, bool), first: boo
     out
 }
 
-fn ref_value(doc: &Document, lay: &Layout, pages: &[i64], c: &Collected, name: &str, kind: u8) -> Option<String> {
+/// What a reference to a paragraph number shows, as 5.1 writes it
+/// (measured with the four definitions of its screen): the numbers of the
+/// levels down to the paragraph's own, each as its level shows it, one
+/// behind the other, without the full stop at the end (`I.A.1` for the
+/// third level of an outline, `1.a.i.(1)(a)` for the fifth of Paragraph,
+/// `1.1.1` of Legal, the bullets in a row).
+fn par_ref_text(num: &crate::styles::Numberer, level: u8) -> String {
+    let c = num.counters();
+    let mut s: String = (0..level.clamp(1, 8) as usize).filter_map(|k| num.def.levels.get(k).map(|l| crate::styles::level_own(l, k + 1, c[k].max(1)))).collect();
+    if s.ends_with('.') {
+        s.pop();
+    }
+    s
+}
+
+/// What the references of a document are tied to, found once for a pass.
+struct RefSources {
+    /// (element, text) of every paragraph number, in order
+    pars: Vec<(usize, String)>,
+    /// per kind of box: (element, the number in its caption style)
+    boxes: [Vec<(usize, String)>; 5],
+}
+
+impl RefSources {
+    fn of(doc: &Document) -> RefSources {
+        let pars = crate::styles::par_numbers(doc).into_iter().map(|(at, lvl, num)| (at, par_ref_text(&num, lvl))).collect();
+        let boxes = crate::gfx::BoxKind::ALL.map(|kind| {
+            crate::gfx::boxes_of(doc, kind)
+                .into_iter()
+                .map(|(at, num)| (at, plain_of(&crate::gfx::style_els(&crate::gfx::opts_before(&doc.els, at, kind).cap_style, &num))))
+                .collect()
+        });
+        RefSources { pars, boxes }
+    }
+}
+
+/// The last of `list` at or before the element `t`.
+fn last_before(list: &[(usize, String)], t: usize) -> Option<String> {
+    let k = list.partition_point(|(at, _)| *at <= t);
+    k.checked_sub(1).map(|k| list[k].1.clone())
+}
+
+/// What a reference shows.  As in 5.1 (measured, round 2.0.14): a number
+/// of a paragraph, a note or a box is that of the last one at or before
+/// the target; with none before it, the reference stays `?`.
+fn ref_value(doc: &Document, lay: &Layout, pages: &[i64], c: &Collected, src: &RefSources, name: &str, kind: u8) -> Option<String> {
     let t = *c.targets.get(name)?;
     let els = &doc.els;
     match kind {
-        0 => Some(pages[t].to_string()),
+        0 => Some(page_text(pages[t])),
         // (6.x) the secondary page, chapter or volume number at the target
         9..=11 => {
             let page_of = |k: usize| lay.lines[lay.line_of(k)].page;
             Some(crate::fmt::NumState::at(doc, t, page_of).text(kind - 8, page_of(t)))
         }
-        1 => {
-            let n = els[..t].iter().filter(|e| matches!(e, El::Code(Code::Unknown { name, .. }) if name.starts_with("Par Num"))).count();
-            (n > 0).then(|| n.to_string())
-        }
+        // (a target in a note has no paragraph number: 5.1 leaves `?`)
+        1 if c.in_note.contains(name) => None,
+        1 => last_before(&src.pars, t),
         2 | 3 => {
             let nk = if kind == 2 { NoteKind::Foot } else { NoteKind::End };
-            let best = els
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| matches!(e, El::Code(Code::Note { kind: k, .. }) if *k == nk))
-                .min_by_key(|(i, _)| (*i as isize - t as isize).unsigned_abs())
-                .map(|(i, _)| i)?;
+            let best = els[..=t.min(els.len().saturating_sub(1))].iter().rposition(|e| matches!(e, El::Code(Code::Note { kind: k, .. }) if *k == nk))?;
             lay.note_nums.get(&best).map(|n| n.to_string())
         }
-        _ => {
-            let prefix = ["Figure", "Tbl Box", "Text Box", "Usr Box", "Equation"][(kind as usize - 4).min(4)];
-            let n = els[..=t.min(els.len().saturating_sub(1))]
-                .iter()
-                .filter(|e| matches!(e, El::Code(Code::Unknown { name, .. }) if name.starts_with(prefix)))
-                .count();
-            (n > 0).then(|| n.to_string())
-        }
+        _ => last_before(&src.boxes[(kind as usize - 4).min(4)], t),
     }
 }
 
@@ -455,7 +559,7 @@ fn ref_value(doc: &Document, lay: &Layout, pages: &[i64], c: &Collected, name: &
 fn generate_once(doc: &Document, lay: &Layout, conc: &HashMap<String, Vec<String>>, stats: &mut GenStats) -> Vec<El> {
     let els = &doc.els;
     let n = els.len();
-    let pages = printed_pages(doc, lay);
+    let pages = shown_pages(doc, lay);
     let mut regions: Vec<(usize, Option<usize>)> = vec![];
     let mut in_region = vec![false; n];
     for i in 0..n {
@@ -489,6 +593,8 @@ fn generate_once(doc: &Document, lay: &Layout, conc: &HashMap<String, Vec<String
         .collect();
     let c = collect(doc, &pages_of(doc, lay), &in_region, &phrases);
     *stats = GenStats { passes: stats.passes, ..Default::default() };
+    let has_refs = els.iter().any(|e| matches!(e, El::Code(Code::Mark(Mark::Ref { kind: 1 | 4..=8, .. }))));
+    let src = if has_refs { RefSources::of(doc) } else { RefSources { pars: vec![], boxes: Default::default() } };
     let mut out = Vec::with_capacity(n + 64);
     let mut i = 0;
     let mut ri = 0;
@@ -498,10 +604,10 @@ fn generate_once(doc: &Document, lay: &Layout, conc: &HashMap<String, Vec<String
             stats.regions += 1;
             out.push(els[d].clone());
             let generated = match &els[d] {
-                El::Code(Code::Mark(Mark::DefToc { levels, wrap_last, styles })) => toc_els(*levels, *wrap_last, styles, &c.toc),
+                El::Code(Code::Mark(Mark::DefToc { levels, wrap_last, styles })) => toc_els(*levels, *wrap_last, styles, &c.toc, false),
                 El::Code(Code::Mark(Mark::DefList { n: ln, style })) => {
                     let entries: Vec<(u8, String, i64)> = c.lists.get(ln).map(|v| v.iter().map(|(t, p)| (1, t.clone(), *p)).collect()).unwrap_or_default();
-                    toc_els(1, false, &[*style; 5], &entries)
+                    toc_els(1, false, &[*style; 5], &entries, true)
                 }
                 El::Code(Code::Mark(Mark::DefIndex { style, .. })) => index_els(*style, &c.index),
                 El::Code(Code::Mark(Mark::DefToA { section, dots, underline, blank })) => {
@@ -523,7 +629,7 @@ fn generate_once(doc: &Document, lay: &Layout, conc: &HashMap<String, Vec<String
         match &els[i] {
             El::Code(Code::Mark(Mark::Ref { name, kind, text })) if !in_region[i] => {
                 stats.refs += 1;
-                let v = ref_value(doc, lay, &pages, &c, name, *kind);
+                let v = ref_value(doc, lay, &pages, &c, &src, name, *kind);
                 if v.is_none() && !stats.unresolved.contains(name) {
                     stats.unresolved.push(name.clone());
                 }
@@ -1371,13 +1477,14 @@ impl Screen for MoveToTarget {
 pub(crate) fn generate_refs_only(wp: &mut Wp) {
     let e = wp.ed();
     e.relayout();
-    let pages = printed_pages(&e.doc, &e.layout);
+    let pages = shown_pages(&e.doc, &e.layout);
     let n = e.doc.els.len();
     let c = collect(&e.doc, &pages_of(&e.doc, &e.layout), &vec![false; n], &[]);
     let mut vals = vec![];
+    let src = RefSources::of(&e.doc);
     for (i, el) in e.doc.els.iter().enumerate() {
         if let El::Code(Code::Mark(Mark::Ref { name, kind, .. })) = el {
-            vals.push((i, ref_value(&e.doc, &e.layout, &pages, &c, name, *kind).unwrap_or_else(|| "?".into())));
+            vals.push((i, ref_value(&e.doc, &e.layout, &pages, &c, &src, name, *kind).unwrap_or_else(|| "?".into())));
         }
     }
     for (i, v) in vals {
@@ -1433,8 +1540,7 @@ pub(crate) fn generate_pick(wp: &mut Wp, k: usize) -> Next {
                 }), "document").title("Compare Documents").label62("Document on Disk:") as Box<dyn Screen>)
             }
             2 => {
-                run_expand(wp);
-                None
+                run_expand(wp)
             }
             3 => Some(YesNo::new("Save Subdocs?", true, |wp, y| {
                 run_condense(wp, y);
@@ -1454,40 +1560,82 @@ fn load_sub(wp: &Wp, name: &str) -> Option<Document> {
     crate::fileio::load(&path_for(wp, name)).ok()
 }
 
-fn run_expand(wp: &mut Wp) {
+fn run_expand(wp: &mut Wp) -> Next {
     let els = wp.ed_ref().doc.els.clone();
-    let names: Vec<String> = els
+    expand_from(wp, els, 0)
+}
+
+/// 3 Expand Master Document on `els` (the document's text, the codes up to
+/// `from` looked at): the next subdocument that cannot be read is asked
+/// about, as 5.1 does (measured): `Subdoc not found (Press Enter to skip):`
+/// with its name; Enter leaves it out, another name takes the place of the
+/// first in the document, Cancel leaves out this one and all behind it.
+fn expand_from(wp: &mut Wp, mut els: Vec<El>, from: usize) -> Next {
+    let missing = (from..els.len()).find_map(|k| match &els[k] {
+        El::Code(Code::Mark(Mark::Subdoc(f))) if load_sub(wp, f).is_none() => Some((k, f.clone())),
+        _ => None,
+    });
+    let Some((k, name)) = missing else {
+        expand_until(wp, els, usize::MAX);
+        return None;
+    };
+    let was = name.clone();
+    Some(Prompt::for_file("Subdoc not found (Press Enter to skip):", &name, move |wp, s| {
+        let Some(s) = s else {
+            expand_until(wp, els, k);
+            return None;
+        };
+        let s = s.trim();
+        if s.is_empty() || s == was {
+            return expand_from(wp, els, k + 1);
+        }
+        els[k] = El::Code(Code::Mark(Mark::Subdoc(s.to_string())));
+        // (a name that is not there either is asked about again)
+        expand_from(wp, els, k)
+    }))
+}
+
+/// Expand the subdocuments of `els` in front of element `stop` that can be
+/// read: the document's text, in one step for Undo.
+fn expand_until(wp: &mut Wp, els: Vec<El>, stop: usize) {
+    let mut loaded: HashMap<String, Document> = els
         .iter()
+        .take(stop)
         .filter_map(|e| match e {
-            El::Code(Code::Mark(Mark::Subdoc(f))) => Some(f.clone()),
+            El::Code(Code::Mark(Mark::Subdoc(f))) => load_sub(wp, f).map(|d| (f.clone(), d)),
             _ => None,
         })
         .collect();
-    let mut loaded: HashMap<String, Document> = names.iter().filter_map(|n| load_sub(wp, n).map(|d| (n.clone(), d))).collect();
     for d in loaded.values_mut() {
         adopt_sub(wp, d);
     }
-    let (out, n, errs) = expand_master(&els, &|f| loaded.get(f).cloned());
+    let stop = stop.min(els.len());
+    let (mut out, n, errs) = expand_master(&els[..stop], &|f| loaded.get(f).cloned());
+    out.extend_from_slice(&els[stop..]);
     let e = wp.ed();
-    e.doc.els = out;
-    e.modified = true;
-    e.relayout();
-    wp.after_edit();
-    if errs.is_empty() {
-        wp.flash(&format!("{n} subdocument(s) expanded"));
-    } else {
-        wp.flash(&format!("ERROR: Subdocument not found: {}", errs.join(", ")));
+    if n > 0 || out != e.doc.els {
+        e.set_els(out);
+        e.modified = true;
+        wp.after_edit();
     }
+    let left = if errs.is_empty() { String::new() } else { format!("; not found: {}", errs.join(", ")) };
+    wp.flash(&format!("{n} subdocument(s) expanded{left}"));
 }
 
 /// The text `sub` of an expanded subdocument goes back into its file `p`.
 pub(crate) fn save_sub(wp: &Wp, p: &std::path::Path, sub: &[El]) -> std::io::Result<()> {
     // keep the subdocument's own page setup when it exists
-    let mut d = crate::fileio::load(p).unwrap_or_else(|_| {
-        let mut d = Document::new();
-        d.init = wp.ed_ref().doc.init.clone();
-        d
-    });
+    let mut d = match crate::fileio::load(p) {
+        Ok(d) => d,
+        // (a file that is there but cannot be read, one with a password
+        // say, is never written over)
+        Err(e) if std::fs::symlink_metadata(p).is_ok() => return Err(std::io::Error::other(format!("the file cannot be read and is left as it is ({e})"))),
+        Err(_) => {
+            let mut d = Document::new();
+            d.init = wp.ed_ref().doc.init.clone();
+            d
+        }
+    };
     sub_back(&wp.ed_ref().doc, &mut d, sub.to_vec());
     crate::fileio::save(p, &d)
 }
@@ -1524,6 +1672,9 @@ pub fn run_generate(wp: &mut Wp) {
     };
     let e = wp.ed();
     let cursor = e.cursor;
+    // (Generate is an undo step of its own: without this, Undo took the
+    // typing before it back with it)
+    e.snapshot();
     let mut doc = std::mem::take(&mut e.doc);
     let stats = {
         let m = e.metrics();
@@ -1531,7 +1682,7 @@ pub fn run_generate(wp: &mut Wp) {
     };
     e.doc = doc;
     e.cursor = cursor.min(e.doc.els.len());
-    e.modified = true;
+    e.dirty();
     e.relayout();
     wp.after_edit();
     if stats.unresolved.is_empty() {
@@ -1587,7 +1738,10 @@ mod tests {
         let end = d.els.iter().position(is_end_def).expect("End Def inserted");
         let region = &d.els[1..end];
         let t = d.plain_text(1, end);
-        assert_eq!(t, "Einleitung2\n\tAbschnitt 12\nHauptteil3\n\tAbschnitt 23\n", "{region:?}");
+        // (the codes of 5.1, round 2.0.14: an empty line before a first
+        // level, [→Indent←], an [→Indent] a level, [←Mar Rel]; two spaces
+        // end the dots)
+        assert_eq!(t, "\n\tEinleitung  2\n\t\tAbschnitt 1  2\n\n\tHauptteil  3\n\t\tAbschnitt 2  3\n", "{region:?}");
         assert_eq!(region.iter().filter(|e| matches!(e, El::Code(Code::FlushRightDot))).count(), 4);
         // generating again changes nothing
         let before = d.els.clone();
@@ -1597,13 +1751,13 @@ mod tests {
         // on odd columns, the last right before the number, as real 5.1)
         crate::dlg::set(false);
         let l = layout(&d, &MonoMetrics);
-        let line = &l.lines[0];
+        let line = &l.lines[1];
         let s: String = line.cells.iter().map(|c| c.ch).collect();
-        assert!(s.starts_with("Einleitung....") && s.ends_with(".2"), "{s}");
+        assert!(s.starts_with("Einleitung....") && s.ends_with(".  2"), "{s}");
         let dots: Vec<i32> = line.cells.iter().filter(|c| c.ch == '.').map(|c| c.col).collect();
         let g_col = line.cells[9].col;
         assert_eq!(dots[0], g_col + 2, "one blank before the leader");
-        assert_eq!(*dots.last().unwrap(), line.cells.last().unwrap().col - 1, "the last dot right before the number");
+        assert_eq!(*dots.last().unwrap(), line.cells.last().unwrap().col - 3, "two blanks between the last dot and the number");
         assert!(dots.windows(2).all(|w| w[1] - w[0] == 2 && w[0] % 2 == 1), "{dots:?}");
         let last = line.cells.last().unwrap();
         assert_eq!(last.col, (d.init.page_width - d.init.right) / crate::layout::COL_WPU - 1);
@@ -1618,7 +1772,7 @@ mod tests {
         }
         regen(&mut d);
         let end = d.els.iter().position(is_end_def).unwrap();
-        assert_eq!(d.plain_text(1, end), "Einleitung (1)\n\tAbschnitt 1 (1)\nHauptteil (2)\n\tAbschnitt 2 (2)\n");
+        assert_eq!(d.plain_text(1, end), "\n\tEinleitung (1)\n\t\tAbschnitt 1 (1)\n\n\tHauptteil (2)\n\t\tAbschnitt 2 (2)\n");
     }
 
     #[test]
@@ -1636,7 +1790,7 @@ mod tests {
         assert!(st.passes >= 2);
         let end = d.els.iter().position(is_end_def).unwrap();
         let t = d.plain_text(1, end);
-        assert_eq!(t.lines().count(), 60);
+        assert_eq!(t.lines().filter(|l| !l.is_empty()).count(), 60);
         // page of the last entry is where it really is
         let lay = layout(&d, &MonoMetrics);
         let pages = printed_pages(&d, &lay);
@@ -1656,7 +1810,7 @@ mod tests {
         assert_eq!(st.regions, 1);
         let def = d.els.iter().position(is_def).unwrap();
         let end = d.els.iter().position(is_end_def).unwrap();
-        assert_eq!(d.plain_text(def + 1, end), "Haftung 1, 2\nVertrag\n\tKündigung 1\n");
+        assert_eq!(d.plain_text(def + 1, end), "\t\tHaftung  1, 2\n\t\tVertrag\n\t\tKündigung  1\n");
     }
 
     #[test]
@@ -1673,7 +1827,7 @@ mod tests {
         d.els.push(m(Mark::ToA { section: 0, short: "BGB".into(), full: String::new() }));
         regen(&mut d);
         let t = d.plain_text(0, d.len());
-        assert!(t.starts_with("Bild A 1\nBürgerliches Gesetzbuch1, 2\n"), "{t:?}");
+        assert!(t.starts_with("\tBild A  1\nBürgerliches Gesetzbuch1, 2\n"), "{t:?}");
     }
 
     #[test]

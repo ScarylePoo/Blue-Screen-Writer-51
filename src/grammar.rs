@@ -1161,6 +1161,9 @@ fn wrap(s: &str, width: usize) -> Vec<String> {
 }
 
 impl Screen for Grammar {
+    fn hides_reveal(&self) -> bool {
+        true
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         let quit = crate::spell::is_quit(i);
         match self.st.clone() {
@@ -1283,7 +1286,7 @@ impl Screen for Grammar {
             St::Edit { .. } => {
                 // the editor's own cursor stays; only the status line changes
                 g.fill_row(row, 0, g.cols, ' ', st);
-                g.text(0, row, "Grammar Edit:  Press Exit when done", st);
+                wp.press_line(g, row, "Grammar Edit:  Press Exit when done");
             }
             St::Done(m) => {
                 // a long message gets the line above to itself

@@ -210,9 +210,10 @@ fn pull_downs_have_the_groups_of_6_2() {
     let tools = pulldown(&mut wp, 't');
     assert_eq!(tools.join("|"), "Writing Tools...|-|Macro|Outline|Merge|Sort...|Date|-|Index|Table of Contents|List|Cross-Reference|Table of Authorities|Generate...|-|Math|Spreadsheet...|-|Hypertext...");
     let font = pulldown(&mut wp, 'o');
+    // (behind the list of 6.2, between lines of its own: this program's Number Form)
     assert_eq!(
         font.join("|"),
-        "Font...|-|Normal|Size/Position|Bold|Underline|Double Underline|Italics|Outline|Shadow|Small Caps|Redline|Strikeout|-|Print Color...|-|Characters...|Hidden Text...|Drop Cap..."
+        "Font...|-|Normal|Size/Position|Bold|Underline|Double Underline|Italics|Outline|Shadow|Small Caps|Redline|Strikeout|-|Print Color...|-|Characters...|Hidden Text...|Drop Cap...|-|Number Form..."
     );
     let graphics = pulldown(&mut wp, 'g');
     assert_eq!(graphics.join("|"), "Retrieve Image...|-|Graphics Boxes|Graphics Lines|Borders|-|Fill Styles...|Line Styles...|-|Line Draw...");

@@ -65,6 +65,11 @@ pub fn nested_runs(doc: &Document, els: &[El], m: &dyn crate::layout::Metrics, y
 /// A line or picture of nested text that belongs on the page: not one as
 /// high as the endless page the text is laid out on (a vertical line
 /// "full page", a page border).
+/// Is the element a hard space (Home, Space)?
+fn hard_space(doc: &Document, el: usize) -> bool {
+    matches!(doc.els.get(el), Some(El::Code(Code::HardSpace)))
+}
+
 fn nested_fits((_, _, _, h): (i32, i32, i32, i32)) -> bool {
     h < 100 * 1200
 }
@@ -241,7 +246,7 @@ pub const SHADOW_GRAY: u8 = 128;
 /// change again.
 pub fn print_effects(pages: &mut [Page]) {
     for p in pages {
-        if !p.runs.iter().any(|r| r.attrs.has(Attr::SmallCaps) || r.attrs.has(Attr::Shadow)) {
+        if !p.runs.iter().any(|r| r.attrs.shaped() || r.attrs.has(Attr::Shadow)) {
             continue;
         }
         let mut out = Vec::with_capacity(p.runs.len() + 4);
@@ -271,15 +276,16 @@ pub fn print_effects(pages: &mut [Page]) {
 /// A run in small capitals cut into pieces of capitals at the full size
 /// and of small letters made capitals at 4/5 of it; each piece keeps its
 /// characters where they were.  `own`: letters the font has small capitals
-/// for stay as they are, in pieces that keep the attribute.
+/// for stay as they are, in pieces that keep the attribute; so do figures
+/// that are not the font's usual ones (`[Num Form]`).
 pub fn small_caps(r: Run, own: bool) -> Vec<Run> {
-    if !r.attrs.has(Attr::SmallCaps) {
+    if !r.attrs.shaped() {
         return vec![r];
     }
     let mut out: Vec<Run> = vec![];
     let mut x = r.x;
     for (k, &ch) in r.text.iter().enumerate() {
-        let form = match crate::pagerender::small_form(&r.font, r.attrs.has(Attr::Bold), r.attrs.has(Attr::Italic), ch) {
+        let form = match crate::pagerender::shape(&r.font, r.attrs, ch) {
             Form::Glyph(_) if !own => crate::smallcaps::form(ch, None, &|_| Some(1.0)),
             f => f,
         };
@@ -290,10 +296,13 @@ pub fn small_caps(r: Run, own: bool) -> Vec<Run> {
             _ => (vec![(ch, 0.0)], r.size_cpt),
         };
         let el = r.els.get(k).copied();
-        let same = out.last().is_some_and(|l| l.size_cpt == size && l.attrs.has(Attr::SmallCaps) == keep);
+        let same = out.last().is_some_and(|l| l.size_cpt == size && l.attrs.shaped() == keep);
         if !same {
             let mut n = r.clone();
-            n.attrs.set(Attr::SmallCaps, keep);
+            if !keep {
+                n.attrs.set(Attr::SmallCaps, false);
+                n.attrs.0 &= !AttrSet::FORMS;
+            }
             (n.x, n.size_cpt, n.text, n.adv, n.els) = (x, size, vec![], vec![], vec![]);
             out.push(n);
         }
@@ -357,6 +366,11 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
             attrs.set(*a, true);
         }
     }
+    for e in doc.initial_codes.iter().chain(&doc.nest_start) {
+        if let El::Code(Code::Fmt(f)) = e {
+            attrs.follow(f);
+        }
+    }
     let mut scan = 0usize; // next element whose code effects are applied
     // Format codes of fmt.rs (underline mode, justification limits, …)
     let infos = crate::fmt::page_infos(doc, layout);
@@ -392,7 +406,10 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     Code::AttrOff(a) => attrs.set(*a, false),
                     Code::PageNumberPos(p) => pgnum_pos = *p,
                     Code::PageNumber(n) => page_offset = *n as i64 - line.page as i64,
-                    Code::Fmt(f) => fxs.apply(f),
+                    Code::Fmt(f) => {
+                        fxs.apply(f);
+                        attrs.follow(f);
+                    }
                     _ => {}
                 }
             }
@@ -407,11 +424,25 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     El::Code(Code::AttrOff(a)) => attrs.set(*a, false),
                     El::Code(Code::Font(f)) => font = f.clone(),
                     El::Code(Code::Fmt(crate::fmt::Fmt::DropCap { .. } | crate::fmt::Fmt::Adv(..))) => {}
-                    El::Code(Code::Fmt(f)) => fxs.apply(f),
+                    El::Code(Code::Fmt(f)) => {
+                        fxs.apply(f);
+                        attrs.follow(f);
+                    }
                     _ => {}
                 }
             }
             line_runs.push((line.page as usize - 1, 0, 0));
+            for e in &doc.els[scan.max(line.start).min(line.end)..line.end] {
+                // (codes that stand in the line count for the lines after
+                // it: a [Just] at the start of a paragraph held for its
+                // first line only)
+                match e {
+                    El::Code(Code::Just(j)) => just = *j,
+                    El::Code(Code::PageNumberPos(p)) => pgnum_pos = *p,
+                    El::Code(Code::PageNumber(n)) => page_offset = *n as i64 - line.page as i64,
+                    _ => {}
+                }
+            }
             scan = scan.max(line.end);
             continue;
         }
@@ -429,6 +460,10 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
         let rm = line.right;
         let _ = right;
         let mut extra_per_space = 0f64;
+        // (between the letters of words, where a limit of [Just Lim] holds
+        // the spaces; the last character before a space and the last of
+        // the line get none)
+        let mut extra_per_letter = 0f64;
         // (the spaces that get it: behind this element only)
         let mut stretch_after: Option<usize> = None;
         // lines in visual (right-to-left) order: glyphs are placed one by one
@@ -472,12 +507,22 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                 // counted when it took the text in, and ends at the edge)
                 let tab_after = line.tab_kinds.iter().any(|t| t.1 != crate::doc::TabKind::Left).then(|| line.tab_kinds.iter().map(|t| t.0).max()).flatten();
                 stretch_after = tab_after.filter(|_| end <= rm);
-                let spaces = line.cells[..ln].iter().filter(|c| c.ch == ' ' && stretch_after.is_none_or(|t| c.el > t)).count();
+                // (a hard space keeps its width, as 5.1 prints it, measured
+                // by the layout review of round 2.0.14: only the spaces
+                // between words take part)
+                let spaces = line.cells[..ln].iter().filter(|c| c.ch == ' ' && !hard_space(doc, c.el) && stretch_after.is_none_or(|t| c.el > t)).count();
                 // (a line that took in more than fits: its spaces shrink)
                 if spaces > 0 && (end > rm || soft && end < rm) {
                     extra_per_space = (rm - end) as f64 / spaces as f64;
                     // [Just Lim]: spaces stretch at most to expand %
-                    let (compress, expand) = fxs.just_lim;
+                    // (a [Just Lim] in front of the line's first character is
+                    // in force for this line already)
+                    let (compress, expand) = doc.els[line.start.min(doc.els.len())..line.end.min(doc.els.len())]
+                        .iter()
+                        .take_while(|e| matches!(e, El::Code(_)))
+                        .filter_map(|e| if let El::Code(Code::Fmt(crate::fmt::Fmt::JustLim { compress, expand })) = e { Some((*compress, *expand)) } else { None })
+                        .last()
+                        .unwrap_or(fxs.just_lim);
                     let sw = m.width(&font, font.size_cpt, ' ') as f64;
                     // (a line with centred or flush right text is placed by
                     // it and not stretched: real 5.1 prints the first line
@@ -489,8 +534,36 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     if aligned && extra_per_space > 0.0 && line.term == LineEnd::Soft {
                         extra_per_space = 0.0;
                     }
-                    if expand > 100 && !all_lines && extra_per_space > 0.0 {
+                    // [Just Lim], as 5.1 prints (measured, round 2.0.14):
+                    // a space grows to `expand` percent of its width and
+                    // shrinks to `compress` percent; what the line needs
+                    // beyond that goes between the letters of its words,
+                    // each gap as much.  (0: no limit to the growing.
+                    // 2.0.13 left a line short at the upper limit and knew
+                    // no lower one.)
+                    let want = extra_per_space;
+                    if expand >= 100 && !all_lines && extra_per_space > 0.0 {
                         extra_per_space = extra_per_space.min(sw * (expand as f64 - 100.0) / 100.0);
+                    }
+                    if extra_per_space < 0.0 {
+                        extra_per_space = extra_per_space.max(-sw * (100.0 - compress.min(100) as f64) / 100.0);
+                    }
+                    if extra_per_space != want {
+                        let c = &line.cells[..ln];
+                        let gaps = (0..ln).filter(|&k| c[k].ch != ' ' && line.cells[k + 1].ch != ' ' && stretch_after.is_none_or(|t| c[k].el > t)).count();
+                        if gaps > 0 {
+                            extra_per_letter = (want - extra_per_space) * spaces as f64 / gaps as f64;
+                            // (a short line, real 5.1, round 2.0.14, two
+                            // lines printed at the limits 60 % and 400 %:
+                            // once the letters stand further apart than a
+                            // third of the widened space, the space is
+                            // three times the gap between two letters;
+                            // other upper limits are not measured)
+                            if extra_per_letter > 0.0 && 3.0 * extra_per_letter > sw + extra_per_space {
+                                extra_per_letter = (want + sw) * spaces as f64 / (3 * spaces + gaps) as f64;
+                                extra_per_space = 3.0 * extra_per_letter - sw;
+                            }
+                        }
                     }
                     // (every space shrinks by as much, as in 2.0.9 and as
                     // the layout assumed when it took the text in; but none
@@ -498,7 +571,6 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                     // text before it: below, each by itself.  A line that
                     // is still too long, a word wider than a narrow cell,
                     // ends past the edge by what that kept)
-                    let _ = (compress, sw);
                 }
             }
         }
@@ -531,7 +603,10 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                                 }
                             }
                         }
-                        Code::Fmt(f) => fxs.apply(f),
+                        Code::Fmt(f) => {
+                            fxs.apply(f);
+                            cur_attrs.follow(f);
+                        }
                         Code::Tab | Code::Indent | Code::DblIndent if fxs.undrln.1 && (cur_attrs.has(Attr::Underline) || cur_attrs.has(Attr::DblUnderline)) => {
                             // Format: Other, Underline Tabs
                             let x0 = line.paper_x(k);
@@ -772,13 +847,18 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
                 cur_font.name.clone()
             };
             let mut x = xpos + rnd(acc) as i32;
-            let stretched = cell.ch == ' ' && extra_per_space != 0.0 && stretch_after.is_none_or(|t| cell.el > t);
+            let stretched = cell.ch == ' ' && extra_per_space != 0.0 && !hard_space(doc, cell.el) && stretch_after.is_none_or(|t| cell.el > t);
+            // (a letter gives up at most half its width to the tightening
+            // at the lower limit of [Just Lim])
             // (on a line with a dot leader a space shrinks at most to
             // nothing; elsewhere as in 2.0.9, below nothing where the line
             // took in more than its spaces can give up)
             let extra_here = match (stretched, line.leaders.is_empty()) {
+                (false, _) if extra_per_letter != 0.0 && cell.ch != ' ' && line.cells.get(ci + 1).is_some_and(|n| n.ch != ' ') && stretch_after.is_none_or(|t| cell.el > t) => extra_per_letter.max(-(w.max(0) as f64) / 2.0),
                 (false, _) => 0.0,
-                (true, true) => extra_per_space,
+                // (a space in a smaller font than the line starts in
+                // gives up its own width at most: none prints backwards)
+                (true, true) => extra_per_space.max(-(w.max(0) as f64)),
                 (true, false) => extra_per_space.max(-(w.max(0) as f64)),
             };
             acc += extra_here;
@@ -840,6 +920,17 @@ fn build_pages_flat(doc: &Document, layout: &Layout, m: &dyn crate::layout::Metr
         line_runs.push((line.page as usize - 1, first_run, page.runs.len()));
         attrs = cur_attrs;
         font = cur_font;
+        for e in &doc.els[scan.max(line.start).min(line.end)..line.end] {
+            // (codes that stand in the line count for the lines after
+            // it: a [Just] at the start of a paragraph held for its
+            // first line only)
+            match e {
+                El::Code(Code::Just(j)) => just = *j,
+                El::Code(Code::PageNumberPos(p)) => pgnum_pos = *p,
+                El::Code(Code::PageNumber(n)) => page_offset = *n as i64 - line.page as i64,
+                _ => {}
+            }
+        }
         scan = scan.max(line.end);
     }
     table_headers(layout, &mut pages, &line_runs);

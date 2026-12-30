@@ -21,6 +21,8 @@ pub struct Faces {
     /// Bold, italic, bold italic: their places in `faces` (None: made from
     /// the regular one).
     styles: [Option<usize>; 3],
+    /// Its backslash is one (`draws_backslash`).
+    pub backslash: bool,
 }
 
 impl Faces {
@@ -119,6 +121,21 @@ fn looks_latin(f: &Font) -> f32 {
     sum / letters.len() as f32
 }
 
+/// Does `f` draw `ch` as a backslash?  Japanese and Korean fonts (MS
+/// Gothic, GulimChe) have the sign of the yen or the won in the place of
+/// `\`, so that a path read `C:¥DOCS¥*.*`: the screen takes the backslash
+/// of the built-in font then.  (A backslash has nothing at its upper right
+/// and nothing at its lower left; the arms and strokes of ¥ and ₩ are there.)
+pub(crate) fn draws_backslash(f: &Font, ch: char) -> bool {
+    let (m, b) = f.rasterize(ch, 60.0);
+    if m.width < 3 || m.height < 3 {
+        return false;
+    }
+    let ink = |x0: usize, x1: usize, y0: usize, y1: usize| (y0..y1).any(|y| (x0..x1).any(|x| b[y * m.width + x] > 100));
+    let (w, h) = (m.width, m.height);
+    ink(0, w / 2, 0, h / 3) && ink(w / 2, w, h - h / 3, h) && !ink(w - w / 3, w, 0, h / 4) && !ink(0, w / 3, h - h / 4, h)
+}
+
 /// Why `f` cannot be the screen font (None: it can).
 fn unfit(f: &Font) -> Option<&'static str> {
     if ('!'..='~').any(|c| f.lookup_glyph_index(c) == 0) {
@@ -193,7 +210,7 @@ pub fn load(name: &str) -> Result<Faces, String> {
     if let Some(why) = unfit(&regular) {
         return Err(format!("{name} {why}"));
     }
-    let mut out = Faces { faces: vec![regular], styles: [None; 3] };
+    let mut out = Faces { backslash: draws_backslash(&regular, '\\'), faces: vec![regular], styles: [None; 3] };
     if !is_file(name) {
         let adv = |f: &Font| f.metrics('M', 100.0).advance_width;
         for (n, (bold, italic)) in [(true, false), (false, true), (true, true)].into_iter().enumerate() {
@@ -330,7 +347,7 @@ impl Screen for FontPick {
                 }
                 Input::Char('2' | 'f' | 'F') => {
                     let old = if is_file(&wp.settings.screen_font) { wp.settings.screen_font.clone() } else { String::new() };
-                    return Outcome::Push(Prompt::new("Font file (.ttf, .otf, .ttc):", &old, |wp, s| {
+                    return Outcome::Push(Prompt::for_file("Font file (.ttf, .otf, .ttc):", &old, |wp, s| {
                         let s = s?;
                         if !s.trim().is_empty() {
                             choose(wp, &s);

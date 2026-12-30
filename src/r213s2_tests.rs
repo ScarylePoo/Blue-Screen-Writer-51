@@ -316,7 +316,8 @@ fn begin_end_style_and_number() {
     f(&mut wp, F::Cancel);
     // a new outline in front of an item: a line of its own, what follows goes on in it
     outl(&mut wp, "1");
-    for _ in 0..2 {
+    // (Legal: above it Legal 2, as in the list of the real 6.2)
+    for _ in 0..3 {
         f(&mut wp, F::Up);
     }
     f(&mut wp, F::Enter);
@@ -542,8 +543,10 @@ fn the_box_date_formats() {
     f(&mut wp, F::Cancel);
     assert_eq!(wp.date_format(), "3 1, 4");
     assert!(screen(&wp).contains("═ Date ═"));
-    // OK keeps; C has seconds, which there are not
-    keys(&mut wp, "3c9");
+    // OK keeps; C is the time with seconds
+    keys(&mut wp, "3c");
+    assert!(screen(&wp).contains("C. (■)") && wp.date_format() == "%7:%9:%s", "{}", screen(&wp));
+    keys(&mut wp, "9");
     f(&mut wp, F::Enter);
     assert_eq!(wp.date_format(), "4-%2-%1");
     assert!(screen(&wp).contains("═ Date ═"));

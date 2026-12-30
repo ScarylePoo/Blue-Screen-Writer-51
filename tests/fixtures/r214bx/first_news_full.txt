@@ -1,0 +1,70 @@
+box p1 1200 1400 7800 900
+box p1 1200 10600 7800 900
+p1 1200 1200 any .. out
+p1 2600 1200 less.. the
+p1 2800 1200 does..fact
+p1 3000 1200 alwa..ough
+p1 3200 1200 extr..made
+p1 3400 1200 head..heir
+p1 3600 1200 publ..into
+p1 3800 1200 any ..nary
+p1 4000 1200 cons..made
+p1 4200 1200 head..heir
+p1 4400 1200 publ..into
+p1 4600 1200 any ..ions
+p1 4800 1200 duri.. use
+p1 5000 1200 whil..very
+p1 5200 1200 not .. new
+p1 5400 1200 cons.. out
+p1 5600 1200 less..does
+p1 5800 1200 ever.. new
+p1 6000 1200 cons..ring
+p1 6200 1200 extr.. use
+p1 6400 1200 whil..very
+p1 6600 1200 not .. new
+p1 6800 1200 cons..ough
+p1 7000 1200 extr.. use
+p1 7200 1200 head..very
+p1 7400 1200 publ.. new
+p1 7600 1200 any .. out
+p1 7800 1200 less.. the
+p1 8000 1200 does..fact
+p1 8200 1200 alwa..ough
+p1 8400 1200 extr..made
+p1 8600 1200 head..heir
+p1 8800 1200 publ..into
+p1 9000 1200 any ..nary
+p1 2600 5400 any .. out
+p1 2800 5400 less.. the
+p1 3000 5400 does..fact
+p1 3200 5400 alwa..ough
+p1 3400 5400 extr..made
+p1 3600 5400 head..heir
+p1 3800 5400 publ..ough
+p1 10400 1200 extr..made
+p1 10600 1200 head..heir
+p1 10800 1200 publ..into
+p1 11000 1200 any .. out
+p1 11200 1200 duri.. the
+p1 11400 1200 whil..fact
+p1 11600 1200 not ..ough
+p1 11800 1200 extr..ions
+p1 10400 5400 duri.. use
+p1 10600 5400 whil..hool
+p1 10800 5400 ever.. new
+p1 11000 5400 cons..made
+p1 11200 5400 head..heir
+p1 11400 5400 publ.. any
+p1 11600 5400 alwa..ions
+p1 11800 5400 duri..hile
+p2 1200 1200 thei..into
+p2 1400 1200 fact..ions
+p2 1600 1200 duri..less
+p2 1800 1200 use ..does
+p2 2000 1200 ever..ways
+p2 2200 1200 new ..ions
+p2 2400 1200 any ..does
+p2 2600 1200 thei.. out
+p2 2800 1200 duri.. not
+p2 3000 1200 into..head
+p2 3200 1200 betw..ough

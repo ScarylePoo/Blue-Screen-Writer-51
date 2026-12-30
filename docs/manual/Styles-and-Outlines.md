@@ -239,7 +239,7 @@ Press **F7** (or Enter) when done. A **[Par Num Def]** code is inserted. This sc
 | 5.1 | **Shift-F5**, **4** Outline, **6** Outline Style (an extra) |
 | 6.2 | **Ctrl-F5**, **3** Outline Style (or **1** Begin New Outline); or **Tools**, **Outline**, **Outline Style** |
 
-An outline style is a named numbering definition. Use one to switch a whole outline to another numbering in one step, or to keep a numbering of your own under a name. The list (5.1 interface: the screen `Outline Styles`; 6.2 interface: the box `Outline Style List`) holds the predefined ones, marked `*` (6.2 interface: **•**): Bullets, Headings, Legal (1 1.1 1.1.1), Numbers, Outline (I. A. 1. a.) and Paragraph (1. a. i.), and those of the document. The line above the list names the one in effect at the cursor (`In use:`).
+An outline style is a named numbering definition. Use one to switch a whole outline to another numbering in one step, or to keep a numbering of your own under a name. The list (5.1 interface: the screen `Outline Styles`; 6.2 interface: the box `Outline Style List`) holds the predefined ones, marked `*` (6.2 interface: **•**): Bullets, Headings, Legal (1 1.1 1.1.1), Legal 2 (1 1.01 1.01.01), Numbers, Outline (I. A. 1. a.) and Paragraph (1. a. i.), and those of the document. The line above the list names the one in effect at the cursor (`In use:`).
 
 1. **1 Select** (or Enter) puts a **[Par Num Def]** code of that style at the cursor. In the 6.2 interface the whole outline the cursor is in changes, from its first item on.
 2. **2 Create** asks for a name (`Outline Style Name:`) and opens the Paragraph Number Definition screen (titled `Outline Style: name`), starting from the numbers in effect at the cursor. Set the numbers and press **F7**: the style is kept in the document's style list as a style of type Outline.
@@ -250,7 +250,7 @@ The codes of each level can be set with paragraph styles named after the outline
 
 **What files keep:** outline styles are styles of the document: the program's own files and style files keep them; other formats get the [Par Num Def] codes.
 
-**Limits:** "Legal 2" of 6.2 is not there. The outline style list shows only the document's outline styles, not those of the libraries; it has no Copy, Options, Save, Retrieve or Mark.
+**Limits:** A file in a WordPerfect format cannot hold the definition of Legal 2: the numbers are written there as text; Word (.docx), RTF and OpenDocument files keep it. The outline style list shows only the document's outline styles, not those of the libraries; it has no Copy, Options, Save, Retrieve or Mark.
 
 ### Outline Edit and the Outline Bar
 
@@ -278,7 +278,7 @@ Outline Edit and the Outline Bar are two ways to rearrange an outline without re
 | **1** to **8** | Show the outline down to that level |
 | **A** (or 0) | Show all levels |
 | **B** | Hide the body text, or show it again |
-| **-** | Hide Family: hide what stands under the item at the cursor |
+| **-** | Hide Family: hide the sub-levels of the item at the cursor |
 | **+** | Show Family: show it again |
 | **#** | The paragraph at the cursor becomes an outline item (a number and an indent) |
 | **T** | The outline item at the cursor becomes body text (its number is taken away) |
@@ -309,7 +309,7 @@ What the words mean here:
 - A **Block** that runs across hidden text contains it: deleting, moving or copying the block takes the hidden text along. That is how a whole family is moved by its heading. Ctrl-Z and Undelete bring it back.
 - Reveal Codes shows all codes, hidden ones too, and the cursor can go anywhere in it.
 
-**Hiding one family.** Put the cursor on an outline item (or in the text under it) and press **-** in Outline Edit, click **-** on the Outline Bar, or choose **Tools**, **Outline**, **Hide Family**. The items under it and the body text in between are hidden; the item itself stays on the screen. **+** (Show Family) with the cursor on that item shows them again. Unlike the collapsed view, a hidden family **belongs to the document**:
+**Hiding one family.** Put the cursor on an outline item (or in the text under it) and press **-** in Outline Edit, click **-** on the Outline Bar, or choose **Tools**, **Outline**, **Hide Family**. The items under it are hidden with their body text; the item itself and the text right under it stay on the screen, as in 6.2. **+** (Show Family) with the cursor on that item shows them again. Unlike the collapsed view, a hidden family **belongs to the document**:
 
 - It is saved with the document (in the program's own .docx and in .bsw files) and is still hidden when the document is opened again. Reveal Codes shows a `[Hidden Family]` code behind the number of the item; deleting that code shows the family again.
 - A hidden family **does not print** (and is not in the print preview). Exported to other formats (Word for other programs, RTF, ODT, HTML, WordPerfect 5.1 and 6) the text is written whole and the hiding is lost.

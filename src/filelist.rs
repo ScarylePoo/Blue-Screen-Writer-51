@@ -221,6 +221,16 @@ fn create_question(typed: &str, p: PathBuf, back: Option<FileList>) -> Box<dyn S
 const DIRS_KIND: &str = "fm_list";
 
 impl Screen for DirPrompt {
+    fn pastes(&self) -> bool {
+        true
+    }
+    fn take_text(&mut self, s: &str) -> bool {
+        if std::mem::replace(&mut self.first, false) {
+            self.text.clear();
+        }
+        self.text.extend(s.chars());
+        true
+    }
     fn takes_file(&self) -> bool {
         true
     }
@@ -301,6 +311,16 @@ impl Screen for DirPrompt {
         // "=" cannot be typed there)
         if crate::dlg::on() && *i == Input::Char('=') && !self.change_default {
             return Outcome::Push(crate::chdir62::open(wp));
+        }
+        // Shift-Ins, Ctrl-V: a path copied elsewhere; Compose (Ctrl-2)
+        if crate::screens::is_paste(i) {
+            if let Some(s) = crate::fileprompt::paste_name(wp) {
+                self.take_text(&s);
+            }
+            return Outcome::Keep;
+        }
+        if *i == Input::Func(Func::Compose) {
+            return Outcome::Push(crate::menus::compose());
         }
         let first = std::mem::replace(&mut self.first, false);
         match i {
@@ -546,34 +566,164 @@ impl FileList {
         }
     }
 
-    /// 2 Delete (and the Delete key in 5.1): the file at the cursor or the
-    /// marked files, after a question.
-    fn delete_files(&mut self) -> Outcome {
-        let marked = self.marked_paths();
-        let targets = if marked.is_empty() { vec![self.cur_path()] } else { marked };
-        if self.cur().special && targets.len() == 1 && self.marked_paths().is_empty() {
-            return Outcome::Keep;
-        }
-        let q = if targets.len() == 1 {
-            format!("Delete {}?", targets[0].display())
-        } else {
-            "Delete marked files?".to_string()
-        };
-        let back = self.clone();
-        // (Cancel too goes back to the list)
-        let stay = self.clone();
-        Outcome::Replace(over_list(self, YesNo::new(&q, false, move |wp, yes| {
-            if yes {
-                for t in &targets {
-                    let r = if t.is_dir() { std::fs::remove_dir(t) } else { std::fs::remove_file(t) };
-                    if let Err(e) = r {
-                        wp.flash(&format!("ERROR: {e}"));
+    /// 2 Delete (and the Delete key in 5.1): the marked files or the file
+    /// at the cursor, after a question.
+    fn delete_files(&mut self, wp: &mut Wp) -> Outcome {
+        self.marked_or_not(
+            wp,
+            "Delete",
+            |_, list, files| {
+                // (asked a second time, as 5.1 does, measured)
+                let back = list.clone();
+                let stay = list.clone();
+                let q = YesNo::new("Marked files will be deleted.  Continue?", false, move |wp, yes| {
+                    if yes {
+                        files.iter().for_each(|t| delete_file(wp, t));
                     }
+                    Some(Box::new(back.again()))
+                })
+                .on_cancel(move |_| Some(Box::new(stay.again())));
+                Some(over_list(&list, q))
+            },
+            |_, list| {
+                if list.cur().special {
+                    return None;
                 }
+                let target = list.cur_path();
+                let (back, stay) = (list.clone(), list.clone());
+                let q = YesNo::new(&format!("Delete {}?", target.display()), false, move |wp, yes| {
+                    if yes {
+                        delete_file(wp, &target);
+                    }
+                    // (Cancel too goes back to the list)
+                    Some(Box::new(back.again()))
+                })
+                .on_cancel(move |_| Some(Box::new(stay.again())))
+                .underlined("Delete ", "?");
+                Some(over_list(&list, q))
+            },
+        )
+    }
+
+    /// Delete, Copy, Move and Print: with marked files first the question
+    /// whether these are meant (`Copy marked files? No (Yes)`, 5.1 and
+    /// 6.2, measured); No, or without marks: the file at the cursor.
+    /// `one` gives nothing where that file cannot be used.
+    fn marked_or_not(
+        &self,
+        wp: &mut Wp,
+        what: &str,
+        all: impl FnOnce(&mut Wp, FileList, Vec<PathBuf>) -> Next + 'static,
+        one: impl FnOnce(&mut Wp, FileList) -> Next + 'static,
+    ) -> Outcome {
+        let marked = self.marked_paths();
+        let list = self.clone();
+        if marked.is_empty() {
+            return one(wp, list).map_or(Outcome::Keep, Outcome::Replace);
+        }
+        let stay = self.clone();
+        let q = YesNo::new(&format!("{what} marked files?"), false, move |wp, yes| {
+            if yes {
+                return all(wp, list, marked);
             }
-            Some(Box::new(back.again()))
+            let back = list.clone();
+            one(wp, list).or_else(|| Some(Box::new(back) as Box<dyn Screen>))
         })
-        .on_cancel(move |_| Some(Box::new(stay.again())))))
+            .on_cancel(move |_| Some(Box::new(stay)));
+        Outcome::Replace(over_list(self, q))
+    }
+
+    /// The path typed at a question of the list: a name without a
+    /// directory is in the directory listed (5.1, measured).
+    fn typed_path(&self, wp: &Wp, s: &str) -> PathBuf {
+        wp.resolve_path(&self.dir.join(s.trim().trim_matches('"')).display().to_string())
+    }
+
+    /// Copy or Move of the marked files `srcs`: where to.
+    fn ask_dir(self, label: &str, srcs: Vec<PathBuf>, run: fn(&mut Wp, FileList, Vec<PathBuf>, PathBuf) -> Next) -> Box<dyn Screen> {
+        let back = self.clone();
+        over_list(&self, Prompt::for_file(label, "", move |wp, s| {
+            let Some(s) = s.filter(|s| !s.trim().is_empty()) else { return Some(Box::new(back.again())) };
+            let dst = back.typed_path(wp, &s);
+            if !dst.is_dir() {
+                wp.flash(TO_DIR);
+                return Some(Box::new(back.again()));
+            }
+            run(wp, back, srcs, dst)
+        }))
+    }
+
+    /// 3 Move/Rename of the file at the cursor.
+    fn ask_name(self) -> Next {
+        if self.cur().special {
+            return None;
+        }
+        let src = self.cur_path();
+        let back = self.clone();
+        Some(over_list(
+            &self,
+            Prompt::for_file("New name:", &format!("{}", src.display()), move |wp, s| {
+                let Some(s) = s.filter(|s| !s.trim().is_empty()) else { return Some(Box::new(back.again())) };
+                // (a name without a directory: in the directory of
+                // the file, not the default one; 5.1 and 6.2, measured)
+                let dir = src.parent().unwrap_or(&back.dir);
+                let dst = wp.resolve_path(&dir.join(s.trim().trim_matches('"')).display().to_string());
+                let dst = if dst.is_dir() { dst.join(src.file_name().unwrap()) } else { dst };
+                // (its own name again: nothing, as in 5.1)
+                let own = dst.file_name() == src.file_name() && dst.parent().is_some_and(|d| crate::history::same_path(d, dir));
+                if own {
+                    return Some(Box::new(back.again()));
+                }
+                // (a file of that name: 5.1 and 6.2 ask, measured)
+                if other_file(&src, &dst) {
+                    let (list, stay) = (back.clone(), back.clone());
+                    let q = YesNo::new(&format!("Replace {}?", dst.display()), false, move |wp, yes| {
+                        if yes {
+                            move_file(wp, &src, &dst);
+                        }
+                        Some(Box::new(back.again()))
+                    })
+                    .names_file()
+            .on_cancel(move |_| Some(Box::new(stay.again())));
+                    return Some(over_list(&list, q));
+                }
+                move_file(wp, &src, &dst);
+                Some(Box::new(back.again()))
+            }),
+        ))
+    }
+
+    /// 4 Print: 5.1 asks for the pages (measured), the marked files or the
+    /// one at the cursor.
+    fn print_files(&self, wp: &mut Wp) -> Outcome {
+        fn pages(wp: &mut Wp, list: FileList, files: Vec<PathBuf>) -> Next {
+            if crate::dlg::on() {
+                files.iter().for_each(|p| crate::menus::print_file(wp, p));
+                return Some(Box::new(list));
+            }
+            let back = list.clone();
+            Some(over_list(&list, crate::print::file_pages(move |wp, m| {
+                if let Some(m) = m {
+                    files.iter().for_each(|p| crate::printx::print_file_51(wp, p, &m));
+                }
+                Some(Box::new(back))
+            })))
+        }
+        self.marked_or_not(wp, "Print", pages, |wp, list| {
+            if list.cur().is_dir {
+                return None;
+            }
+            let p = list.cur_path();
+            if list.marked_paths().is_empty() {
+                return pages(wp, list, vec![p]);
+            }
+            // (No to the marked files: this one is asked for by its name)
+            let (back, stay) = (list.clone(), list.clone());
+            let q = YesNo::new(&format!("Print {}?", p.display()), false, move |wp, yes| if yes { pages(wp, back, vec![p]) } else { Some(Box::new(back)) })
+                .on_cancel(move |_| Some(Box::new(stay)))
+                .underlined("Print ", "?");
+            Some(over_list(&list, q))
+        })
     }
 
     fn list_rows(&self, g_rows: usize) -> usize {
@@ -699,11 +849,51 @@ fn copy_files(wp: &mut Wp, back: FileList, mut srcs: Vec<PathBuf>, dst: PathBuf)
                 }
                 copy_files(wp, back, srcs, dst)
             })
+            .names_file()
             .on_cancel(move |_| Some(Box::new(stay.again())));
             return Some(over_list(&list, q));
         } else {
             copy_file(wp, &src, &d);
         }
+    }
+    Some(Box::new(back.again()))
+}
+
+fn delete_file(wp: &mut Wp, p: &Path) {
+    let r = if p.is_dir() { std::fs::remove_dir(p) } else { std::fs::remove_file(p) };
+    if let Err(e) = r {
+        wp.flash(&format!("ERROR: {e}"));
+    }
+}
+
+/// Marked files go to a directory only (measured): to one name they would
+/// replace each other.
+const TO_DIR: &str = "ERROR: Marked files must be copied to a directory or drive";
+
+/// 3 Move/Rename: the files `srcs` into the directory `dst`, then the list
+/// `back` again; a question for each file that is there, as Copy.
+fn move_files(wp: &mut Wp, back: FileList, mut srcs: Vec<PathBuf>, dst: PathBuf) -> Next {
+    while !srcs.is_empty() {
+        let src = srcs.remove(0);
+        let Some(name) = src.file_name() else { continue };
+        let d = dst.join(name);
+        // (where it is already: nothing)
+        if src.parent().is_some_and(|p| crate::history::same_path(p, &dst)) {
+            continue;
+        }
+        if other_file(&src, &d) {
+            let (list, stay) = (back.clone(), back.clone());
+            let q = YesNo::new(&format!("Replace {}?", d.display()), false, move |wp, yes| {
+                if yes {
+                    move_file(wp, &src, &d);
+                }
+                move_files(wp, back, srcs, dst)
+            })
+            .names_file()
+            .on_cancel(move |_| Some(Box::new(stay.again())));
+            return Some(over_list(&list, q));
+        }
+        move_file(wp, &src, &d);
     }
     Some(Box::new(back.again()))
 }
@@ -737,6 +927,9 @@ impl Screen for OverList {
     }
     fn take_text(&mut self, s: &str) -> bool {
         self.inner.take_text(s)
+    }
+    fn pastes(&self) -> bool {
+        self.inner.pastes()
     }
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         self.list.draw_list(wp, g);
@@ -963,7 +1156,7 @@ impl FileList {
                 let start = self.cur_path();
                 let start = if self.cur().is_dir { start } else { self.dir.clone() };
                 let back = self.clone();
-                let q = Prompt::new("New directory =", &format!("{}", start.display()), move |wp, s| {
+                let q = Prompt::for_file("New directory =", &format!("{}", start.display()), move |wp, s| {
                     let Some(s) = s.filter(|s| !s.trim().is_empty()) else { return Some(Box::new(back.again())) };
                     let p = normalize(&wp.resolve_path(&s));
                     if !p.is_dir() {
@@ -977,63 +1170,28 @@ impl FileList {
                 return Outcome::Replace(over_list(self, q));
             }
             // (5.1: the Delete key is choice 2, measured on the real 5.1)
-            Input::Char('2') | Input::Char('d') | Input::Char('D') => return self.delete_files(),
-            Input::Func(Func::Del) if !crate::dlg::on() => return self.delete_files(),
+            Input::Char('2') | Input::Char('d') | Input::Char('D') => return self.delete_files(wp),
+            Input::Func(Func::Del) if !crate::dlg::on() => return self.delete_files(wp),
             Input::Char('3') | Input::Char('m') | Input::Char('M') => {
-                if self.cur().special {
-                    return Outcome::Keep;
-                }
-                let src = self.cur_path();
-                let back = self.clone();
-                return Outcome::Replace(over_list(
-                    self,
-                    Prompt::new("New name:", &format!("{}", src.display()), move |wp, s| {
-                        let Some(s) = s.filter(|s| !s.trim().is_empty()) else { return Some(Box::new(back.again())) };
-                        // (a name without a directory: in the directory of
-                        // the file, not the default one; 5.1 and 6.2, measured)
-                        let dir = src.parent().unwrap_or(&back.dir);
-                        let dst = wp.resolve_path(&dir.join(s.trim().trim_matches('"')).display().to_string());
-                        let dst = if dst.is_dir() { dst.join(src.file_name().unwrap()) } else { dst };
-                        // (its own name again: nothing, as in 5.1)
-                        let own = dst.file_name() == src.file_name() && dst.parent().is_some_and(|d| crate::history::same_path(d, dir));
-                        if own {
-                            return Some(Box::new(back.again()));
-                        }
-                        // (a file of that name: 5.1 and 6.2 ask, measured)
-                        if other_file(&src, &dst) {
-                            let (list, stay) = (back.clone(), back.clone());
-                            let q = YesNo::new(&format!("Replace {}?", dst.display()), false, move |wp, yes| {
-                                if yes {
-                                    move_file(wp, &src, &dst);
-                                }
-                                Some(Box::new(back.again()))
-                            })
-                            .on_cancel(move |_| Some(Box::new(stay.again())));
-                            return Some(over_list(&list, q));
-                        }
-                        move_file(wp, &src, &dst);
-                        Some(Box::new(back.again()))
-                    }),
-                ));
+                return self.marked_or_not(wp, "Move", |_, list, srcs| Some(list.ask_dir("Move marked files to:", srcs, move_files)), |_, list| list.ask_name());
             }
             Input::Char('8') | Input::Char('c') | Input::Char('C') => {
-                let marked = self.marked_paths();
-                let srcs = if marked.is_empty() {
-                    if self.cur().special || self.cur().is_dir {
-                        return Outcome::Keep;
-                    }
-                    vec![self.cur_path()]
-                } else {
-                    marked
-                };
-                let label = if srcs.len() == 1 { "Copy this file to:" } else { "Copy marked files to:" };
-                let back = self.clone();
-                return Outcome::Replace(over_list(self, Prompt::new(label, "", move |wp, s| {
-                    let Some(s) = s.filter(|s| !s.trim().is_empty()) else { return Some(Box::new(back.again())) };
-                    // (a name without a directory: in the directory listed, as 5.1, measured)
-                    let dst = wp.resolve_path(&back.dir.join(s.trim().trim_matches('"')).display().to_string());
-                    copy_files(wp, back, srcs, dst)
-                })));
+                return self.marked_or_not(
+                    wp,
+                    "Copy",
+                    |_, list, srcs| Some(list.ask_dir("Copy all marked files to:", srcs, copy_files)),
+                    |_, list| {
+                        if list.cur().special || list.cur().is_dir {
+                            return None;
+                        }
+                        let (src, back) = (list.cur_path(), list.clone());
+                        Some(over_list(&list, Prompt::for_file("Copy this file to:", "", move |wp, s| {
+                            let Some(s) = s.filter(|s| !s.trim().is_empty()) else { return Some(Box::new(back.again())) };
+                            let dst = back.typed_path(wp, &s);
+                            copy_files(wp, back, vec![src], dst)
+                        })))
+                    },
+                );
             }
             Input::Char('9') | Input::Char('f') | Input::Char('F') => {
                 let back = self.clone();
@@ -1064,12 +1222,7 @@ impl FileList {
                     Some(Box::new(f))
                 })));
             }
-            Input::Char('4') | Input::Char('p') | Input::Char('P') => {
-                let p = self.cur_path();
-                if !self.cur().is_dir {
-                    crate::menus::print_file(wp, &p);
-                }
-            }
+            Input::Char('4') | Input::Char('p') | Input::Char('P') => return self.print_files(wp),
             _ => {}
         }
         // keep selection visible

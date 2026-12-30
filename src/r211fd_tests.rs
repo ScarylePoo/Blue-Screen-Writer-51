@@ -340,6 +340,9 @@ fn extended_replace_with_a_block() {
 #[test]
 fn codes_in_a_block() {
     let mut wp = fresh();
+    // (with the extras hidden a typed [BOLD] is text, as measured on
+    // the real 5.1 in round 2.0.14, rig run MSs1: F2 "[Bold]" F2 finds the characters)
+    crate::dlg::set_extras(true);
     for w in ["b1", "b2", "b3", "b4"] {
         wp.input(f(F::Bold));
         typed(&mut wp, w);

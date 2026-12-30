@@ -270,7 +270,8 @@ fn every_line_has_its_row() {
             let d = l.drow_of_line(li);
             assert!(l.lines_at(d).contains(&li), "line {li} at {d}");
         }
-        let shown: usize = (0..l.drows.len()).map(|d| l.lines_at(d).len()).sum();
+        // (a line parted by a comment's box goes on in rows of its own)
+        let shown: usize = (0..l.drows.len()).filter(|&d| !matches!(l.drows[d], crate::layout::DRow::Rest { .. })).map(|d| l.lines_at(d).len()).sum();
         assert_eq!(shown, l.lines.len());
         for row in 0..24 {
             for col in [0, 10, 45, 79] {

@@ -48,12 +48,15 @@ With **Block** on, Create makes the table from the blocked text instead: see [A 
 
 ### Typing in a table
 
-- Type into a cell as usual. Text wraps inside the cell; Enter starts a new line inside the cell.
+- Type into a cell as usual. Text wraps inside the cell; Enter starts a new line inside the cell; the row grows at once.
+- **↑** and **↓** go through the lines of the cell and then to the cell above or below in the same column, as in 5.1.
 - **Tab** moves to the next cell; in the last cell of a row it goes to the first cell of the next row, and in the very last cell it leaves the table. *6.2 interface:* in the very last cell **Tab** adds a new row at the end of the table, with the lines, fill, attributes, justification and number types of the row above, and puts the cursor into its first cell (as in WordPerfect 6.2; **Ctrl-Z** takes the row back). Table Format (**Alt-F7**, **4**), **R** Auto Row Insert = No makes Tab leave the table instead; Reveal Codes then shows `No Auto Row` in the `[Tbl Opt]` code. **Shift-Tab** moves to the previous cell.
 - **Alt + arrow keys** move to the neighbouring cell in that direction.
-- In Table Edit the cell address is shown at the right above the menu, for example *Cell B3*.
+- While the cursor is in a table, the status line names the cell in front of the document number, for example *Cell B3*, in the text and in Table Edit, as in 5.1.
 
 Codes: **[Tbl Def:…]** starts the table, **[Row]** and **[Cell]** start rows and cells, **[Tbl Off]** ends it. Rows and cells cannot be deleted with Del in the text; use Table Edit. Nothing can be typed or inserted between the codes that start a table: with the cursor among them in Reveal Codes, the text goes in front of the table (among the codes of a later row: into its first cell); a document where an older version let text in there gets it moved in front of the table when it is opened or saved, in every format. PgUp, Go To a page, Ctrl-Home ↑ and Home Home ↑ onto a page that begins with a table put the cursor in front of the table, as in 5.1. Deleting the [Tbl Def] code asks `Delete table structure (text remains)?` Answer **Y** to turn the table back into plain text: the cells of a row are then separated by tabs.
+
+In a cell, Home and then Tab puts in a **[TAB]**. Tab stops relative to the margin count from the left edge of the cell's text, absolute ones from the edge of the paper, as in 5.1. Hard returns at the end of a cell are lines of the cell, and stay when the document is saved in the 5.1 or 6.x format.
 
 ### Table Edit
 
@@ -62,7 +65,9 @@ Table Edit is where you change the table itself: its size, its lines, the width 
 Put the cursor in the table and press **Alt-F7** (*6.2 interface: **Alt-F11**, or **Alt-F7**, **2**, **2***). With the cursor outside a table, **Alt-F7**, **2** Tables, **2** Edit goes into the last table before the cursor (or, before the first table, into the first one after it), in its cell A1, as 5.1 and 6.2 do; only a document without a table answers `ERROR: Not in a table`. The bottom lines show:
 
 ```
-Ctrl-Arrows Column Widths; Ins Insert; Del Delete; Move Move/Copy;      Cell A1
+Table Edit:  Press Exit when done        Cell A1 Doc 1 Pg 1 Ln 1.14" Pos 1.12"
+══════════════════════════════════════════════════════════════════════════════
+Ctrl-Arrows Column Widths; Ins Insert; Del Delete; Move Move/Copy;
 1 Size; 2 Format; 3 Lines; 4 Header; 5 Math; 6 Options; 7 Join; 8 Split: 0
 ```
 
@@ -71,6 +76,9 @@ The cell the cursor is in is filled with the colour of a block. With Block on, a
 | Key | Action |
 |---|---|
 | **Arrow keys**, **Tab**, **Shift-Tab** | Move from cell to cell. |
+| **Home** and an arrow, **End** | **Home**, **↑** or **↓**: the first or last cell of the column; **Home**, **←** or **→** (or **End**): the first or last cell of the row. **Home**, **Home**, **↑** or **↓**: the first or last cell of the table. |
+| **PgDn**, **PgUp** (numeric keypad **+**, **-**) | The last or first cell of the column on the screen, then one screen further. |
+| **Ctrl-Home** | `Go to`: the name of a cell, such as `b3`, and **Enter**. A cell the table does not have: the last cell. |
 | **Mouse** | A click goes to the cell, dragging blocks the cells from there on, a click on a choice of the menu takes it (both interfaces). |
 | **Ctrl-Right** / **Ctrl-Left** | Make the current column wider / narrower by 0.1" (see [Column widths](#column-widths)). |
 | **Ins** | Insert rows or columns: `Insert: 1 Rows; 2 Columns`, then type how many. They are inserted at the cursor: rows above its row, columns to the left of its column. New rows take the settings of the cells of the cursor's row (lines, shading, attributes, justification, number type, lock), new columns those of the cursor's column and its cells; the text is not copied. New columns take their width from the cursor's column, as WordPerfect 5.1 does: each new column halves the one beside it, so one new column and the cursor's column get half each; two new ones a quarter each and the cursor's column half. (In the 6.2 interface a new column is as wide as the cursor's column while the table still fits between the margins; otherwise they share its width.) The cursor stays in its column, in the first new row (as in WordPerfect 5.1 and 6.2). |
@@ -166,7 +174,7 @@ A larger width typed in the 6.2 Column Format box (**2**, **8**) takes its room 
 
 | Interface | Keys in Table Edit |
 |---|---|
-| 5.1 | **2** Format, **2** Column, **9** Fixed Width, **1** On or **2** Off |
+| 5.1 | **2** Format, **2** Column, **6** Fixed Width, **1** On or **2** Off |
 | 6.2 | **2** Column, **9** Fixed Width, then **Y** Yes or **N** No |
 
 A column of fixed width keeps its width when another column is made wider: the columns to the right give up their room (see [Column widths](#column-widths)), and a fixed one is passed over. When columns are deleted, the room goes to the last column that is not fixed. Use it for a narrow column of numbers or check marks that should not shrink.
@@ -197,7 +205,11 @@ A joined cell shows `[Join:2x1]` (columns x rows) in Reveal Codes. The cursor, T
 
 **In other programs and files:** joined cells are kept in .docx files in both directions, so tables with merged cells from Word look the same here, and tables joined here look the same in LibreOffice.
 
-**Limits:** the text of a cell joined downwards does not flow into the rows below it: the first row grows instead.
+A cell joined downwards shows its text line by line beside the rows it covers, also beside the lines between them, as in 5.1. In print the rows it covers share its height evenly.
+
+When a row or column under a joined cell is deleted, the cell gets smaller by it and keeps its text; the text goes only with the first row or column, where it stands. A row or column inserted inside a joined cell makes the cell larger, as in 5.1.
+
+**Limits:** a joined cell nearly as high as a page is not divided between pages by its rows: its first row grows instead, so that no text is lost.
 
 ### Joining and splitting tables
 
@@ -274,34 +286,37 @@ Each step is one step for Ctrl-Z.
 
 | Interface | Keys in Table Edit |
 |---|---|
-| 5.1 | **2** Format, **1** Cell or **2** Column, then **1** Left, **2** Center, **3** Right or **4** Full |
+| 5.1 | **2** Format, **1** Cell or **2** Column, **3** Justify, then **1** Left, **2** Center, **3** Right, **4** Full or **5** Decimal Align; for a cell **6** Reset: as its column again |
 | 6.2 | **1** Cell or **2** Column, **4** Justification, then **1** Left, **2** Center, **3** Right, **4** Full, **5** Full, All Lines or **6** Decimal Align; the whole table: **4** Table, **4** Justification |
 
 **2 Format** in Table Edit holds the justification of cells and columns and all the other settings of how cells look. A justification for the column changes the cells of the column that have the column's justification; a cell given a justification of its own keeps it (as in 5.1). Until a column has a justification of its own, its justification is the one in force where the table starts. In the 6.2 interface the same settings are in the Cell Format and Column Format boxes.
 
 ```
 Format: 1 Cell; 2 Column; 3 Row Height: 0
-Cell: 1 Left; 2 Center; 3 Right; 4 Full; 5 Number Type; 6 Lock;
-7 Ignore When Calculating; 8 Vertical Alignment; 9 Attributes: 0
+Cell: 1 Type; 2 Attributes; 3 Justify; 4 Vertical Alignment; 5 Lock; 6 Number Type: 0
+Column: 1 Width; 2 Attributes; 3 Justify; 4 # Digits; 5 Number Type; 6 Fixed Width; 7 Decimal Distance: 0
 ```
 
 | Choice | What it does |
 |---|---|
-| **1 Left**, **2 Center**, **3 Right**, **4 Full** | Justification of the cell, or of every cell of the column. |
-| **5 Number Type** (Cell and Column) | How numbers are shown: see [Number types](#number-types). |
-| **6 Lock** (Cell) | Protects the text of the cell: see [Cell lock](#cell-lock). |
-| **7 Ignore When Calculating** (Cell) | Formulas pass over the cell: see [Ignore When Calculating](#ignore-when-calculating). |
-| **8 Vertical Alignment** (Cell) | Top, Center or Bottom: see [Vertical alignment](#vertical-alignment). |
-| **Attributes** (Cell 9, Column 6) | Bold, italics, large and the other text attributes for the whole cell or column: see [Text attributes of cells and columns](#text-attributes-of-cells-and-columns). |
-| **7 Decimal Align**, **8 Decimal Position** (Column) | Numbers stand with their decimal points below each other: see [Decimal alignment](#decimal-alignment). |
-| **9 Fixed Width** (Column) | The column keeps its width: see [Fixed column width](#fixed-column-width). |
+| **1 Type** (Cell) | **1** Numeric or **2** Text. Formulas pass over a Text cell: see [Ignore When Calculating](#ignore-when-calculating). |
+| **1 Width** (Column) | The width of the column, typed. |
+| **3 Justify** | Justification of the cell, or of every cell of the column. |
+| **4 Vertical Alignment** (Cell) | Top, Bottom or Center: see [Vertical alignment](#vertical-alignment). |
+| **5 Lock** (Cell) | Protects the text of the cell: see [Cell lock](#cell-lock). |
+| **Number Type** (Cell 6, Column 5) | How numbers are shown: see [Number types](#number-types). |
+| **2 Attributes** | Bold, italics, large and the other text attributes for the whole cell or column: see [Text attributes of cells and columns](#text-attributes-of-cells-and-columns). |
+| **4 # Digits**, **7 Decimal Distance** (Column) | Numbers stand with their decimal points below each other: see [Decimal alignment](#decimal-alignment). |
+| **6 Fixed Width** (Column) | The column keeps its width: see [Fixed column width](#fixed-column-width). |
 | **3 Row Height** | One line or several, as high as the text or a fixed height: see [Row height and row margins](#row-height-and-row-margins). |
+
+The order is that of the real WordPerfect 5.1; what came with WordPerfect 6 stands behind its choices. While Format is open, the line above the menu shows how the cell and its column are set, for example `Cell: Top;Left;Normal` and `Col: 2.17";Left;Normal`. In the status line of Table Edit a locked cell has brackets (`Cell [B3]`), a cell of a header row an asterisk (`Cell B1*`).
 
 With Block on (Alt-F4), **1 Cell** applies to all the blocked cells, **2 Column** to the columns of the block and **3 Row Height** to its rows.
 
 Centred and right-aligned text is placed in a cell as WordPerfect 5.1 prints it: centred between the spacing on the left and on the right by its printed width, spaces at the end of a line counted, and in the last column the table's right line taken off the room.
 
-A column's justification goes to the cells of the column that follow the column; a cell given a justification of its own (**1 Cell**) keeps it, as in 5.1, until it is set like the column again. The column remembers its justification (Reveal Codes shows it in `[Col Fmt]`), and it is read from and written to WordPerfect 5.1 files with the column. **2 Column** shows `Column: 1 Left; 2 Center; 3 Right; 4 Full; 5 Number Type; 6 Attributes; 7 Decimal Align; 8 Decimal Position; 9 Fixed Width: 0`.
+A column's justification goes to the cells of the column that follow the column; a cell given a justification of its own (**1 Cell**) keeps it, as in 5.1, until it is set like the column again. The column remembers its justification (Reveal Codes shows it in `[Col Fmt]`), and it is read from and written to WordPerfect 5.1 files with the column.
 
 ### Text attributes of cells and columns
 
@@ -309,13 +324,13 @@ A column's justification goes to the cells of the column that follow the column;
 
 | Interface | Keys in Table Edit |
 |---|---|
-| 5.1 | a cell: **2** Format, **1** Cell, **9** Attributes, then **1** Size, **2** Appearance, **3** Normal or **4** Reset; a column: **2**, **2** Column, **6** Attributes, then **1** Size, **2** Appearance or **3** Normal |
+| 5.1 | a cell: **2** Format, **1** Cell, **2** Attributes, then **1** Size, **2** Appearance, **3** Normal or **4** Reset; a column: **2**, **2** Column, **2** Attributes, then **1** Size, **2** Appearance or **3** Normal |
 | 6.2 | **1** Cell or **2** Column, then **1** Appearance, **2** Size or **3** Normal; back to the column's: **1** Cell, **7** Use Column, **1** Attributes |
 
 A cell or a whole column can be bold, underlined, double underlined, italic, outline, shadow, small caps, redline or strikeout, and superscript, subscript, fine, small, large, very large or extra large. The text of the cell needs no codes for it: whatever is typed there, now or later, has the attributes.
 
 1. In Table Edit, put the cursor on the cell (or block several cells with Alt-F4).
-2. Press **2**, **1**, **9**, then **2** Appearance and the attribute, or **1** Size and the size.
+2. Press **2**, **1**, **2**, then **2** Appearance and the attribute, or **1** Size and the size.
 
 Each choice adds one attribute. One size and one of superscript and subscript count at a time. **3 Normal** takes all of them away. In the 6.2 boxes the attributes are check boxes: a number or the first letter marks and unmarks one, Enter closes the list.
 
@@ -325,7 +340,7 @@ The cell shows `[Cell Attr:Bold, Large]` in Reveal Codes, the column `[Col Fmt:I
 
 **In other programs and files:** kept exactly in this program's own .docx files and in WordPerfect 6 files (read and written as attributes of the cell or the column), and in WordPerfect 5.1 files. Word, LibreOffice, RTF, ODT and HTML get the text of the cells with the attributes as ordinary text attributes.
 
-With the extras hidden (Shift-F1, 2, X), Attributes is the fifth choice of the Cell and Column menus. Attributes typed into the text of a cell (F6, F8, Ctrl-F8) work beside those of the cell.
+Attributes typed into the text of a cell (F6, F8, Ctrl-F8) work beside those of the cell.
 
 ### Decimal alignment
 
@@ -333,14 +348,14 @@ With the extras hidden (Shift-F1, 2, X), Attributes is the fifth choice of the C
 
 | Interface | Keys in Table Edit |
 |---|---|
-| 5.1 | a column: **2** Format, **2** Column, **7** Decimal Align, **1** On; its position: **8** Decimal Position, **1** Digits or **2** Distance. One cell: **2**, **1** Cell, **9** Attributes, **5** Decimal Align |
+| 5.1 | a column: **2** Format, **2** Column, **3** Justify, **5** Decimal Align; its position: **4** # Digits or **7** Decimal Distance. One cell: **2**, **1** Cell, **3** Justify, **5** Decimal Align |
 | 6.2 | **2** Column (or **1** Cell), **4** Justification, **6** Decimal Align; **2** Column, **5** Decimal Align Position |
 
 The numbers of a decimal aligned column stand with their decimal points below each other. A number without a point ends where the points stand.
 
 1. In Table Edit, put the cursor in the column.
-2. Press **2**, **2**, **7**, **1**.
-3. To move the points: **2**, **2**, **8**, then **1** Digits and the number of digits that fit behind the point (standard 2), or **2** Distance and how far the point stands from the right edge of the cell.
+2. Press **2**, **2**, **3**, **5**.
+3. To move the points: **2**, **2**, **4** and the number of digits that fit behind the point (standard 2), or **2**, **2**, **7** and how far the point stands from the right edge of the cell.
 
 A single cell can be decimal aligned in a column that is not, and the other way round. Choosing Left, Center, Right or Full for the cell or the column ends its decimal alignment. The column shows `[Col Fmt:Dec Align;Digits 3]`, a cell of its own `[Cell Attr:Dec Align]` or `[Cell Attr:No Dec Align]`.
 
@@ -354,19 +369,19 @@ A single cell can be decimal aligned in a column that is not, and the other way 
 
 | Interface | Keys in Table Edit |
 |---|---|
-| 5.1 | **2** Format, **1** Cell, **8** Vertical Alignment, then **1** Top, **2** Center or **3** Bottom |
+| 5.1 | **2** Format, **1** Cell, **4** Vertical Alignment, then **1** Top, **2** Bottom or **3** Center |
 | 6.2 | **1** Cell, **5** Vertical Alignment, then **1** Top, **2** Bottom or **3** Center |
 
 Decides where the text stands in a row that is higher than the cell needs, because another cell of the row has more lines.
 
 1. In Table Edit, put the cursor on the cell, or block several cells with Alt-F4.
-2. Press **2**, **1**, **8** and choose **1** Top, **2** Center or **3** Bottom.
+2. Press **2**, **1**, **4** and choose **1** Top, **2** Bottom or **3** Center (6.2: **1**, **5**).
 
 A cell that is not aligned at the top shows `[Cell Opt:Center]` or `[Cell Opt:Bottom]` in Reveal Codes. One cell can have several settings in the code: `[Cell Opt:Lock;Ignore;Bottom]`.
 
 **In other programs and files:** written for Word, LibreOffice and browsers (.docx and HTML), and kept in WordPerfect 6 files.
 
-**Limits:** the text moves by whole lines, on the screen and in print.
+**Limits:** in the 5.1 interface the text screen shows the text at the top of the cell, as the real 5.1 does (the 6.2 interface shows it where it is aligned, by whole lines); Page Mode, View Document and print show where it stands.
 
 ### Row height and row margins
 
@@ -374,7 +389,7 @@ A cell that is not aligned at the top shows `[Cell Opt:Center]` or `[Cell Opt:Bo
 
 | Interface | Keys in Table Edit |
 |---|---|
-| 5.1 | **2** Format, **3** Row Height, then **1** Single Fixed, **2** Single Auto, **3** Multi-line Fixed or **4** Multi-line Auto |
+| 5.1 | **2** Format, **3** Row Height, then, for a single line, **1** Fixed or **2** Auto, for several lines **3** Fixed or **4** Auto |
 | 6.2 | **3** Row: **1** Top and **2** Bottom margin, **3** Fixed height or **4** Auto, **5** Single or **6** Multiple lines of text, **7** Header Row; Enter or OK |
 
 A row is normally as high as the cell with the most lines (Multi-line Auto). The other three:
@@ -442,7 +457,7 @@ Colours, patterns and gradients show in Page Mode, View Document, print and PDF.
 
 **In other programs and files:** kept in this program's own .docx files; Word and LibreOffice get the colour and style of the lines and the colours and pattern of the fill (of a gradient the colour halfway). WordPerfect 5.1 and 6 files, RTF, ODT and HTML get the nearest of the seven kinds of line and a gray shading; saving as WordPerfect lists the loss.
 
-**Limits:** the text screen shows the nearest of the seven kinds of line and the shading as before, without colours. A .docx that was changed in Word comes back with the kinds of line and gray shading only.
+**Limits:** the text screen shows the nearest of the seven kinds of line, without colours, and no shading (as the real 5.1). A .docx that was changed in Word comes back with the kinds of line and gray shading only.
 
 ### Default line, border and fill of the whole table
 
@@ -500,7 +515,7 @@ A full screen with the settings of the whole table:
 
 With the extras hidden (**Shift-F1**, **2**, **X**) the screen has only 1 to 4. The table's settings show as `[Tbl Opt:…]` after `[Tbl Def]` in Reveal Codes. F7 returns to Table Edit.
 
-**Rows, lines and spacing as in 5.1.** A new table has 5.1's spacing: 0.083" left and right, 0.1" above the text, 0" below. The lines take room of their own, as in 5.1 (measured on the real program): a single, dashed or dotted line 0.013", a double line 0.04", a thick line 0.063", an extra thick line 0.125". The text of a cell starts behind the line on its left and the spacing, and a row is as high as its text, its spacing and the line above it. So a row of one line of 10-pitch Courier is 0.28" high, the first cell of a new table shows *Ln 1.14" Pos 1.12"* at the top of a page, 32 rows fill a page with 1" margins, and pages break in a table where 5.1 breaks them. Where a table goes on at the top of a new page (a row that starts there, or a row of several lines cut by the page), the line and the top spacing come again above its text, as in 5.1; the bottom spacing of the row before stays on the page before (measured on the real 5.1 with 0.1" below the text). A table in a footnote, endnote or header takes its room there with its lines and spacing, so the text below it does not run into it. The 5.1 Options screen shows the spacing to the thousandth of an inch (0.083"), as 5.1 does.
+**Rows, lines and spacing as in 5.1.** A new table has 5.1's spacing: 0.083" left and right, 0.1" above the text, 0" below. The lines take room of their own, as in 5.1 (measured on the real program): a single, dashed or dotted line 0.013", a double line 0.04", a thick line 0.063", an extra thick line 0.125". The text of a cell starts behind the line on its left and the spacing, and a row is as high as its text, its spacing and the line above it. So a row of one line of 10-pitch Courier is 0.28" high, the first cell of a new table shows *Ln 1.14" Pos 1.12"* at the top of a page, 32 rows fill a page with 1" margins, and pages break in a table where 5.1 breaks them. The first row of a table is not divided between two pages: when not all of its lines have room at the foot of the page, the table starts on the next one, also when only codes stand in front of it. Where a table goes on at the top of a new page (a row that starts there, or a row of several lines cut by the page), the line and the top spacing come again above its text, as in 5.1; the bottom spacing of the row before stays on the page before (measured on the real 5.1 with 0.1" below the text). A table in a footnote, endnote or header takes its room there with its lines and spacing, so the text below it does not run into it. The 5.1 Options screen shows the spacing to the thousandth of an inch (0.083"), as 5.1 does.
 
 The spacing between text and lines goes into a WordPerfect 5.1 file and comes back from it exactly as it was set: the values in a 5.1 file are this program's values. A file saved by a version of this program before 2.0.8 holds 0.1", 0.1", 0", 0" for a table with the standard spacing; it opens as a table with the standard spacing (a table really set to 0.1", 0.1", 0", 0" is written with a top of 1/1200" and comes back as 0.1", 0.1", 0", 0"). Spacing of more than 2" cannot be written into a 5.1 file. A fixed row height in a 5.1 file saved by a version of this program before 2.0.9 was the height of the row's text; such a file (it can be told from a real 5.1 file by a part of its prefix) opens with the line and spacing added, so that the text keeps its room. From 2.0.9 on the 5.1 files of this program carry its version number there, which 5.1 itself ignores. Auto Row Insert switched off is not kept in a 5.1 file; saving says so (also spacing that cannot be kept).
 
@@ -512,7 +527,7 @@ The spacing between text and lines goes into a WordPerfect 5.1 file and comes ba
 
 | Interface | Keys in Table Edit |
 |---|---|
-| 5.1 | Cell: **2** Format, **1** Cell, **5** Number Type. Column: **2**, **2** Column, **5**. Table: **6** Options, **5** |
+| 5.1 | Cell: **2** Format, **1** Cell, **6** Number Type. Column: **2**, **2** Column, **5**. Table: **6** Options, **5** |
 | 6.2 | Cell: **1** Cell, **6** Number Type. Column: **2** Column, **6**. Table: **4** Table, **6** |
 
 A number type decides how the numbers of a cell are written: how many decimals, thousands separators, a currency symbol, how negative numbers look. Use it so that a column of amounts looks the same in every row without your typing the `$` and the commas.
@@ -585,7 +600,7 @@ Reveal Codes shows `[Num Type:Currency]` in the cell, `[Col Num Type:…]` in th
 
 | Interface | Keys in Table Edit |
 |---|---|
-| 5.1 | **2** Format, **1** Cell, **6** Lock, then **1** On or **2** Off |
+| 5.1 | **2** Format, **1** Cell, **5** Lock, then **1** On or **2** Off |
 | 6.2 | **1** Cell, **8** Lock, then **Y** Yes or **N** No |
 
 A locked cell cannot be changed by typing. Use it for formulas and headings in a form that someone else fills in.
@@ -605,7 +620,7 @@ Typing or deleting in the cell is then refused with the message `This cell is lo
 
 | Interface | Keys in Table Edit |
 |---|---|
-| 5.1 | **2** Format, **1** Cell, **7** Ignore When Calculating, then **1** On or **2** Off |
+| 5.1 | **2** Format, **1** Cell, **1** Type, then **2** Text (**1** Numeric: calculated again) |
 | 6.2 | **1** Cell, **9** Ignore When Calculating, then **Y** Yes or **N** No |
 
 Formulas pass over an ignored cell. Use it for a year, a part number or a note that happens to be a number and stands in a column you add up.

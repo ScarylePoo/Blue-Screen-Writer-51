@@ -916,10 +916,12 @@ fn gbox_wp5_reports_what_51_cannot_keep() {
     for s in ["text flow around a box", "fixed page position", "box styles and borders", "caption options, content options", "brightness, contrast and fill"] {
         assert!(lost.iter().any(|l| l.contains(s)), "{s}: {lost:?}");
     }
-    // the boxes themselves are kept, as boxes of 5.1
+    // the boxes themselves are kept, with nothing of 6.x
     let g = gb(&crate::wp5::read(&bytes).unwrap());
     assert_eq!(g.len(), 2);
-    assert!(g.iter().all(|b| b.x.is_plain()));
+    // (the text on the left of the first one is kept, `wp5::gbox`)
+    assert_eq!((g[0].x.flow, g[1].x.flow), (Flow::Left, Flow::Larger));
+    assert!(g.iter().all(|b| BoxX { flow: Flow::Larger, ..b.x.clone() }.is_plain()));
     assert_eq!((g[1].anchor, g[1].hpos, g[1].vpos), (Anchor::Page, HPos::Set(1200), VPos::Set(1200)));
     // a plain document loses nothing
     let mut p = Document::from_text("x");

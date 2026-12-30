@@ -18,7 +18,7 @@ Just type. Text wraps to the next line by itself at the right margin; press **En
 | **Ctrl-Enter** | New page (hard page break) | [HPg] |
 | **Tab** | Move to the next tab stop | [Tab] |
 | **Shift-Tab** | Margin release (move left one tab stop) | [←Mar Rel] |
-| **Home**, **Space** | Hard space: the two words are never split at a line end | [ ] |
+| **Home**, **Space** | Hard space: the two words are never split at a line end, and the space keeps its width when a fully justified line is stretched | [ ] |
 | **Home**, **-** (minus) | Hard hyphen: a hyphen where the line is never broken | |
 | **Ctrl-minus** | Soft hyphen: a place where a word may be hyphenated | |
 | **Home**, **/** | Do not hyphenate the next word | [/] |
@@ -31,6 +31,8 @@ Just type. Text wraps to the next line by itself at the right margin; press **En
 - **F3**, **20**, **Down arrow** moves the cursor down 20 lines;
 - **F3**, **40**, **-** types 40 hyphens;
 - **F3**, **Del** deletes 8 characters.
+
+A very large number counts as in 5.1: from 65,536 on the count starts again at 0 (65,540 repeats 4 times). **Cancel** stops a long Repeat; the message shows how many are left. Keys pressed while it runs are carried out behind it; the mouse and dropped files do nothing until it has ended.
 
 The standard value 8 can be changed in **Shift-F1**, **4** Initial Settings, **6** Repeat Value.
 
@@ -139,6 +141,8 @@ The choices do the same as their keys: Move is **Ctrl-F4**, Font is **Ctrl-F8**,
 
 **Hidden codes.** When Backspace or Del reaches a hidden code (for example a bold code) in the normal view, the program asks, for example `Delete [BOLD]? No (Yes)`. Press **Y** to delete it, or any other key to step over it. In Reveal Codes the code is deleted without asking, because you can see it. There you can also double-click a code to change it. See [Reveal Codes](Reveal-Codes).
 
+*6.2 interface: for attribute codes (bold, underline…) there is no question, as in 6.2. Del deletes the character behind the code, Backspace the one in front of it; the codes themselves are deleted in Reveal Codes.*
+
 ## Undelete (Esc)
 
 The program remembers your **last three deletions**. When no menu is open and no Block is on, press **Esc** (Cancel). The most recently deleted text appears at the cursor, highlighted, and the menu shows:
@@ -151,7 +155,7 @@ Undelete: 1 Restore; 2 Previous Deletion: 0
 - **2** (or **P**, or **Up arrow**) shows the deletion before it; **Down arrow** goes forward again.
 - Any other key closes Undelete without changing anything.
 
-It works the same on the editing screen of a footnote, endnote, header, footer, comment or the Initial Codes, and a code deleted on its own (such as the note number at the start of a footnote) comes back too. The three deletions are shared: text deleted in the document can be restored in a footnote, and the other way.
+It works the same on the editing screen of a footnote, endnote, header, footer or the Initial Codes (and of a comment in the 6.2 interface; in the 5.1 interface Cancel asks `Cancel changes?` there, as in 5.1), and a code deleted on its own (such as the note number at the start of a footnote) comes back too. The three deletions are shared: text deleted in the document can be restored in a footnote, and the other way.
 
 Tip: Undelete can be used to move text: delete it, move the cursor, press Esc, 1.
 
@@ -180,6 +184,8 @@ With the mouse: **drag** across the text, **double-click** a word, click **three
 To switch Block off without doing anything, press **Alt-F4** (or **F12**) again, or **Esc** (Cancel).
 
 In Reveal Codes, the place where the Block starts is shown as **[Block]**.
+
+A Block takes the bold, underline and other attributes of its text along, also when only one code of a pair is inside it: moved, copied, saved or undeleted text looks as it did, and so does the text it was taken from. Plain text put into bold or underlined text gets that attribute as well. The same holds for sorted lines and for outline families that are moved. Pairs that are not attributes (styles, columns, outline) are not completed: for them put both codes into the Block.
 
 ### Block with Shift and the cursor keys
 
@@ -430,10 +436,11 @@ The QuickMenu has the same box under **Characters...**.
 The cursor stops just after the text found (searching forward) or at its start (searching backward). If nothing is found, `* Not found *` is shown for a moment, as in 5.1 (three quarters of a second; 6.2 interface: three seconds), or until the next key. To find the next occurrence, press **F2**, **F2**. With Block on, the Block is extended to the text found, as in 5.1.
 
 - **Lowercase** letters find both lower- and uppercase. **Uppercase** letters find only uppercase.
-- **Codes** can be searched for by pressing their keys at the prompt: **Enter** gives [HRt], **Tab** [Tab], **F6** [BOLD] (press again for [bold]), **F8** [UND], **F4** [→Indent], **Shift-F6** [Center], **Ctrl-Enter** [HPg]. You can also type a code name in brackets, for example `[HRt]`.
+- **Codes** can be searched for by pressing their keys at the prompt: **Enter** gives [HRt], **Tab** [Tab], **F6** [BOLD] (press again for [bold]), **F8** [UND], **F4** [→Indent], **Shift-F6** [Center], **Ctrl-Enter** [HPg]. You can also type a code name in brackets, for example `[HRt]` (5.1 interface with the extras hidden: what you type is text, as in 5.1, and only these keys and the menus below put in codes).
+- **Menus of codes** (5.1 interface): the menu keys show the codes of their menu at the prompt, as in 5.1: **Shift-F8** Format (**3**, **6** gives [Ovrstk], which finds every overstrike), **Ctrl-F8** Font, **Alt-F8** Style, **Alt-F5** Mark Text, **Alt-F7** Columns, Tables and Math, **Ctrl-F7** notes, **Alt-F9** Graphics, **Ctrl-F5** Comment and Link, **Shift-F9** merge codes. **Shift-F5** has the date and outline codes only while the extras are hidden (otherwise it is Specific, below). A key that is no choice of the menu takes the menu away. So a macro that goes through the menus of the document, for example one that makes an overstrike, cannot make it at the prompt, in 5.1 neither; search for [Ovrstk] instead.
 - **Special characters**: press **Ctrl-V** (Compose) at the prompt, as in the document: two characters (`e'` gives é), a set and number (`1,41`), a code (`U+1E62` or `U,1E62`), or **Ctrl-V** again for the table of characters. The character goes into the prompt. This works at `Replace with:` too, so a character can be replaced with another (for example an overstrike with the single Unicode character).
 - **Your own keys** for special characters work there too: a key of your keyboard layout that types a character, a key macro that types one, or (5.1 interface) an Alt-letter macro.
-- **Paste**: **Shift-Ins** puts the text of the clipboard into the prompt (its first line; with no text on the clipboard, that of the block last moved or copied). So you can copy a word from the document (**Ctrl-Ins** with Block on) and search for it. It works at the other one-line prompts too.
+- **Paste**: **Shift-Ins** puts the text of the clipboard into the prompt (its first line; with no text on the clipboard, that of the block last moved or copied). So you can copy a word from the document (**Ctrl-Ins** with Block on: the Block is copied and nothing more is asked) and search for it. **Ctrl-F4**, **1**, **2** (Copy) is another thing: it leaves `Move cursor; press Enter to retrieve` waiting, and the text goes in where you press **Enter**; finish it, or press **F1**, before you search. **Shift-Ins** works at the other one-line prompts too.
 
 ### Options, the list of codes and codes with a value
 
@@ -495,11 +502,11 @@ The options of Search hold for Replace too: Case Sensitive, Whole Words Only, an
 
 ## Several documents (Shift-F3) and split screen (Ctrl-F3)
 
-- **Shift-F3** switches between **Doc 1** and **Doc 2**, as in 5.1. Each document has its own file, cursor, Undo history and Reveal Codes setting.
+- **Shift-F3** switches between **Doc 1** and **Doc 2**, as in 5.1. Each document has its own file, cursor and Undo history. Reveal Codes is open or closed for all of them together (*6.2 interface: for each its own*).
 - Up to **nine documents** can be open at once (as in WordPerfect 5.1 for Unix): press **Home**, then a number **1** to **9**, to go to that document. Shift-F3 then switches between that document and the one you came from.
 - **Home**, **Shift-F3** shows the list of all nine documents with their file names; type a number, or move the cursor and press Enter.
 - **F7** on a document leaves only that document; the program ends when you leave the last one in use.
-- **Ctrl-F3**, **1 Window**: type the number of lines for the current window to see two documents (the current one and the one Shift-F3 goes to) one above the other. Type 0 to go back to one full window. Between the windows is a bar with the tab stops of the current document; its triangles point up when the cursor is in the upper window and down when it is in the lower one.
+- **Ctrl-F3**, **1 Window**: type the number of lines for the current window to see two documents (the current one and the one Shift-F3 goes to) one above the other. Type 0 to go back to one full window. Between the windows is a bar with the tab stops of the current document; its triangles point up when the cursor is in the upper window and down when it is in the lower one. Each window has its own status line, and the menus and questions appear on the one of the window you are in. **↑** and **↓** at the question move the bar at once. (*6.2 interface: one status line at the bottom.*)
 - **Ctrl-F3**, **3 Rewrite** (or pressing Ctrl-F3 twice) redraws the screen.
 
 *6.2 interface: Rewrite is **Ctrl-F3**, **R** (or Ctrl-F3 twice). Ctrl-F3, 1 opens the box Window there (Minimize, Frame, Tile and the rest, see [Screen Views and Bars](Screen-Views-and-Bars)); the split screen is its choice **L**, and **Split Screen** in the **Window** menu. The Window menu also has Switch and Switch to... (the list of the nine documents).*

@@ -101,8 +101,7 @@ impl Screen for DateBox {
 // ------------------------------------------------------- Date Formats
 
 /// The formats of the box Date Formats, in the characters this program
-/// writes a date format in.  C, the time with seconds, has none for the
-/// seconds: it is shown, but cannot be chosen.
+/// writes a date format in (`%s` in C: the seconds).
 const FORMATS: [(char, &str); 12] = [
     ('1', "3 1, 4"),
     ('2', "2/1/5"),
@@ -115,7 +114,7 @@ const FORMATS: [(char, &str); 12] = [
     ('9', "4-%2-%1"),
     ('A', "2/1"),
     ('B', "%3 1"),
-    ('C', ""),
+    ('C', "%7:%9:%s"),
 ];
 const EDIT: usize = FORMATS.len();
 const F_OK: usize = EDIT + 1;
@@ -143,13 +142,7 @@ fn alike(a: &str, b: &str) -> bool {
 
 /// How the format of line `k` writes now.
 fn sample(wp: &Wp, k: usize) -> String {
-    match FORMATS[k].1 {
-        "" => {
-            let (.., h, m, _) = crate::sys::now_local();
-            format!("{h:02}:{m:02}:00")
-        }
-        f => format_date(f, crate::fmtmenu::german_dates(wp)),
-    }
+    format_date(FORMATS[k].1, crate::fmtmenu::german_dates(wp))
 }
 
 impl Formats {
@@ -168,13 +161,8 @@ impl Formats {
             }
             _ => {}
         }
-        match FORMATS[k].1 {
-            "" => wp.flash("ERROR: A time with seconds is not available"),
-            f => {
-                wp.set_date_format(f);
-                self.focus = dlg::Focus::new(F_OK);
-            }
-        }
+        wp.set_date_format(FORMATS[k].1);
+        self.focus = dlg::Focus::new(F_OK);
         Outcome::Keep
     }
 }
@@ -187,7 +175,7 @@ impl Screen for Formats {
         true
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
-        if self.focus.key_skip(i, F_CANCEL + 1, |k| k < EDIT && FORMATS[k].1.is_empty()) {
+        if self.focus.key(i, F_CANCEL + 1) {
             return Outcome::Keep;
         }
         match i {
@@ -219,30 +207,27 @@ impl Screen for Formats {
         let cut = |s: String| if s.chars().count() > room { s.chars().take(room.saturating_sub(1)).chain(['…']).collect() } else { s };
         let german = crate::fmtmenu::german_dates(wp);
         let now = wp.date_format();
-        let used = FORMATS.iter().position(|f| f.1 == now).or_else(|| FORMATS.iter().position(|f| !f.1.is_empty() && alike(f.1, &now)));
+        let used = FORMATS.iter().position(|f| f.1 == now).or_else(|| FORMATS.iter().position(|f| alike(f.1, &now)));
         if y + 2 < by {
             let c = g.text(x + 2, y + 2, "Current Format:  ", dlg::BOX);
             g.text(c, y + 2, &format_date(&now, german).chars().take(w.saturating_sub(21)).collect::<String>(), dlg::BOX);
         }
         let mut cursor = None;
-        for (k, (key, f)) in FORMATS.iter().enumerate() {
+        for (k, (key, _)) in FORMATS.iter().enumerate() {
             let row = y + 4 + k;
             if row >= by {
                 break;
             }
-            let st = if f.is_empty() { dlg::dim() } else { dlg::BOX };
-            g.text(x + 2, row, &format!("{key}."), if f.is_empty() { st } else { dlg::MN });
-            g.text(x + 5, row, "( )", st);
+            g.text(x + 2, row, &format!("{key}."), dlg::MN);
+            g.text(x + 5, row, "( )", dlg::BOX);
             if used == Some(k) {
                 g.text(x + 6, row, "■", dlg::MN);
             }
-            let e = g.text(x + 9, row, &cut(sample(wp, k)), if self.focus.is(k) { dlg::SEL } else { st });
+            let e = g.text(x + 9, row, &cut(sample(wp, k)), if self.focus.is(k) { dlg::SEL } else { dlg::BOX });
             if self.focus.is(k) {
                 cursor = Some((x + 9, row));
             }
-            if !f.is_empty() {
-                wp.hit(row, x + 2, e, HitAction::Select(k));
-            }
+            wp.hit(row, x + 2, e, HitAction::Select(k));
         }
         dlg::button_hit(wp, g, x + 3, by, "~Edit...", self.focus.is(EDIT), Some(HitAction::Select(EDIT)));
         let row = [dlg::Btn::hit("OK", self.focus.is(F_OK), Some(HitAction::Select(F_OK))), dlg::Btn::hit("Cancel", self.focus.is(F_CANCEL), Some(HitAction::Select(F_CANCEL)))];

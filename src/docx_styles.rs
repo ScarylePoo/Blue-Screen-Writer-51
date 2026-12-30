@@ -37,6 +37,7 @@ fn our_name(word: &str) -> String {
 
 fn props_xml(on: &[El], base: &FontSpec) -> (String, String) {
     let mut a = AttrSet::default();
+    let mut forms = AttrSet::default();
     let mut font: Option<FontSpec> = None;
     let mut jc: Option<Justify> = None;
     for e in on {
@@ -46,6 +47,7 @@ fn props_xml(on: &[El], base: &FontSpec) -> (String, String) {
                 Code::AttrOff(x) => a.set(*x, false),
                 Code::Font(f) => font = Some(f.clone()),
                 Code::Just(j) => jc = Some(*j),
+                Code::Fmt(f) => forms.follow(f),
                 _ => {}
             }
         }
@@ -89,6 +91,9 @@ fn props_xml(on: &[El], base: &FontSpec) -> (String, String) {
         r.push_str("<w:vertAlign w:val=\"superscript\"/>");
     } else if a.has(Attr::Subscript) {
         r.push_str("<w:vertAlign w:val=\"subscript\"/>");
+    }
+    for (_, x) in crate::docx::NUM_FORMS.iter().filter(|f| forms.forms() & f.0 != 0) {
+        r.push_str(x);
     }
     let mut p = String::new();
     if let Some(j) = jc {
@@ -182,6 +187,7 @@ fn fmt_val(f: NumFmt) -> &'static str {
         NumFmt::LowerRoman => "lowerRoman",
         NumFmt::UpperRoman => "upperRoman",
         NumFmt::Bullet => "bullet",
+        NumFmt::Decimal2 => "decimalZero",
     }
 }
 
@@ -219,9 +225,12 @@ pub struct WStyle {
     pub character: bool,
     pub default: bool,
     attrs: AttrSet,
+    /// The attributes the style says something of (also "off").
+    said: AttrSet,
     font: Option<String>,
     size: Option<u32>,
     pub jc: Option<Justify>,
+    pub ind: Ind,
     based_on: Option<String>,
     /// `w:link`: the id of the style of the other type that goes with it.
     link: Option<String>,
@@ -236,6 +245,8 @@ pub struct WStyle {
     /// of (numId), and the level when the style names it.
     pub num_id: Option<String>,
     pub ilvl: Option<u8>,
+    /// `w14:numForm`, `w14:numSpacing`: as `[Num Form]` has them
+    forms: [Option<u8>; 2],
 }
 
 /// All styles defined in word/styles.xml, by style id.
@@ -288,6 +299,15 @@ pub fn read_word_styles(xml: &str) -> HashMap<String, WStyle> {
                         if let Some((_, s)) = cur.as_mut() {
                             if in_rpr {
                                 match n {
+                                    b"b" => s.said.set(Attr::Bold, true),
+                                    b"i" => s.said.set(Attr::Italic, true),
+                                    b"smallCaps" => s.said.set(Attr::SmallCaps, true),
+                                    b"strike" => s.said.set(Attr::Strikeout, true),
+                                    b"u" => s.said.0 |= Attr::Underline.bit() | Attr::DblUnderline.bit(),
+                                    b"vertAlign" => s.said.0 |= Attr::Superscript.bit() | Attr::Subscript.bit(),
+                                    _ => {}
+                                }
+                                match n {
                                     b"b" => s.attrs.set(Attr::Bold, toggle_on(e)),
                                     b"i" => s.attrs.set(Attr::Italic, toggle_on(e)),
                                     b"smallCaps" => s.attrs.set(Attr::SmallCaps, toggle_on(e)),
@@ -303,11 +323,15 @@ pub fn read_word_styles(xml: &str) -> HashMap<String, WStyle> {
                                         _ => {}
                                     },
                                     b"rFonts" => s.font = get_attr(e, b"ascii").or_else(|| get_attr(e, b"hAnsi")),
-                                    b"sz" => s.size = get_attr(e, b"val").and_then(|v| v.parse().ok()),
+                                    b"sz" => s.size = half_points(e),
+                                    b"numForm" => s.forms[0] = num_form(e),
+                                    b"numSpacing" => s.forms[1] = num_form(e),
                                     _ => {}
                                 }
                             } else if in_ppr && n == b"numId" {
                                 s.num_id = get_attr(e, b"val");
+                            } else if in_ppr && n == b"ind" {
+                                s.ind = Ind::read(e);
                             } else if in_ppr && n == b"ilvl" {
                                 s.ilvl = get_attr(e, b"val").and_then(|v| v.parse().ok());
                             } else if in_ppr && n == b"jc" {
@@ -337,7 +361,8 @@ pub fn read_word_styles(xml: &str) -> HashMap<String, WStyle> {
             _ => {}
         }
     }
-    // one level of inheritance (Heading 2 based on Heading 1 …), not Normal
+    // inheritance (Heading 2 based on Heading 1 …), not Normal; what a
+    // style says itself counts, also that an attribute is off
     let snapshot = out.clone();
     for (id, s) in out.iter_mut() {
         if let Some((bid, b)) = s.based_on.as_ref().and_then(|b| snapshot.get(b).map(|x| (b, x))) {
@@ -350,10 +375,18 @@ pub fn read_word_styles(xml: &str) -> HashMap<String, WStyle> {
                 s.own = Some(Box::new(s.clone()));
                 s.base = Some(bid.clone());
             }
-            s.attrs.0 |= b.attrs.0;
-            s.font = s.font.clone().or(b.font.clone());
-            s.size = s.size.or(b.size);
-            s.jc = s.jc.or(b.jc);
+            let mut next = Some(b);
+            for _ in 0..snapshot.len() {
+                let Some(b) = next.filter(|b| !b.default && !b.name.eq_ignore_ascii_case("normal")) else { break };
+                s.attrs.0 |= b.attrs.0 & !s.said.0;
+                s.said.0 |= b.said.0;
+                s.font = s.font.clone().or(b.font.clone());
+                s.size = s.size.or(b.size);
+                s.jc = s.jc.or(b.jc);
+                s.forms = [s.forms[0].or(b.forms[0]), s.forms[1].or(b.forms[1])];
+                s.ind = s.ind.or(b.ind);
+                next = b.based_on.as_ref().and_then(|x| snapshot.get(x));
+            }
         }
     }
     out
@@ -386,6 +419,183 @@ fn comes_round(all: &HashMap<String, WStyle>, id: &str) -> bool {
     true
 }
 
+/// `w14:numForm` or `w14:numSpacing` as `[Num Form]` counts them.
+pub fn num_form(e: &quick_xml::events::BytesStart) -> Option<u8> {
+    let v = get_attr(e, b"val")?;
+    Some(["lining", "oldStyle", "proportional", "tabular"].iter().position(|x| *x == v).map_or(0, |k| k as u8 % 2 + 1))
+}
+
+/// A size in half points (`w:sz`), between those Word takes (1 to 1638
+/// points).
+pub fn half_points(e: &quick_xml::events::BytesStart) -> Option<u32> {
+    Some(get_attr(e, b"val")?.parse::<u64>().ok()?.clamp(2, 3276) as u32)
+}
+
+/// `w:ind`: left, right, and how far the first line begins behind the
+/// left one (`w:hanging`: in front of it), in twips; None: not said.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ind {
+    pub left: Option<i32>,
+    pub right: Option<i32>,
+    pub first: Option<i32>,
+}
+
+impl Ind {
+    pub fn read(e: &quick_xml::events::BytesStart) -> Ind {
+        let g = |k: &[u8]| get_attr(e, k).and_then(|v| v.parse::<i32>().ok()).filter(|v| v.abs() <= 31680);
+        Ind { left: g(b"left").or(g(b"start")), right: g(b"right").or(g(b"end")), first: g(b"hanging").map(|h| -h).or(g(b"firstLine")) }
+    }
+    /// What this one does not say, as `b` has it.
+    pub fn or(self, b: Ind) -> Ind {
+        Ind { left: self.left.or(b.left), right: self.right.or(b.right), first: self.first.or(b.first) }
+    }
+}
+
+/// `w:spacing` of a paragraph: the room behind it and the height of its
+/// lines in twips (`Rule::Auto`: in 240ths of a line); None: not said.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spacing {
+    after: Option<i32>,
+    line: Option<(i32, Rule)>,
+    /// `w:contextualSpacing`
+    close: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Rule {
+    Auto,
+    Exact,
+    AtLeast,
+}
+
+impl Spacing {
+    /// `w:spacing` or `w:contextualSpacing`, on top of what is known.
+    pub fn read(&mut self, e: &quick_xml::events::BytesStart) {
+        if local(e.name().as_ref()) == b"contextualSpacing" {
+            self.close = Some(toggle_on(e));
+            return;
+        }
+        let g = |k: &[u8]| get_attr(e, k).and_then(|v| v.parse::<i32>().ok()).filter(|v| (0..=31680).contains(v));
+        let rule = match get_attr(e, b"lineRule").as_deref() {
+            Some("exact") => Rule::Exact,
+            Some("atLeast") => Rule::AtLeast,
+            _ => Rule::Auto,
+        };
+        self.after = g(b"after").or(self.after);
+        self.line = g(b"line").filter(|l| *l > 0).map(|l| (l, rule)).or(self.line);
+    }
+    /// What this one does not say, as `b` has it.
+    pub fn or(self, b: Spacing) -> Spacing {
+        Spacing { after: self.after.or(b.after), line: self.line.or(b.line), close: self.close.or(b.close) }
+    }
+    /// The spacing in hundredths of a line, for lines of an own height it
+    /// in twips, and the room behind the paragraph in hundredths of a line
+    /// (100: none), for text in `font`.
+    pub fn of(self, font: &crate::doc::FontSpec) -> (u32, Option<i32>, u32) {
+        let own = font.size_cpt.max(100) as i64 / 5;
+        let (spacing, fixed) = match self.line {
+            None => (100, None),
+            Some((l, Rule::Auto)) => (((l as i64 * 100 + 120) / 240).clamp(10, 2000) as u32, None),
+            // (at least: lines as high as this only where the text is lower)
+            Some((l, Rule::AtLeast)) if l as i64 * 10 <= own * 12 => (100, None),
+            Some((l, _)) => (100, Some(l)),
+        };
+        let after = if self.close == Some(true) { 0 } else { self.after.unwrap_or(0) };
+        let line = crate::layout::para_line(font, spacing, fixed.map(crate::docx::wpu_of_twips));
+        (spacing, fixed, crate::layout::spacing_of_room(line, after))
+    }
+}
+
+/// The paragraph spacing of all styles (of tables too), of the default
+/// paragraph style and of the document's defaults.
+#[derive(Default)]
+pub struct Spacings {
+    own: HashMap<String, (Spacing, Option<String>)>,
+    normal: Option<String>,
+    all: Spacing,
+}
+
+impl Spacings {
+    pub fn read(xml: &str) -> Spacings {
+        let mut out = Spacings::default();
+        let mut r = Reader::from_str(xml);
+        let (mut cur, mut in_ppr): (Option<String>, bool) = (None, false);
+        loop {
+            match r.read_event() {
+                Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => match local(e.name().as_ref()) {
+                    b"style" => {
+                        let id = get_attr(e, b"styleId").unwrap_or_default();
+                        if get_attr(e, b"type").as_deref() == Some("paragraph") && get_attr(e, b"default").is_some_and(|v| v == "1" || v == "true") {
+                            out.normal = Some(id.clone());
+                        }
+                        out.own.insert(id.clone(), Default::default());
+                        cur = Some(id);
+                    }
+                    b"basedOn" => {
+                        if let Some(s) = cur.as_ref().and_then(|c| out.own.get_mut(c)) {
+                            s.1 = get_attr(e, b"val");
+                        }
+                    }
+                    b"pPr" => in_ppr = true,
+                    // (what a table style says of its first row, last column …)
+                    b"tblStylePr" => cur = Some(String::new()),
+                    b"spacing" | b"contextualSpacing" if in_ppr => match cur.as_ref() {
+                        None => out.all.read(e),
+                        Some(c) => {
+                            if let Some(s) = out.own.get_mut(c) {
+                                s.0.read(e);
+                            }
+                        }
+                    },
+                    _ => {}
+                },
+                Ok(Event::End(ref e)) if local(e.name().as_ref()) == b"pPr" => in_ppr = false,
+                Ok(Event::Eof) | Err(_) => break,
+                _ => {}
+            }
+        }
+        out.own.remove("");
+        out
+    }
+    fn chain(&self, id: Option<&str>) -> Spacing {
+        let (mut s, mut next) = (Spacing::default(), id);
+        for _ in 0..32 {
+            let Some((own, base)) = next.and_then(|n| self.own.get(n)) else { break };
+            s = s.or(*own);
+            next = base.as_deref();
+        }
+        s
+    }
+    /// That of a paragraph which itself says `own`, with the style `par`
+    /// (none: the default one), in a table with the style `table`.
+    pub fn of(&self, own: Spacing, par: Option<&str>, table: Option<&str>) -> Spacing {
+        own.or(self.chain(par.or(self.normal.as_deref()))).or(self.chain(table)).or(self.all)
+    }
+}
+
+/// What a style gives the characters.
+#[derive(Clone, Debug, Default)]
+pub struct Look {
+    pub attrs: AttrSet,
+    /// the attributes it says something of
+    pub said: AttrSet,
+    name: Option<String>,
+    size: Option<u32>,
+}
+
+impl Look {
+    /// The font with this style, on top of `base`.
+    pub fn font(&self, base: &FontSpec) -> FontSpec {
+        FontSpec { name: self.name.clone().unwrap_or_else(|| base.name.clone()), size_cpt: self.size.map_or(base.size_cpt, |h| h * 50) }
+    }
+}
+
+impl WStyle {
+    pub fn look(&self) -> Look {
+        Look { attrs: self.attrs, said: self.said, name: self.font.clone(), size: self.size }
+    }
+}
+
 /// Should a Word style become one of our styles?
 pub fn importable(id: &str, s: &WStyle) -> bool {
     !(s.default
@@ -407,11 +617,16 @@ pub fn style_def(ws: &WStyle, base: &FontSpec) -> StyleDef {
     let mut on = vec![];
     let mut off = vec![];
     if s.font.is_some() || s.size.is_some() {
-        let f = FontSpec { name: s.font.clone().unwrap_or_else(|| base.name.clone()), size_cpt: s.size.map(|h| h * 50).unwrap_or(base.size_cpt) };
-        if f != *base {
+        let f = ws.look().font(base);
+        if f != *base || ws.own.is_some() {
             on.push(El::Code(Code::Font(f)));
             off.push(El::Code(Code::Font(base.clone())));
         }
+    }
+    if s.forms.iter().any(|v| v.is_some()) && ws.forms.iter().flatten().any(|v| *v != 0) {
+        let code = |f: [u8; 2]| El::Code(Code::Fmt(crate::fmt::Fmt::NumForm { figures: f[0], width: f[1] }));
+        on.push(code(ws.forms.map(|v| v.unwrap_or(0))));
+        off.push(code([0, 0]));
     }
     if let Some(j) = s.jc {
         on.push(El::Code(Code::Just(j)));
@@ -419,6 +634,12 @@ pub fn style_def(ws: &WStyle, base: &FontSpec) -> StyleDef {
     }
     for a in s.attrs.iter() {
         on.push(El::Code(Code::AttrOn(a)));
+    }
+    // (what the style it is based on has, and this one has not)
+    if ws.own.is_some() {
+        for a in AttrSet(s.said.0 & !s.attrs.0).iter() {
+            on.push(El::Code(Code::AttrOff(a)));
+        }
     }
     for a in Attr::ALL.iter().rev().filter(|a| s.attrs.has(**a)) {
         off.insert(0, El::Code(Code::AttrOff(*a)));
@@ -453,6 +674,8 @@ pub struct WNumbering {
     /// `w:lvlOverride` of a numId: the level, `w:startOverride`, and the
     /// level written anew (`w:lvl`)
     over: HashMap<String, Vec<(usize, Option<u32>, Option<NumLevel>)>>,
+    /// `w:ind w:left` of the levels of an abstractNum
+    left: HashMap<(String, usize), i32>,
 }
 
 fn bullet_char(text: &str) -> String {
@@ -504,6 +727,7 @@ pub fn read_numbering(xml: &str) -> WNumbering {
                             Some("lowerRoman") => NumFmt::LowerRoman,
                             Some("upperRoman") => NumFmt::UpperRoman,
                             Some("bullet") => NumFmt::Bullet,
+                            Some("decimalZero") => NumFmt::Decimal2,
                             _ => NumFmt::Decimal,
                         };
                     }
@@ -511,6 +735,11 @@ pub fn read_numbering(xml: &str) -> WNumbering {
                 b"lvlText" => {
                     if let Some(l) = lvl.as_mut() {
                         l.text = get_attr(e, b"val").unwrap_or_default();
+                    }
+                }
+                b"ind" => {
+                    if let (Some((id, v)), true, Some(l)) = (abs.as_ref(), lvl.is_some(), Ind::read(e).left) {
+                        n.left.insert((id.clone(), ilvl.unwrap_or(v.len())), l);
                     }
                 }
                 b"num" => num = get_attr(e, b"numId"),
@@ -600,6 +829,11 @@ impl WNumbering {
     /// names a list style, `w:numStyleLink`.)
     pub fn defined(&self, num_id: &str) -> bool {
         self.num.get(num_id).and_then(|a| self.abs.get(a)).is_some_and(|v| v.iter().any(|l| l.is_some())) || self.over.get(num_id).is_some_and(|v| v.iter().any(|o| o.2.is_some()))
+    }
+
+    /// How far level `k` of the list is indented (twips).
+    pub fn level_left(&self, num_id: &str, k: usize) -> Option<i32> {
+        self.left.get(&(self.num.get(num_id)?.clone(), k)).copied()
     }
 
     /// Where level `k` of this list starts the first time the list uses

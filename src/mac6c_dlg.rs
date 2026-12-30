@@ -282,16 +282,8 @@ pub const CMDS: &[(&str, H)] = &[
         ok()
     }),
     ("WindowDlg", |wp, _| {
-        let cur = wp.doc_rows().to_string();
-        show(
-            wp,
-            Prompt::new("Number of lines in this window:", &cur, |wp, s| {
-                if let Some(n) = s.and_then(|s| s.trim().parse::<usize>().ok()) {
-                    wp.set_window(n);
-                }
-                None
-            }),
-        )
+        let p = Prompt::for_window(wp);
+        show(wp, p)
     }),
     ("LineDrawDlg", |wp, _| show(wp, Box::new(crate::linedraw::LineDraw::new()))),
     ("BookmarkDlg", |wp, _| link(wp, true)),

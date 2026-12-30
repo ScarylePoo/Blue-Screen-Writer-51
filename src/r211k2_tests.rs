@@ -297,6 +297,9 @@ fn delete_key_in_list_files() {
     wp.input(Input::Func(F::Del));
     assert!(last_line(&wp).starts_with("Delete marked files?"), "{}", last_line(&wp));
     wp.input(Input::Char('y'));
+    // (and once more, as 5.1 asks)
+    assert!(last_line(&wp).starts_with("Marked files will be deleted.  Continue?"), "{}", last_line(&wp));
+    wp.input(Input::Char('y'));
     assert!(!dir.join("f00.txt").exists() && !dir.join("f01.txt").exists());
     // on . nothing
     keys(&mut wp, &[home(), home(), up(), Input::Func(F::Del)]);

@@ -199,7 +199,7 @@ pub fn body_effects(doc: &Document, layout: &Layout, infos: &[PageInfo], pages: 
             last_page = line.page;
         }
         let blank = line.cells.iter().all(|x| x.ch == ' ');
-        if blank && (!c.count_blank || line.start == line.end && line.term == crate::layout::LineEnd::Eof) {
+        if blank && (line.height == 0 || !c.count_blank || line.start == line.end && line.term == crate::layout::LineEnd::Eof) {
             continue;
         }
         count += 1;

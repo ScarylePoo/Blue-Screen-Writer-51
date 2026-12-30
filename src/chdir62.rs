@@ -139,6 +139,9 @@ impl Screen for ChDir {
     fn kind(&self) -> ScreenKind {
         ScreenKind::Prompt
     }
+    fn pastes(&self) -> bool {
+        true
+    }
     fn takes_file(&self) -> bool {
         true
     }

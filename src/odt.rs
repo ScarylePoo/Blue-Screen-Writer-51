@@ -110,6 +110,7 @@ fn is_formatting(e: &El) -> bool {
         El::Code(c) => !matches!(
             c,
             Code::Tab | Code::Indent | Code::DblIndent | Code::MarRel | Code::HardSpace | Code::HardHyphen | Code::HRt | Code::HPg
+                | Code::Fmt(crate::fmt::Fmt::HardTab(_) | crate::fmt::Fmt::DecTab)
         ),
     }
 }
@@ -269,6 +270,11 @@ impl POut {
             self.s_run = 0;
         }
     }
+    fn number(&mut self) {
+        self.buf.push_str("<text:page-number text:select-page=\"current\">1</text:page-number>");
+        self.last_space = false;
+        self.s_run = 0;
+    }
     fn tab(&mut self) {
         self.buf.push_str("<text:tab/>");
         self.last_space = false;
@@ -337,6 +343,8 @@ fn list_style_xml(name: &str, d: &ParNumDef, tab: &[bool; 8]) -> String {
                     NumFmt::UpperLetter => "A",
                     NumFmt::LowerRoman => "i",
                     NumFmt::UpperRoman => "I",
+                    // (as LibreOffice writes and reads it)
+                    NumFmt::Decimal2 => "01, 02, 03, ...",
                     _ => "1",
                 };
                 x.push_str(&format!("<text:list-level-style-number text:level=\"{}\" style:num-format=\"{f}\"", k + 1));
@@ -467,6 +475,8 @@ impl<'a> W<'a> {
                     let s = self.tstyle(st, hdr);
                     out.style(s);
                     match c {
+                        // (^B, the page number)
+                        '\u{2}' => out.number(),
                         '\t' => out.tab(),
                         '\n' | '\r' => out.ch(' '),
                         c => out.ch(*c),
@@ -474,7 +484,15 @@ impl<'a> W<'a> {
                 }
                 El::Code(code) => match code {
                     Code::Indent | Code::DblIndent | Code::MarRel if *skipping => {}
-                    Code::Tab | Code::Indent | Code::DblIndent => {
+                    Code::Fmt(Fmt::InsertPgNum(style)) => {
+                        *skipping = false;
+                        let s = self.tstyle(st, hdr);
+                        out.style(s);
+                        for c in style.replace("^B", "\u{2}").chars() {
+                            if c == '\u{2}' { out.number() } else { out.ch(c) }
+                        }
+                    }
+                    Code::Tab | Code::Indent | Code::DblIndent | Code::Fmt(crate::fmt::Fmt::HardTab(_) | crate::fmt::Fmt::DecTab) => {
                         *skipping = false;
                         let s = self.tstyle(st, hdr);
                         out.style(s);
@@ -490,6 +508,31 @@ impl<'a> W<'a> {
                             Code::HardHyphen => '\u{2011}',
                             _ => '\u{ad}',
                         });
+                    }
+                    // [Date:…]: a date field with a data style of its own
+                    Code::DateCode(f) => {
+                        *skipping = false;
+                        let s = self.tstyle(st, hdr);
+                        out.style(s);
+                        let german = crate::datefmt51::german(self.doc);
+                        let reg = self.reg(hdr);
+                        let key = format!("date|{f}");
+                        let known = reg.map.get(&key).cloned();
+                        let name = known.clone().unwrap_or_else(|| {
+                            let c = reg.n.entry("N").or_insert(0);
+                            *c += 1;
+                            format!("{}N{c}", reg.pfx)
+                        });
+                        let (style, time) = crate::datefmt51::odf_style(&name, f, german);
+                        if known.is_none() {
+                            // (in front of the text styles that may use it)
+                            reg.xml.push_str(&style);
+                            reg.map.insert(key, name.clone());
+                        }
+                        let tag = if time { "text:time" } else { "text:date" };
+                        out.buf.push_str(&format!("<{tag} style:data-style-name=\"{name}\" text:fixed=\"false\">{}</{tag}>", esc(&crate::menus::format_date(f, german))));
+                        out.last_space = false;
+                        out.s_run = 0;
                     }
                     Code::Note { kind, els: nels } if !hdr && !del => {
                         // (the text of a note starts black)
@@ -527,9 +570,16 @@ impl<'a> W<'a> {
                         if !self.doc.summary.author.is_empty() {
                             x.push_str(&format!("<dc:creator>{}</dc:creator>", esc(&self.doc.summary.author)));
                         }
+                        let mut at = AttrSet::default();
                         for line in s.split('\n') {
                             let mut p = POut::new();
                             for c in line.chars() {
+                                if let Some((a, on)) = crate::comments::attr_mark(c) {
+                                    at.set(a, on);
+                                    continue;
+                                }
+                                let props = text_props(at, &self.base, &self.base, &mut self.fonts);
+                                p.style(if props.is_empty() { None } else { Some(self.reg(hdr).get("text", "T", &format!("><style:text-properties{props}/>"))) });
                                 if c == '\t' { p.tab() } else { p.ch(c) }
                             }
                             x.push_str(&format!("<text:p>{}</text:p>", p.finish()));
@@ -574,16 +624,17 @@ impl<'a> W<'a> {
 
     /// Paragraphs and tables for a list of elements.
     fn body(&mut self, els: &[El], hdr: bool) -> String {
-        let mut pf = self.pf0.clone();
-        self.body_pf(els, hdr, &mut pf)
+        let (mut pf, mut run) = (self.pf0.clone(), (AttrSet::default(), self.base.clone()));
+        self.body_pf(els, hdr, &mut pf, &mut run)
     }
 
-    /// Like `body`, starting from (and updating) paragraph format `pf` —
+    /// Like `body`, starting from (and updating) paragraph format `pf` and
+    /// the attributes and font `run` —
     /// table cells continue the surrounding format like in WP.
-    fn body_pf(&mut self, els: &[El], hdr: bool, pf: &mut ParaFmt) -> String {
+    fn body_pf(&mut self, els: &[El], hdr: bool, pf: &mut ParaFmt, run: &mut (AttrSet, FontSpec)) -> String {
         let doc = self.doc;
         let init = &doc.init;
-        let mut st = St { attrs: AttrSet::default(), font: self.base.clone(), pf: pf.clone(), rev: None, ins: None };
+        let mut st = St { attrs: run.0, font: run.1.clone(), pf: pf.clone(), rev: None, ins: None };
         // paragraph border in effect (main text)
         let mut border = None;
         if !hdr {
@@ -597,9 +648,11 @@ impl<'a> W<'a> {
             if i < n {
                 if let El::Code(Code::TblDef { .. }) = els[i] {
                     if let Some(t) = crate::tables::parse(els, i) {
-                        // (the font and attributes in force hold in its cells)
-                        let lead: Vec<El> = std::iter::once(El::Code(Code::Font(st.font.clone()))).chain(st.attrs.iter().map(|a| El::Code(Code::AttrOn(a)))).collect();
-                        x.push_str(&self.table(els, &t, hdr, brk, &mut st.pf, &lead));
+                        // (the font and attributes in force hold in its cells,
+                        // what a cell changes in the next ones and behind it)
+                        let mut run = (st.attrs, st.font.clone());
+                        x.push_str(&self.table(els, &t, hdr, brk, &mut st.pf, &mut run));
+                        (st.attrs, st.font) = run;
                         brk = false;
                         i = t.off + 1;
                         if i < n && matches!(els[i], El::Code(Code::HRt)) {
@@ -739,7 +792,7 @@ impl<'a> W<'a> {
             }
             // [First Ln Ind], and [Para Spacing] as room below the paragraph
             let first = if hanging == 0 { st.pf.par.2 } else { -hanging };
-            let below = (st.font.size_cpt as i64 * 12 / 72 * st.pf.spacing as i64 / 100 * (st.pf.par.3 as i64 - 100).max(0) / 100) as i32;
+            let below = crate::docx::wpu_of_twips(crate::layout::room_of_spacing(crate::layout::para_line(&st.font, st.pf.spacing, None), st.pf.par.3));
             let mut pp = format!(
                 "<style:paragraph-properties fo:text-align=\"{align}\" fo:margin-left=\"{}\" fo:margin-right=\"{}\" fo:text-indent=\"{}\" fo:margin-top=\"0in\" fo:margin-bottom=\"{}\"",
                 inch(ml),
@@ -873,7 +926,7 @@ impl<'a> W<'a> {
             }
             i = if ends_at_table { j } else { j + 1 };
         }
-        *pf = st.pf;
+        (*pf, *run) = (st.pf, (st.attrs, st.font));
         x
     }
 
@@ -883,25 +936,33 @@ impl<'a> W<'a> {
     /// gray `fo:background-color` when shaded and the cell spacing
     /// (`fo:padding-*`).  Header rows stand in `table:table-header-rows`.
     /// Position: `table:align` (Full = "margins"), Set = a left margin.
-    /// `lead`: the font and attributes in force in front of it, as codes
-    /// (every cell starts with them).  Margins changed further down in
+    /// `run`: the attributes and font in force in front of it and, on
+    /// return, behind it.  Margins changed further down in
     /// the text are indents of the paragraphs, but not in the cells.
-    fn table(&mut self, els: &[El], t: &crate::tables::Table, hdr: bool, brk: bool, pf: &mut ParaFmt, lead: &[El]) -> String {
+    fn table(&mut self, els: &[El], t: &crate::tables::Table, hdr: bool, brk: bool, pf: &mut ParaFmt, run: &mut (AttrSet, FontSpec)) -> String {
         let outside = (pf.left, pf.right);
         (pf.left, pf.right) = (self.doc.init.left, self.doc.init.right);
-        let x = self.table_in(els, t, hdr, brk, pf, lead);
+        let x = self.table_in(els, t, hdr, brk, pf, run, outside);
         (pf.left, pf.right) = outside;
         x
     }
 
-    fn table_in(&mut self, els: &[El], t: &crate::tables::Table, hdr: bool, brk: bool, pf: &mut ParaFmt, lead: &[El]) -> String {
+    #[allow(clippy::too_many_arguments)]
+    fn table_in(&mut self, els: &[El], t: &crate::tables::Table, hdr: bool, brk: bool, pf: &mut ParaFmt, run: &mut (AttrSet, FontSpec), outside: (i32, i32)) -> String {
         self.ntable += 1;
         let ncols = t.rows.iter().map(|r| r.len()).max().unwrap_or(0).max(t.cols.len()).max(1);
-        let widths: Vec<i32> = (0..ncols).map(|c| t.cols.get(c).copied().unwrap_or(1200).max(60)).collect();
+        let mut widths: Vec<i32> = (0..ncols).map(|c| t.cols.get(c).copied().unwrap_or(1200).max(60)).collect();
+        // (between margins that are not the page's: where it stands there,
+        // as a distance from the page's)
+        let opt = crate::tables::opt_at(els, t.def);
+        let moved = crate::fmt_build::moved_table(&self.doc.init, outside, opt.pos, widths.iter().sum());
+        if moved.is_some() && opt.pos == TblPos::Full {
+            widths = crate::fmt_build::full_widths(&widths, self.doc.init.page_width - outside.0 - outside.1);
+        }
         let total: i32 = widths.iter().sum();
         let brk = if brk { " fo:break-before=\"page\"" } else { "" };
-        let opt = crate::tables::opt_at(els, t.def);
         let align = match opt.pos {
+            _ if moved.is_some() => format!("left\" fo:margin-left=\"{}", inch(moved.unwrap_or(0))),
             TblPos::Left => "left".to_string(),
             TblPos::Right => "right".to_string(),
             TblPos::Center => "center".to_string(),
@@ -945,8 +1006,7 @@ impl<'a> W<'a> {
                 };
                 let inner = if c < row.len() {
                     let (a, b) = t.cell_range(els, r, c);
-                    let cell: Vec<El> = lead.iter().chain(els[a..b].iter()).cloned().collect();
-                    self.body_pf(&cell, hdr, pf)
+                    self.body_pf(&els[a..b], hdr, pf, run)
                 } else {
                     String::new()
                 };
@@ -1153,8 +1213,9 @@ fn build(doc: &Document) -> Pieces {
 
     let f = esc(&base.name);
     let sz = pt(base.size_cpt);
+    let (lang, country) = crate::fmtdocx::doc_lang(doc).split_once('-').unwrap_or(("en", "US"));
     let common = format!(
-        "<style:default-style style:family=\"paragraph\"><style:paragraph-properties style:tab-stop-distance=\"0.5in\" style:writing-mode=\"page\"/><style:text-properties style:font-name=\"{f}\" fo:font-size=\"{sz}\" fo:language=\"de\" fo:country=\"DE\" style:font-name-asian=\"{f}\" style:font-size-asian=\"{sz}\" style:font-name-complex=\"{f}\" style:font-size-complex=\"{sz}\"/></style:default-style><style:style style:name=\"Standard\" style:family=\"paragraph\" style:class=\"text\"/>{}",
+        "<style:default-style style:family=\"paragraph\"><style:paragraph-properties style:tab-stop-distance=\"0.5in\" style:writing-mode=\"page\"/><style:text-properties style:font-name=\"{f}\" fo:font-size=\"{sz}\" fo:language=\"{lang}\" fo:country=\"{country}\" style:font-name-asian=\"{f}\" style:font-size-asian=\"{sz}\" style:font-name-complex=\"{f}\" style:font-size-complex=\"{sz}\"/></style:default-style><style:style style:name=\"Standard\" style:family=\"paragraph\" style:class=\"text\"/>{}",
         notes_config(&w.nopt)
     );
     let mut font_decls = String::from("<office:font-face-decls>");
@@ -1352,6 +1413,11 @@ impl Node {
         }
         Some(n)
     }
+}
+
+/// The text directly in `n`.
+fn node_text(n: &Node) -> String {
+    n.kids.iter().filter_map(|k| if let Kid::T(t) = k { Some(t.as_str()) } else { None }).collect()
 }
 
 const MAX_DEPTH: usize = 120;
@@ -1654,7 +1720,12 @@ struct Styles {
     auto_s: HashMap<String, SInfo>,
     defaults: HashMap<String, SInfo>,
     lists: HashMap<String, Vec<ListLevel>>,
+    /// what cells and rows that repeat more than 64 times have made in the
+    /// whole file (a few bytes can say a million of them)
+    repeated: std::cell::Cell<usize>,
     layouts: HashMap<String, Vec<(String, String)>>,
+    /// date formats of the data styles, `1|name` in content.xml
+    dates: HashMap<String, String>,
     masters: Vec<Node>,
     /// `text:notes-configuration` of footnotes and endnotes: numbering
     /// method, numbers restarting on each page, first number
@@ -1712,6 +1783,7 @@ fn list_levels(n: &Node) -> Vec<ListLevel> {
                     "A" => NumFmt::UpperLetter,
                     "i" => NumFmt::LowerRoman,
                     "I" => NumFmt::UpperRoman,
+                    f if f.starts_with("01") => NumFmt::Decimal2,
                     _ => NumFmt::Decimal,
                 },
                 start: l.attr("text:start-value").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).clamp(1, 100_000),
@@ -1784,6 +1856,16 @@ impl Styles {
                                 if let (Some(n), Some(f)) = (s.attr("style:name"), s.attr("style:family")) {
                                     let m = if content { &mut self.auto_c } else { &mut self.auto_s };
                                     m.insert(format!("{f}|{n}"), sinfo(s));
+                                }
+                            }
+                            "number:date-style" | "number:time-style" => {
+                                let on = |k: &Node, a: &str, v: &str| k.attr(a) == Some(v);
+                                let kids: Vec<_> = s
+                                    .nodes()
+                                    .map(|k| (k.name.trim_start_matches("number:").to_string(), on(k, "number:textual", "true"), on(k, "number:style", "long"), node_text(k)))
+                                    .collect();
+                                if let (Some(n), Some(f)) = (s.attr("style:name"), crate::datefmt51::from_odf(&kids)) {
+                                    self.dates.insert(format!("{}|{n}", content as u8), f);
                                 }
                             }
                             "style:page-layout" if !content => {
@@ -2280,6 +2362,26 @@ impl<'a> Rd<'a> {
 
     /// Attributes and font for a code that stands outside the spans (a
     /// note, a comment): the print colour stays as it is.
+    /// The text of an annotation, bold and the like with it.
+    fn note_text(&self, n: &Node, attrs: AttrSet, out: &mut String) {
+        for k in &n.kids {
+            match k {
+                Kid::N(c) if c.name == "text:span" => {
+                    let base = TS { attrs, font: self.init.font.clone(), color: 0 };
+                    let own = self.s.span_ts(&base, c.attr("text:style-name"), self.hdr).attrs;
+                    out.push_str(&crate::comments::change(attrs, own));
+                    self.note_text(c, own, out);
+                    out.push_str(&crate::comments::change(own, attrs));
+                }
+                Kid::N(c) if matches!(c.name.as_str(), "text:s" | "text:tab" | "text:line-break" | "dc:creator" | "dc:date" | "meta:creator-initials") => {
+                    plain(&Node { kids: vec![k.clone()], ..Default::default() }, out)
+                }
+                Kid::N(c) => self.note_text(c, attrs, out),
+                Kid::T(t) => out.push_str(&crate::comments::plain(t)),
+            }
+        }
+    }
+
     fn sync_attrs(&mut self) {
         let t = self.ts.last().cloned().unwrap_or_else(|| TS { attrs: AttrSet::default(), font: self.init.font.clone(), color: 0 });
         crate::rtf::sync_attrs(&mut self.els, &mut self.attrs, &mut self.font, t.attrs, t.font);
@@ -2503,9 +2605,9 @@ impl<'a> Rd<'a> {
             self.els.push(El::Code(Code::MarRel));
         }
         // first line indent, and the room below as paragraph spacing (of
-        // a line of 12 points)
+        // its line height)
         let first = if hang { 0 } else { pp.ti };
-        let sp = if pp.mb > 12 { (100 + pp.mb as i64 * 10000 / (200 * sp.max(50) as i64)).clamp(100, 2000) as u32 } else { 100 };
+        let sp = if pp.mb > 12 { self.ts.last().map_or(100, |t| crate::layout::spacing_of_room(crate::layout::para_line(&t.font, sp.max(50), None), (pp.mb as i64 * 6 / 5) as i32)) } else { 100 };
         if !self.hdr && !self.nested && self.in_table == 0 {
             if first != self.par.0 {
                 self.els.push(El::Code(Code::Fmt(Fmt::FirstIndent(first))));
@@ -2615,6 +2717,16 @@ impl<'a> Rd<'a> {
                 self.put(El::Code(Code::Tab));
                 self.last_space = false;
             }
+            "text:page-number" if matches!(e.attr("text:select-page"), None | Some("current")) => {
+                self.put(El::Code(Code::Fmt(Fmt::InsertPgNum("\u{2}".into()))));
+                self.last_space = false;
+            }
+            // (a date that is not fixed: a code; another one is its text)
+            "text:date" | "text:time" if e.attr("text:fixed") != Some("true") && e.attr("style:data-style-name").is_some_and(|n| self.s.dates.contains_key(&format!("{}|{n}", !self.hdr as u8))) => {
+                let f = self.s.dates[&format!("{}|{}", !self.hdr as u8, e.attr("style:data-style-name").unwrap_or(""))].clone();
+                self.put(El::Code(Code::DateCode(f)));
+                self.last_space = false;
+            }
             "text:line-break" => {
                 self.put(El::Code(Code::HRt));
                 self.last_space = false;
@@ -2683,10 +2795,10 @@ impl<'a> Rd<'a> {
                             s.push('\n');
                         }
                         first = false;
-                        plain(q, &mut s);
+                        self.note_text(q, AttrSet::default(), &mut s);
                     }
                 }
-                self.els.push(El::Code(Code::Comment(s)));
+                self.els.push(El::Code(Code::Comment(crate::comments::joined(&s))));
             }
             "text:change-start" if !self.in_del => {
                 if let Some(c) = e.attr("text:change-id").and_then(|id| self.changes.get(id)) {
@@ -2757,13 +2869,39 @@ impl<'a> Rd<'a> {
     }
 
     fn table(&mut self, t: &Node) {
+        fn repeats(n: &Node, what: &str) -> usize {
+            n.attr(what).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1)
+        }
+        fn cells(row: &Node) -> impl Iterator<Item = &Node> {
+            row.nodes().filter(|c| c.name == "table:table-cell" || c.name == "table:covered-table-cell")
+        }
+        // a cell without content that goes on for more than 64 columns
+        fn filler(cell: &Node) -> bool {
+            cell.nodes().next().is_none() && repeats(cell, "table:number-columns-repeated") > 64
+        }
+        // how many columns a row has, without the empty ones to the end of
+        // a sheet
+        fn extent(row: &Node) -> usize {
+            let (mut n, mut last) = (0usize, 0);
+            for c in cells(row) {
+                n = n.saturating_add(repeats(c, "table:number-columns-repeated")).min(MAX_COLS);
+                if !filler(c) {
+                    last = n;
+                }
+            }
+            last
+        }
+        /// More columns than that no repeated cell makes.
+        const MAX_COLS: usize = 1024;
         // `header`: the number of rows at the top that stand in
         // <table:table-header-rows>
         fn rows<'n>(n: &'n Node, out: &mut Vec<&'n Node>, in_header: bool, header: &mut usize) {
             for c in n.nodes() {
                 match c.name.as_str() {
-                    "table:table-row" => {
-                        let rep = c.attr("table:number-rows-repeated").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).clamp(1, 64);
+                    // (a table of 100,000 rows is none of a document)
+                    "table:table-row" if out.len() < 100_000 => {
+                        // (what repeats leaves room for the rows behind it)
+                        let rep = repeats(c, "table:number-rows-repeated").min(50_000usize.saturating_sub(out.len()).max(1));
                         for _ in 0..rep {
                             if in_header && *header == out.len() {
                                 *header += 1;
@@ -2781,10 +2919,10 @@ impl<'a> Rd<'a> {
             for c in n.nodes() {
                 match c.name.as_str() {
                     "table:table-column" => {
-                        let rep = c.attr("table:number-columns-repeated").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).clamp(1, 64);
+                        let rep = repeats(c, "table:number-columns-repeated").min(MAX_COLS);
                         let w = c.attr("table:style-name").and_then(|sn| s.get("table-column", sn, hdr)).and_then(|i| i.col_w);
                         for _ in 0..rep {
-                            if out.len() < 64 {
+                            if out.len() < MAX_COLS {
                                 out.push(w);
                             }
                         }
@@ -2797,6 +2935,14 @@ impl<'a> Rd<'a> {
         let mut rv = vec![];
         let mut tin = crate::fmt_build::TableIn::default();
         rows(t, &mut rv, false, &mut tin.header_rows);
+        // (empty rows to the end of a sheet are one)
+        while let [.., a, b] = rv[..] {
+            if !std::ptr::eq(a, b) || repeats(b, "table:number-rows-repeated") <= 64 || cells(b).any(|c| c.nodes().next().is_some()) {
+                break;
+            }
+            rv.pop();
+        }
+        tin.header_rows = tin.header_rows.min(rv.len());
         if self.in_table > 0 {
             // WP tables cannot nest: flatten into tabs / lines
             self.sep(false);
@@ -2826,18 +2972,47 @@ impl<'a> Rd<'a> {
         self.els.push(El::Code(Code::TblDef { cols: vec![] }));
         self.in_table += 1;
         let mut max_cells = 0;
+        let wide = rv.iter().enumerate().filter(|(k, r)| *k == 0 || !std::ptr::eq(**r, rv[k - 1])).map(|(_, r)| extent(r)).max().unwrap_or(0).max(1);
+        // (no more of what repeats: `Styles::repeated`)
+        let full = |more: usize| {
+            self.s.repeated.set(self.s.repeated.get() + more);
+            self.s.repeated.get() > 1_000_000
+        };
+        let (mut same, mut row_at) = (0, 0);
         for (ri, row) in rv.iter().enumerate() {
+            same = if ri > 0 && std::ptr::eq(*row, rv[ri - 1]) { same + 1 } else { 0 };
+            if same > 0 && self.els.len() - def_at > 1_000_000 || same >= 64 && full(self.els.len() - row_at) {
+                continue;
+            }
+            row_at = self.els.len();
             self.close_attrs();
             self.els.push(El::Code(Code::Row));
             let mut ncell = 0;
-            for cell in row.nodes().filter(|c| c.name == "table:table-cell" || c.name == "table:covered-table-cell") {
-                let rep = cell.attr("table:number-columns-repeated").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).clamp(1, 64);
+            let last = cells(row).filter(|c| !filler(c)).last();
+            let mut behind = last.is_none();
+            for cell in cells(row) {
+                // (those between cells with content stay, those behind the
+                // last one fill the row up to the width of the table)
+                let most = if behind { wide } else { MAX_COLS };
+                behind |= last.is_some_and(|l| std::ptr::eq(l, cell));
+                if ncell >= most && most == wide {
+                    continue;
+                }
+                let rep = repeats(cell, "table:number-columns-repeated").min(most.saturating_sub(ncell).max(1));
+                let mut cell_at = self.els.len();
                 // a cell hidden under a joined cell stays as an empty cell
                 let covered = cell.name == "table:covered-table-cell";
                 let span = |a: &str| cell.attr(a).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).clamp(1, 255) as u8;
                 let (sc, sr) = (span("table:number-columns-spanned"), span("table:number-rows-spanned"));
                 let style = cell.attr("table:style-name").and_then(|sn| self.s.get("table-cell", sn, self.hdr));
-                for _ in 0..rep {
+                for k in 0..rep {
+                    // (what repeats is an empty cell or a few words: rows
+                    // and cells that repeat 64 times each say one of a
+                    // megabyte 4096 times)
+                    if k > 0 && self.els.len() - def_at > 1_000_000 || k >= 64 && full(self.els.len() - cell_at) {
+                        break;
+                    }
+                    cell_at = self.els.len();
                     self.close_attrs();
                     self.els.push(El::Code(Code::Cell));
                     self.need_sep = false;

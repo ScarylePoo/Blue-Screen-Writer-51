@@ -736,7 +736,7 @@ impl<'a> Ctx<'a> {
         for k in 0..8 {
             let at = (u16_at(d, 13 + 2 * k)? as usize).checked_sub(skipped)?;
             let shown = wp_words(d.get(at..)?);
-            levels.push(crate::styles::level_from_display(&shown, k + 1, false, None, 1));
+            levels.push(crate::styles::level_from_legal(&shown, k + 1).unwrap_or_else(|| crate::styles::level_from_display(&shown, k + 1, false, None, 1)));
         }
         Some(ParNumDef { levels, enter_inserts: true, auto_adjust: true, outline_style: String::new() })
     }
@@ -903,9 +903,12 @@ fn number_format(d: &[u8]) -> String {
     let mut s = String::new();
     let mut i = 0;
     let mut shown: Option<u8> = None;
+    let mut undo = false;
     while i < d.len() {
         let len = token_len(d, i);
+        undo = undo_mark(d, i, len).unwrap_or(undo);
         match d[i] {
+            _ if undo => {}
             0xDA if len >= 8 => match d[i + 1] {
                 sub @ (0x04 | 0x06 | 0x08 | 0x0A) => {
                     s.push(crate::fmt::NUM_CHAR[(sub as usize - 4) / 2]);
@@ -941,6 +944,13 @@ fn number_format_words(d: &[u8]) -> String {
     s
 }
 
+/// `F1 00` … `F1 01`: around deleted text that is kept for Undo (`F1 02`
+/// … `F1 03`: around the text that came for it, which is there).  Does one
+/// of the two stand here: on or off?
+fn undo_mark(d: &[u8], i: usize, len: usize) -> Option<bool> {
+    (d[i] == 0xF1 && len == FIXED_SIZE[1] && d[i + 1] < 2).then(|| d[i + 1] == 0)
+}
+
 /// Where the text goes on behind the group `(grp, sub)` that closes
 /// generated text, if it comes within the next codes.
 fn generated_end(d: &[u8], from: usize, (grp, sub): (u8, u8)) -> Option<usize> {
@@ -951,8 +961,19 @@ fn generated_end(d: &[u8], from: usize, (grp, sub): (u8, u8)) -> Option<usize> {
     let (most, bytes) = if name { (4096, 16384) } else { (64, 2048) };
     let mut i = from;
     let mut n = 0;
-    while i < d.len() && n < most && i - from < bytes {
+    // (deleted text kept for Undo may stand in between, with codes of its
+    // own of the same kind: none of it counts)
+    let mut undo = false;
+    let mut kept = 0;
+    while i < d.len() && n < most && i - from - kept < bytes {
         let len = token_len(d, i);
+        if let Some(on) = undo_mark(d, i, len) {
+            undo = on;
+        } else if undo {
+            kept += len;
+            i += len;
+            continue;
+        }
         if len >= 8 && d[i] == grp && d[i + 1] == sub {
             return Some(i + len);
         }
@@ -1650,6 +1671,8 @@ struct Parser<'c, 'a> {
     drop_opt_out: crate::fmt::DropOpt,
     /// a hypertext link is open
     link: bool,
+    /// the date format in force (D4/22)
+    date_format: String,
     /// a paragraph / page border is on
     borders: [bool; 3],
     /// headers, footers and watermarks that were set
@@ -1712,6 +1735,7 @@ impl<'c, 'a> Parser<'c, 'a> {
             drop_opt: crate::fmt::DropOpt::default(),
             drop_opt_out: crate::fmt::DropOpt::default(),
             link: false,
+            date_format: "3 1, 4".into(),
             borders: [false; 3],
             hf_set: [false; HF_KINDS],
             cols_on: false,
@@ -1752,6 +1776,7 @@ impl Parser<'_, '_> {
             return vec![];
         }
         let mut b = Builder::new(font.clone());
+        b.cell_hrts = true;
         b.font = font.clone();
         let mut p = Parser::new(self.ctx, self.depth + 1, false);
         p.note = note;
@@ -2181,6 +2206,11 @@ impl Parser<'_, '_> {
                             }
                         }
                     }
+                    // (inside deleted text every code is stepped over by its
+                    // own length: a stretch of made text may go on behind it)
+                    if self.undo {
+                        continue;
+                    }
                     // text the program made itself is left out
                     let note = self.note && !b.els.iter().any(|e| matches!(e, El::Ch(_)));
                     let mut close = generated(g[0], g[1], note);
@@ -2367,6 +2397,7 @@ impl Parser<'_, '_> {
                 0x15 if self.main && self.depth < 3 => {
                     if let (Some(n), Some(t)) = (w(2).filter(|n| (1..1000).contains(n)), pids.first().and_then(|&id| self.ctx.general_text(id))) {
                         let mut inner = Builder::new(b.font.clone());
+                        inner.cell_hrts = true;
                         let mut p = Parser::new(self.ctx, self.depth + 1, true);
                         p.delayed = true;
                         p.run(&t, &mut inner);
@@ -2590,7 +2621,7 @@ impl Parser<'_, '_> {
                     let text = pids.first().and_then(|&pid| self.ctx.packet(pid)).filter(|p| p.ptype == PT_COMMENT).and_then(|p| self.ctx.children(p).0.first().copied());
                     if let Some(pid) = text {
                         let els = self.sub_text(pid, &b.font.clone(), false);
-                        b.code_before_text(Code::Comment(crate::fmt_build::plain(&els).replace('\u{2}', "")));
+                        b.code_before_text(Code::Comment(crate::comments::rich_text(&els).replace('\u{2}', "")));
                     }
                 }
                 // bookmark (one without a name is the QuickMark)
@@ -2678,8 +2709,24 @@ impl Parser<'_, '_> {
                     }
                 }
                 // date code (the date as it was last shown follows up to
-                // `D4/21`); the format of the program as it comes
-                0x20 => b.code_fmt(Code::DateCode("3 1, 4".into())),
+                // `D4/21`); its format is that of the last D4/22, or the one
+                // of the program as it comes
+                0x20 => b.code_fmt(Code::DateCode(self.date_format.clone())),
+                // date format: the language, then words: `FAnn` a part of
+                // the date, others characters (measured on 6.2)
+                0x22 => {
+                    use crate::datefmt51::{Part, from_code6, from_parts};
+                    let mut v = vec![];
+                    for k in 1..(body.len() / 2).min(256) {
+                        match u16_at(body, 2 * k) {
+                            Some(0) | None => break,
+                            Some(w) if w >> 8 == 0xFA => v.extend(from_code6(w as u8)),
+                            // (a digit as text has no place in our formats)
+                            Some(w) => v.extend(wp_words(&w.to_le_bytes()).chars().filter(|c| !c.is_ascii_digit()).map(Part::Text)),
+                        }
+                    }
+                    self.date_format = from_parts(&v).unwrap_or_else(|| "3 1, 4".into());
+                }
                 // paragraph number of an outline: a hash, then the level
                 // (from 0)
                 0x32 => {
@@ -3251,6 +3298,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     }
 
     let mut b = Builder::new(base.clone());
+    // (a cell with `q[HRt]` in it is 71 CC in a file of the real 6.2)
+    b.cell_hrts = true;
     let mut p = Parser::new(&ctx, 0, true);
     p.run(&bytes[doc_ptr..], &mut b);
     p.finish(&mut b);
@@ -3441,6 +3490,31 @@ pub(crate) mod tests {
         assert_eq!(f.len(), doc_ptr);
         f.extend_from_slice(body);
         f
+    }
+
+    /// A note that was replaced, as the real 6.2 leaves it in the file: the
+    /// old one between `F1 00` and `F1 01`, the new one between `F1 02` and
+    /// `F1 03`, and only then the number and the end of the note.  The
+    /// stretch from the old one's code to that end is not skipped.
+    #[test]
+    fn a_note_in_deleted_text_does_not_take_the_text_behind_it() {
+        let mark = |k: u8| vec![0xF1, k, 2, 0, 0xF1];
+        let packets = [(PT_GENERAL_TEXT, general_text(&text("note"))), (PT_GENERAL_TEXT, general_text(&text("gone")))];
+        let note = |pid: u16| vg(0xD7, 0, &[pid], &[]);
+        let number = [vg(0xDA, 0x0E, &[], &[0; 3]), text("1"), vg(0xDA, 0x0F, &[], &[0; 2])].concat();
+        let end = vg(0xD7, 1, &[], &[]);
+        let all = |b: &[Vec<u8>]| crate::ui::els_to_prompt(&read(&build(&packets, &b.concat())).unwrap().els);
+        let plain = all(&[text("one"), note(1), number.clone(), end.clone(), text("two")]);
+        assert!(plain.starts_with("one[") && plain.ends_with("]two") && plain.contains("note"), "{plain}");
+        // replaced (the order of the codes in a file of 6.2)
+        let got = all(&[text("one"), mark(0), note(2), mark(1), mark(2), note(1), mark(3), number.clone(), end.clone(), text("two")]);
+        assert_eq!(got, plain);
+        // deleted whole; its end with it
+        let got = all(&[text("one"), mark(0), note(2), number.clone(), end.clone(), text("x"), mark(1), text("two")]);
+        assert_eq!(got, "onetwo");
+        // deleted text between a note and its end, with an end of its own
+        let got = all(&[text("one"), note(1), mark(0), text("7"), end.clone(), mark(1), number, end, text("two")]);
+        assert_eq!(got, plain);
     }
 
     pub(crate) fn sample() -> Vec<u8> {

@@ -538,13 +538,15 @@ pub fn set_binding(wp: &mut Wp, w: i32) {
         k += 1;
         !hit
     });
+    let initial = e.doc.initial_codes.len();
     e.doc.initial_codes.retain(|x| !matches!(x, El::Code(Code::Fmt(Fmt::Binding(_)))));
     e.cursor -= gone;
     if w > 0 {
         e.doc.els.insert(0, El::Code(Code::Fmt(Fmt::Binding(w))));
         e.cursor += 1;
     }
-    if w > 0 || before != e.doc.els.len() {
+    // (also when only a code of the Initial Codes went)
+    if w > 0 || before != e.doc.els.len() || initial != e.doc.initial_codes.len() {
         e.dirty();
     }
 }
@@ -615,7 +617,7 @@ pub fn after_read(d: &Document, docxml: &str, settings: Option<&str>, pre: &mut 
         v[..v.find('"')?].parse::<i32>().ok()
     });
     let st = settings.unwrap_or("");
-    if let Some(g) = gutter.filter(|g| *g > 0 && st.contains("<w:mirrorMargins/>")) {
+    if let Some(g) = gutter.filter(|g| (1..=31680).contains(g) && st.contains("<w:mirrorMargins/>")) {
         pre.push(El::Code(Code::Fmt(Fmt::Binding(g * 1200 / 1440))));
     }
     if st.contains("<w:printTwoOnOne/>") || st.contains("<w:bookFoldPrinting/>") {

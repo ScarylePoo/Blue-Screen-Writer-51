@@ -1762,6 +1762,7 @@ fn no_command_changes_the_text_behind_a_box() {
                 break;
             }
         }
+        hyph_prompt_back();
         // (nor does it go to another document: the box belongs to this one)
         let e = &w.docs[0];
         if (e.doc.els.clone(), e.cursor, e.block_anchor) != before || w.cur != 0 {
@@ -1773,6 +1774,15 @@ fn no_command_changes_the_text_behind_a_box() {
     assert!(crate::mac6c::sandbox::dir().join("1").is_file(), "{:?}", names_in(&crate::mac6c::sandbox::dir()));
     assert_eq!(names_in(&cwd), files);
     crate::dlg::set(false);
+}
+
+/// HyphenationPrompt(Never!) of `generated_commands` changes a setting that
+/// all tests share, in memory and in the folder of their settings
+/// (hyph_prompt.txt): back to When Required, the value it starts with.
+fn hyph_prompt_back() {
+    if crate::hyph::prompt_mode() != 1 {
+        crate::hyph::set_prompt_setting(1);
+    }
 }
 
 /// Every product command with a handler, without and with all its
@@ -1816,6 +1826,7 @@ fn generated_commands_stay_in_the_test_folder() {
                 break;
             }
         }
+        hyph_prompt_back();
         if bad.is_empty() && names_in(&cwd) != files {
             bad.push(src);
         }

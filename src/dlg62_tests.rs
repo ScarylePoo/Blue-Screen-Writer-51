@@ -354,7 +354,7 @@ fn the_5_1_setup_menus_are_in_order_and_spaced() {
             want.sort_by_key(|c| (!c.is_ascii_digit(), *c));
             assert!(got.len() > 8 && got == want, "{title} at {rows} rows: {got:?}\n{s}");
             if title == "Setup: Environment" {
-                assert_eq!(got.iter().collect::<String>(), "123789DFGLORT", "{s}");
+                assert_eq!(got.iter().collect::<String>(), "123789DFGLNORST", "{s}");
                 if rows == 43 {
                     // (9, Alternate Keyboard, has two lines)
                     assert!(found.windows(2).all(|w| w[1].0 == w[0].0 + if w[0].1 == '9' { 3 } else { 2 }), "{found:?}\n{s}");
@@ -772,7 +772,7 @@ fn font_setup_boxes() {
         }
         assert!(!s.contains('╔'), "{s}");
     };
-    look(F::Font, "6", &["Font Setup: 0"]);
+    look(F::Font, "6", &["4 Font Setup;", "5 Number Form: 0"]);
     look(F::Font, "6t", &["Font: Setup", "1 - Initial Font (all new documents)", "2 - Fonts in the Lists", "3 - Size Ratios", "4 - Color Printing Palette"]);
     look(F::Font, "6t4", &["Font: Color Printing Palettes", "* Standard", "1 Select; 2 Create; 3 Edit; 4 Delete; 5 Rename; 6 Copy;", "N Name Search; U Display Units: 0"]);
     look(F::Setup, "4", &["F - Initial Font (all new documents)"]);

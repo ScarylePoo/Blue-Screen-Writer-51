@@ -91,6 +91,7 @@
 [Lang:DE]
 [Ovrstk:a`]
 [Kern:On]
+[Num Form:Old Style]
 [Ptr Cmnd:x]
 [Wrd/Ltr Spacing:Normal,Normal]
 [Bline:On]

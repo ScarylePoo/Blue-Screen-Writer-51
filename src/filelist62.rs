@@ -281,7 +281,7 @@ impl FileList {
     fn create_dir(&self) -> Outcome {
         let back = self.clone();
         Outcome::Replace(
-            Prompt::new("New Directory:", &format!("{}", self.dir.display()), move |wp, s| {
+            Prompt::for_file("New Directory:", &format!("{}", self.dir.display()), move |wp, s| {
                 if let Some(s) = s.filter(|s| !s.trim().is_empty()) {
                     let p = normalize(&wp.resolve_path(&s));
                     if let Err(e) = std::fs::create_dir_all(&p) {
@@ -784,7 +784,9 @@ mod tests {
         keys(&mut wp, "*");
         assert!(screen(&wp).contains("Marked:      3") && screen(&wp).contains("*gamma.txt"), "{}", screen(&wp));
         keys(&mut wp, "c");
-        assert!(screen(&wp).contains("Copy marked files to"), "{}", screen(&wp));
+        assert!(screen(&wp).contains("Copy marked files?"), "{}", screen(&wp));
+        keys(&mut wp, "y");
+        assert!(screen(&wp).contains("Copy all marked files to"), "{}", screen(&wp));
         f(&mut wp, Func::Cancel);
         // Cancel (Esc) at the box of another list, from F5 or from a
         // directory, goes back to the File Manager (as in 6.2)

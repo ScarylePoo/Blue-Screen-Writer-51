@@ -751,7 +751,7 @@ impl Word {
                     let txt = txt.trim();
                     if !txt.is_empty() {
                         flush(&mut em, true);
-                        em.els.push(El::Code(Code::Comment(txt.to_string())));
+                        em.els.push(El::Code(Code::Comment(crate::comments::plain(txt))));
                     }
                     continue;
                 }

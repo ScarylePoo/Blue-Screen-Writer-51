@@ -531,6 +531,9 @@ impl SsForm {
 }
 
 impl Screen for SsForm {
+    fn pastes(&self) -> bool {
+        self.editing.as_ref().is_some_and(|e| e.0 == 0)
+    }
     fn full_screen(&self) -> bool {
         true
     }
@@ -575,6 +578,7 @@ impl Screen for SsForm {
         if let Some((item, buf)) = &mut self.editing {
             match i {
                 Input::Char(c) => buf.push(*c),
+                i if *item == 0 && crate::screens::is_paste(i) => buf.extend(crate::fileprompt::paste_name(wp).unwrap_or_default().chars()),
                 Input::Func(Func::Backspace) => {
                     buf.pop();
                 }

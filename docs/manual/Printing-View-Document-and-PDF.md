@@ -53,7 +53,7 @@ O, J, L and R come from WordPerfect 6. They are not shown when the WordPerfect 6
 |---|---|
 | **1 Full Document** | Prints the whole document. |
 | **2 Page** | Prints the page the cursor is on. |
-| **3 Document on Disk** | Prints a document file without opening it. Type its name at `Document name:`. |
+| **3 Document on Disk** | Prints a document file without opening it. Type its name at `Document name:`, then the pages at `Page(s): (All)` (**Enter** for all). |
 | **4 Control Printer** | Shows the print queue of your system for the selected printer. You can cancel, hold and release jobs (see [Control Printer](#control-printer)). |
 | **5 Multiple Pages** | Type the pages at `Page(s):`, for example `2`, `2,4-5`, or `3-` (page 3 to the end). Odd or even pages, the summary and the reverse order are possible too (see [Multiple Pages](#multiple-pages)). |
 | **6 View Document** | Shows the pages on the screen exactly as they will be printed (see [View Document](#view-document)). |
@@ -400,7 +400,7 @@ On Windows you can also choose **Microsoft Print to PDF** as the printer (**Shif
 
 Which part of the system writes the PDF:
 
-- **Windows:** the "Microsoft Print to PDF" printer that comes with Windows 10 and 11. If it has been removed, Save As PDF uses the program's own PDF writer instead; so it does for a document with small capitals that come from the font itself (see [Formatting](Formatting)), because the Windows printer stores them in a way that cannot be searched or copied. Printing to that printer has this limit.
+- **Windows:** the "Microsoft Print to PDF" printer that comes with Windows 10 and 11. If it has been removed, Save As PDF uses the program's own PDF writer instead; so it does for a document with small capitals or number forms that come from the font itself (see [Formatting](Formatting)), because the Windows printer stores them in a way that cannot be searched or copied. Printing to that printer has this limit.
 - **Linux:** always the program's own PDF writer.
 - **macOS:** macOS itself.
 

@@ -2299,7 +2299,7 @@ impl FormulaBox {
         let e = wp.ed();
         e.block_anchor = None;
         e.cursor = home.min(e.doc.els.len());
-        e.settle();
+        e.settle_kept();
         wp.after_edit();
         self.typing = true;
         self.focus.at = 0;

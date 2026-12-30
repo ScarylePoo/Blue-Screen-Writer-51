@@ -370,47 +370,121 @@ fn tokens(els: &[El]) -> Vec<(usize, usize)> {
     out
 }
 
-/// Myers diff on token sequences; returns edit script as (op, a_range or b_range):
-/// op 0 = equal (a token idx), 1 = delete (a idx), 2 = insert (b idx).
+/// The differences between two token sequences as an edit script of (op,
+/// index): op 0 = equal (a token of `a`), 1 = delete (of `a`), 2 = insert
+/// (of `b`).  Myers' algorithm; two documents of several hundred pages
+/// that differ in places are compared word by word like two letters
+/// (issue 66: the table it kept grew with the length of the documents
+/// and they were refused).  Documents that differ in more than `BUDGET`
+/// allows are compared paragraph by paragraph first, then word by word
+/// within what changed.
 fn diff(a: &[&[El]], b: &[&[El]]) -> Vec<(u8, usize)> {
+    let (ia, ib) = intern(a, b);
+    if let Some(ops) = myers(&ia, &ib, BUDGET) {
+        return ops;
+    }
+    by_paragraphs(a, b, &ia, &ib)
+}
+
+/// How many places of the search `myers` may keep (four bytes each, so up
+/// to 120 MB; not linear in the length of the texts, but bounded) before
+/// it gives up: enough for about 5,476 token edits (a replaced word
+/// counts two, a deletion and an insertion).
+const BUDGET: usize = 30_000_000;
+
+/// A number for every token, the same for equal tokens of both sequences.
+fn intern<'a>(a: &[&'a [El]], b: &[&'a [El]]) -> (Vec<u32>, Vec<u32>) {
+    use std::hash::{Hash, Hasher};
+    let key = |t: &[El]| -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        t.len().hash(&mut h);
+        for e in t {
+            match e {
+                El::Ch(c) => c.hash(&mut h),
+                // (a code: by all it holds)
+                El::Code(c) => format!("{c:?}").hash(&mut h),
+            }
+        }
+        h.finish()
+    };
+    let mut seen: std::collections::HashMap<u64, Vec<(u32, &'a [El])>> = Default::default();
+    let mut next = 0u32;
+    let mut run = |ts: &[&'a [El]]| -> Vec<u32> {
+        ts.iter()
+            .map(|&t| {
+                let v = seen.entry(key(t)).or_default();
+                match v.iter().find(|x| x.1 == t) {
+                    Some(x) => x.0,
+                    None => {
+                        next += 1;
+                        v.push((next, t));
+                        next
+                    }
+                }
+            })
+            .collect()
+    };
+    (run(a), run(b))
+}
+
+/// Myers' greedy search (the furthest point reached on every diagonal
+/// with d differences, d = 0, 1, …) and the way back through what it
+/// kept.  Of each round only the diagonals it can have reached are kept.
+/// None: more than `budget` places would be kept.
+fn myers(a: &[u32], b: &[u32], budget: usize) -> Option<Vec<(u8, usize)>> {
+    match search(a, b, budget) {
+        (trace, Some((x, y))) => Some(way_back(&trace, x, y)),
+        _ => None,
+    }
+}
+
+/// The rounds of the search: for round d the furthest points on the
+/// diagonals -d-1 ..= d+1 as they were before it.  The end, when it was
+/// reached within the budget.
+fn search(a: &[u32], b: &[u32], budget: usize) -> (Vec<Vec<i32>>, Option<(isize, isize)>) {
     let n = a.len() as isize;
     let m = b.len() as isize;
     let max = (n + m) as usize;
-    let off = max as isize;
-    let mut v = vec![0isize; 2 * max + 2];
-    let mut trace: Vec<Vec<isize>> = vec![];
-    'outer: for d in 0..=max as isize {
-        trace.push(v.clone());
+    let off = max as isize + 1;
+    let mut v = vec![0i32; 2 * max + 4];
+    let mut trace: Vec<Vec<i32>> = vec![];
+    let mut kept = 0usize;
+    for d in 0..=max as isize {
+        kept += 2 * d as usize + 3;
+        if kept > budget {
+            return (trace, None);
+        }
+        trace.push(v[(off - d - 1) as usize..=(off + d + 1) as usize].to_vec());
         let mut k = -d;
         while k <= d {
-            let mut x = if k == -d || (k != d && v[(k - 1 + off) as usize] < v[(k + 1 + off) as usize]) {
-                v[(k + 1 + off) as usize]
-            } else {
-                v[(k - 1 + off) as usize] + 1
-            };
+            let mut x = if k == -d || (k != d && v[(k - 1 + off) as usize] < v[(k + 1 + off) as usize]) { v[(k + 1 + off) as usize] as isize } else { v[(k - 1 + off) as usize] as isize + 1 };
             let mut y = x - k;
             while x < n && y < m && a[x as usize] == b[y as usize] {
                 x += 1;
                 y += 1;
             }
-            v[(k + off) as usize] = x;
+            v[(k + off) as usize] = x as i32;
             if x >= n && y >= m {
-                break 'outer;
+                return (trace, Some((n, m)));
             }
             k += 2;
         }
-        if trace.len() > 20000 {
-            break;
-        }
     }
-    // backtrack
+    (trace, Some((n, m)))
+}
+
+/// The edit script that leads to the point (x, y) reached in the last
+/// round of `trace`.
+fn way_back(trace: &[Vec<i32>], x: isize, y: isize) -> Vec<(u8, usize)> {
     let mut ops = vec![];
-    let (mut x, mut y) = (n, m);
+    let (mut x, mut y) = (x, y);
     for (d, vv) in trace.iter().enumerate().rev() {
         let d = d as isize;
+        // (`vv` holds the diagonals -d-1 ..= d+1)
+        let at = |k: isize| vv[(k + d + 1) as usize] as isize;
         let k = x - y;
-        let prev_k = if k == -d || (k != d && vv[(k - 1 + off) as usize] < vv[(k + 1 + off) as usize]) { k + 1 } else { k - 1 };
-        let prev_x = vv[(prev_k + off) as usize];
+        let prev_k = if k == -d || (k != d && at(k - 1) < at(k + 1)) { k + 1 } else { k - 1 };
+        let prev_x = at(prev_k);
         let prev_y = prev_x - prev_k;
         while x > prev_x && y > prev_y {
             x -= 1;
@@ -441,6 +515,111 @@ fn diff(a: &[&[El]], b: &[&[El]]) -> Vec<(u8, usize)> {
     ops
 }
 
+/// `myers` for sequences of any difference, in pieces: where the budget
+/// ends, the script up to the point that got furthest stands, and the
+/// search starts again from there.  (Each piece is a shortest script; the
+/// whole need not be.)
+fn myers_pieces(a: &[u32], b: &[u32], budget: usize) -> Vec<(u8, usize)> {
+    let mut out = vec![];
+    let (mut a0, mut b0) = (0usize, 0usize);
+    loop {
+        let (trace, end) = search(&a[a0..], &b[b0..], budget);
+        let (x, y) = match end {
+            Some(e) => e,
+            None => {
+                // the furthest point of the last round kept (round d - 1:
+                // what the next round saw on the diagonals of its parity)
+                let d = trace.len() as isize - 1;
+                let (n, m) = ((a.len() - a0) as isize, (b.len() - b0) as isize);
+                let mut best = (0isize, 0isize);
+                let mut k = -(d - 1);
+                while d >= 1 && k < d {
+                    let x = trace[d as usize][(k + d + 1) as usize] as isize;
+                    let y = x - k;
+                    if x <= n && y >= 0 && y <= m && x + y > best.0 + best.1 {
+                        best = (x, y);
+                    }
+                    k += 2;
+                }
+                best
+            }
+        };
+        let done = end.is_some();
+        // (a point of round d - 1 is led to by the rounds before it)
+        let rounds = if done { &trace[..] } else { &trace[..trace.len().saturating_sub(1)] };
+        let part = if x + y == 0 { vec![] } else { way_back(rounds, x, y) };
+        out.extend(part.into_iter().map(|(op, i)| (op, i + if op == 2 { b0 } else { a0 })));
+        if done {
+            return out;
+        }
+        if x + y == 0 {
+            // (cannot be: a round reaches further than the one before;
+            // never loop)
+            out.extend((a0..a.len()).map(|i| (1, i)));
+            out.extend((b0..b.len()).map(|i| (2, i)));
+            return out;
+        }
+        a0 += x as usize;
+        b0 += y as usize;
+    }
+}
+
+/// Two documents that differ too much to be compared word by word at
+/// once: paragraph by paragraph, then the words of each stretch of
+/// paragraphs that changed (a stretch that differs too much itself: all
+/// of the old one deleted, all of the new one inserted).
+fn by_paragraphs(a: &[&[El]], b: &[&[El]], ia: &[u32], ib: &[u32]) -> Vec<(u8, usize)> {
+    let ends = |t: &[&[El]]| -> Vec<usize> {
+        let mut v: Vec<usize> = t.iter().enumerate().filter(|(_, x)| matches!(x, [El::Code(Code::HRt | Code::HPg)])).map(|(i, _)| i + 1).collect();
+        if v.last() != Some(&t.len()) {
+            v.push(t.len());
+        }
+        v
+    };
+    let (ea, eb) = (ends(a), ends(b));
+    let start = |e: &[usize], p: usize| if p == 0 { 0 } else { e[p - 1] };
+    // a number for every paragraph: the same for equal ones
+    let mut seen: std::collections::HashMap<&[u32], u32> = Default::default();
+    let (mut pa, mut pb) = (vec![], vec![]);
+    for p in 0..ea.len() {
+        let n = seen.len() as u32;
+        pa.push(*seen.entry(&ia[start(&ea, p)..ea[p]]).or_insert(n));
+    }
+    for p in 0..eb.len() {
+        let n = seen.len() as u32;
+        pb.push(*seen.entry(&ib[start(&eb, p)..eb[p]]).or_insert(n));
+    }
+    let pops = myers_pieces(&pa, &pb, BUDGET);
+    let mut out = vec![];
+    let mut k = 0;
+    while k < pops.len() {
+        if pops[k].0 == 0 {
+            let p = pops[k].1;
+            out.extend((start(&ea, p)..ea[p]).map(|i| (0, i)));
+            k += 1;
+            continue;
+        }
+        // a stretch of deleted and inserted paragraphs
+        let mut j = k;
+        while j < pops.len() && pops[j].0 != 0 {
+            j += 1;
+        }
+        let dels: Vec<usize> = pops[k..j].iter().filter(|o| o.0 == 1).map(|o| o.1).collect();
+        let inss: Vec<usize> = pops[k..j].iter().filter(|o| o.0 == 2).map(|o| o.1).collect();
+        let ra = dels.first().map_or(0..0, |&f| start(&ea, f)..ea[*dels.last().unwrap()]);
+        let rb = inss.first().map_or(0..0, |&f| start(&eb, f)..eb[*inss.last().unwrap()]);
+        match myers(&ia[ra.clone()], &ib[rb.clone()], BUDGET / 8) {
+            Some(ops) if !ra.is_empty() && !rb.is_empty() => out.extend(ops.into_iter().map(|(op, i)| (op, i + if op == 2 { rb.start } else { ra.start }))),
+            _ => {
+                out.extend(ra.map(|i| (1, i)));
+                out.extend(rb.map(|i| (2, i)));
+            }
+        }
+        k = j;
+    }
+    out
+}
+
 /// Compare `old` with the current text and mark the differences as tracked
 /// changes in the current document (WP's Document Compare, Word-style).
 pub fn compare_into_current(wp: &mut Wp, old: &Document) {
@@ -448,18 +627,14 @@ pub fn compare_into_current(wp: &mut Wp, old: &Document) {
     if wp.refuse_in_sub_editor() {
         return;
     }
-    let cur = wp.ed_ref().doc.els.clone();
+    // (one copy of each text without its marks, none more)
     let strip = |els: &[El]| -> Vec<El> { els.iter().filter(|e| !matches!(e, El::Code(Code::RevOn { .. } | Code::RevOff { .. }))).cloned().collect() };
     let a_els = strip(&old.els);
-    let b_els = strip(&cur);
+    let b_els = strip(&wp.ed_ref().doc.els);
     let ta = tokens(&a_els);
     let tb = tokens(&b_els);
     let a: Vec<&[El]> = ta.iter().map(|&(s, t)| &a_els[s..t]).collect();
     let b: Vec<&[El]> = tb.iter().map(|&(s, t)| &b_els[s..t]).collect();
-    if a.len() + b.len() > 400_000 {
-        wp.flash("ERROR: Documents too large to compare");
-        return;
-    }
     let ops = diff(&a, &b);
     let mut out: Vec<El> = vec![];
     let mut state: u8 = 0; // 0 none, 1 del, 2 ins
@@ -688,6 +863,127 @@ mod tests {
         resolve(&mut e, 0, usize::MAX, false);
         assert_eq!(e.doc.plain_text(0, e.doc.len()), "abc");
     }
+    /// The search as it was up to 2.0.13 (a copy of the whole table for
+    /// every round): the reference for `myers`.
+    fn diff_2_0_13(a: &[u32], b: &[u32]) -> Vec<(u8, usize)> {
+        let n = a.len() as isize;
+        let m = b.len() as isize;
+        let max = (n + m) as usize;
+        let off = max as isize;
+        let mut v = vec![0isize; 2 * max + 2];
+        let mut trace: Vec<Vec<isize>> = vec![];
+        'outer: for d in 0..=max as isize {
+            trace.push(v.clone());
+            let mut k = -d;
+            while k <= d {
+                let mut x = if k == -d || (k != d && v[(k - 1 + off) as usize] < v[(k + 1 + off) as usize]) { v[(k + 1 + off) as usize] } else { v[(k - 1 + off) as usize] + 1 };
+                let mut y = x - k;
+                while x < n && y < m && a[x as usize] == b[y as usize] {
+                    x += 1;
+                    y += 1;
+                }
+                v[(k + off) as usize] = x;
+                if x >= n && y >= m {
+                    break 'outer;
+                }
+                k += 2;
+            }
+        }
+        let mut ops = vec![];
+        let (mut x, mut y) = (n, m);
+        for (d, vv) in trace.iter().enumerate().rev() {
+            let d = d as isize;
+            let k = x - y;
+            let prev_k = if k == -d || (k != d && vv[(k - 1 + off) as usize] < vv[(k + 1 + off) as usize]) { k + 1 } else { k - 1 };
+            let prev_x = vv[(prev_k + off) as usize];
+            let prev_y = prev_x - prev_k;
+            while x > prev_x && y > prev_y {
+                x -= 1;
+                y -= 1;
+                ops.push((0, x as usize));
+            }
+            if d > 0 {
+                if x == prev_x {
+                    y -= 1;
+                    ops.push((2, y as usize));
+                } else {
+                    x -= 1;
+                    ops.push((1, x as usize));
+                }
+            }
+            x = prev_x;
+            y = prev_y;
+            if x <= 0 && y <= 0 {
+                break;
+            }
+        }
+        while x > 0 && y > 0 {
+            x -= 1;
+            y -= 1;
+            ops.push((0, x as usize));
+        }
+        ops.reverse();
+        ops
+    }
+
+    /// Does the script turn `a` into `b`, token for token?
+    fn script_ok(ops: &[(u8, usize)], a: &[u32], b: &[u32]) -> bool {
+        let (mut x, mut y) = (0, 0);
+        for &(op, i) in ops {
+            match op {
+                0 if i == x && a.get(x) == b.get(y) && x < a.len() => {
+                    x += 1;
+                    y += 1;
+                }
+                1 if i == x && x < a.len() => x += 1,
+                2 if i == y && y < b.len() => y += 1,
+                _ => return false,
+            }
+        }
+        x == a.len() && y == b.len()
+    }
+
+    /// Small documents are compared as before: the same script as the
+    /// search of 2.0.13, for random pairs of sequences (issue 66).
+    #[test]
+    fn compare_is_as_before_on_small_documents() {
+        let mut seed = 12345u64;
+        let mut rnd = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n.max(1)
+        };
+        for round in 0..3000 {
+            let alphabet = 2 + rnd(12);
+            let a: Vec<u32> = (0..rnd(60)).map(|_| rnd(alphabet) as u32).collect();
+            // `b`: `a` with some changes, or another sequence altogether
+            let b: Vec<u32> = if round % 3 == 0 {
+                (0..rnd(60)).map(|_| rnd(alphabet) as u32).collect()
+            } else {
+                let mut b = a.clone();
+                for _ in 0..rnd(8) {
+                    let at = rnd(b.len() as u64 + 1) as usize;
+                    match rnd(3) {
+                        0 => b.insert(at, rnd(alphabet) as u32),
+                        1 if at < b.len() => {
+                            b.remove(at);
+                        }
+                        _ if at < b.len() => b[at] = rnd(alphabet) as u32,
+                        _ => {}
+                    }
+                }
+                b
+            };
+            let want = diff_2_0_13(&a, &b);
+            assert_eq!(myers(&a, &b, BUDGET).as_ref(), Some(&want), "{a:?} {b:?}");
+            assert!(script_ok(&want, &a, &b));
+            // in pieces, with next to no room: still a script from a to b
+            for budget in [3, 9, 40, 400] {
+                let p = myers_pieces(&a, &b, budget);
+                assert!(script_ok(&p, &a, &b), "budget {budget}: {a:?} {b:?} {p:?}");
+            }
+        }
+    }
+
     #[test]
     fn compare_marks() {
         let old = Document::from_text("Der Vertrag ist gültig.");

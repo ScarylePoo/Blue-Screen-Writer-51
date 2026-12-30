@@ -292,6 +292,18 @@ impl Ctx {
         }
         Ctx { first, codes }
     }
+
+    /// `new` where the caller knows where the codes of `doc` stand
+    /// (`layout::code_index`): only they are read.
+    pub fn with_ix(doc: &Document, ix: &[usize]) -> Ctx {
+        let mut c = Ctx::new(&Document { initial_codes: doc.initial_codes.clone(), ..Default::default() });
+        for &i in ix {
+            if let Some(El::Code(Code::Fmt(Fmt::NoteOpt(o)))) = doc.els.get(i) {
+                c.codes[o.end as usize].push((i, (**o).clone()));
+            }
+        }
+        c
+    }
     fn of(&self, end: bool, idx: usize) -> &NoteOpts {
         let v = &self.codes[end as usize];
         match v.partition_point(|x| x.0 < idx) {
@@ -903,7 +915,7 @@ pub fn after_read(d: &mut Document, settings: Option<&str>) {
         if o != NoteOpts::new(end) {
             pre.push(El::Code(Code::Fmt(Fmt::NoteOpt(Box::new(o)))));
         }
-        if let Some(n) = val("numStart").and_then(|v| v.parse::<u32>().ok()).filter(|n| *n > 1) {
+        if let Some(n) = val("numStart").and_then(|v| v.parse::<u32>().ok()).map(|n| n.min(crate::fmtdocx::MAX_NUM)).filter(|n| *n > 1) {
             pre.push(El::Code(Code::Fmt(Fmt::NoteNum { end, n })));
         }
     }
@@ -1509,7 +1521,7 @@ mod tests {
             assert_eq!((wp.ed_ref().doc.els.clone(), wp.ed_ref().cursor), (st.clone(), st.len()), "{boxes}");
             let s = screen(&wp);
             assert_eq!(s[boxes as usize].trim(), "2", "{boxes}: {s:?}");
-            assert!(s.iter().any(|l| l.contains("Footnote: Press Exit when done")), "{boxes}: {s:?}");
+            assert!(s.iter().any(|l| l.contains("Footnote:  Press ")), "{boxes}: {s:?}");
             keys(&mut wp, "second");
             assert_eq!(screen(&wp)[boxes as usize].trim(), "2 second", "{boxes}");
             wp.input(Input::Func(Func::Exit));

@@ -28,17 +28,21 @@ The cursor in the lower part is a highlighted bar. It moves together with the cu
 
 When the bar is on a character that is not a plain letter, digit or sign of the keyboard (Ā, é, €, an Arabic letter …), Reveal Codes shows its number, as 5.1 does: `[Ā:1,92]` is character 92 of character set 1 of the WordPerfect character set — the number you type at **Ctrl-2** (Compose) to make it. A character the WordPerfect character set does not have shows its Unicode number instead, with a comma like the set and number: `[Ḥ:U,1E24]`. Compose takes it as `U,1E24` or as `U+1E24`. Away from the bar the character is shown as it is.
 
+As long as Reveal Codes is open, the bottom line of the screen says `Press Reveal Codes to restore screen`, and the menus, questions and messages of a key take the place of the status line, right above the bar, as in 5.1. A menu that fills the screen covers it all, and so do Table Edit, the Speller, the Thesaurus and Sort; the split screen is there again when you leave them. *6.2 interface: the menus are boxes, the status line stays at the bottom, and there is no such line.*
+
 Press **F11** or **Alt-F3** again to close Reveal Codes.
 
-The size of the lower part is set in **Shift-F1**, **2** Display, **6** Reveal Codes Window Size (standard: 10 lines on a 25-line screen).
+The size of the lower part is set in **Shift-F1**, **2** Display, **6** Reveal Codes Window Size (standard: 10 lines on a 25-line screen). For the time being you can also move the bar with **Ctrl-F3**, **1**: type the number of lines the text above it is to have, or press **↑** or **↓** until the bar is where you want it, then **Enter**. This holds until you set the window size in Setup or leave the program.
 
 *6.2 interface: **Shift-F1**, **2** Display, **3** Screen Setup, **5** Reveal Codes Window Size.*
 
-Each document has its own Reveal Codes: you can have it open in Doc 1 and closed in Doc 2.
+Reveal Codes stays as it is when you leave a document with **F7** and go on in the program: open before, open for the next document. It is closed when the program starts.
+
+It is one switch for all documents, as in 5.1: opened or closed in Doc 1, it is the same in Doc 2. *6.2 interface: each document has its own; a new one starts as the one before it, as in 6.2.* A footnote, header or box text opened from a document has it as the document has; what you change there does not change the document's (*6.2 interface: in a note, header or footer it does, as in 6.2*).
 
 ## Working in Reveal Codes
 
-You can type and edit normally while Reveal Codes is open. The arrow keys move over the codes one by one: a code counts as one position.
+You can type and edit normally while Reveal Codes is open. The arrow keys move over the codes one by one: a code counts as one position. With Reveal Codes closed, the 5.1 interface still needs one press of **←** or **→** for each attribute code (`[BOLD]`, `[bold]` …), as in 5.1: the cursor stays where it is, only the number behind Pos changes. The 6.2 interface passes them together with the character, and rests behind the character, in front of the codes.
 
 ### Deleting a code
 
@@ -187,6 +191,7 @@ Each group gives the keys of both interfaces in its heading line.
 | [HIDDEN] [hidden] | Hidden Text *(6)* (5.1: **Ctrl-F8**, **6**, **1**; 6.2: **Font**, **Hidden Text** on the menu bar) |
 | [Font:Times New Roman 12pt] | Base font change (5.1: **Ctrl-F8**, **4**; 6.2: **Ctrl-F8**, **1**) |
 | [Color:Red] | Print Color for the text that follows (5.1: **Ctrl-F8**, **5**; 6.2: **Ctrl-F8**, **C** Color..., or **Font**, **Print Color** on the menu bar) |
+| [Num Form:Old Style] [Num Form:Lining,Tabular] [Num Form:Default] | Number Form *(an addition of this program)*: which figures of the font print from here on (5.1: **Ctrl-F8**, **6**, **5**; 6.2: **Font**, **Number Form...** on the menu bar). See [Formatting](Formatting) |
 | [Drop Cap:3] [Drop Cap:3,Margin] | Drop Cap *(6)*: the first letter of the paragraph is 3 lines high, in the text or in the margin (5.1: **Ctrl-F8**, **6**, **3**; 6.2: **Shift-F8**, **6**, **8** Drop Cap, or **Font**, **Drop Cap** on the menu bar) |
 | [Drop Cap Def:BOLD] [Drop Cap Def:2 Chars;Arial;BOLD;50% in Margin;No Wrap] | Drop Cap options *(6)*: what differs from a plain drop cap (characters or First Word, font, attributes, percent in the margin, no wrap). `Default` when nothing differs. (5.1: **Ctrl-F8**, **6**, **3**, **5**) |
 
@@ -255,7 +260,7 @@ Each group gives the keys of both interfaces in its heading line.
 | [Decml/Algn Char:.,,] | Decimal/align character and thousands' separator |
 | [Lang:DE] | Language of the following text |
 | [Ovrstk:e´] | Overstrike: the characters printed on top of each other. Attribute codes inside it show as they do in the text: `[Ovrstk:[SUBSCPT][BOLD].[bold][subscpt]H]` is an H with a bold dot below. |
-| [Kern:On] [Ptr Cmnd:…] [Wrd/Ltr Spacing:Normal,Normal] [Just Lim:60,400] [Bline:On] [Leading Adj:0",0"] | Printer functions |
+| [Kern:On] [Ptr Cmnd:…] [Wrd/Ltr Spacing:Normal,Normal] [Wrd/Ltr Spacing:80% of Optimal,Optimal] [Just Lim:60,400] [Just Lim:60,Unl] [Bline:On] [Leading Adj:0",0"] | Printer functions |
 | [Undrln:Spaces,Tabs] | Whether spaces and tabs are underlined |
 | [Brdr Opt] | Border options |
 | [End Cntr/Align] | End of centering or alignment *(6)*: the text after it goes on from where the centred or aligned text ended (5.1: **Shift-F8**, **4**, **E**; 6.2: **Shift-F8**, **7**, **4**) |

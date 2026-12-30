@@ -400,12 +400,7 @@ pub fn split_prompt(wp: &mut Wp) {
 }
 
 fn split_screen(wp: &Wp) -> Box<dyn Screen> {
-    Prompt::new("Number of lines in this window:", &wp.doc_rows().to_string(), |wp, s| {
-        if let Some(n) = s.and_then(|s| s.trim().parse::<usize>().ok()) {
-            wp.set_window(n);
-        }
-        None
-    })
+    Prompt::for_window(wp)
 }
 
 /// Ctrl-F3, 1 in the 6.2 interface: the box Window.

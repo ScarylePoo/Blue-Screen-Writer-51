@@ -836,17 +836,6 @@ pub fn keep_types(els: &mut Vec<El>, def: usize, rows: std::ops::Range<usize>, c
 // ------------------------------------------------- typing in table cells
 
 /// The `[Cell]` code of the cell the cursor is in.
-fn cell_before(els: &[El], cursor: usize) -> Option<usize> {
-    for k in (0..cursor.min(els.len())).rev() {
-        match els[k] {
-            El::Code(Code::Cell) => return Some(k),
-            El::Code(Code::TblOff | Code::TblDef { .. } | Code::Row) => return None,
-            _ => {}
-        }
-    }
-    None
-}
-
 /// Is the cell that starts with the `[Cell]` code at `cell` locked?
 fn locked(els: &[El], cell: usize) -> bool {
     els[cell + 1..].iter().take_while(|e| !matches!(e, El::Code(Code::Cell | Code::Row | Code::TblOff))).any(|e| matches!(e, El::Code(Code::CellOpt(o)) if o.lock))
@@ -869,7 +858,7 @@ pub fn before_key(wp: &Wp) -> Option<KeyGuard> {
         return None;
     }
     let e = wp.ed_ref();
-    let cell = cell_before(&e.doc.els, e.cursor);
+    let cell = e.cell_before(e.cursor);
     let locked = cell.filter(|&k| locked(&e.doc.els, k)).map(|_| e.doc.els.clone());
     Some(KeyGuard { doc: wp.cur, len: e.doc.els.len(), cursor: e.cursor, cell, locked })
 }
@@ -896,7 +885,7 @@ pub fn after_key(wp: &mut Wp, g: Option<KeyGuard>) {
     }
     let Some(cell) = g.cell else { return };
     let e = wp.ed_ref();
-    if wp.has_screens() || e.doc.els.len() != g.len || cell_before(&e.doc.els, e.cursor) == Some(cell) || !matches!(e.doc.els.get(cell), Some(El::Code(Code::Cell))) {
+    if wp.has_screens() || e.doc.els.len() != g.len || e.cell_before(e.cursor) == Some(cell) || !matches!(e.doc.els.get(cell), Some(El::Code(Code::Cell))) {
         return;
     }
     let recognize = wp.settings.formula_recognition;
@@ -929,7 +918,7 @@ pub fn after_key(wp: &mut Wp, g: Option<KeyGuard>) {
         let e = wp.ed();
         e.set_els(els);
         e.cursor = cursor.min(e.doc.els.len());
-        e.settle();
+        e.settle_kept();
         wp.after_edit();
     }
 }
@@ -1429,8 +1418,8 @@ pub(crate) fn floating_cell(wp: &Wp) -> Box<dyn Screen> {
 
 /// Is `pos` inside a [Math On] … [Math Off] area?
 pub fn in_math_area(els: &[El], pos: usize) -> bool {
-    els[..pos.min(els.len())].iter().rev().find_map(|e| match e {
-        El::Code(Code::Math(on)) => Some(*on),
+    crate::layout::rfind_code(els, pos, crate::layout::K_MATH, |c| match c {
+        Code::Math(on) => Some(*on),
         _ => None,
     }) == Some(true)
 }
@@ -1764,7 +1753,7 @@ impl Screen for MathDefScreen {
         for (c, r, key) in [(6, 1, "0"), (25, 1, "1"), (38, 1, "2"), (53, 1, "3"), (6, 4, "("), (38, 4, "-")] {
             g.text(c, r0 + r, key, wp.strong());
         }
-        g.text(0, g.rows - 1, "Press Exit when done", st);
+        wp.press_line(g, g.rows - 1, "Press Exit when done");
         let row = [4, 6, 8][self.row];
         g.cursor = Some((x0 + 2 * self.col, row));
     }

@@ -94,10 +94,15 @@ fn with_the_extras_hidden_the_prompt_is_that_of_5_1() {
     crate::dlg::set_extras(false);
     f(&mut wp, F::SearchFwd);
     let before = screen(&wp);
-    for k in [F::List, F::DateOutline, F::Setup] {
+    for k in [F::List, F::Setup] {
         f(&mut wp, k);
         assert_eq!(screen(&wp), before, "{k:?} does nothing");
     }
+    // (Shift-F5 is 5.1's menu of the date and outline codes)
+    f(&mut wp, F::DateOutline);
+    assert!(screen(&wp).contains("1 Date Code; 2 Para Num;"), "{}", screen(&wp));
+    f(&mut wp, F::Cancel);
+    assert_eq!(screen(&wp), before);
     keys(&mut wp, "cat");
     f(&mut wp, F::SearchFwd);
     assert_eq!(wp.ed_ref().cursor, 5, "no option is in force");

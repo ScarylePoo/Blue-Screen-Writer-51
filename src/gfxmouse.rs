@@ -298,6 +298,7 @@ pub fn place_box(b: &mut GBox, g: &BoxGeom, x: i32, y: i32, horiz: bool, vert: b
             b.auto &= !2;
         }
         b.hpos = HPos::Set(x);
+        (b.x.hcol, b.x.cols) = (false, (0, 0));
     }
     if !vert {
         return;
@@ -310,7 +311,10 @@ pub fn place_box(b: &mut GBox, g: &BoxGeom, x: i32, y: i32, horiz: bool, vert: b
                 _ => 0,
             };
             if !g.bumped {
-                b.vpos = VPos::Set((off + y - g.y).max(0));
+                // (a box of 5.1 may stand higher than its distance says, where
+                // that does not fit on the page)
+                let down = if b.x.out { g.dy - g.cap.ext[2] } else { off + b.room_above(&g.opts) };
+                b.vpos = b.vpos_for(&g.opts, down + y - g.y);
             }
         }
         Attach::Page => {
@@ -403,7 +407,7 @@ fn apply(wp: &mut Wp, p: &Press) -> Option<usize> {
                     Attach::Char => return None,
                     Attach::Para => {
                         let off = match b.vpos {
-                            VPos::Set(v) => v.max(0),
+                            VPos::Set(v) if v > 0 => v + b.room_above(&g.opts),
                             _ => 0,
                         } + r[1] - g.y;
                         place_box(&mut b, &g, r[0], r[1], true, pg == o.page);
@@ -411,7 +415,7 @@ fn apply(wp: &mut Wp, p: &Press) -> Option<usize> {
                         // to the paragraph it was dropped at
                         if pg != o.page || off < 0 || g.bumped {
                             if let Some((start, top)) = para_at(wp, pg, r[0], r[1]) {
-                                b.vpos = VPos::Set((r[1] - top - g.opts.outside[2] - g.cap.ext[2]).max(0));
+                                b.vpos = b.vpos_for(&g.opts, r[1] - top - g.cap.ext[2]);
                                 at = start;
                             }
                         }

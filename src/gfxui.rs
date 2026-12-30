@@ -220,6 +220,9 @@ pub(crate) fn box_menu(kind: BoxKind) -> Box<dyn Screen> {
 /// A new box with WP's defaults; an equation spans the margins.
 pub(crate) fn new_box(wp: &Wp, kind: BoxKind) -> GBox {
     let mut b = GBox::new(kind);
+    if !crate::dlg::on() {
+        (b.x.flow, b.x.out) = (crate::gbox::Flow::Left, true);
+    }
     if kind == BoxKind::Equation {
         let d = &wp.ed_ref().doc;
         b.width = d.init.page_width - d.init.left - d.init.right;
@@ -300,7 +303,9 @@ const S_ANCHOR: u32 = 4;
 const S_VPOS: u32 = 5;
 const S_VSET: u32 = 51;
 const S_HPOS: u32 = 6;
+const S_SKIP: u32 = 41;
 const S_HMARGIN: u32 = 61;
+const S_COLS: u32 = 63;
 const S_HSET: u32 = 62;
 const S_SIZE: u32 = 7;
 const S_WIDTH: u32 = 71;
@@ -358,6 +363,11 @@ impl DefScreen {
             S_FILE => Ask::field(S_FILE, if crate::dlg::extras() { "Enter filename (F5 = Built-in pictures): " } else { "Enter filename: " }, &b.file),
             S_CONTENTS => Ask::choice(S_CONTENTS, "Contents: ", &["None", "Graphic", "Text", "Equation"]),
             S_ANCHOR => Ask::choice(S_ANCHOR, "Anchor Type: ", &["Paragraph", "Page", "Character"]),
+            S_SKIP => Ask::field(S_SKIP, "Number of pages to skip: ", &b.x.skip.to_string()),
+            S_COLS => {
+                let (a, z) = b.x.cols;
+                Ask::field(S_COLS, "Enter column(s): ", &if z > a { format!("{a}-{z}") } else { a.max(1).to_string() })
+            }
             S_VPOS => match b.anchor {
                 Anchor::Para => {
                     let v = if let VPos::Set(v) = b.vpos { v } else { 0 };
@@ -409,6 +419,19 @@ impl DefScreen {
                 if b.anchor == Anchor::Char && b.hpos == HPos::Full {
                     b.hpos = HPos::Right;
                 }
+                if b.anchor != Anchor::Page {
+                    b.x.skip = 0;
+                } else if b.x.out {
+                    self.queue.insert(0, S_SKIP);
+                }
+            }
+            (S_SKIP, Answer::Text(s)) => b.x.skip = s.trim().parse().unwrap_or(b.x.skip).min(255),
+            (S_COLS, Answer::Text(s)) => {
+                // one column, or the first and the last: `1-2`
+                let mut n = s.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse::<u8>().ok()).filter(|n| *n > 0);
+                if let Some(a) = n.next() {
+                    b.x.cols = (a, n.next().unwrap_or(a).max(a));
+                }
             }
             (S_VPOS, Answer::Pick(k)) => {
                 if b.anchor == Anchor::Char {
@@ -424,8 +447,19 @@ impl DefScreen {
                 b.vpos = VPos::Set(measure(&s, old));
             }
             (S_HPOS, Answer::Pick(k)) => match k {
-                0 | 1 => self.queue.insert(0, S_HMARGIN),
-                _ => self.queue.insert(0, S_HSET),
+                0 | 1 => {
+                    b.x.hcol = k == 1;
+                    self.queue.insert(0, S_HMARGIN);
+                    if k == 1 && b.x.out {
+                        self.queue.insert(0, S_COLS);
+                    } else {
+                        b.x.cols = (0, 0);
+                    }
+                }
+                _ => {
+                    (b.x.hcol, b.x.cols) = (false, (0, 0));
+                    self.queue.insert(0, S_HSET);
+                }
             },
             (S_HMARGIN, Answer::Pick(k)) => {
                 b.hpos = [HPos::Left, HPos::Right, HPos::Center, HPos::Full][k];
@@ -462,10 +496,16 @@ impl DefScreen {
         }
     }
 
-    fn size_text(&self) -> String {
+    fn size_text(&self, wp: &Wp) -> String {
         let b = &self.b;
-        let w = fmt_inches(b.width);
-        let h = fmt_inches(b.height);
+        let (w, h) = if text_width_auto(b) {
+            // (5.1 shows the size the text gives the box)
+            let (doc, at) = (&wp.ed_ref().doc, self.target.unwrap_or(wp.ed_ref().cursor));
+            frame_size(doc, b, &opts_before(&doc.els, at, b.kind), 0, 0, wp.ed_ref().metrics())
+        } else {
+            (b.width, b.height)
+        };
+        let (w, h) = (fmt_inches(w), fmt_inches(h));
         let wide = if b.auto & 2 != 0 { "(wide)" } else { "wide" };
         let high = if b.auto & 1 != 0 { "(high)" } else { "high" };
         let w = if b.anchor != Anchor::Char && b.hpos == HPos::Full { "Full".to_string() } else { w };
@@ -616,9 +656,10 @@ impl Screen for DefScreen {
         let b = &shown;
         g.text(0, 0, &format!("Definition: {}", if crate::dlg::extras() { crate::gboxui::style_shown(b) } else { b.kind.name().to_string() }), wp.strong());
         let anchor = match b.anchor {
-            Anchor::Para => "Paragraph",
-            Anchor::Page => "Page",
-            Anchor::Char => "Character",
+            Anchor::Para => "Paragraph".into(),
+            Anchor::Page if b.x.skip > 0 => format!("Page, Skip {} page(s)", b.x.skip),
+            Anchor::Page => "Page".into(),
+            Anchor::Char => "Character".into(),
         };
         let vpos = match b.vpos {
             VPos::Full => "Full Page".into(),
@@ -638,7 +679,14 @@ impl Screen for DefScreen {
                 HPos::Full => "Full".into(),
                 HPos::Set(v) => format!("Set Position {}", fmt_inches(v)),
             };
-            if b.anchor == Anchor::Page && !matches!(b.hpos, HPos::Set(_)) { format!("Margin, {s}") } else { s }
+            if b.anchor == Anchor::Page && !matches!(b.hpos, HPos::Set(_)) {
+                match b.x.cols {
+                    _ if !b.x.hcol => format!("Margin, {s}"),
+                    (0, _) => format!("Column, {s}"),
+                    (a, z) if z > a => format!("Column(s) {a}-{z}, {s}"),
+                    (a, _) => format!("Column(s) {a}, {s}"),
+                }
+            } else { s }
         };
         let cap = crate::reveal::preview(&expand_caption(&b.caption, &BoxOpts::default_for(b.kind), "1"));
         let contents = if b.contents == Contents::Image && b.data.is_none() { "Graphic on Disk" } else { b.contents.name() };
@@ -646,10 +694,10 @@ impl Screen for DefScreen {
             ('1', "~Filename", b.file.clone()),
             ('2', "C~ontents", contents.into()),
             ('3', "~Caption", cap),
-            ('4', "Anchor ~Type", anchor.into()),
+            ('4', "Anchor ~Type", anchor),
             ('5', "~Vertical Position", vpos),
             ('6', "~Horizontal Position", hpos),
-            ('7', "~Size", self.size_text()),
+            ('7', "~Size", self.size_text(wp)),
             ('8', "~Wrap Text Around Box", if b.wrap { "Yes".into() } else { "No".into() }),
             ('9', "~Edit", String::new()),
         ];

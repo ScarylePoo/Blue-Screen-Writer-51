@@ -1,7 +1,7 @@
 //! Rasterise physical pages (page.rs) with real TrueType fonts — for View
 //! Document.
 
-use crate::doc::Attr;
+use crate::doc::{Attr, AttrSet};
 use crate::page::Page;
 use crate::smallcaps::{Caps, Form, SHRINK};
 use std::cell::RefCell;
@@ -23,13 +23,12 @@ impl Face {
         self.caps.get_or_init(|| self.file.as_ref().and_then(|(p, i)| Some(Caps::load(&std::fs::read(p).ok()?, *i))).unwrap_or_default())
     }
 
-    /// How `ch` is drawn in small capitals.
-    fn form(&self, ch: char) -> Form {
-        if !ch.is_lowercase() {
+    /// How `ch` is drawn in small capitals, with the number forms.
+    fn shape(&self, attrs: AttrSet, ch: char) -> Form {
+        if !crate::smallcaps::reshapes(attrs, ch) {
             return Form::Plain;
         }
-        let own = self.caps().glyphs.get(&self.font.lookup_glyph_index(ch)).copied();
-        crate::smallcaps::form(ch, own, &|c| self.advance(c))
+        self.caps().shapes.shape(attrs, ch, self.font.lookup_glyph_index(ch), &|c| self.advance(c))
     }
 
     fn advance(&self, ch: char) -> Option<f32> {
@@ -37,9 +36,36 @@ impl Face {
     }
 }
 
-/// How `ch` is drawn in small capitals in the face of a family.
+/// How `ch` is drawn with these attributes in the face of a family.
+pub fn shape(family: &str, attrs: AttrSet, ch: char) -> Form {
+    if !crate::smallcaps::reshapes(attrs, ch) {
+        return Form::Plain;
+    }
+    face(family, attrs.has(Attr::Bold), attrs.has(Attr::Italic)).shape(attrs, ch)
+}
+
+#[cfg(test)]
+fn small(bold: bool, italic: bool) -> AttrSet {
+    let mut a = AttrSet(Attr::SmallCaps.bit());
+    a.set(Attr::Bold, bold);
+    a.set(Attr::Italic, italic);
+    a
+}
+
+#[cfg(test)]
 pub fn small_form(family: &str, bold: bool, italic: bool, ch: char) -> Form {
-    face(family, bold, italic).form(ch)
+    shape(family, small(bold, italic), ch)
+}
+
+#[cfg(test)]
+pub fn small_width(family: &str, bold: bool, italic: bool, ch: char) -> Option<f32> {
+    shape_width(family, small(bold, italic), ch)
+}
+
+/// Has the font of a family figures of these forms that are not its usual
+/// ones (`AttrSet::forms`)?
+pub fn has_figures(family: &str, forms: u32) -> bool {
+    ('0'..='9').any(|c| shape(family, AttrSet(forms), c) != Form::Plain)
 }
 
 /// The glyph of `ch` in that face, as its file numbers them.
@@ -48,11 +74,12 @@ pub fn glyph_number(family: &str, bold: bool, italic: bool, ch: char) -> u16 {
     face(family, bold, italic).font.lookup_glyph_index(ch)
 }
 
-/// The width of `ch` in small capitals, in parts of the size (None: that
-/// of ordinary text).  A typewriter face keeps its pitch.
-pub fn small_width(family: &str, bold: bool, italic: bool, ch: char) -> Option<f32> {
-    let f = face(family, bold, italic);
-    let form = f.form(ch);
+/// The width of `ch` in small capitals or with other figures, in parts of
+/// the size (None: that of ordinary text).  A typewriter face keeps its
+/// pitch.
+pub fn shape_width(family: &str, attrs: AttrSet, ch: char) -> Option<f32> {
+    let f = face(family, attrs.has(Attr::Bold), attrs.has(Attr::Italic));
+    let form = f.shape(attrs, ch);
     if form == Form::Plain {
         return None;
     }
@@ -191,7 +218,7 @@ pub fn render_page(page: &Page, buf: &mut [u32], bw: usize, bh: usize, ox: i32, 
         let mut x = ox as f64 + run.x as f64 * scale;
         let x_start = x;
         for (i, ch) in run.text.iter().enumerate() {
-            let form = if run.attrs.has(Attr::SmallCaps) { f.form(*ch) } else { Form::Plain };
+            let form = f.shape(run.attrs, *ch);
             // (what is drawn, and how far behind the start of the character)
             let parts = match form {
                 _ if *ch == ' ' => vec![],

@@ -34,7 +34,7 @@ pub fn show_hidden(wp: &mut Wp, show: bool) {
         e.doc.opts.hide_hidden = !show;
         e.dirty();
         e.relayout();
-        e.settle();
+        e.settle_kept();
     }
     wp.after_edit();
     wp.flash(if show { "Hidden text is shown and printed" } else { "Hidden text is not shown and not printed" });
@@ -68,15 +68,58 @@ pub fn hidden_screen(wp: &Wp) -> Box<dyn Screen> {
 pub fn font_other_screen(wp: &Wp) -> Box<dyn Screen> {
     let shown = !wp.ed_ref().doc.opts.hide_hidden;
     let show_item = if shown { "~Show All Hidden Text: Yes" } else { "~Show All Hidden Text: No" };
-    MenuLine::new(&["~Hidden Text", show_item, "~Drop Cap", "Font Se~tup"], move |wp, k| {
+    MenuLine::new(&["~Hidden Text", show_item, "~Drop Cap", "Font Se~tup", "~Number Form"], move |wp, k| {
         match k {
             0 => hidden_toggle(wp),
             1 => show_hidden(wp, !shown),
             3 => return Some(crate::fontsetup::screen()),
+            4 => return Some(number_form_menu(wp)),
             _ => return Some(drop_cap_screen(wp)),
         }
         None
     })
+}
+
+/// Number Form (an addition of this program; the Font menu of the menu
+/// bar, Ctrl-F8, 6, 5 in 5.1): which figures of the font print from here
+/// on, or in the block.
+pub fn number_form(wp: &mut Wp) {
+    let m = number_form_menu(wp);
+    wp.push(m);
+}
+
+fn number_form_menu(wp: &Wp) -> Box<dyn Screen> {
+    let e = wp.ed_ref();
+    let at = e.block_range().map_or(e.cursor, |b| b.0);
+    let now = crate::fmt::state_at(&e.doc, at).num_form;
+    MenuLine::new(&["~Default", "~Lining", "~Old Style", "~Proportional", "~Tabular"], move |wp, k| {
+        // (the form and the width are chosen one by one; Default: both)
+        let (figures, width) = match k {
+            0 => (0, 0),
+            1 | 2 => (k as u8, now.1),
+            _ => (now.0, k as u8 - 2),
+        };
+        let code = Code::Fmt(Fmt::NumForm { figures, width });
+        let font = wp.ed_ref().format_state_at(at).font.name;
+        if let Some((_, end)) = wp.ed_ref().block_range() {
+            let was = crate::fmt::state_at(&wp.ed_ref().doc, end).num_form;
+            crate::dlg_font::around_block(wp, &[(code, Code::Fmt(Fmt::NumForm { figures: was.0, width: was.1 }))]);
+            if !wp.settings.block_stays {
+                wp.ed().block_anchor = None;
+            }
+        } else {
+            wp.ed().insert_format(code);
+        }
+        wp.after_edit();
+        // (no other figures there: either the font has the usual ones of
+        // this form already, or it has none)
+        let asked = crate::fmt::num_forms(if k < 3 { figures } else { 0 }, if k > 2 { width } else { 0 });
+        if asked != 0 && !crate::pagerender::has_figures(&font, asked) {
+            wp.flash(&format!("{font} has no other figures for this form: they stay as they are"));
+        }
+        None
+    })
+    .prefix("Number Form: ")
 }
 
 struct HiddenBox {
@@ -644,7 +687,7 @@ pub fn quickformat(wp: &mut Wp) {
                 0 => {
                     let (s, e) = para_bounds(&wp.ed_ref().doc.els, wp.ed_ref().cursor);
                     quick_apply(wp.ed(), s, e, &q);
-                    wp.ed().settle();
+                    wp.ed().settle_kept();
                     wp.after_edit();
                     None
                 }
@@ -885,7 +928,7 @@ impl FitBox {
                 let cur = if e.cursor >= k0 { e.cursor - k0 + k1 } else { k1 };
                 e.set_els(els);
                 e.cursor = cur.min(e.doc.els.len());
-                e.settle();
+                e.settle_kept();
                 let pages = page_count(&e.doc, e.metrics());
                 let msg = format!("{pages} page{}: {}", if pages == 1 { "" } else { "s" }, fit_summary(&e.doc, &self.items));
                 wp.after_edit();

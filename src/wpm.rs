@@ -908,6 +908,9 @@ struct Canvas {
     full: bool,
     cursor: Option<(usize, usize)>,
     generation: u64,
+    /// The row of the last message without a position (the status line's
+    /// place, `Wp::prompt_row`; it moves with the Reveal Codes window).
+    line: Option<usize>,
 }
 
 impl Canvas {
@@ -920,6 +923,7 @@ impl Canvas {
         self.cells = vec![None; cols * rows];
         self.full = false;
         self.cursor = None;
+        self.line = None;
     }
     fn set(&mut self, col: usize, row: usize, v: Option<(char, u8)>) {
         if col < self.cols && row < self.rows {
@@ -1082,6 +1086,9 @@ impl MacroVm {
         let mut c = self.canvas.borrow_mut();
         let r = c.rows.saturating_sub(1);
         c.clear_row(r);
+        if let Some(r) = c.line.take() {
+            c.clear_row(r);
+        }
         c.cursor = None;
     }
 
@@ -1567,9 +1574,12 @@ impl MacroVm {
             c.reset(wp.cols, wp.rows);
         }
         let (cols, rows) = (c.cols.max(1), c.rows.max(1));
-        let (mut col, mut row) = (0usize, rows - 1);
+        let (mut col, mut row) = (0usize, wp.prompt_row().min(rows - 1));
         // A message without positioning codes replaces the status line.
         if !msg.iter().any(|&w| matches!(w, 0x8008 | 0x800C | 0x8010)) {
+            if let Some(r) = c.line.replace(row).filter(|&r| r != row) {
+                c.clear_row(r);
+            }
             for x in 0..cols {
                 c.set(x, row, Some((' ', 0)));
             }

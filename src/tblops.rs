@@ -368,7 +368,7 @@ impl FormulaEntry {
         let e = wp.ed();
         e.block_anchor = None;
         e.cursor = home.min(e.doc.els.len());
-        e.settle();
+        e.settle_kept();
         wp.after_edit();
         let (Some((r, c)), true) = (here, take) else { return };
         let cell = |r: usize, c: usize| format!("{}{}", col_letter(c), r + 1);

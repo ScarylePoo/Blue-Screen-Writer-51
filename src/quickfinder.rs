@@ -1202,7 +1202,7 @@ fn quick_edit(old: Option<(String, String)>, back: Option<Box<dyn Screen>>, ctx:
             return Some(quicklist(back, ctx));
         }
         // a new entry: typing replaces the suggested folder; an old one is edited
-        let mut p = Prompt::new("Directory or file name:", &path0, move |_wp, s| {
+        let mut p = Prompt::for_file("Directory or file name:", &path0, move |_wp, s| {
                 if let Some(path) = s.filter(|s| !s.trim().is_empty()) {
                     if let Some((old_name, _)) = &old {
                         delete_quick(old_name);

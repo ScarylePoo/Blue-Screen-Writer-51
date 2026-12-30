@@ -153,17 +153,22 @@ const LETTERS: &[(&str, &str)] = &[
     ("<A-F4><Left><Left><Left><A-F7>21", "1t2p"),
     ("<A-F4><Left><Left><Left><A-F8>", "1o2f3c4e5d6s7r8u"),
     ("one\n<A-F7>21\n\n1", "1r2c"),
+    // (Format measured again on 5.1, one capture per path, December 2026: its keys are
+    // those of 5.1 here since 2.0.14, so the paths are too)
     ("one\n<A-F7>21\n\n2", "1c2l3r"),
-    ("one\n<A-F7>21\n\n21", "5t8v9a"),
-    ("one\n<A-F7>21\n\n219", "1s2a3n4r"),
-    ("one\n<A-F7>21\n\n2191", "1p2b3f4s5l6v7e"),
-    ("one\n<A-F7>21\n\n2192", "1b2u3d4i5o6a7c8r9s"),
-    ("one\n<A-F7>21\n\n21", "1l2c3r4f"),
-    ("one\n<A-F7>21\n\n218", "1t2c3b"),
-    ("one\n<A-F7>21\n\n22", "6a"),
-    ("one\n<A-F7>21\n\n226", "1s2a3n"),
-    ("one\n<A-F7>21\n\n2261", "1p2b3f4s5l6v7e"),
-    ("one\n<A-F7>21\n\n22", "1l2c3r4f7d"),
+    ("one\n<A-F7>21\n\n21", "1t2a3j4v5l"),
+    ("one\n<A-F7>21\n\n211", "1n2t"),
+    ("one\n<A-F7>21\n\n212", "1s2a3n4r"),
+    ("one\n<A-F7>21\n\n2121", "1p2b3f4s5l6v7e"),
+    ("one\n<A-F7>21\n\n2122", "1b2u3d4i5o6a7c8r9s"),
+    ("one\n<A-F7>21\n\n213", "1l2c3r4f5d6s"),
+    ("one\n<A-F7>21\n\n214", "1t2b3c"),
+    ("one\n<A-F7>21\n\n215", "1o2f"),
+    ("one\n<A-F7>21\n\n22", "1w2a3j4d"),
+    ("one\n<A-F7>21\n\n222", "1s2a3n"),
+    ("one\n<A-F7>21\n\n2221", "1p2b3f4s5l6v7e"),
+    ("one\n<A-F7>21\n\n2222", "1b2u3d4i5o6a7c8r9s"),
+    ("one\n<A-F7>21\n\n223", "1l2c3r4f5d"),
     ("one\n<A-F7>21\n\n23", "1f2t3x4a"),
     ("one\n<A-F7>21\n\n3", "1l2r3t4b5i6o7a8s"),
     ("one\n<A-F7>21\n\n31", "1n2s3d4a5o6t7e"),
@@ -185,9 +190,10 @@ const LETTERS: &[(&str, &str)] = &[
     ("<F5>\n3", "1r2d3m4p5s6l7o8c9fNn"),
     ("<S-F5>4", "1o2f3m4c5d"),
     ("<S-F5>46", "1l2c3e4d"),
-    ("<A-F9>11425", "1f2t3c4b5s"),
-    ("<A-F9>11426", "1m2c3s"),
-    ("<A-F9>114261", "1l2r3c4f"),
+    // (measured on 5.1, 2.0.14: Page asks for the pages to skip first)
+    ("<A-F9>1142\n5", "1f2t3c4b5s"),
+    ("<A-F9>1142\n6", "1m2c3s"),
+    ("<A-F9>1142\n61", "1l2r3c4f"),
     ("<Left><C-End><Esc>", "1r2p"),
     ("house<A-F1>", "1.2.3.4."),
     ("<C-F7>143<S-F8>", "1l2p3o"),
@@ -385,7 +391,7 @@ fn the_letters_that_gave_way_work_and_6_2_keeps_its_own() {
 #[test]
 fn the_menus_still_end_as_5_1_with_the_extras_hidden() {
     let own = Own::new();
-    for (table, last, gone) in [("21", "4 Full", "5 Number"), ("22", "4 Full", "5 Number"), ("5", "6 *", "7 Functions"), ("38", "2 Off", "3 Fill")] {
+    for (table, last, gone) in [("21", "5 Lock: 0", "6 Number"), ("22", "4 # Digits: 0", "5 Number"), ("5", "6 *", "7 Functions"), ("38", "2 Off", "3 Fill")] {
         let mut wp = own.at("one\n<A-F7>21\n\n", false);
         assert!(rows(&draw(&wp)).join("\n").contains("1 Size"));
         crate::dlg::set_extras(false);

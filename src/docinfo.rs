@@ -83,7 +83,7 @@ pub fn stats(els: &[El], nested: bool) -> Stats {
             }
             El::Code(Code::Comment(c)) if nested => {
                 let mut s = Stats::default();
-                s.add_text(c);
+                s.add_text(&crate::comments::plain(c));
                 st.words += s.words;
                 st.chars += s.chars;
                 st.chars_no_spaces += s.chars_no_spaces;

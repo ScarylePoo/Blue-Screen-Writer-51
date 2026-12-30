@@ -103,9 +103,22 @@ pub fn colors_for(e: &crate::editor::Editor, from: usize, to: usize) -> Option<V
             if cur != 0 {
                 v.push((0, cur));
             }
-            for (k, el) in e.doc.els.iter().enumerate() {
-                if let El::Code(Code::Fmt(Fmt::Color(r, g, b))) = el {
-                    v.push((k, rgb(*r, *g, *b)));
+            // (a long text: from the codes the layout lists, when it is
+            // the layout of the text as it is)
+            match e.code_places(crate::layout::K_COLOR) {
+                Some(at) => {
+                    for k in at {
+                        if let Some(El::Code(Code::Fmt(Fmt::Color(r, g, b)))) = e.doc.els.get(k) {
+                            v.push((k, rgb(*r, *g, *b)));
+                        }
+                    }
+                }
+                None => {
+                    for (k, el) in e.doc.els.iter().enumerate() {
+                        if let El::Code(Code::Fmt(Fmt::Color(r, g, b))) = el {
+                            v.push((k, rgb(*r, *g, *b)));
+                        }
+                    }
                 }
             }
             *c = (e.layout_gen, v);

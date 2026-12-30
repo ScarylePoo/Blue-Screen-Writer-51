@@ -413,10 +413,12 @@ fn the_box_of_each_kind() {
     f(&mut wp, F::Cancel);
     assert!(screen(&wp).contains("2. Keyboard"), "{}", screen(&wp));
     // Field without its name: back to the box; with it: both boxes go
+    // (the first Esc leaves the field, the second the box)
     keys(&mut wp, "1");
     f(&mut wp, F::Cancel);
+    f(&mut wp, F::Cancel);
     assert!(screen(&wp).contains("═ Merge Codes (Form File) ═"), "{}", screen(&wp));
-    keys(&mut wp, "1nm\n");
+    keys(&mut wp, "1nm\n\n");
     assert!(!wp.has_screens() && text(&wp).contains("nm"), "{}", screen(&wp));
     // Shift-F9 twice: all codes, Esc: the box again
     f(&mut wp, F::MergeCodes);

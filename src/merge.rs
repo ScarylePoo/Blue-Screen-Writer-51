@@ -431,6 +431,10 @@ pub(crate) fn pick_command(wp: &mut Wp, name: &'static str) -> Next {
         insert(wp, command_els(name, &[], false));
         return None;
     }
+    // (6.2 asks for all of them in one box)
+    if crate::dlg::on() {
+        return Some(merge62::param::ParamBox::new(name));
+    }
     Some(ask_params(name, vec![]))
 }
 

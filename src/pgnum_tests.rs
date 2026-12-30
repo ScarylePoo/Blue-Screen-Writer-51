@@ -75,17 +75,17 @@ fn codes_have_the_names_of_6_2_and_survive_the_stream() {
     d.els.insert(0, El::Code(Code::PageNumber(5)));
     let bytes = crate::docx::write_docx(&d).unwrap();
     assert_eq!(crate::docx::read_docx(&bytes).unwrap().els, d.els);
-    let xml = crate::fmtdocx::pg_num_xml(&d);
+    let xml = crate::fmtdocx::pg_num_xml(crate::fmtdocx::start_numbering(&d));
     assert_eq!(xml, "<w:pgNumType w:fmt=\"upperRoman\" w:start=\"5\"/>");
     d.els.retain(|e| *e != f(Fmt::CenterPages(false)));
-    assert!(crate::fmtdocx::pg_num_xml(&d).ends_with("<w:vAlign w:val=\"center\"/>"));
+    assert!(crate::fmtdocx::pg_num_xml(crate::fmtdocx::start_numbering(&d)).ends_with("<w:vAlign w:val=\"center\"/>"));
 }
 
 #[test]
 fn word_numbering_of_a_section_is_read() {
-    let mut d = Document::from_text("x");
-    let xml = "<w:body><w:p/><w:sectPr><w:pgSz w:w=\"1\"/><w:pgNumType w:fmt=\"upperLetter\" w:start=\"3\"/><w:vAlign w:val=\"center\"/></w:sectPr></w:body>";
-    crate::fmtdocx::after_read(&mut d, xml, None, None);
+    // (the whole reader: the middle of the page is read with the sections)
+    let xml = "<w:document><w:body><w:p/><w:sectPr><w:pgSz w:w=\"12240\"/><w:pgNumType w:fmt=\"upperLetter\" w:start=\"3\"/><w:vAlign w:val=\"center\"/></w:sectPr></w:body></w:document>";
+    let d = crate::docx::read_parts_with_media(&mut |p| (p == "word/document.xml").then(|| xml.to_string()), &Default::default()).unwrap();
     assert_eq!(reveal(&d), "[Pg Num:3][Pg Num Meth:Uppercase Letters][Cntr Pgs:On]");
 }
 

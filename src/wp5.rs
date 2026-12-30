@@ -232,22 +232,6 @@ fn brief(els: &[El]) -> String {
     s
 }
 
-/// Plain text of a nested stream (for comments).
-fn plain(els: &[El]) -> String {
-    let mut s = String::new();
-    for e in els {
-        match e {
-            El::Ch(c) => s.push(*c),
-            El::Code(Code::HRt) => s.push('\n'),
-            El::Code(Code::Tab | Code::Indent | Code::DblIndent) => s.push('\t'),
-            El::Code(Code::HardSpace) => s.push(' '),
-            El::Code(Code::HardHyphen) => s.push('-'),
-            _ => {}
-        }
-    }
-    s
-}
-
 fn unknown(name: impl Into<String>, data: &[u8]) -> El {
     let name = name.into();
     // Format codes we model (fmt.rs) become real codes.
@@ -302,7 +286,9 @@ fn row_lines(p: &[u8], ncols: usize) -> Option<Vec<(u8, u8)>> {
 /// Prefix packet 6 as 5.1 writes it (8 bytes).  This program writes 16:
 /// those and eight more, which the versions before 2.0.9 left 0 and which
 /// from 2.0.9 on say who wrote the file: "BSW5" and the version (major,
-/// minor, patch, 0).  5.1 reads such files and writes its own 8 bytes.
+/// minor, patch, and 1 where a table cell that ends in a hard return has
+/// just that one; 0 in the versions up to 2.0.13, which wrote one more).
+/// 5.1 reads such files and writes its own 8 bytes.
 const P6_51: [u8; 8] = [0x08, 0x23, 0x7C, 0x00, 0x78, 0, 0, 0];
 
 /// Packet 6 of the files this version writes (`P6_51`).
@@ -310,7 +296,7 @@ pub(crate) fn packet6() -> Vec<u8> {
     let v = |s: &str| s.parse::<u8>().unwrap_or(0);
     let mut p = P6_51.to_vec();
     p.extend_from_slice(b"BSW5");
-    p.extend_from_slice(&[v(env!("CARGO_PKG_VERSION_MAJOR")), v(env!("CARGO_PKG_VERSION_MINOR")), v(env!("CARGO_PKG_VERSION_PATCH")), 0]);
+    p.extend_from_slice(&[v(env!("CARGO_PKG_VERSION_MAJOR")), v(env!("CARGO_PKG_VERSION_MINOR")), v(env!("CARGO_PKG_VERSION_PATCH")), 1]);
     p
 }
 
@@ -318,6 +304,36 @@ pub(crate) fn packet6() -> Vec<u8> {
 /// bytes of 0 behind it, which neither 5.1 nor this version writes)?
 fn by_old_version(bytes: &[u8], pk: &HashMap<u16, (usize, usize)>) -> bool {
     pk.get(&6).is_some_and(|&(o, l)| l == 16 && bytes.get(o..o + 16).is_some_and(|b| b[..8] == P6_51 && b[8..].iter().all(|x| *x == 0)))
+}
+
+/// Written by a version up to 2.0.13, whose table cells that end in a hard
+/// return have one more in the file (`packet6`)?
+fn has_extra_hrts(bytes: &[u8], pk: &HashMap<u16, (usize, usize)>) -> bool {
+    pk.get(&6).is_some_and(|&(o, l)| l == 16 && bytes.get(o..o + 16).is_some_and(|b| b[..8] == P6_51 && (b[8..].iter().all(|x| *x == 0) || &b[8..12] == b"BSW5" && b[15] == 0)))
+}
+
+/// Takes the hard return those files have too many at the end of a cell.
+fn drop_extra_hrts(els: &mut Vec<El>) {
+    let ends = |e: Option<&El>| matches!(e, Some(El::Code(Code::Row | Code::Cell | Code::TblOff)));
+    let mut open = false;
+    let mut k = 0;
+    while k < els.len() {
+        match &mut els[k] {
+            El::Code(Code::TblDef { .. }) => open = true,
+            El::Code(Code::TblOff) => open = false,
+            El::Code(Code::Note { els, .. } | Code::HeadFoot { els, .. }) => drop_extra_hrts(els),
+            El::Code(Code::GBox(b)) => {
+                drop_extra_hrts(&mut b.text);
+                drop_extra_hrts(&mut b.caption);
+            }
+            _ => {}
+        }
+        if open && els[k] == El::Code(Code::HRt) && ends(els.get(k + 1)) {
+            els.remove(k);
+        } else {
+            k += 1;
+        }
+    }
 }
 
 /// The fixed row heights of a file of a version before 2.0.9: there the
@@ -602,6 +618,8 @@ struct Parser<'c> {
     /// Names of the styles defined in the file: their cached expansions
     /// in the body are dropped (the definition is applied instead).
     styles: Vec<String>,
+    /// The justification the text starts with: that of the initial codes.
+    just: Justify,
 }
 
 /// Paper size of a D0/0B group: (width, length) in WPU.
@@ -696,16 +714,13 @@ impl Parser<'_> {
                     }
                     let raw = &b[i..end];
                     let g = Grp { p: &b[i + 4..end - 4] };
-                    // Tables: [Tbl Def], [Row], [Cell], [Tbl Off].  In the
-                    // file every cell's text ends with a hard return that
-                    // belongs to the cell code after it (it is not a line
-                    // of its own); a cell joined across columns is followed
+                    // Tables: [Tbl Def], [Row], [Cell], [Tbl Off].  A hard
+                    // return at the end of a cell is text of the cell (real
+                    // 5.1, files saved by it: `q[HRt]` is 71 0A, `q` is 71);
+                    // a cell joined across columns is followed
                     // directly by the next visible cell, so the hidden
                     // cells are filled in from the column number.
-                    let end_cell = |out: &mut Vec<El>, attrs: &mut u16| {
-                        if matches!(out.last(), Some(El::Code(Code::HRt))) {
-                            out.pop();
-                        }
+                    let end_cell = |_: &mut Vec<El>, attrs: &mut u16| {
                         *attrs = 0;
                     };
                     match (c, sub) {
@@ -725,7 +740,7 @@ impl Parser<'_> {
                             // line format codes before it are no line
                             // (nor is an attribute switched on or off there:
                             // `[HRt][SMALL][Tbl Def]` has no empty line)
-                            let format = |e: &El| matches!(e, El::Code(Code::LRMargin { .. } | Code::TBMargin { .. } | Code::Just(_) | Code::LineSpacing(_) | Code::TabSet(_) | Code::Fmt(crate::fmt::Fmt::Paper(_)) | Code::AttrOn(_) | Code::AttrOff(_)));
+                            let format = crate::tables::takes_no_room;
                             if !matches!(out.iter().rev().find(|e| !format(e)), None | Some(El::Code(Code::HRt | Code::HPg))) {
                                 out.push(code(Code::HRt));
                             }
@@ -769,7 +784,7 @@ impl Parser<'_> {
                                     El::Code(Code::Just(j)) => Some(*j),
                                     _ => None,
                                 })
-                                .unwrap_or(Justify::Full);
+                                .unwrap_or(self.just);
                             tbl_just = None;
                             cell_attrs = 0;
                             rows = 0;
@@ -1248,14 +1263,21 @@ impl Parser<'_> {
                     }
                     2 => {
                         let f = g.b(4);
+                        // (a table of contents: 0x10 in the style of its
+                        // last level says that level is wrapped, measured on
+                        // the real 5.1: two levels, the second wrapped with
+                        // its numbers in parentheses, is `04 12`)
                         let mut styles = [4u8; 5];
+                        let mut wrapped = [false; 5];
                         for (k, st) in styles.iter_mut().enumerate() {
                             if g.has(5 + k) {
-                                *st = g.b(5 + k).min(4);
+                                *st = (g.b(5 + k) & 15).min(4);
+                                wrapped[k] = g.b(5 + k) & 0x10 != 0;
                             }
                         }
+                        let levels = ((f & 15) + 1).min(5);
                         match f >> 4 {
-                            0 => Some(Mark::DefToc { levels: ((f & 15) + 1).min(5), wrap_last: false, styles }),
+                            0 => Some(Mark::DefToc { levels, wrap_last: levels > 1 && wrapped[levels as usize - 1], styles }),
                             1 => Some(Mark::DefIndex { style: styles[0], concordance: if g.has(10) { wpstr(g.from(10)) } else { String::new() } }),
                             2 => Some(Mark::DefList { n: (f & 15) + 1, style: styles[0] }),
                             // (the byte after the section, measured on the real
@@ -1403,7 +1425,7 @@ impl Parser<'_> {
                 1 => push_u!(format!("Cndl EOP:{}", g.b(4))),
                 2 => {
                     let t = self.nested(g.from(7), depth);
-                    out.push(code(Code::Comment(plain(&t))));
+                    out.push(code(Code::Comment(crate::comments::rich_text(&t))));
                 }
                 3 => push_u!(format!("Kern:{}", if g.b(5) != 0 { "On" } else { "Off" })),
                 4 => out.push(code(Code::Outline(true))),
@@ -1540,8 +1562,34 @@ impl Parser<'_> {
             [HPos::Left, HPos::Right, HPos::Center, HPos::Full][(al & 3) as usize]
         };
         b.wrap = al & 0x80 == 0;
-        let w = if g.w(107) != 0 { g.w(107) } else { g.w(8) } as i32;
-        let h = if g.w(109) != 0 { g.w(109) } else { g.w(10) } as i32;
+        // Whose box?  5.1 works out the place of the frame (14), the space
+        // around it, the size of the contents (38, 40) and the page (103)
+        // of every box, also of one in a header, a note or a style no text
+        // uses (measured, 209 boxes: the page is never 0).  A box without
+        // any of them is one of this program that is not a box of 5.1: all
+        // before 2.0.14, and those of other formats since.  5.1 fills them
+        // in when it saves such a file: then the box is one of its own.
+        let ours = g.range(14, 18).iter().chain(g.range(36, 6)).chain(g.range(103, 2)).all(|&x| x == 0);
+        // (since 2.0.14 with a mark where 5.1 has nothing: `BSW`, the side
+        // of the text, the distance to the border)
+        let marked = ours && g.range(74, 3) == b"BSW";
+        if marked && b.anchor == Anchor::Para {
+            b.vpos = VPos::Set((g.sw(78) as i32).max(0));
+        }
+        // (the text of 5.1 stays left of a box; 6.2 reads these boxes so too)
+        b.x.flow = if ours && !(marked && g.b(77) == 1) { crate::gbox::Flow::Larger } else { crate::gbox::Flow::Left };
+        b.x.out = !ours;
+        // 0x20: automatic height, 0x10: automatic width (measured on 5.1:
+        // the size in use is at 8 and 10, the one that was typed at 107
+        // and 109).  Our files before 2.0.14 have the bits the other way round:
+        // 0x10 for a height that was set, 0x20 for a width.
+        let typed = (g.w(107), g.w(109));
+        let auto = match (al >> 4) & 3 {
+            f if ours && !marked => 3 ^ f,
+            f => f >> 1 | (f & 1) << 1,
+        };
+        let w = if typed.0 != 0 && auto & 2 == 0 { typed.0 } else { g.w(8) } as i32;
+        let h = if typed.1 != 0 && auto & 1 == 0 { typed.1 } else { g.w(10) } as i32;
         b.file = wpstr(g.range(53, 21)).trim().to_string();
         let caplen = g.w(119) as usize;
         let mut cap = self.nested(g.range(121, caplen), depth);
@@ -1570,7 +1618,8 @@ impl Parser<'_> {
             0x10 | 0x11 => {
                 b.contents = Contents::Text;
                 let mut t = self.nested(rest, depth);
-                while matches!(t.last(), Some(El::Code(Code::HRt))) {
+                // (empty lines at the end count in our own boxes)
+                while !marked && matches!(t.last(), Some(El::Code(Code::HRt))) {
                     t.pop();
                 }
                 b.text = t;
@@ -1579,7 +1628,16 @@ impl Parser<'_> {
         }
         b.width = w.max(120);
         b.height = h.max(120);
-        b.auto = if al & 0x10 != 0 { 0 } else { 1 };
+        b.auto = auto;
+        b.x.hcol = (al >> 2) & 3 == 1;
+        if b.x.hcol && !ours {
+            // (from 0; measured: `Enter column(s):`)
+            b.x.cols = (g.b(36).saturating_add(1), g.b(37).max(g.b(36)).saturating_add(1));
+        }
+        if b.anchor == Anchor::Page && pos & 0x40 != 0 {
+            // (measured: `Number of pages to skip:`)
+            b.x.skip = g.b(106) as u16;
+        }
         let rot = g.w(42);
         b.img.rot = (rot & 0xFFF) as i32 % 360;
         b.img.invert = rot & 0x4000 != 0;
@@ -1701,8 +1759,10 @@ fn set_group_name(s: u8, g: &Grp) -> String {
         7 => format!("Force:{}", if g.b(6) != 0 { "Odd" } else { "Even" }),
         8 => format!("Bline:{}", if g.b(5) != 0 { "On" } else { "Off" }),
         // +8 is the letter spacing, +10 the word spacing
-        0x0A => format!("Wrd/Ltr Spacing:{}%,{}%", g.w(10), g.w(8)),
-        0x0B => format!("Just Lim:{},{}", g.w(8), g.w(10)),
+        // (a packet too short for its numbers is no code of this kind:
+        // zeros would read as limits of 0 % and Unlimited)
+        0x0A if g.has(11) => format!("Wrd/Ltr Spacing:{}%,{}%", g.w(10), g.w(8)),
+        0x0B if g.has(11) => format!("Just Lim:{},{}", g.w(8), g.w(10)),
         0x0C..=0x10 => {
             let v = g.w(6);
             let k = ["Fig", "Tbl", "Txt", "Usr", "Equ"][(s - 0x0C) as usize];
@@ -1739,7 +1799,10 @@ fn par_num_def(g: &Grp) -> ParNumDef {
             None => 1,
         };
         let attach = g.has(104) && k > 0 && g.b(104) & (1 << k) != 0;
-        let l = if a == 0 && s != 0 {
+        // (a bullet: no character in front, the character and its set; the
+        // first bullet of 5.1's own Bullets definition is character 0 of
+        // set 4)
+        let l = if a == 0 && (s != 0 || z != 0) {
             let c = wp_to_string(z, s as u16);
             NumLevel { fmt: NumFmt::Bullet, text: if c.trim().is_empty() { "\u{2022}".into() } else { c }, start }
         } else {
@@ -1764,7 +1827,7 @@ fn par_num_def(g: &Grp) -> ParNumDef {
 /// Style definitions from prefix packets 0x100–0x1FF (documents and .STY
 /// style libraries).
 fn read_style_packets(bytes: &[u8], pk: &HashMap<u16, (usize, usize)>, ctx: &Ctx) -> Vec<StyleDef> {
-    let parser = Parser { ctx, styles: vec![] };
+    let parser = Parser { ctx, styles: vec![], just: Justify::Full };
     let mut keys: Vec<u16> = pk.keys().copied().filter(|k| (0x100..0x200).contains(k)).collect();
     keys.sort();
     let mut out: Vec<StyleDef> = vec![];
@@ -1943,7 +2006,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     }
     let mut doc = Document::new();
     doc.styles = read_style_packets(bytes, &pk, &ctx);
-    let parser = Parser { ctx: &ctx, styles: doc.styles.iter().map(|s| s.name.clone()).collect() };
+    let mut parser = Parser { ctx: &ctx, styles: doc.styles.iter().map(|s| s.name.clone()).collect(), just: Justify::Full };
 
     if let Some(&(o, l)) = pk.get(&1) {
         doc.summary = read_summary(&bytes[o..o + l]);
@@ -1962,10 +2025,14 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
             doc.initial_codes.push(El::Code(c));
         }
     }
+    parser.just = doc.init.justify;
 
     doc.els = parser.decode(&bytes[docoff..], 0);
     if by_old_version(bytes, &pk) {
         old_fixed_heights(&mut doc.els);
+    }
+    if has_extra_hrts(bytes, &pk) {
+        drop_extra_hrts(&mut doc.els);
     }
 
     // A paper size set before any text is the document's page size.
@@ -2297,11 +2364,11 @@ mod tests {
         body.extend_from_slice(b"\xC3\x0C\xC3");
         body.extend(grp(3, &[0]));
         body.extend_from_slice(b"Hi");
-        let p = Parser { ctx: &Ctx::default(), styles: vec!["Head".into()] };
+        let p = Parser { ctx: &Ctx::default(), styles: vec!["Head".into()], just: Justify::Full };
         let els = p.decode(&body, 0);
         assert_eq!(els[0], El::Code(Code::StyleOn("Head".into())));
         assert_eq!(els[1..], [El::Ch('H'), El::Ch('i')]);
-        let p = Parser { ctx: &Ctx::default(), styles: vec![] };
+        let p = Parser { ctx: &Ctx::default(), styles: vec![], just: Justify::Full };
         assert_eq!(p.decode(&body, 0).len(), 4);
     }
 

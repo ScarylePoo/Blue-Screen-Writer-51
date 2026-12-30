@@ -67,11 +67,8 @@ fn t2_cell_text_is_printed_where_51_prints_it() {
 }
 
 /// On the screen of real 5.1: centred text stands in the middle of the
-/// columns between the lines (the odd column on its left), right-aligned
-/// text ends one column before the line.  (In the last column the real
-/// screen has the table's right line one column further left than this
-/// program, which leaves 20 columns there and not 21: its four letters
-/// stand at 52, here at 53.  The line was left where it is.)
+/// columns between the spacing of the cell, right-aligned text ends one
+/// column before the line.
 #[test]
 fn t2_cell_text_is_shown_where_51_shows_it() {
     let d = measured_table();
@@ -83,7 +80,7 @@ fn t2_cell_text_is_shown_where_51_shows_it() {
     // (the left line of the table is column 0 on the real screen)
     let border = l.lines.iter().flat_map(|ln| ln.cells.iter()).filter(|x| x.ch == '║' || x.ch == '╔').map(|x| x.col).min().unwrap_or_else(|| col("q") - 11);
     let got: Vec<(&str, i32)> = ["q", "abcde", "m n", "rst", "fghijk", "y", "uvwx", "z", "1234567890123456789", "EFGH"].into_iter().map(|s| (s, col(s) - border)).collect();
-    let real = [("q", 11), ("abcde", 9), ("m n", 10), ("rst", 39), ("fghijk", 36), ("y", 39), ("uvwx", 53), ("z", 54), ("1234567890123456789", 45), ("EFGH", 53)];
+    let real = [("q", 11), ("abcde", 9), ("m n", 10), ("rst", 39), ("fghijk", 36), ("y", 39), ("uvwx", 52), ("z", 54), ("1234567890123456789", 45), ("EFGH", 52)];
     assert_eq!(got, real);
 }
 

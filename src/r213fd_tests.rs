@@ -243,6 +243,10 @@ fn copy(o: &Own, six: bool, marked: bool, to: &str) -> Wp {
         keys(&mut wp, "**");
     }
     keys(&mut wp, if six { "4" } else { "8" });
+    if marked {
+        // ("Copy marked files?")
+        keys(&mut wp, "y");
+    }
     keys(&mut wp, to);
     keys(&mut wp, "\n");
     wp

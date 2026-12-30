@@ -282,11 +282,15 @@ fn note_number(wp: &mut Wp, end: bool) -> Val {
 /// header …): what that screen writes on the status line.
 fn sub_title(wp: &Wp) -> Option<String> {
     let sc = wp.screens.iter().rev().find(|x| x.kind() == ScreenKind::SubEdit)?;
+    // (its screen has another line there)
+    if sc.sub_edit().is_some_and(|s| s.is_comment()) {
+        return Some(crate::comments::TITLE.into());
+    }
     let mut g = crate::grid::Grid::new(wp.cols.max(80), wp.rows.max(25), wp.theme.normal);
     sc.draw(wp, &mut g);
     let row = wp.status_row().min(g.rows - 1);
     let line: String = (0..g.cols).map(|c| g.cells[row * g.cols + c].ch).collect();
-    Some(line.split(": Press Exit").next().unwrap_or("").trim().to_string())
+    Some(line.split(":  Press ").next().unwrap_or("").trim().to_string())
 }
 
 /// The numbers of ?Substructure.
@@ -643,7 +647,7 @@ mod tests {
     fn mac6c_vars_substructures() {
         assert_eq!(run("HeaderA(Create!;AllPages!) Type(\"<\"+?Substructure+\"/\"+?EditScreen+\">\") SubstructureExit Type(\"<\"+?LeftCode+\">\") FooterB(Create!;AllPages!) Type(\"<\"+?Substructure+\">\") SubstructureExit Type(\"<\"+?LeftCode+\">\") CommentCreate Type(\"<\"+?Substructure+\">\") SubstructureExit Type(\"<\"+?LeftCode+\">\")"), "[Header A:Every page;<3/1>]<-10752>[Footer B:Every page;<6>]<-10749>[Comment]<-11235>");
         // as the real 6.2: 1 in a footnote, 2 in an endnote, 13 in a comment; the number of the note left of the cursor
-        // (a comment left empty is not kept here)
+        // (a comment left empty is not kept in the 5.1 interface)
         assert_eq!(
             run("Type(\"<\"+?Footnote+\"/\"+?Endnote+\">\") FootnoteCreate x:=?Substructure SubstructureExit Type(\"<\"+x+\"/\"+?Footnote+\"/\"+?LeftCode+\"/\"+?Substructure+\">\") EndnoteCreate x:=?Substructure SubstructureExit Type(\"<\"+x+\"/\"+?Endnote+\"/\"+?LeftCode+\">\") CommentCreate x:=?Substructure SubstructureExit Type(x)"),
             "<0/0>[Footnote:#;[Note Num]]<1/1/-10495/0>[Endnote:#;[Note Num]]<2/1/-10493>13"

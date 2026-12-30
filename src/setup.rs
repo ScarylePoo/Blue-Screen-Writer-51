@@ -513,6 +513,7 @@ fn display_items() -> Vec<Item> {
                         s.reveal_rows = n.clamp(1, 20);
                         s.reveal_pct = 0;
                     });
+                    wp.reveal_lines = None;
                 }
             })),
         ),
@@ -661,6 +662,23 @@ fn environment_items() -> Vec<Item> {
             },
             Edit::Choice(crate::fileio::SAVE_FORMATS.iter().map(|f| f.0).collect(), Rc::new(|wp, k| set(wp, |s| s.default_format = crate::fileio::SAVE_FORMATS[k].1.into()))),
         ),
+        // not in 5.1: the start screen, the question for a newer version
+        item(
+            'S',
+            "~Start Screen (seconds; 0 = none)",
+            |wp| vec![wp.settings.start_screen.to_string()],
+            Edit::Fields(Rc::new(|wp, v| {
+                if let Ok(n) = v[0].trim().parse::<u32>() {
+                    set(wp, |s| s.start_screen = n.min(crate::startscreen::MAX_SECONDS));
+                }
+            })),
+        ),
+        item(
+            'N',
+            "Check for a ~New Version at Start",
+            |wp| vec![yn(wp.settings.check_version == Some(true))],
+            Edit::YesNo(Rc::new(|wp, y| set(wp, |s| s.check_version = Some(y)))),
+        ),
         Item {
             key: '9',
             labels: vec!["~Alternate Keyboard", "  (F1 - Help, Esc - Cancel, F3 - Repeat)"],
@@ -672,9 +690,10 @@ fn environment_items() -> Vec<Item> {
 
 /// Environment, X (the 6.2 interface): what this program adds to 6.2's
 /// Environment box (Typing Aids, the format of names typed without an
-/// extension, the order of a formula in a table).
+/// extension, the order of a formula in a table, the start screen, the
+/// question for a newer version).
 pub(crate) fn environment_extras() -> Box<dyn Screen> {
-    let items = pick(environment_items(), &[('T', '1', "~Typing Aids (quotes, spelling, autocorrect)..."), ('F', '2', "Default ~Save Format"), ('O', '3', "Formula ~Order in Tables")]);
+    let items = pick(environment_items(), &[('T', '1', "~Typing Aids (quotes, spelling, autocorrect)..."), ('F', '2', "Default ~Save Format"), ('O', '3', "Formula ~Order in Tables"), ('S', '4', "Start S~creen (seconds; 0 = none)"), ('N', '5', "Check for a ~New Version at Start")]);
     Form::new("Environment Extras", items)
 }
 
@@ -693,6 +712,7 @@ pub(crate) fn backup() -> Box<dyn Screen> {
         return backup62();
     }
     let mut f = Form::new("Setup: Backup", backup_items());
+    f.files = vec![('3', 0)];
     f.footer = "Timed backup files are kept in the Backup Directory. Selection: 0".into();
     f
 }
@@ -717,7 +737,9 @@ fn backup62() -> Box<dyn Screen> {
         ),
     ];
     items.extend(pick(backup_items(), &[('2', '3', "Back Up ~Original Document (.BK!)"), ('4', 'A', ""), ('3', 'D', "")]));
-    Form::new("Backup", items)
+    let mut f = Form::new("Backup", items);
+    f.files = vec![('D', 0)];
+    f
 }
 
 fn backup_items() -> Vec<Item> {
@@ -907,7 +929,9 @@ pub(crate) fn locations() -> Box<dyn Screen> {
         sub_at(11, off('F', "Graphics ~Fonts Data Files..."), &mut items);
         return directories("Location of Files", items, &['1', '7', 'T'], None);
     }
-    Form::new("Setup: Location of Files", items)
+    let mut f = Form::new("Setup: Location of Files", items);
+    f.files = vec![('1', 0), ('2', 0), ('5', 0), ('5', 1), ('5', 2), ('7', 0), ('T', 0), ('G', 0)];
+    f
 }
 
 /// A box of 6.2 where directories are typed (the first line of the items
@@ -917,6 +941,10 @@ fn directories(title: &str, items: Vec<Item>, keys: &[char], col: Option<usize>)
     let mut f = Form::new(title, items);
     f.dirs = keys.iter().map(|&k| (k, 0)).collect();
     f.value_col62 = col;
+    // (Style Files: the two libraries below the directory)
+    if title == "Style Files" {
+        f.files = vec![('1', 1), ('1', 2)];
+    }
     crate::fmtbox62::ok_cancel_settings(f)
 }
 

@@ -1184,6 +1184,9 @@ pub(crate) fn is_quit(i: &Input) -> bool {
 }
 
 impl Screen for Spell {
+    fn hides_reveal(&self) -> bool {
+        true
+    }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
         if std::mem::take(&mut self.reload) {
             let l = self.chk.lang.clone();
@@ -1495,7 +1498,7 @@ impl Screen for Spell {
         if let St::Edit { .. } = self.st {
             // keep the editor's own cursor; just replace the status line
             g.fill_row(row, 0, g.cols, ' ', st);
-            g.text(0, row, &menu, st);
+            wp.press_line(g, row, &menu);
             return;
         }
         let c = bottom(wp, g, &menu);
@@ -1783,6 +1786,9 @@ impl Thes {
 }
 
 impl Screen for Thes {
+    fn hides_reveal(&self) -> bool {
+        true
+    }
     fn mouse_select(&mut self, _wp: &mut Wp, n: usize, double: bool) -> Outcome {
         self.click(n, double);
         Outcome::Keep
@@ -1919,7 +1925,7 @@ impl Screen for Thes {
         let rows = g.rows;
         if self.st == TSt::View {
             g.fill_row(rows - 1, 0, g.cols, ' ', st);
-            g.text(0, rows - 1, "Press Exit when done", st);
+            wp.press_line(g, rows - 1, "Press Exit when done");
             return;
         }
         let (focus, hl) = match &self.word {

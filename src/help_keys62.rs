@@ -188,6 +188,8 @@ pub const KEYS62: &[(&str, &str, &str)] = &[
     ("Watermarks", "Shft-F8,5,3,1", "Watermark A"),
     ("Widow/Orphan Protection", "Shft-F8,7,3", "=Widow/Orphan Protect"),
     ("Window at Start", "Shft-F1,2,6", "=Window at Start"),
+    ("New Version, Check for a", "Shft-F1,3,X,5", "=Check for a New Version"),
+    ("Start Screen", "Shft-F1,3,X,4", "=Start Screen"),
     ("Window Margin", "Shft-F1,2,7", "=Window Margin"),
     ("Characters, Table of (Unicode too)", "Shft-F11", "WordPerfect Characters"),
     // (Ctrl-F5 is Outline in 6.2: what 5.1 has on Text In/Out is on F10 and in the File menu)

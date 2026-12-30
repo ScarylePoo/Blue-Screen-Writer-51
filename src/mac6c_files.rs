@@ -237,8 +237,9 @@ fn in_format(doc: &Document, format: i64) -> Option<Vec<u8>> {
 }
 
 fn file_save(wp: &mut Wp, a: &Args) -> R {
-    // (in a footnote or header nothing is saved, as with Save)
-    if crate::subedit::note_in_front(wp) {
+    // (in a footnote, a header, a comment or any other text opened apart
+    // nothing is saved, as with Save: its text is not the document)
+    if wp.in_sub_editor() {
         return ok();
     }
     let p = if a.s(0).trim().is_empty() {
@@ -506,6 +507,8 @@ fn replace(wp: &mut Wp, forward: bool) -> R {
         // as the real 6.2: forward in front of the last one replaced, backward behind it
         e.cursor = (if forward { last - rep.len() } else { first + rep.len() }).min(e.doc.els.len());
         e.doc.normalize_attrs_keep(&mut e.cursor);
+        // (codes may have gone with that: the layout is of the text as it is)
+        e.relayout();
     })
 }
 
@@ -578,7 +581,7 @@ fn take_block(wp: &mut Wp, cut: bool) -> R {
             if crate::colmove::refused(wp, sh, &p) {
                 return err(wp.message.clone().unwrap_or_default().trim_start_matches("ERROR: "));
             }
-            let rows = crate::colmove::rows_of(&wp.ed_ref().doc.els, &p);
+            let rows = crate::colmove::rows_of(wp.ed_ref(), &p);
             if cut {
                 crate::colmove::cut(wp.ed(), &p);
             } else {
@@ -652,7 +655,8 @@ fn clipboard_save(wp: &mut Wp, append: bool) -> R {
 
 /// Send pages of the document to the printer (never in a headless run).
 fn print(wp: &mut Wp, pick: impl FnOnce(&mut Wp, Vec<Page>) -> Vec<Page>) -> R {
-    if headless() {
+    // (Print in a note, a comment and the like: nothing, as with the key)
+    if headless() || wp.in_sub_editor() {
         return ok();
     }
     let all = crate::print::pages_of(wp);
@@ -1017,6 +1021,10 @@ pub const CMDS: &[(&str, H)] = &[
     ("FileSave", file_save),
     // (a document without a name: the program's Save prompt)
     ("Save", |wp, _| {
+        // (nor the text of a note, a comment, a style as the document)
+        if wp.in_sub_editor() && wp.ed_ref().block_anchor.is_none() {
+            return ok();
+        }
         match wp.ed_ref().path.clone() {
             Some(p) => {
                 let p = crate::mac6c::file_ok(p)?;
@@ -1071,6 +1079,11 @@ pub const CMDS: &[(&str, H)] = &[
     ("FileCopy", |wp, a| {
         let (from, to) = (path_of(wp, &a.s(0))?, path_of(wp, &a.s(1))?);
         let to = if to.is_dir() { to.join(from.file_name().unwrap_or_default()) } else { to };
+        // (a file that is there is replaced without a question, as the
+        // real 6.2 does; measured.  Never a file by itself.)
+        if from.canonicalize().is_ok_and(|a| to.canonicalize().is_ok_and(|b| a == b)) {
+            return err("A file cannot be copied to itself");
+        }
         io(std::fs::copy(from, to))?;
         ok()
     }),
@@ -1570,7 +1583,7 @@ pub const CMDS: &[(&str, H)] = &[
         crate::extras::quick_apply(wp.ed(), s, t, &q);
         wp.ed().block_anchor = None;
         wp.keep_block(block);
-        wp.ed().settle();
+        wp.ed().settle_kept();
         wp.after_edit();
         ok()
     }),

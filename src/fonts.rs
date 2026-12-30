@@ -214,6 +214,7 @@ pub fn note_pitch(name: &str, fixed: bool) {
     }
     if let Ok(mut g) = NOTED.lock() {
         g.get_or_insert_with(HashMap::new).entry(l).or_default().0.get_or_insert(fixed);
+        NOTES.set(NOTES.get() + 1);
     }
 }
 
@@ -226,7 +227,20 @@ pub fn note_sans(name: &str, sans: bool) {
     }
     if let Ok(mut g) = NOTED.lock() {
         g.get_or_insert_with(HashMap::new).entry(l).or_default().1.get_or_insert(sans);
+        NOTES.set(NOTES.get() + 1);
     }
+}
+
+/// How often a file has said something of a font that has no substitute
+/// yet (`note_pitch`, `note_sans`).  (Under test for each thread: the
+/// tests run at the same time in one process.)
+static NOTES: crate::doc::Setting = crate::doc::Setting::new(0);
+
+/// A number that changes whenever what the files said of the fonts may
+/// have changed: a layout made before is not continued after it
+/// (`layout::relayout_edit`).
+pub fn notes_gen() -> usize {
+    NOTES.get()
 }
 
 fn noted(lower: &str) -> (Option<bool>, Option<bool>) {
@@ -451,15 +465,21 @@ pub fn needs_fallback_check(ch: char) -> bool {
 /// Widths from the real TrueType font, so line breaks match the printout.
 pub struct TtfMetrics {
     fonts: RefCell<HashMap<String, Option<fontdue::Font>>>,
-    /// family → (fast table for chars < 0x500, other chars)
-    adv: RefCell<HashMap<String, (Vec<f32>, HashMap<char, f32>)>>,
-    /// small capitals by family, bold, italic and letter (None: as `adv`)
-    small: RefCell<HashMap<(String, bool, bool, char), Option<f32>>>,
+}
+
+/// family → (fast table for chars < 0x500, other chars)
+type Advances = HashMap<String, (Vec<f32>, HashMap<char, f32>)>;
+
+thread_local! {
+    static ADV: RefCell<Advances> = RefCell::new(HashMap::new());
+    /// small capitals and other figures by family, the attributes that
+    /// count and character (None: as `ADV`)
+    static SMALL: RefCell<HashMap<(String, u32, char), Option<f32>>> = RefCell::new(HashMap::new());
 }
 
 impl TtfMetrics {
     pub fn new() -> TtfMetrics {
-        TtfMetrics { fonts: RefCell::new(HashMap::new()), adv: RefCell::new(HashMap::new()), small: RefCell::new(HashMap::new()) }
+        TtfMetrics { fonts: RefCell::new(HashMap::new()) }
     }
 
     fn compute(&self, family: &str, ch: char) -> Option<f32> {
@@ -493,32 +513,40 @@ impl TtfMetrics {
 
     fn advance_em(&self, family: &str, ch: char) -> Option<f32> {
         // no allocation on the hot path: look up by &str, then by char
-        {
-            let adv = self.adv.borrow();
-            if let Some((table, other)) = adv.get(family) {
-                let c = ch as usize;
-                if c < table.len() {
-                    let v = table[c];
-                    if v >= 0.0 {
-                        return Some(v);
-                    }
-                    if v == -2.0 {
-                        return None;
-                    }
-                } else if let Some(v) = other.get(&ch) {
-                    return Some(*v);
+        // (the widths found are kept for every window of the program, not
+        // by each: they are the font's; a new window, and each of the nine
+        // at the start, looked every one up again, some 40 ms each)
+        let known = ADV.with(|adv| {
+            let adv = adv.borrow();
+            let (table, other) = adv.get(family)?;
+            let c = ch as usize;
+            if c < table.len() {
+                let v = table[c];
+                if v >= 0.0 {
+                    return Some(Some(v));
                 }
+                if v == -2.0 {
+                    return Some(None);
+                }
+                None
+            } else {
+                other.get(&ch).map(|v| Some(*v))
             }
+        });
+        if let Some(v) = known {
+            return v;
         }
         let a = self.compute(family, ch);
-        let mut adv = self.adv.borrow_mut();
-        let entry = adv.entry(family.to_string()).or_insert_with(|| (vec![-1.0; 0x500], HashMap::new()));
-        let c = ch as usize;
-        if c < entry.0.len() {
-            entry.0[c] = a.unwrap_or(-2.0);
-        } else if let Some(v) = a {
-            entry.1.insert(ch, v);
-        }
+        ADV.with(|adv| {
+            let mut adv = adv.borrow_mut();
+            let entry = adv.entry(family.to_string()).or_insert_with(|| (vec![-1.0; 0x500], HashMap::new()));
+            let c = ch as usize;
+            if c < entry.0.len() {
+                entry.0[c] = a.unwrap_or(-2.0);
+            } else if let Some(v) = a {
+                entry.1.insert(ch, v);
+            }
+        });
         a
     }
 }
@@ -533,14 +561,20 @@ impl Metrics for TtfMetrics {
     }
 
     fn small_cap(&self, font: &FontSpec, size_cpt: u32, attrs: AttrSet, ch: char) -> i32 {
-        if !ch.is_lowercase() {
+        if !crate::smallcaps::reshapes(attrs, ch) {
             return self.width(font, size_cpt, ch);
         }
-        let (bold, italic) = (attrs.has(Attr::Bold), attrs.has(Attr::Italic));
-        let small = *self.small.borrow_mut().entry((font.name.clone(), bold, italic, ch)).or_insert_with(|| {
-            let family = if needs_fallback_check(ch) { font_for_char(&font.name, ch, false) } else { font.name.clone() };
-            crate::pagerender::small_width(&family, bold, italic, ch)
-        });
+        let look = AttrSet(attrs.0 & (AttrSet::FORMS | Attr::SmallCaps.bit() | Attr::Bold.bit() | Attr::Italic.bit()));
+        let key = (font.name.clone(), look.0, ch);
+        let small = match SMALL.with(|s| s.borrow().get(&key).copied()) {
+            Some(v) => v,
+            None => {
+                let family = if needs_fallback_check(ch) { font_for_char(&font.name, ch, false) } else { font.name.clone() };
+                let v = crate::pagerender::shape_width(&family, look, ch);
+                SMALL.with(|s| s.borrow_mut().insert(key, v));
+                v
+            }
+        };
         match small {
             Some(a) => (a * size_cpt as f32 * 12.0 / 72.0).round() as i32,
             None => self.width(font, size_cpt, ch),

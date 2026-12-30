@@ -606,8 +606,16 @@ impl PrintScreen {
             '3' | 'd' => Outcome::Push(disk_prompt(Prompt::new("Document name:", "", |wp, s| {
                 let s = s?;
                 let p = wp.resolve_path(&s);
-                print_file(wp, &p);
-                None
+                if crate::dlg::on() || !p.is_file() {
+                    print_file(wp, &p);
+                    return None;
+                }
+                Some(file_pages(move |wp, m| {
+                    if let Some(m) = m {
+                        crate::printx::print_file_51(wp, &p, &m);
+                    }
+                    None
+                }))
             }))),
             // 6.x: the Print Multiple Pages box
             'm' if crate::dlg::on() => Outcome::Push(crate::printx::MultiBox::open()),
@@ -743,6 +751,12 @@ fn disk_prompt(p: Box<Prompt>) -> Box<dyn Screen> {
     crate::fileprompt::FilePrompt::new(p, "print").title("Document on Disk").label62("Document Name:")
 }
 
+/// 5.1: `Page(s): (All)`, the pages of a file to print (measured: List
+/// Files, Print and Print, Document on Disk); None: Cancel.
+pub(crate) fn file_pages(f: impl FnOnce(&mut Wp, Option<crate::printx::Multi>) -> Next + 'static) -> Box<dyn Screen> {
+    Prompt::new("Page(s):", "(All)", move |wp, s| f(wp, s.map(|s| crate::printx::parse_51(&s))))
+}
+
 pub fn print_file(wp: &mut Wp, p: &std::path::Path) {
     match crate::fileio::load(p) {
         Ok(d) => {
@@ -847,10 +861,11 @@ pub fn save_pdf(wp: &mut Wp, path: &std::path::Path) {
     }
 }
 
-/// Is there text in small capitals of the font's own (after `print_effects`)?
+/// Is there text in small capitals of the font's own, or in figures other
+/// than its usual ones (after `print_effects`)?
 #[cfg(any(test, windows))]
 pub(crate) fn own_small_caps(pages: &[Page]) -> bool {
-    pages.iter().any(|p| p.runs.iter().any(|r| r.attrs.has(crate::doc::Attr::SmallCaps)))
+    pages.iter().any(|p| p.runs.iter().any(|r| r.attrs.shaped()))
 }
 
 /// Save the document as PDF: through Windows' built-in PDF printer, or
@@ -1228,7 +1243,7 @@ pub mod winprint {
     /// the faces looked at in this job).
     unsafe fn cap_glyphs(hdc: isize, run: &Run, seen: &mut HashMap<(String, bool, bool), bool>) -> Option<Vec<u16>> {
         let (bold, italic) = (run.attrs.has(Attr::Bold), run.attrs.has(Attr::Italic));
-        let glyphs = run.text.iter().map(|&c| match crate::pagerender::small_form(&run.font, bold, italic, c) {
+        let glyphs = run.text.iter().map(|&c| match crate::pagerender::shape(&run.font, run.attrs, c) {
             crate::smallcaps::Form::Glyph(g) => Some(g),
             _ => None,
         });
@@ -1330,8 +1345,8 @@ pub mod winprint {
                 // glyphs; where that cannot be, as smaller capitals)
                 let mut runs: Vec<(std::borrow::Cow<Run>, Option<Vec<u16>>)> = vec![];
                 for run in &page.runs {
-                    let glyphs = if run.attrs.has(Attr::SmallCaps) { cap_glyphs(hdc, run, &mut seen) } else { None };
-                    if glyphs.is_none() && run.attrs.has(Attr::SmallCaps) {
+                    let glyphs = if run.attrs.shaped() { cap_glyphs(hdc, run, &mut seen) } else { None };
+                    if glyphs.is_none() && run.attrs.shaped() {
                         runs.extend(crate::page::small_caps(run.clone(), false).into_iter().map(|r| (std::borrow::Cow::Owned(r), None)));
                     } else {
                         runs.push((std::borrow::Cow::Borrowed(run), glyphs));

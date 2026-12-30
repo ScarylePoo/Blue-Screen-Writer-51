@@ -97,30 +97,43 @@ fn graphics_lines_on_lines_of_their_own_stack() {
     assert_eq!(l2.lines[0].height, 200);
 }
 
-/// Full justification takes in a word when the spaces of the line may
-/// shrink enough for it ([Just Lim] compression, 60 %), and prints the line
-/// from margin to margin; with no compression allowed the word wraps.
+/// Full justification takes in a word that begins at the right margin or
+/// before it and ends within the right hyphenation zone behind it (4 % of
+/// the line: two characters here), and prints the line from margin to
+/// margin.  [Just Lim] does not change where the line ends (measured in
+/// 5.1, round 2.0.14: nine pairs of limits, the same lines); it says how
+/// the line prints: with no compression allowed the spaces keep their
+/// width and the letters stand closer.
 #[test]
 fn full_justification_shrinks_spaces_to_take_in_a_word() {
-    // 9 spaces: a word two characters too long fits (9 × 0.4 × 120 ≥ 240)
+    // a word two characters too long stays on the line
     let line = "spreadsheet imports, tab sets relative to margins, pull-down menus, more words here";
+    let ends = |d: &Document| {
+        let l = layout(d, &MonoMetrics);
+        let first: String = l.lines[0].cells.iter().map(|c| c.ch).collect();
+        let pages = build_pages(d, &l, &MonoMetrics);
+        let runs: Vec<&Run> = pages[0].runs.iter().filter(|r| r.y == pages[0].runs[0].y).collect();
+        let r = runs.last().unwrap();
+        let spaces: Vec<i32> = runs.iter().flat_map(|r| r.text.iter().zip(&r.adv).filter(|x| *x.0 == ' ').map(|x| *x.1)).collect();
+        (first.trim_end().to_string(), r.x + r.adv[..r.text.iter().rposition(|c| *c != ' ').unwrap() + 1].iter().sum::<i32>(), spaces)
+    };
     let d = doc(text(line));
-    let l = layout(&d, &MonoMetrics);
-    let first: String = l.lines[0].cells.iter().map(|c| c.ch).collect();
-    assert_eq!(first.trim_end(), "spreadsheet imports, tab sets relative to margins, pull-down menus,");
-    let pages = build_pages(&d, &l, &MonoMetrics);
-    let runs: Vec<&Run> = pages[0].runs.iter().filter(|r| r.y == pages[0].runs[0].y).collect();
-    let r = runs.last().unwrap();
-    let ends = r.x + r.adv[..r.text.iter().rposition(|c| *c != ' ').unwrap() + 1].iter().sum::<i32>();
-    assert!((ends - 9000).abs() <= 2, "the line ends at {ends}");
-    // [Just Lim:100,400]: spaces never shrink
+    let (first, end, spaces) = ends(&d);
+    assert_eq!(first, "spreadsheet imports, tab sets relative to margins, pull-down menus,");
+    assert!((end - 9000).abs() <= 2, "the line ends at {end}");
+    assert!(spaces.iter().all(|w| (90..120).contains(w)), "{spaces:?}");
+    // [Just Lim:100,400]: the same line; its spaces do not shrink, the
+    // letters take it
     let mut els = vec![El::Code(Code::Fmt(crate::fmt::Fmt::JustLim { compress: 100, expand: 400 }))];
     els.extend(text(line));
-    let d = doc(els);
-    let l = layout(&d, &MonoMetrics);
-    let first: String = l.lines[0].cells.iter().map(|c| c.ch).collect();
-    assert_eq!(first.trim_end(), "spreadsheet imports, tab sets relative to margins, pull-down");
-    // left justified: no shrinking either
+    let (first, end, spaces) = ends(&doc(els));
+    assert_eq!(first, "spreadsheet imports, tab sets relative to margins, pull-down menus,");
+    assert!((end - 9000).abs() <= 2, "the line ends at {end}");
+    assert!(spaces.iter().all(|w| *w == 120), "{spaces:?}");
+    // a word three characters too long goes to the next line
+    let d = doc(text(&line.replace("menus,", "menus;,")));
+    assert_eq!(ends(&d).0, "spreadsheet imports, tab sets relative to margins, pull-down");
+    // left justified: no word past the margin
     let mut d = doc(text(line));
     d.init.justify = Justify::Left;
     let l = layout(&d, &MonoMetrics);
@@ -135,7 +148,10 @@ fn soft_hyphen_at_a_line_end_prints_after_the_word() {
     let mut els = vec![El::Code(Code::Fmt(crate::fmt::Fmt::JustLim { compress: 100, expand: 400 }))];
     els.extend(text("menus, mouse support, and more advanced macro and merge func"));
     els.push(El::Code(Code::SoftHyphen));
-    els.extend(text("tions.  WordPerfect also supplements your printer's characters."));
+    // (a word that would end within the hyphenation zone behind the right
+    // margin stays whole on a fully justified line, as in 5.1; this one
+    // ends well past it)
+    els.extend(text("tionality.  WordPerfect also supplements your printer's characters."));
     let d = doc(els);
     let l = layout(&d, &MonoMetrics);
     assert!(l.lines[0].hyph);

@@ -477,7 +477,7 @@ mod tests {
         wp.input(Input::Func(Func::Down));
         wp.input(Input::Func(Func::Right));
         typed(&mut wp, "c");
-        assert_eq!(wp.theme.block, Style::new(pal::BLUE, pal::GREEN));
+        assert_eq!(wp.theme.block, Style::new(Theme::wp_blue().block.fg, pal::GREEN));
         // Normal, Foreground: P (white); the same in Doc 2
         wp.input(Input::Func(Func::Up));
         wp.input(Input::Func(Func::Left));

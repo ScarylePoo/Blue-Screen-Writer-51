@@ -499,8 +499,8 @@ OBS (PRINTER.TST): `[Tbl Def:Center;4,1.693",1.844",1.245",1.417"]`.
 | 6 | Advance | len 9. +4 flags: bit 0 absolute, bit 1 horizontal. **+7 new position (s16 wpu; relative values are signed: + = down/right)**. | `[AdvUp:]` `[AdvDn:]` `[AdvLft:]` `[AdvRgt:]` (relative); `[AdvToLn:]` (absolute vertical); `[AdvToPos:]` (absolute horizontal) |
 | 7 | Force odd/even page | len 7. **+6**: 0 even, 1 odd | `[Force:Odd]` / `[Force:Even]` |
 | 8 | Baseline placement for typesetters | len 6. +5 new | `[Bline:On]`? (unverified: 6.2 keeps this as a setting of the document, writes no code for it and shows none) |
-| 10 | Word/letter spacing | len 12. **+8 letter spacing, +10 word spacing**, percent of optimal (**WP62**: word 120 %, letter 110 % is `6E 00 78 00`) | `[Wrd/Ltr Spacing:…]` |
-| 11 | Justification limits | len 12. **+8 min %, +10 max %** (0 = unlimited) | `[Just Lim:60,400]` |
+| 10 | Word/letter spacing | len 12. **+8 letter spacing, +10 word spacing**, percent of optimal: **0 = Normal, 100 = Optimal**, another value shows as `80% of Optimal`; Set Pitch is stored as the percentage it comes to, rounded up (measured in 5.1 at a 10 pitch font: 15 pitch = 67, 12 pitch = 84) (**WP62**: word 120 %, letter 110 % is `6E 00 78 00`) | `[Wrd/Ltr Spacing:…]` |
+| 11 | Justification limits | len 12. +4/+6 the old values, **+8 min %, +10 max %**. Max 0 = Unlimited, shown `[Just Lim:60,Unl]`; the menu of 5.1 stores it for a number from 1000 on and for 0, a min over 100 as 100, a max under 100 as 100 (measured). The limits do not move line ends; a line that needs more prints the rest between its letters | `[Just Lim:60,400]` |
 | 12–16 | New box number: figure, table, text, user, equation | len 8. **+6**: bits 5–15 = level 1, bits 0–4 = level 2, **of the box before** (**WP62** shows `A0 00` as "next figure is 6"; it writes no such code itself) | `[New Fig Num:n]` `[New Tbl Num:n]` `[New Txt Num:n]` `[New Usr Num:n]` `[New Equ Num:n]` |
 | 17 | **Language** | len 8. **+6 two ASCII letters**: US UK OZ CF FR DE SD IT ES PO BR NL DK NO SV SU IS CA GA RU YK CZ SL HR MA GR | `[Lang:DE]` → docx `w:lang` |
 | 18 | Page number style | len 64. **+34 new style text** (30 bytes WP string; ^B = the number) | `[Pg Num Style:…]` |
@@ -562,7 +562,7 @@ Reveal Codes: `[Footnote:1;[Note Num]text]` and `[Endnote:1;…]`. In the body, 
 | sub | name | layout | Reveal Codes |
 |---|---|---|---|
 | 0 / 1 | Begin / end marked text | len 5. +4 flags: low nibble = level or list 0–4, high nibble 0 ToC, 2 list | `[Mark:ToC,1]` … `[End Mark:ToC,1]`; `[Mark:List,n]` |
-| 2 | Define marked text | +4 flags: high nibble 0 ToC, 1 index, 2 list, 3 ToA. +5 five definition bytes (page-number style 0–4). +10 concordance filename (NUL-terminated). | `[Def Mark:ToC,n]` `[Def Mark:Index]` `[Def Mark:List,n]` `[Def Mark:ToA,n]` |
+| 2 | Define marked text | +4 flags: high nibble 0 ToC, 1 index, 2 list, 3 ToA. +5 five definition bytes (page-number style 0–4): a table of contents has one for each level, and 0x10 added to the byte of its last level when that level is in wrapped format (two levels, the second wrapped with numbers in parentheses: `04 12`); a list and an index have the style in the first byte and 0 in the other four; a table of authorities has 1 underlining allowed, 2 dot leaders, 0x10 blank line in the first byte. +10 concordance filename (NUL-terminated). Generated numbers behind dot leaders in a table of contents and a list are written right-aligned in three characters (`  1`, ` 10`, `100`, `1000`); roman page numbers are written as they print and are never joined to ranges. | `[Def Mark:ToC,n]` `[Def Mark:Index]` `[Def Mark:List,n]` `[Def Mark:ToA,n]` |
 | 3 | Index entry | +4 heading, NUL, subheading (not terminated) | `[Index:heading;subheading]` |
 | 4 | Table-of-authorities entry | +4 section, **counted from 0** (0x20 = short form only), +5 a byte (0), **+6 short form**, NUL, full form (**WP62**; TK has the short form at +5) | `[ToA:n;short;Full Form]` |
 | 5 | Endnote placement | len 19; all 0 but +6 = 1 (**WP62**). A hard page and, when the numbers start again, a new endnote number code follow it. | `[Endnote Placement]` |
@@ -605,12 +605,12 @@ Subfunction: 0 Figure, 1 Table box, 2 Text box, 3 User box, 4 Equation (5.1), 5 
 |---|---|---|
 | 4 | short | box number: bits 5–15 = level 1, bits 0–4 = level 2 |
 | 6 | byte | anchor/position. Bits 0–1: 0 paragraph, 1 page, 2 character. Bits 2–4 (page boxes): 0 full, 1 top, 2 middle, 3 bottom, 4 absolute. Bit 5 bumped. Bit 6 page offset. Bit 7 equation printed as text. |
-| 7 | byte | alignment. Bits 0–1: 0 left, 1 right, 2 center, 3 full. Bits 2–3: relative to 0 margin, 1 columns, 2 absolute. Bit 4 fixed height, bit 5 fixed width, bit 7 = **no text wrap**. |
+| 7 | byte | alignment. Bits 0–1: 0 left, 1 right, 2 center, 3 full. Bits 2–3: relative to 0 margin, 1 columns, 2 absolute. Bit 4 automatic width, bit 5 automatic height (measured on 5.1: Set Both has neither, Auto Both has both), bit 7 = **no text wrap**. |
 | 8, 10 | short | width, height (wpu, calculated) |
 | 12, 14 | short | x, y (calculated) |
 | 16..30 | 8 × short | outside spacing L R T B, inside spacing L R T B |
 | 32, 34 | s16 | horizontal and vertical offset (user-entered position) |
-| 36, 37 | byte | column X, Y |
+| 36, 37 | byte | first and last column, from 0 (`Enter column(s):`) |
 | 38, 40 | short | source image width and height. For text boxes, 40 = text height. |
 | 42 | short | rotation: bits 0–11 degrees, bit 14 invert, bit 15 mirror |
 | 44, 46 | short | scale x, y (100 = 100 %) |
@@ -628,6 +628,10 @@ Subfunction: 0 Figure, 1 Table box, 2 Text box, 3 User box, 4 Equation (5.1), 5 
 | 115, 117 | short | caption formatter lines, hash |
 | **119** | short | **caption length (bytes)** |
 | **121** | … | **caption text** (nested; usually begins `[Box Num]`), then **box contents**: text-box or equation text (nested stream), up to the trailer |
+
+Text in headers, footers, notes and boxes follows the document initial codes (packet 3), not the codes at the top of the text: measured in print for justification, for line spacing in headers, footers and boxes, and for the margins of notes (headers and footers do take the margins of the text). Notes do not take the line spacing of the initial codes: theirs is Spacing Within Footnotes/Endnotes of the note options (single by default) or a code in the note itself. A document with such text therefore gets its initial settings written into packet 3; without such text they stand at the top of the text.
+
+Whose box: 5.1 fills in 14–31, 38–41 and 103 for every box, also in headers, notes and unused styles (measured). A box of this program that does not follow the rules of 5.1 (all before 2.0.14; since then boxes that came from another format) has zeros in all of them; since 2.0.14 also `BSW` at 74, the side of the text at 77 (1 = left) and the distance to the border at 78. 5.1 keeps these bytes when it saves the file but fills in the others: the box is then a box of 5.1.
 
 Equations (contents type 8) wrap their source in a **0xDF** function: +4 flags (bits 0–2 horizontal alignment, bits 3–5 vertical alignment), +6 base font size, +8 offset (0), +10 text length, **+12 equation source text** in WP's equation language (`INT_0^{INF} … OVER …`), then a compact compiled form.
 

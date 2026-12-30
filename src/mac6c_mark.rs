@@ -185,6 +185,11 @@ fn date_format6(s: &str) -> String {
         let Some(b) = rest[a..].find(']') else { break };
         let name = rest[a + 1..a + b].to_lowercase().replace(' ', "");
         let has = |t: &str| name.contains(t);
+        if has("second") {
+            out.push_str("%s");
+            rest = &rest[a + b + 1..];
+            continue;
+        }
         let digit = if has("weekday") {
             '6'
         } else if has("day") {
@@ -478,6 +483,7 @@ fn master_condense(wp: &mut Wp, only: Option<String>, save: bool) -> R {
 
 /// The numbering format an outline style of 6.x stands for here.
 fn outline_def(wp: &Wp, v: &Val) -> Result<Option<crate::doc::ParNumDef>, Stop> {
+    const LEGAL_2: usize = 9;
     let preset = match v {
         Val::Nil => return Ok(None),
         Val::Str(s) => {
@@ -494,7 +500,8 @@ fn outline_def(wp: &Wp, v: &Val) -> Result<Option<crate::doc::ParNumDef>, Stop> 
             match n.as_str() {
                 "paragraph" | "numbers" => 0,
                 "outline" | "headings" => 1,
-                "legal" | "legal 2" => 2,
+                "legal" => 2,
+                "legal 2" => LEGAL_2,
                 "bullets" => 3,
                 _ => return err("Outline style not found"),
             }
@@ -503,14 +510,15 @@ fn outline_def(wp: &Wp, v: &Val) -> Result<Option<crate::doc::ParNumDef>, Stop> 
         v => match v.num() as i64 {
             45 | 51 => 0,
             46 | 49 => 1,
-            47 | 50 => 2,
+            47 => 2,
+            50 => LEGAL_2,
             48 => 3,
             _ => return err(INVALID),
         },
     };
     let e = wp.ed_ref();
     let old = crate::styles::def_at(&e.doc, e.cursor);
-    let p = crate::styles::preset(preset);
+    let p = if preset == LEGAL_2 { crate::styles::legal_2() } else { crate::styles::preset(preset) };
     let levels = p.levels.iter().zip(&old.levels).map(|(n, o)| crate::doc::NumLevel { start: o.start, ..n.clone() }).collect();
     Ok(Some(crate::doc::ParNumDef { levels, outline_style: String::new(), ..old }))
 }
@@ -1003,7 +1011,7 @@ fn sort(wp: &mut Wp, a: &Args) -> R {
     } else if !kind_said || def.kind == RecType::Table {
         def.kind = if els.iter().any(|e| matches!(e, El::Code(Code::Merge(n)) if n == "END RECORD")) { RecType::Merge } else { RecType::Line };
     }
-    let sorted = match crate::sort::sort_els(&els, &def) {
+    let sorted = match crate::sort::sort_from(&els, &def, range.map_or(Default::default(), |r| crate::editor::attrs_open(&wp.ed_ref().doc, r.0)), range.is_some() && screen(&dst)) {
         Ok(s) => s,
         Err(e) => return err(&format!("Select statement — {e}")),
     };
@@ -2239,6 +2247,33 @@ mod tests {
     fn comments_hidden_redline() {
         assert_eq!(run("CommentCreate Type(\"c\") SubstructureExit Type(\"x\")"), "[Comment]x");
         assert_eq!(run("CommentCreate Type(\"c\") SubstructureExit PosDocTop CommentConvert"), "c");
+        // (what was cut inside stays to be pasted, as the note converter that
+        // comes with 6.2 needs it)
+        let src = "Type(\"a\") FootnoteCreate Type(\"one\") SubstructureExit FootnoteEdit(1) PosLineBeg BlockOn(DocMode!) CutAndPaste SubstructureCancel DeleteCharPrevious EndnoteCreate MoveModeEnd SubstructureExit";
+        assert_eq!(run(src), "a[Endnote:#;[Note Num]one]");
+        // BlockOn with the page or the whole document (the real 6.2)
+        let four = "Type(\"ab\") HardReturn Type(\"cd\") HardPageBreak Type(\"ef\") HardPageBreak Type(\"gh\") PosDocTop ";
+        for (src, want) in [
+            ("PosCharNext BlockOn(DocMode!) AttributeAppearanceOn(Bold!)", "[BOLD]ab\ncd[HPg]ef[HPg]gh[bold]"),
+            ("PosCharNext BlockOn(PageMode!) AttributeAppearanceOn(Bold!)", "[BOLD]ab\ncd[HPg][bold]ef[HPg]gh"),
+            ("PosLineDown PosLineDown PosCharNext BlockOn(PageMode!) CutAndPaste PosDocBottom MoveModeEnd", "ab\ncd[HPg]ghef[HPg]"),
+            ("PosCharNext BlockOn(DocMode!) BlockOff Type(\"X\")", "ab\ncd[HPg]ef[HPg]ghX"),
+        ] {
+            assert_eq!(run(&format!("{four}{src}")), want, "{src}");
+        }
+        // SubstructureCancel makes nothing and changes nothing, attributes
+        // of a comment are kept
+        // (each played in the real 6.2, round 2.0.14)
+        for (src, want) in [
+            ("CommentCreate Type(\"c\") SubstructureCancel Type(\"x\")", "x"),
+            ("FootnoteCreate Type(\"n\") SubstructureCancel Type(\"x\")", "x"),
+            ("EndnoteCreate Type(\"n\") SubstructureCancel Type(\"x\")", "x"),
+            ("HeaderA(Create!;AllPages!) Type(\"h\") SubstructureCancel Type(\"x\")", "x"),
+            ("CommentCreate Type(\"c\") SubstructureExit CommentEdit Type(\"z\") SubstructureCancel CommentConvert", "c"),
+            ("CommentCreate AttributeAppearanceOn(Bold!) Type(\"b\") AttributeAppearanceOff(Bold!) Type(\"p\") AttributeAppearanceOn(Underline!) Type(\"u\") SubstructureExit Type(\"x\") CommentConvert", "[BOLD]b[bold]p[UND]u[und]x"),
+        ] {
+            assert_eq!(run(src), want, "{src}");
+        }
         assert_eq!(run("Type(\"a\") HiddenText(On!) Type(\"h\") HiddenText(Off!) Type(\"v\")"), "a[HIDDEN]h[hidden]v");
         assert_eq!(run("Type(\"ab\") PosDocTop BlockOn(CharMode!) PosCharNext HiddenText(On!)"), "[HIDDEN]a[hidden]b");
         let src = "Type(\"a\") AttributeAppearanceOn(Redline!) Type(\"r\") AttributeAppearanceOff(Redline!) AttributeAppearanceOn(StrikeOut!) Type(\"s\") AttributeAppearanceOff(StrikeOut!) Type(\"z\") ";
@@ -2316,7 +2351,8 @@ mod tests {
         assert_eq!(run("SubdocInclude(\"ch1.wpd\") SubdocRename(\"CH1.WPD\";\"ch2.wpd\")"), "[Subdoc:ch2.wpd]");
         // a table of contents generated from its marks
         let t = run("ToCDefinition({\"\";DefNone!};NoLevelWrap!) HardReturn Type(\"Title\") PosLineBeg BlockOn(CharMode!) PosLineEnd ToCMark(1) GenerateDoc");
-        assert!(t.starts_with("[Def Mark:ToC,1:1]Title") && t.contains("[End Def]"), "{t}");
+        // (the entry with the codes 5.1 generates in front of it)
+        assert!(t.starts_with("[Def Mark:ToC,1:1]") && t.contains("[←Mar Rel]Title") && t.contains("[End Def]"), "{t}");
         assert_eq!(run("ONERROR(e) ToCMark(1) QUIT LABEL(e) Type(\"no block\")"), "no block");
     }
 

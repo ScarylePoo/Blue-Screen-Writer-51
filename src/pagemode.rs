@@ -307,6 +307,46 @@ struct View {
     galley: bool,
     /// … per page: the part of the desk it takes (pixels, top and bottom)
     bands: Vec<(i32, i32)>,
+    /// The document with its endnotes behind it and its layout, as the
+    /// pages at the end were last built from them, and the
+    /// `Editor::layout_gen` they belong to (`build`).
+    printed: Option<(u64, Document, crate::layout::Layout)>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Under test: is `printed_from` compared with the whole layout; how often it was the way.
+    pub static PRINTED_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    pub static PRINTED_QUICK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The layout of `now`, the document with its endnotes behind it, made
+/// from the layout `l` of `was`, the same of the document before one edit
+/// of simple elements in its text (the caller knows that nothing else
+/// changed): where the two texts differ in one piece of simple elements.
+/// None: not this way.
+fn printed_from(was: &Document, l: crate::layout::Layout, now: &Document, m: &dyn crate::layout::Metrics) -> Option<crate::layout::Layout> {
+    use crate::layout::{simple_el, Splice};
+    let (a, b) = (&was.els, &now.els);
+    let at = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let same_end = a[at..].iter().rev().zip(b[at..].iter().rev()).take_while(|(x, y)| x == y).count();
+    let (removed, inserted) = (a.len() - at - same_end, b.len() - at - same_end);
+    if !a[at..at + removed].iter().chain(&b[at..at + inserted]).all(simple_el) {
+        return None;
+    }
+    let removed_codes = a[at..at + removed].iter().filter(|e| !e.is_char()).count();
+    let quick = crate::layout::relayout_edit(now, m, l, Splice { at, removed, removed_codes, inserted })?;
+    // (under test: the layout of the whole document)
+    #[cfg(test)]
+    {
+        PRINTED_QUICK.with(|c| c.set(c.get() + 1));
+        if PRINTED_CHECK.with(|c| c.get()) {
+            if let Some(d) = crate::layout::differ(&quick, &crate::layout::layout(now, m)) {
+                panic!("Page Mode: the layout of the document with its endnotes, made from the one before, differs from the whole layout: {d}");
+            }
+        }
+    }
+    Some(quick)
 }
 
 thread_local! {
@@ -353,12 +393,21 @@ impl View {
         let pd = if hi >= lay.pages { crate::page::print_document_at_end(&e.doc, lay) } else { None };
         self.pages = match pd {
             Some(pd) => {
-                let l = crate::layout::layout(&pd, m);
+                // (of this layout already, or of the one before it and
+                // one edit of simple elements since: from that layout)
+                let before = self.printed.take().filter(|x| x.0 == e.layout_gen || e.layout_from == Some(x.0));
+                let l = match before.and_then(|(_, was, l)| printed_from(&was, l, &pd, m)) {
+                    Some(l) => l,
+                    None => crate::layout::layout(&pd, m),
+                };
                 self.have = (lo, u32::MAX);
                 RANGE.with(|r| r.set(Some(self.have)));
-                crate::page::build_pages(&pd, &l, m)
+                let pages = crate::page::build_pages(&pd, &l, m);
+                self.printed = Some((e.layout_gen, pd, l));
+                pages
             }
             None => {
+                self.printed = None;
                 self.have = (lo, hi);
                 RANGE.with(|r| r.set(Some(self.have)));
                 crate::page::build_pages(&e.doc, lay, m)
@@ -881,7 +930,16 @@ fn tint(p: u32) -> u32 {
 /// top offset and its cell width and height.  `caret_on`: the blink phase.
 /// Returns false if there was nothing to do.
 pub fn paint(wp: &Wp, g: &Grid, buf: &mut [u32], w: usize, h: usize, cell: (usize, usize, usize, usize), caret_on: bool) -> bool {
-    if !active(wp) || w == 0 || buf.len() < w * h {
+    if !active(wp) {
+        // (Page Mode left: the copy of the document with its endnotes goes)
+        VIEW.with(|v| {
+            if let Ok(mut v) = v.try_borrow_mut() {
+                v.printed = None;
+            }
+        });
+        return false;
+    }
+    if w == 0 || buf.len() < w * h {
         return false;
     }
     let (off_x, off_y, cw, ch) = cell;

@@ -22,9 +22,15 @@ type Key = (u8, usize, usize, u32);
 
 /// Put the blank rows of the line spacing into the display rows of `l`.
 pub fn apply(l: &mut Layout) {
-    if !l.lines.iter().any(|x| rows_of(x.spacing) > 1) {
+    spread(l);
+    l.breaks_above_borders();
+}
+
+fn spread(l: &mut Layout) {
+    if l.tall.is_empty() && !l.lines.iter().any(|x| rows_of(x.spacing) > 1) {
         return;
     }
+    let tall = std::mem::take(&mut l.tall);
     // of every row: what it stands side by side with
     let mut border: Option<usize> = None;
     let keys: Vec<Key> = (0..l.vrows.len())
@@ -65,6 +71,19 @@ pub fn apply(l: &mut Layout) {
             continue;
         };
         l.vrow_drow[v] = out.len();
+        // (a table with cells joined downwards; not one with the boxes of
+        // comments or subdocuments among its rows)
+        if let VRow::Border { table, kind: BorderKind::Top, .. } = l.vrows[v] {
+            let end = old[i..].iter().position(|d| matches!(d, DRow::V(w) if matches!(l.vrows[*w], VRow::Border { kind: BorderKind::Bottom, .. })));
+            if let (Some(t), Some(n)) = (tall.iter().find(|t| t.table == table), end) {
+                let rows = &old[i..=i + n];
+                if rows.iter().all(|d| matches!(d, DRow::V(_) | DRow::Break(_))) {
+                    crate::joined::screen(l, t, rows, &mut out, &mut parts, &mut line_drow);
+                    i += n + 1;
+                    continue;
+                }
+            }
+        }
         let VRow::Lines(first) = &l.vrows[v] else {
             out.push(old[i]);
             i += 1;
@@ -152,6 +171,8 @@ pub fn apply(l: &mut Layout) {
     l.drows = out;
     l.parts = parts;
     l.line_drow = line_drow;
+    l.tall = tall;
+    l.codes_rows_to_border();
 }
 
 /// Home,Up and Home,Down in a text whose line spacing shows: to the first
@@ -159,7 +180,7 @@ pub fn apply(l: &mut Layout) {
 /// screen rows, as 5.1 moves, measured).  false: no line spacing shows.
 pub fn screen_move(e: &mut crate::editor::Editor, rows: usize, down: bool) -> bool {
     e.ensure_layout();
-    if e.layout.line_drow.is_empty() || rows == 0 {
+    if !e.layout.lines.iter().any(|x| rows_of(x.spacing) > 1) || rows == 0 {
         return false;
     }
     let row = |e: &crate::editor::Editor| e.layout.drow_of_line(e.layout.line_of(e.cursor));

@@ -1,6 +1,6 @@
 # Footnotes, Endnotes, Headers and Footers
 
-Footnotes, endnotes, headers, footers and watermarks all contain text of their own. You write that text on a separate editing screen, exactly as in WordPerfect 5.1: the normal editor, with a title such as *Footnote: Press Exit when done* on the status line. You can use all the usual keys there (bold, fonts, Reveal Codes…). Press **F7** (Exit) to finish and return to the document.
+Footnotes, endnotes, headers, footers and watermarks all contain text of their own. You write that text on a separate editing screen, exactly as in WordPerfect 5.1: the normal editor, with a title such as *Footnote:  Press Exit when done* on the status line (6.2 interface: *Press F7 when done.*). You can use all the usual keys there (bold, fonts, Reveal Codes…). Press **F7** (Exit) to finish and return to the document.
 
 **Upper and lower case.** With Block on, **Shift-F3** in a note, header or footer gives `1 Uppercase; 2 Lowercase`, as in the text of the document.
 

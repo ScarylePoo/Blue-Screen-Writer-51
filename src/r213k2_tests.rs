@@ -66,7 +66,8 @@ fn t(s: &str) -> Vec<El> {
 
 /// The name at the end of the title line of List Files.
 fn listed(wp: &Wp) -> String {
-    screen(wp)[..3].join("\n")
+    // without the free space of the disk, which other programs change meanwhile
+    screen(wp)[..3].join("\n").split("  Free:").enumerate().map(|(i, p)| if i == 0 { p.to_string() } else { p.trim_start_matches(|c: char| c == ' ' || c == ',' || c.is_ascii_digit()).to_string() }).collect::<Vec<_>>().join("  Free:")
 }
 
 #[test]

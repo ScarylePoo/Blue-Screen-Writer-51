@@ -66,9 +66,12 @@ pub fn reveal_text(kind: ColKind, cols: &[(i32, i32)]) -> String {
     format!("[Col Def:{};{};{}]", kind_name(kind), cols.len(), m.join(";"))
 }
 
+/// The most columns there can be (5.1: 24).
+pub const MAX_COLS: usize = 24;
+
 /// Evenly spaced columns between `left` and `right` (WPU from the paper edge).
 pub fn even_columns(n: usize, gap: i32, left: i32, right: i32) -> Vec<(i32, i32)> {
-    let n = n.max(1) as i32;
+    let n = n.clamp(1, MAX_COLS) as i32;
     let w = ((right - left) - (n - 1) * gap) / n;
     (0..n).map(|k| {
         let a = left + k * (w + gap);
@@ -346,7 +349,11 @@ pub fn paginate_row(l: &Layout, line_ids: &[usize], flow: &mut Option<Flow>, y: 
 
 /// After a newspaper line was placed (and `y` advanced): move it into its
 /// column; a `[HPg]` goes to the next column.  Returns true when a column
-/// break needs a new page.
+/// break needs a new page.  (A line is placed once in every pass of
+/// pagination, and again where a pass goes back: it is moved from the
+/// column it stands in, not from the one it was wrapped for.  Up to
+/// 2.0.13 every pass after the first moved the lines of the second column
+/// further right, off the paper; second review of round 2.0.14.)
 pub fn placed(l: &mut Layout, line_ids: &[usize], flow: &mut Option<Flow>, y: &mut i32) -> bool {
     let Some(f) = flow.as_mut() else { return false };
     if newspaper_block(l, line_ids) != Some(f.block) {
@@ -355,7 +362,7 @@ pub fn placed(l: &mut Layout, line_ids: &[usize], flow: &mut Option<Flow>, y: &m
     let li = line_ids[0];
     let x = l.col_blocks[f.block].x.clone();
     let lc = l.line_col[li].as_mut().unwrap();
-    let from = lc.wrap.min(x.len() - 1);
+    let from = lc.col.min(x.len() - 1);
     lc.col = f.col;
     lc.row = f.row;
     f.row += 1;
@@ -401,6 +408,12 @@ pub fn rewrap_hints(l: &Layout) -> Option<HashMap<usize, usize>> {
             bad = true;
         }
         h.insert(l.lines[li].start, c.col);
+    }
+    // (a graphics box of 5.1 stands in the column of its line)
+    let news = |li: usize| l.line_col.get(li).copied().flatten().map(|c| c.block).filter(|&b| l.col_blocks[b].kind.newspaper());
+    for b in l.boxes.iter().filter(|b| b.five && b.anchor != crate::gfx::Anchor::Char) {
+        let Some(k) = news(b.line) else { continue };
+        bad |= l.line_col.iter().flatten().any(|c| c.block == k && c.col != c.wrap);
     }
     if bad { Some(h) } else { None }
 }
@@ -757,7 +770,10 @@ impl ColBox {
             }
             None => {
                 if e.cursor > 0 && matches!(e.doc.els.get(e.cursor - 1), Some(El::Code(Code::ColDef { .. }))) {
+                    // (the step Undo goes back to is taken first: the text with the old code)
+                    e.snapshot();
                     e.doc.els.remove(e.cursor - 1);
+                    e.dirty(); // (the editor is told at once, not only by what is inserted next)
                     e.cursor -= 1;
                 }
                 e.insert_els(&[def, El::Code(Code::ColOn)]);
@@ -900,7 +916,10 @@ impl ColDefScreen {
         let e = wp.ed();
         // replace a definition right before the cursor
         if e.cursor > 0 && matches!(e.doc.els.get(e.cursor - 1), Some(El::Code(Code::ColDef { .. }))) {
+            // (the step Undo goes back to is taken first: the text with the old code)
+            e.snapshot();
             e.doc.els.remove(e.cursor - 1);
+            e.dirty(); // (the editor is told at once, not only by what is inserted next)
             e.cursor -= 1;
         }
         e.insert_code(Code::ColDef { kind: self.kind, cols: self.cols.clone() });

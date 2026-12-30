@@ -37,6 +37,39 @@ pub fn remember(wp: &mut Wp, kind: &str, s: &str) {
     }
 }
 
+// ------------------------------------------------------------ pasting
+
+/// A path as it was copied: without the quotation marks Explorer's "Copy
+/// as path" puts around it, and the blanks at its ends.
+fn bare(s: &str) -> Option<String> {
+    let s = s.trim();
+    let s = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(s).trim();
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+/// What Shift-Ins and Ctrl-V paste where a file name is typed: the first
+/// line of the clipboard (else of the block last moved or copied).
+pub fn paste_name(wp: &Wp) -> Option<String> {
+    bare(&crate::screens::paste_line(wp, false)?)
+}
+
+/// The same, of the clipboard alone (the fields of the 6.2 boxes).
+pub fn clip_name() -> Option<String> {
+    bare(&crate::screens::first_line(&crate::clipboard::get_text()?, false)?)
+}
+
+/// `input`, what the key `ki` means: Ctrl-V, Compose in the text of 5.1,
+/// is Paste where a file name is typed (`Screen::pastes`), unless the
+/// keyboard in use gives the key a meaning of its own.
+pub fn ctrl_v(wp: &Wp, ki: crate::keys::KeyIn, input: Input) -> Input {
+    let own = wp.keyboard.as_ref().is_some_and(|kb| kb.action(ki).is_some());
+    let v = matches!(ki.k, crate::keys::K::Char('v' | 'V')) && ki.m.ctrl && !ki.m.alt;
+    if v && !own && input == Input::Func(Func::Compose) && wp.screens.last().is_some_and(|s| s.pastes()) {
+        return Input::Func(Func::Other(crate::clipboard::CLIP_PASTE));
+    }
+    input
+}
+
 // ------------------------------------------------- labels with key names
 
 /// Is `k` the name of a key (`F5`, `Shft+F1`, `Alt+F4`)?
@@ -177,7 +210,8 @@ const FP_PLACES: usize = 5;
 impl FilePrompt {
     /// `kind` names the list of names given before (`macro_played` and
     /// `macro_edited` are those of the macro prompts).
-    pub fn new(inner: Box<Prompt>, kind: &str) -> Box<FilePrompt> {
+    pub fn new(mut inner: Box<Prompt>, kind: &str) -> Box<FilePrompt> {
+        inner.file = true;
         let title = inner.label.trim().trim_end_matches(':').to_string();
         Box::new(FilePrompt { inner, kind: kind.to_string(), title, label62: None, k: None, open: false, dir: None, pattern: "*.*".into(), focus: dlg::Focus::new(0) })
     }
@@ -246,6 +280,9 @@ impl Screen for FilePrompt {
     fn take_text(&mut self, s: &str) -> bool {
         self.open = false;
         self.inner.take_text(s)
+    }
+    fn pastes(&self) -> bool {
+        true
     }
     fn takes_file(&self) -> bool {
         true
@@ -447,6 +484,9 @@ impl SelectList {
 impl Screen for SelectList {
     fn kind(&self) -> ScreenKind {
         ScreenKind::Prompt
+    }
+    fn pastes(&self) -> bool {
+        true
     }
     fn mouse_select(&mut self, _wp: &mut Wp, n: usize, _double: bool) -> Outcome {
         if self.open.is_some() && n < self.list.len() {

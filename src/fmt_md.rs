@@ -487,7 +487,7 @@ impl<'a> Md<'a> {
         for (k, l) in lines[first..=last].iter().enumerate() {
             if !l.trim().is_empty() {
                 if k == 0 && !info.is_empty() {
-                    self.code(Code::Comment(format!("```{info}")));
+                    self.code(Code::Comment(crate::comments::plain(&format!("```{info}"))));
                 }
                 for c in l.trim_end().chars() {
                     self.put(c);
@@ -895,7 +895,7 @@ impl<'a> Md<'a> {
                     if s[i..].starts_with(&['<', '!', '-', '-']) {
                         if let Some(e) = (i + 4..n.saturating_sub(2)).find(|&k| s[k] == '-' && s[k + 1] == '-' && s[k + 2] == '>') {
                             let text: String = s[i + 4..e].iter().map(|&x| if x == '\n' { ' ' } else { x }).collect();
-                            self.code(Code::Comment(text.trim().to_string()));
+                            self.code(Code::Comment(crate::comments::plain(text.trim())));
                             i = e + 3;
                             continue;
                         }
@@ -1590,12 +1590,12 @@ impl Writer {
                             cur.tabs += 1;
                         }
                     }
-                    Code::Tab | Code::Indent | Code::DblIndent => content = Some(Item::Ch('\t')),
+                    Code::Tab | Code::Indent | Code::DblIndent | Code::Fmt(crate::fmt::Fmt::HardTab(_) | crate::fmt::Fmt::DecTab) => content = Some(Item::Ch('\t')),
                     Code::HardSpace => content = Some(Item::Ch('\u{a0}')),
                     Code::HardHyphen => content = Some(Item::Ch('\u{2011}')),
                     Code::SoftHyphen => content = Some(Item::Ch('\u{ad}')),
                     Code::Mark(Mark::Begin { list: false, n }) if (1..=6).contains(n) && cur.atoms.is_empty() => cur.head = Some(*n),
-                    Code::Comment(s) => content = Some(Item::Comment(s.clone())),
+                    Code::Comment(s) => content = Some(Item::Comment(crate::comments::plain(s))),
                     Code::Link(u) => {
                         if self.link.is_some() {
                             nested += 1;

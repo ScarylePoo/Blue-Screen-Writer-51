@@ -51,7 +51,11 @@ fn el_proof(e: &El) -> Option<bool> {
 
 /// Is the checking off at element `idx` (the last code before it says so)?
 pub fn proof_off_at(els: &[El], idx: usize) -> bool {
-    els[..idx.min(els.len())].iter().rev().find_map(el_proof).unwrap_or(false)
+    crate::layout::rfind_code(els, idx, crate::layout::K_UNKNOWN, |c| match c {
+        Code::Unknown { name, .. } => proof_code(name),
+        _ => None,
+    })
+    .unwrap_or(false)
 }
 
 thread_local! {

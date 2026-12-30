@@ -621,7 +621,7 @@ impl FontDialog {
 /// second one behind it; the block stays the text between them and the
 /// cursor where it was in it (as 6.2 leaves it: text typed next is in
 /// the new font, before the code that ends it).
-fn around_block(wp: &mut Wp, pairs: &[(Code, Code)]) {
+pub(crate) fn around_block(wp: &mut Wp, pairs: &[(Code, Code)]) {
     let Some((s, e)) = wp.ed_ref().block_range() else { return };
     // (not among the codes that start a table)
     let Some((s, e)) = crate::editor::insertion_range(&wp.ed_ref().doc.els, s, e) else { return };

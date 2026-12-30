@@ -759,7 +759,10 @@ fn col_def(wp: &mut Wp, kind: i64, cols: Vec<(i32, i32)>) -> R {
     let e = wp.ed();
     // (a definition right before the cursor is replaced, as on the definition screen)
     if e.cursor > 0 && matches!(e.doc.els.get(e.cursor - 1), Some(El::Code(Code::ColDef { .. }))) {
+        // (the step Undo goes back to is taken first: the text with the old code)
+        e.snapshot();
         e.doc.els.remove(e.cursor - 1);
+        e.dirty(); // (the editor is told at once, not only by what is inserted next)
         e.cursor -= 1;
     }
     e.insert_code(Code::ColDef { kind, cols });

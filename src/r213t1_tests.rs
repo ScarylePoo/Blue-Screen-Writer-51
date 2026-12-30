@@ -206,7 +206,7 @@ fn a_menu_left_without_a_choice_keeps_the_block() {
         assert_eq!(wp.screens.len(), 1);
     }
     // what was chosen ends it
-    keys(&mut wp, "212");
+    keys(&mut wp, "2132");
     assert_eq!(marked(&wp).0, "b3");
     f(&mut wp, F::Exit);
     assert!(!wp.has_screens() && wp.ed_ref().cell_block.is_none() && wp.ed_ref().block_anchor.is_none());
@@ -216,13 +216,13 @@ fn a_menu_left_without_a_choice_keeps_the_block() {
 fn format_works_on_every_blocked_cell() {
     use crate::doc::Justify::*;
     let _u = Usual;
-    // 5.1: 2 Format, 1 Cell, 2 Center / 3 Right
+    // 5.1: 2 Format, 1 Cell, 3 Justify, 2 Center / 3 Right
     let mut wp = edit(false, 1, 1);
     let before = codes(&wp);
     f(&mut wp, F::Block);
     f(&mut wp, F::Down);
     f(&mut wp, F::Right);
-    keys(&mut wp, "213");
+    keys(&mut wp, "2133");
     for r in 0..4 {
         for c in 0..4 {
             assert_eq!(just(&wp, r, c) == Right, (1..=2).contains(&r) && (1..=2).contains(&c), "{r} {c} {}", codes(&wp));
@@ -241,7 +241,7 @@ fn format_works_on_every_blocked_cell() {
     let mut wp = edit(false, 1, 1);
     f(&mut wp, F::Block);
     f(&mut wp, F::Right);
-    keys(&mut wp, "222");
+    keys(&mut wp, "2232");
     for r in 0..4 {
         for c in 0..4 {
             assert_eq!(just(&wp, r, c) == Center, (1..=2).contains(&c), "{r} {c}");
@@ -377,7 +377,7 @@ fn the_pieces_keep_format_and_attributes() {
     use crate::doc::Justify::*;
     let _u = Usual;
     let mut wp = edit(false, 1, 1);
-    keys(&mut wp, "213");
+    keys(&mut wp, "2133");
     keys(&mut wp, "316");
     keys(&mut wp, "822");
     f(&mut wp, F::Enter);

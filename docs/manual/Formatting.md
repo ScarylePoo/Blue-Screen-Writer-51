@@ -12,6 +12,7 @@ Some choices on this page are not in WordPerfect 5.1: they come from WordPerfect
 
 - **F6** switches **bold** on; press it again to switch it off.
 - **F8** switches **underline** on and off.
+- They may be switched off in any order: **F6** a **F8** b **F6** c gives a bold, b bold and underlined and c only underlined, as in 5.1 and 6.2; the number behind *Pos* on the status line shows what the next letter gets.
 - With a **Block** on, F6 or F8 makes the whole Block bold or underlined.
 
 Codes: **[BOLD]**…**[bold]**, **[UND]**…**[und]**.
@@ -24,7 +25,7 @@ Press **Ctrl-F8**. The menu shows:
 1 Size; 2 Appearance; 3 Normal; 4 Base Font; 5 Print Color; 6 Other: 0
 ```
 
-The first five choices are those of 5.1. **6 Other** holds [Hidden Text](#hidden-text), [Drop Cap](#drop-cap) and [Font Setup](#font-setup), which come from WordPerfect 6.
+The first five choices are those of 5.1. **6 Other** holds [Hidden Text](#hidden-text), [Drop Cap](#drop-cap) and [Font Setup](#font-setup), which come from WordPerfect 6, and Number Form (below), which is an addition of this program.
 
 With a Block on, only **1 Size**, **2 Appearance** and **3 Hidden Text** are offered, and they apply to the Block (3 Hidden Text is missing when the extras are hidden).
 
@@ -48,6 +49,8 @@ Without a Block, the choice switches the size on at the cursor. Type the text, t
 ```
 
 Bold, underline, double underline, italics, outline, shadow, small capitals, **redline** (marks added text) and **strikeout** (marks removed text). Each choice switches the attribute on; choose it again to switch it off. With a Block, it is applied to the Block.
+
+**Number Form.** Many fonts hold more than one set of figures: *lining* figures, all as tall as the capitals, and *old style* figures, some of which reach below the line; *proportional* figures, each as wide as it needs, and *tabular* ones, all of one width for columns of numbers. A font shows one of these sets by itself. Number Form asks for another one: **Ctrl-F8**, **6** Other, **5** Number Form (6.2 interface: **Font**, **Number Form...** on the menu bar), then **1** Default (what the font has by itself), **2** Lining, **3** Old Style, **4** Proportional or **5** Tabular. The form and the width are chosen one after the other and hold together. This is an addition of this program; WordPerfect does not have it. The code **[Num Form:Old Style]** or **[Num Form:Lining,Tabular]** holds from there on, also for other fonts, until the next one; with a Block it holds for the Block. In the Initial Codes it holds for the whole document. Lines break by the width of the figures, and View Document, Page Mode, print and PDF show them; the normal text screen shows the same figures as always. If the font has no other figures of the kind you choose, the status line says so and they stay as they are. A .docx file keeps the choice (Word has it under Font, Advanced); WordPerfect, OpenDocument and RTF files do not.
 
 **Small capitals.** Where the font has small capitals of its own (an OpenType font with the feature `smcp`, such as Times New Roman, Cambria, Calibri, Georgia or EB Garamond), View Document, Page Mode, print and PDF use them. Otherwise the small letters are printed as capitals at 80 % of the size. Capitals and digits stay as they are. Lines break by the width of the letters as they are printed.
 
@@ -185,7 +188,8 @@ Hidden text is text you can switch away: notes to yourself, answers under questi
 **Ctrl-F8**, **6** shows:
 
 ```
-1 Hidden Text; 2 Show All Hidden Text: Yes; 3 Drop Cap; 4 Font Setup: 0
+1 Hidden Text; 2 Show All Hidden Text: Yes; 3 Drop Cap; 4 Font Setup;
+5 Number Form: 0
 ```
 
 To type hidden text:
@@ -290,7 +294,7 @@ These options are kept in a second code, **[Drop Cap Def:...]**, right before th
 | **Alt-F6**, **Alt-F6** | Flush right with a dot leader (dots fill the gap). Alt-F6 pressed right behind a [Flsh Rgt] code, also later, with text after it, turns it into this; pressed once more, plain flush right again. At the start of the line (**Home**, **←**, or arriving there with the arrow keys) it changes nothing, with Reveal Codes on or off. Each change is one step for Undo. On the 5.1 screen the dots stand on every second column, as in 5.1, so a dot may touch the text. | [Dot Flsh Rgt] |
 | **Shift-F6**, **Shift-F6** | Centred with a dot leader: dots from the left margin up to the centred text (as in 5.1 and 6.2; in 6.2 also Layout, Alignment, Center twice). WordPerfect 5.1 and 6.x files keep it; versions of this program before 2.0.10 show such a line centred without the dots. As in 5.1, Shift-F6 right behind a [Center] code (also after text on the line, or with the text already typed after it) makes it dotted, and once more plain again; at the start of a centred line (**Home**, **←**, or arriving there with the arrow keys) it changes nothing, with Reveal Codes on or off. A centred or flush right line that wraps is not stretched by Full justification: its first line prints centred (flush right), as in 5.1. A Full justified line with a right, centre or decimal tab that wraps is stretched to the right margin by the spaces after its last tab only, as in 5.1; one that took in more text than fits is squeezed over all its spaces, as in earlier versions. | [Dot Center] |
 | **F4** | Indents the whole paragraph to the next tab stop, up to the next Enter. Press several times to indent further. | [→Indent] |
-| **Shift-F4** | Indents the paragraph from both margins by one tab stop each (for quotations). | [→Indent←] |
+| **Shift-F4** | Indents the paragraph from both margins by one tab stop each (for quotations), its first line too. Text behind **Alt-F6** (Flush Right) in such a paragraph stands at the right margin itself, as in 5.1. | [→Indent←] |
 | **Shift-Tab** | Margin release: moves the first line one tab stop to the left (for hanging indents: F4, then Shift-Tab). | [←Mar Rel] |
 | **Ctrl-F6** | Tab Align: the text at the next tab stop is aligned on the decimal point (for columns of figures). The status line shows the align character. | [Dec Tab] |
 
@@ -307,7 +311,7 @@ Press **Shift-F5** (Date/Outline):
 ```
 
 - **1 Date Text** types today's date as ordinary text.
-- **2 Date Code** inserts a code **[Date:…]** that always shows the current date (on screen and when printed).
+- **2 Date Code** inserts a code **[Date:…]** that always shows the current date (on screen and when printed). In Word (.docx), RTF and OpenDocument files it is a date field with the same format.
 - **3 Date Format** chooses how dates look. As in 5.1 a full screen lists the characters with examples, and the pattern is typed on the bottom line (`Date format:`); **Enter** or **F7** takes it and goes back to the Shift-F5 menu. The characters:
 
 | Character | Meaning |
@@ -330,7 +334,7 @@ Month and day names are in English, or in German when chosen in **Shift-F1**, **
 
 Options 4 to 6 (outlines and paragraph numbers) are described in [Styles and Outlines](Styles-and-Outlines).
 
-*6.2 interface: **Shift-F5** opens the Date box. **1** and **2** are the same, and the box shows today's date in the format in use. **3** Date Format opens the box Date Formats: twelve formats (**1** to **9**, **A** to **C**), written with the date and time of now. The number or letter chooses one, **OK** keeps it, **Cancel** goes back to the old one, and **E** (Edit) asks for a pattern as in 5.1. C, the time with seconds, is dimmed: this program's dates have no seconds. Outline is **Ctrl-F5**; the letters **O**, **P** (Paragraph Number) and **D** (Define) still work in the Date box, but are not shown.*
+*6.2 interface: **Shift-F5** opens the Date box. **1** and **2** are the same, and the box shows today's date in the format in use. **3** Date Format opens the box Date Formats: twelve formats (**1** to **9**, **A** to **C**), written with the date and time of now. The number or letter chooses one, **OK** keeps it, **Cancel** goes back to the old one, and **E** (Edit) asks for a pattern as in 5.1. C is the time with seconds; in a pattern of your own **%s** stands for the seconds (5.1 files have no such thing: saved there, the seconds are left out). Outline is **Ctrl-F5**; the letters **O**, **P** (Paragraph Number) and **D** (Define) still work in the Date box, but are not shown.*
 
 ## Format (Shift-F8)
 
@@ -383,8 +387,8 @@ The new setting is inserted as a code at the cursor position.
 | Option | What it does |
 |---|---|
 | **1 Hyphenation** | Yes switches automatic hyphenation on from here. Long words at the end of a line are then divided according to the language's hyphenation rules. See also "Prompt for Hyphenation" in [Setup](Setup). |
-| **2 Hyphenation Zone** | Left and right zone in per cent of the line width (standard 10% and 4%). A smaller zone means more hyphenation. |
-| **3 Justification** | 1 Left, 2 Center, 3 Right, 4 Full (both margins straight; as in 5.1, the spaces of a line may shrink down to the compression limit of *Word Spacing Justification Limits*, 60% unless set otherwise, to take in one more word), 5 Full, All Lines (from WordPerfect 6; see [Full, All Lines](#full-all-lines) below). A new document starts with Full, as in 5.1, or with Left, as in 6.2: the Work Like row **N** New Documents Start with decides ([Setup](Setup#o-work-like)). |
+| **2 Hyphenation Zone** | Left and right zone in per cent of the line width (standard 10% and 4%). A smaller zone means more hyphenation. The right zone also says how far a fully justified line may run past the right margin before its spaces are squeezed (see 3 Justification); in an indented paragraph it is that part of the indented line, from the first line on. With hyphenation on, the part of a divided word and its hyphen may end within this zone in a fully justified line. |
+| **3 Justification** | 1 Left, 2 Center, 3 Right, 4 Full (both margins straight; as in 5.1, a word that begins at the right margin or before it stays on the line when it ends within the right hyphenation zone behind the margin, 4% of the line unless set otherwise, and the spaces of the line shrink for it; the *Word Spacing Justification Limits* do not change where a line ends, they say how it is printed), 5 Full, All Lines (from WordPerfect 6; see [Full, All Lines](#full-all-lines) below). A justification code holds from where it stands to the next one, for every line of its paragraphs, on the screen and on paper. Center and Right place each line by the width of its text on paper, in any font and size, as 5.1 prints it: a centred line has its middle halfway between the margins, a line under Right ends at the right margin (the edit screen shows it by character columns). Set behind text on a line, it ends that line in front of it, as in 5.1 (the line is one that wrapped: under Full it is stretched to the margin). A new document starts with Full, as in 5.1, or with Left, as in 6.2: the Work Like row **N** New Documents Start with decides ([Setup](Setup#o-work-like)). |
 | **4 Line Height** | 1 Auto (follows the font size) or 2 Fixed (type a height, for example 0.25"). With Auto a proportional font gets its point size and 2 points of leading (9 point type on 11 point lines, 12 on 14), a typewriter font such as Courier New its point size and no more (12 point Courier: six lines to the inch), as in WordPerfect 5.1 and 6.2. Fixed offers the height Auto gives at the cursor. |
 | **5 Line Numbering** | Numbers the lines in the left margin, for legal and translation work. Answer Y, then set: 1 Count Blank Lines, 2 Number Every n Lines, 3 Position of Number from Left Edge, 4 Starting Number, 5 Restart Numbering on Each Page. Press F7 when done. Answer N to switch it off from here. |
 
@@ -815,7 +819,7 @@ Delay Codes sets up format codes that start some pages later. Example: a letterh
 
 1. Put the cursor on the page to count from.
 2. Press **Shift-F8**, **2**, **D**. At `Number of pages to delay:` type the number (`1` = from the next page) and press **Enter**.
-3. An empty screen with Reveal Codes opens; its status line says `Delay Codes: Press Exit when done`. Put the codes in as usual, for example **Shift-F8**, **2**, **3** for a header or **Shift-F8**, **1**, **7** for margins.
+3. An empty screen with Reveal Codes opens; its status line says `Delay Codes:  Press Exit when done`. Put the codes in as usual, for example **Shift-F8**, **2**, **3** for a header or **Shift-F8**, **1**, **7** for margins.
 4. Press **F7**.
 
 The code **[Delay:1]** now stands at the top of the current page. When the page that many pages later begins, its codes hold as if they stood at the top of that page. With `0` they hold from the top of the current page.
@@ -880,7 +884,7 @@ The mark shows in print, in a PDF, in View Document and in Page Mode. Redlined t
 | **3 Decimal/Align Character, Thousands' Separator** | The character Tab Align and math use as the decimal point (for example `,` for German), and the thousands' separator. |
 | **4 Language** | A two-letter language code for the following text: DE German, US English (US), UK English (UK), FR French, IT Italian, ES Spanish, RU Russian, AR Arabic, HE Hebrew. The speller, thesaurus, hyphenation, smart quotes and dates follow this code. |
 | **5 Overstrike** | Prints several characters on top of each other, each with attributes of its own. 1 Create, 2 Edit. See [Overstrike](#overstrike) below. |
-| **6 Printer Functions** | 1 Kerning; 2 Printer Command (a command or a file name sent to the printer); 3 Word Spacing and Letter Spacing; 4 Word Spacing Justification Limits (how much spaces may shrink or stretch with full justification); 5 Baseline Placement for Typesetters; 6 Leading Adjustment (extra space after soft and hard returns). |
+| **6 Printer Functions** | 1 Kerning; 2 Printer Command (a command or a file name sent to the printer); 3 Word Spacing and Letter Spacing (asked one after the other on a menu line, as in 5.1: `1 Normal; 2 Optimal; 3 Percent of Optimal; 4 Set Pitch`, the setting in force offered; a percentage shows as `80% of Optimal`, a pitch is kept as the percentage it comes to. *6.2 interface: two fields that take Normal, Optimal or a percentage.*); 4 Word Spacing Justification Limits (how much the spaces of a fully justified line may shrink, *Compressed to*, and grow, *Expanded to*; what a line needs beyond a limit goes between the letters of its words, as 5.1 prints it. A line of few words that wraps is spread the same way, as 5.1 prints it: its letters stand apart, the space three times as wide as the gap between two letters. For no upper limit type a number from 1000 on, as in 5.1, or the word `Unlimited`: the menu then shows `Unlimited` and Reveal Codes `[Just Lim:60,Unl]`); 5 Baseline Placement for Typesetters; 6 Leading Adjustment (extra space after soft and hard returns). |
 | **7 Underline Spaces/Tabs** | Whether underlining continues through spaces and through tabs. |
 | **8 Border Options** | The width and shading of the border styles used by graphics boxes and tables: Single, Double, Dashed, Dotted, Thick and Extra Thick. |
 | **E End Centering/Alignment** | Ends a centred or right-aligned piece of a line. From WordPerfect 6. See [End Centering/Alignment](#end-centeringalignment) below. |
@@ -1121,7 +1125,7 @@ The text before and after keeps its own format. Each use is one step for **Undo*
    - **Esc** (or **Enter**) hyphenates at that place;
    - **F1** on the Alternate keyboard (Cancel on the original keyboard), **/** or **F7** does not hyphenate this word (a [/] code is inserted).
 
-You can also put in hyphens yourself: **Ctrl-minus** inserts a soft hyphen (shown and printed only when the word is divided at the end of a line), and **Home**, **/** prevents the next word from being hyphenated.
+You can also put in hyphens yourself: **Ctrl-minus** inserts a soft hyphen (shown and printed only when the word is divided at the end of a line; a line ends there only when the hyphen itself still fits, as in 5.1), and **Home**, **/** prevents the next word from being hyphenated.
 
 *6.2 interface: Hyphenation is **Shift-F8**, **1** Line, **6**; Prompt for Hyphenation is **Shift-F1**, **3**, **7** as in 5.1.*
 

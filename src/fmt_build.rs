@@ -37,6 +37,9 @@ pub struct Builder {
     /// usable width for default column widths
     pub text_width: i32,
     para_has_content: bool,
+    /// the hard returns at the end of a table cell are kept (formats in
+    /// which each of them is a line of the cell, not the end of its text)
+    pub cell_hrts: bool,
 }
 
 impl Builder {
@@ -56,6 +59,7 @@ impl Builder {
             nested_cell: 0,
             text_width: 6 * WPU_PER_INCH + WPU_PER_INCH / 2,
             para_has_content: false,
+            cell_hrts: false,
         }
     }
 
@@ -239,6 +243,15 @@ impl Builder {
         self.attrs = want;
     }
 
+    /// The breaks at the end of a cell: dropped, or its empty lines.
+    fn end_cell(&mut self) {
+        for _ in 0..if self.cell_hrts { self.pending_hrt } else { 0 } {
+            self.els.push(El::Code(Code::HRt));
+        }
+        self.pending_hrt = 0;
+        self.pending_hpg = false;
+    }
+
     pub fn row(&mut self) {
         if self.tbl_depth > 1 {
             self.nested_cell = 0;
@@ -249,8 +262,7 @@ impl Builder {
             self.table_start(vec![]);
         }
         self.close_attrs();
-        self.pending_hrt = 0;
-        self.pending_hpg = false;
+        self.end_cell();
         self.els.push(El::Code(Code::Row));
         self.para_has_content = false;
     }
@@ -270,8 +282,7 @@ impl Builder {
             self.row();
         }
         self.close_attrs();
-        self.pending_hrt = 0;
-        self.pending_hpg = false;
+        self.end_cell();
         self.els.push(El::Code(Code::Cell));
         self.para_has_content = false;
     }
@@ -309,8 +320,7 @@ impl Builder {
         }
         let at = self.tbl_def.take()?;
         self.close_attrs();
-        self.pending_hrt = 0;
-        self.pending_hpg = false;
+        self.end_cell();
         // a table without any cell is dropped
         if !self.els[at..].iter().any(|e| matches!(e, El::Code(Code::Cell))) {
             self.els.truncate(at);
@@ -466,6 +476,23 @@ pub fn table_look(els: &[El], t: &crate::tables::Table) -> TableLook {
     let owner = owners(t, els);
     let fmt = |(r, c): (usize, usize)| if r < t.rows.len() && c < t.rows[r].len() { t.fmt_of(els, r, c).map(|x| x.1).unwrap_or_default() } else { CellFmt::default() };
     TableLook { cells: look_with(nrows, ncols, &owner, &fmt), plain: look_with(nrows, ncols, &owner, &|_| CellFmt::default()) }
+}
+
+/// How far from the left margin of the page (`init`) a table `width` wide
+/// stands that is between other margins than those of the page (`left`,
+/// `right`: a `[L/R Mar]` further down in the text).  None: the margins
+/// are those of the page, and the position is said in the format's words.
+pub fn moved_table(init: &crate::doc::InitialFormat, (left, right): (i32, i32), pos: TblPos, width: i32) -> Option<i32> {
+    if (left, right) == (init.left, init.right) {
+        return None;
+    }
+    let room = init.page_width - left - right - width;
+    match pos {
+        TblPos::Left | TblPos::Full => Some(left - init.left),
+        TblPos::Right => Some(left - init.left + room),
+        TblPos::Center => Some(left - init.left + room / 2),
+        TblPos::Set(_) => None,
+    }
 }
 
 /// Column widths of a table with Position `Full`: stretched (or shrunk)
@@ -672,6 +699,11 @@ const ORDINARY_PAD: [[i32; 4]; 6] = [[90, 90, 0, 0], [96, 96, 0, 0], [46, 46, 46
 pub fn apply_table_in(els: &mut Vec<El>, def: usize, info: &TableIn) -> usize {
     let Some(t) = crate::tables::parse(els, def) else { return 0 };
     let (nrows, ncols) = (t.rows.len(), grid_cols(&t));
+    // (one row of thousands of cells above thousands of short ones: no
+    // table of a document, and every line of its grid would be kept here)
+    if nrows.saturating_mul(ncols) > 2_000_000 {
+        return 0;
+    }
     let owner = owners(&t, els);
     let bare = info.unstated_none && info.cells.values().any(|x| x.lines.iter().any(|l| l.is_some()));
     let stated = |r: usize, c: usize| {

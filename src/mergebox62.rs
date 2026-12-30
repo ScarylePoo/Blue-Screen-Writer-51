@@ -163,7 +163,7 @@ const TABLE: [(&str, Do); 7] = [
     ("Add a Column (r~ight)", Do::Col(true)),
     ("Delete a ~Column", Do::DelCol),
 ];
-const DISPLAY: [dlg::Entry; 3] = [('1', "Show ~Full Codes"), ('2', "Show Codes as ~Icons"), ('3', "~Hide Codes")];
+const DISPLAY: [dlg::Entry; 3] = [('1', "~Show Full Codes"), ('2', "Show Codes as ~Icons"), ('3', "~Hide Codes")];
 
 /// A place of the box Tab goes to, in the order of 6.2.
 #[derive(Clone, Copy, PartialEq)]
@@ -424,19 +424,23 @@ impl Screen for CodesBox {
         }
         // the buttons
         let on = |p: Place| shut && self.at == p;
+        // (while Display of Merge Codes is open no letter of a button is
+        // marked: they are not to be chosen then, measured)
+        let lt = |s: &str| if shut { s.to_string() } else { s.replace('~', "") };
         let codes_row = if self.kind == 2 { by.saturating_sub(2) } else { by };
-        dlg::button(wp, g, x + 3, codes_row, "~Merge Codes... Shft+F9", on(Place::Codes), Input::Func(Func::MergeCodes));
+        dlg::button(wp, g, x + 3, codes_row, &lt("~Merge Codes... Shft+F9"), on(Place::Codes), Input::Func(Func::MergeCodes));
         if on(Place::Codes) {
             cursor = Some((x + 4, codes_row));
         }
         if self.kind == 2 {
-            dlg::button(wp, g, x + 3, by, "        ~Print         ", on(Place::Print), Input::Char('p'));
+            dlg::button(wp, g, x + 3, by, &lt("        ~Print         "), on(Place::Print), Input::Char('p'));
             if on(Place::Print) {
                 cursor = Some((x + 12, by));
             }
         }
+        let change = lt("Change File ~Type...");
         let row = [
-            dlg::Btn::key("Change File ~Type...", on(Place::Change), Input::Char('t')),
+            dlg::Btn::key(&change, on(Place::Change), Input::Char('t')),
             dlg::Btn::key("OK", on(Place::Ok), Input::Func(Func::Exit)),
             dlg::Btn::key("Cancel", on(Place::Cancel), Input::Func(Func::Cancel)),
         ];
@@ -515,7 +519,8 @@ impl CodesBox {
             if on {
                 cursor = Some((c + 1, r));
             }
-            c = dlg::button(wp, g, c, r, label, on, key) + 2;
+            let label = if shut { label.to_string() } else { label.replace('~', "") };
+            c = dlg::button(wp, g, c, r, &label, on, key) + 2;
         }
         let at = dlg::ok_cancel(wp, g, x, w, by, shut && self.at == Place::Ok, shut && self.at == Place::Cancel, Input::Func(Func::Exit));
         g.cursor = cursor.or(Some((if self.at == Place::Cancel { at + 11 } else { at + 1 }, by)));

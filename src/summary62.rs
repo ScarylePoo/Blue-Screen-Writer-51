@@ -241,7 +241,7 @@ pub fn save_to(wp: &mut Wp, p: &Path, append: bool) {
 }
 
 fn save_prompt() -> Box<dyn Screen> {
-    Prompt::new("Save summary as:", "", |wp, s| {
+    Prompt::for_file("Save summary as:", "", |wp, s| {
         let s = s.filter(|s| !s.trim().is_empty())?;
         let p = crate::fileio::with_default_ext(&wp.resolve_path(&s));
         if !p.exists() {

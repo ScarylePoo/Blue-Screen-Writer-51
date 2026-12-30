@@ -176,6 +176,16 @@ fn pad_v(b: Border) -> (i32, i32) {
 
 /// For every visual row: the room to leave above and below it for the
 /// top and bottom of a paragraph border.  None: the document has none.
+/// `vrow_pads` where the caller knows where the codes of `doc` stand
+/// (`layout::code_index`): without a paragraph border among them the
+/// text is not read.
+pub fn vrow_pads_ix(doc: &Document, l: &Layout, ix: &[usize]) -> Option<Vec<(i32, i32)>> {
+    if !doc.initial_codes.iter().chain(ix.iter().filter_map(|&k| doc.els.get(k))).any(|e| matches!(para_code(e), Some(Some(_)))) {
+        return None;
+    }
+    vrow_pads(doc, l)
+}
+
 pub fn vrow_pads(doc: &Document, l: &Layout) -> Option<Vec<(i32, i32)>> {
     if !has_para(doc) {
         return None;
@@ -945,6 +955,39 @@ pub fn format_losses(p: &std::path::Path, doc: &crate::doc::Document) -> Vec<&'s
     }
     if held(|x| page_code(x).is_none()) {
         v.push("other codes in [Delay]");
+    }
+    if crate::linefill::any_code(doc, &|c| matches!(c, Code::Fmt(Fmt::NumForm { .. }))) {
+        v.push("number forms (lining, old style, proportional and tabular figures)");
+    }
+    // headers that change, and what single pages ask for: these files have
+    // one set for the whole text
+    let heads: Vec<(u8, Occurrence)> = doc.els.iter().filter_map(|e| if let El::Code(Code::HeadFoot { which, occ, .. }) = e { (*which < 4).then_some((*which, *occ)) } else { None }).collect();
+    let on = |o: Occurrence| o != Occurrence::Discontinue;
+    let side = |o: Occurrence| o == Occurrence::Even;
+    if heads.iter().enumerate().any(|(k, h)| heads[..k].iter().any(|p| p.0 == h.0 && on(p.1) && (!on(h.1) || side(p.1) == side(h.1)))) {
+        v.push("headers and footers that change in the text (the first ones are written)");
+    }
+    // (A and B of a kind, one of them on every page or both on the same)
+    if heads.iter().enumerate().any(|(k, h)| on(h.1) && heads[..k].iter().any(|p| p.0 ^ 1 == h.0 && on(p.1) && (p.1 == h.1 || p.1 == Occurrence::Every || h.1 == Occurrence::Every))) {
+        v.push("a second header or footer on the same page");
+    }
+    let top = doc.els.iter().take_while(|e| matches!(e, El::Code(c) if !matches!(c, Code::HRt | Code::HPg | Code::Tab))).count();
+    let numbers = |c: &Code| matches!(c, Code::PageNumber(_) | Code::Fmt(Fmt::PgNumRoman(_) | Fmt::PgNum { which: 0, op: crate::fmt::NumOp::Set(_) | crate::fmt::NumOp::Method(_) }));
+    if doc.els[top..].iter().filter_map(|e| e.code()).any(numbers) {
+        v.push("page numbers set in the text");
+    }
+    if ext != "rtf" && crate::fmtdocx::start_numbering(doc).0.is_some_and(|n| n != 1) {
+        v.push("the first page number");
+    }
+    if doc.els.iter().any(|e| matches!(e, El::Code(Code::Fmt(Fmt::Force { .. })))) {
+        v.push("Force Odd/Even");
+    }
+    if doc.els.iter().any(|e| matches!(e, El::Code(Code::Suppress(_)))) {
+        v.push("Suppress");
+    }
+    let pages = |c: &Code| matches!(c, Code::Fmt(Fmt::CenterPages(true)));
+    if doc.els.iter().any(|e| matches!(e, El::Code(Code::CenterPage))) || doc.els[if ext == "rtf" { top } else { 0 }..].iter().chain(doc.initial_codes.iter().filter(|_| ext != "rtf")).filter_map(|e| e.code()).any(pages) {
+        v.push("Center Page");
     }
     if doc.opts.merge_kind != 0 {
         v.push("the merge file kind");

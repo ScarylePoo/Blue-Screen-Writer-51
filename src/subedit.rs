@@ -1,6 +1,6 @@
 //! Editing nested text (footnotes, endnotes, headers, footers, comments,
 //! initial codes) on its own screen, exactly like WP 5.1: the normal editor
-//! with a title such as "Footnote: Press Exit when done" on the status line.
+//! with a title such as "Footnote:  Press Exit when done" on the status line.
 
 use crate::doc::*;
 use crate::editor::Editor;
@@ -70,6 +70,13 @@ impl SubEdit {
         matches!(self.kind, SubKind::Note | SubKind::HeadFoot)
     }
 
+    /// Is its text a part of the document that Save does not save (a note,
+    /// a header, a comment, a box's text; the real 5.1 and 6.2 save nothing
+    /// there)?  In a style's codes 5.1 asks for a name (measured).
+    fn unsaved(&self) -> bool {
+        self.suspendable() || self.kind == SubKind::Other && !self.apart
+    }
+
     /// The file name of the text kept aside (the document's).
     pub fn doc_path(&self) -> Option<std::path::PathBuf> {
         self.saved.as_ref().and_then(|s| s.path.clone())
@@ -107,6 +114,25 @@ impl SubEdit {
             }
             None => false,
         }
+    }
+
+    /// Leave without the text: the document comes back as it was.
+    pub fn abandon(&mut self, wp: &mut Wp) {
+        let Some(saved) = self.saved.take() else { return };
+        let sub = std::mem::replace(&mut wp.docs[wp.cur], saved);
+        wp.ed().undelete = sub.undelete;
+        self.on_done = None;
+        wp.after_edit();
+    }
+
+    /// Is this the text of a comment?
+    pub fn is_comment(&self) -> bool {
+        self.title == crate::comments::TITLE
+    }
+
+    /// Has the text changed since it was opened?
+    pub fn changed(&self, wp: &Wp) -> bool {
+        wp.ed_ref().doc.els != self.orig
     }
 
     /// The text kept aside: the document's in the first sub-editor, the
@@ -178,6 +204,8 @@ thread_local! {
     /// The same, of a footnote, endnote, header, footer or watermark.
     static IN_NOTE_KEY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The same, of a style's codes or Initial Codes.
+    /// … of a sub-editor whose text is not saved (`SubEdit::unsaved`).
+    static IN_PART_KEY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static IN_CODES_KEY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -213,16 +241,16 @@ pub fn handling_key() -> bool {
 }
 
 /// Is the text being edited a footnote, endnote, header, footer or
-/// watermark (or something opened inside one)?  What saves the document
+/// watermark, a comment or a box's text (or something opened inside one)?  What saves the document
 /// saves nothing then (5.1 and 6.2: the note's text is no document); a
 /// block is saved as in the text.
 pub fn note_in_front(wp: &Wp) -> bool {
-    IN_NOTE_KEY.with(|c| c.get() > 0) || wp.screens.iter().any(|s| s.sub_edit().is_some_and(|s| s.suspendable()))
+    IN_PART_KEY.with(|c| c.get() > 0) || wp.screens.iter().any(|s| s.sub_edit().is_some_and(|s| s.unsaved()))
 }
 
 /// What the edit screen does with a key of the sub-editor.
-fn edit_key(wp: &mut Wp, i: Input, note: bool, codes: bool) {
-    struct Done(bool, bool);
+fn edit_key(wp: &mut Wp, i: Input, note: bool, codes: bool, part: bool) {
+    struct Done(bool, bool, bool);
     impl Drop for Done {
         fn drop(&mut self) {
             IN_KEY.with(|c| c.set(c.get().saturating_sub(1)));
@@ -231,6 +259,9 @@ fn edit_key(wp: &mut Wp, i: Input, note: bool, codes: bool) {
             }
             if self.1 {
                 IN_CODES_KEY.with(|c| c.set(c.get().saturating_sub(1)));
+            }
+            if self.2 {
+                IN_PART_KEY.with(|c| c.set(c.get().saturating_sub(1)));
             }
         }
     }
@@ -241,7 +272,10 @@ fn edit_key(wp: &mut Wp, i: Input, note: bool, codes: bool) {
     if codes {
         IN_CODES_KEY.with(|c| c.set(c.get() + 1));
     }
-    let _done = Done(note, codes);
+    if part {
+        IN_PART_KEY.with(|c| c.set(c.get() + 1));
+    }
+    let _done = Done(note, codes, part);
     wp.edit_input(i);
 }
 
@@ -300,7 +334,10 @@ fn open_at(wp: &mut Wp, title: &str, els: Vec<El>, reveal: bool, note_label: Opt
     let note = note_label.is_some();
     d.note_label = note_label.unwrap_or_default();
     let mut ed = Editor::with_doc(d, None);
-    ed.reveal = reveal;
+    // (Reveal Codes on in the document: also in the footnote, header …
+    // opened from it; Exit gives the document its own back.  Measured on
+    // both programs)
+    ed.reveal = reveal || (wp.ed_ref().reveal && title != crate::comments::TITLE);
     ed.cursor = cursor.min(ed.doc.els.len());
     // (one Undelete for all: what was deleted in the text comes back here, and the other way)
     ed.undelete = wp.ed_ref().undelete.clone();
@@ -406,6 +443,11 @@ impl Screen for SubEdit {
         Some(self)
     }
     fn input(&mut self, wp: &mut Wp, i: &Input) -> Outcome {
+        if wp.ed_ref().comment_box {
+            if let Some(o) = crate::comments::box_key(self, wp, i) {
+                return o;
+            }
+        }
         match i {
             Input::Func(Func::Exit) => {
                 // (a header or footer that leaves less than a line of text
@@ -428,6 +470,12 @@ impl Screen for SubEdit {
                 }
                 let mut sub = std::mem::replace(&mut wp.docs[wp.cur], self.saved.take().unwrap());
                 wp.ed().undelete = std::mem::take(&mut sub.undelete);
+                // (6.2: Reveal Codes opened or closed in the note is so in
+                // the document behind it too; 5.1 gives the document its
+                // own back; both measured in a footnote)
+                if crate::dlg::on() && self.suspendable() {
+                    wp.ed().reveal = sub.reveal;
+                }
                 // (styles made or changed in it and the like are the
                 // document's; what is no part of it changes nothing there)
                 if !self.apart {
@@ -489,13 +537,13 @@ impl Screen for SubEdit {
             // Home, Shift-F3 in a note or header: the list of documents
             // (one chosen there is switched to, the note stays open)
             Input::Func(Func::Switch) if self.suspendable() && wp.home_count > 0 && wp.ed_ref().block_anchor.is_none() => {
-                edit_key(wp, i.clone(), true, false);
+                edit_key(wp, i.clone(), true, false, true);
                 Outcome::Keep
             }
-            // Save in a note or header: nothing (5.1 and 6.2; the note's
+            // Save in a note, header, comment or box: nothing (5.1 and 6.2; the
             // text is no document); a block is saved as in the text.  The
             // same for Save of 6.2 (Ctrl-F12; F10 is Save As there).
-            Input::Func(Func::Save | Func::Other(crate::keys::K62_SAVE)) if self.suspendable() && wp.ed_ref().block_anchor.is_none() => Outcome::Keep,
+            Input::Func(Func::Save | Func::Other(crate::keys::K62_SAVE)) if self.unsaved() && wp.ed_ref().block_anchor.is_none() => Outcome::Keep,
             // Nested notes/headers inside a note are not allowed in WP;
             // from the other sub-editors another document cannot be
             // switched to (a note or header stays open in its document:
@@ -509,7 +557,7 @@ impl Screen for SubEdit {
             // (Switch with a block on: 1 Uppercase; 2 Lowercase, as in the
             // text of the document)
             other => {
-                edit_key(wp, other.clone(), self.suspendable(), matches!(self.kind, SubKind::Style | SubKind::Initial));
+                edit_key(wp, other.clone(), self.suspendable(), matches!(self.kind, SubKind::Style | SubKind::Initial), self.unsaved());
                 Outcome::Keep
             }
         }
@@ -518,18 +566,23 @@ impl Screen for SubEdit {
     fn draw(&self, wp: &Wp, g: &mut Grid) {
         // WP shows the title on the status line, replacing the file name
         // (a waiting Move or Copy says so there instead)
-        if wp.move_pending.is_some() || wp.message.is_some() {
+        // (a comment in 5.1 has a screen of its own, `comments::draw_editor`)
+        if wp.move_pending.is_some() || wp.message.is_some() || wp.ed_ref().comment_box {
             return;
         }
         let row = wp.status_row();
         let st = wp.theme.normal;
-        // (5.1 Initial Codes: two spaces after the colon, as measured)
-        let gap = if self.kind == SubKind::Initial && !crate::dlg::on() { "  " } else { " " };
-        let label = format!("{}:{gap}Press Exit when done", self.title);
+        // (two spaces after the colon, and in 6.2 the key by its own name:
+        // measured on both)
+        let label = match &self.title {
+            _ if self.is_comment() && crate::dlg::on() => "Comment:  Press F7 when done.  ".into(),
+            t if crate::dlg::on() => format!("{t}:  Press F7 when done."),
+            t => format!("{t}:  Press Exit when done"),
+        };
         for c in 0..label.chars().count().min(g.cols / 2 + 10) {
             g.put(c, row, ' ', st);
         }
-        g.text(0, row, &label, st);
+        wp.press_line(g, row, &label);
     }
 }
 
@@ -818,7 +871,7 @@ mod tests {
             keys(&mut wp, path);
             keys(&mut wp, "my header");
             let s = screen(&wp);
-            assert!(s.contains("my header") && s.contains("Header A: Press Exit when done"), "{boxes}: {s}");
+            assert!(s.contains("my header") && s.contains("Header A:  Press "), "{boxes}: {s}");
             assert!(!s.contains(menu) && !s.contains("Format") && !s.contains('║') && !s.contains("Headers"), "{boxes}: {s}");
             // a menu opened inside the header is drawn, the ones below still not
             wp.input(Input::Func(Func::Format));

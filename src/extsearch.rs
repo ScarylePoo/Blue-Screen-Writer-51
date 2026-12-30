@@ -150,7 +150,7 @@ pub fn search(wp: &mut Wp, forward: bool) -> bool {
 pub fn prompt(wp: &mut Wp, forward: bool) {
     if crate::dlg::on() { return crate::search62_box::open(wp, false, !forward, true); } // (the box Search, Extended Search checked)
     let label = if forward { "-> Extended srch:" } else { "<- Extended srch:" };
-    let init = crate::ui::els_to_prompt(&wp.last_search);
+    let init = crate::search62::prompt_text(&wp.last_search);
     let mut p = Prompt::new(label, &init, move |wp, s| {
         wp.last_search = crate::search62::parse(&s?);
         search(wp, forward);
@@ -323,7 +323,7 @@ mod tests {
         // the footnote opens, the cursor behind its first "cat"
         ext(&mut wp, Func::SearchFwd, "");
         assert_eq!(here(&wp), ("a cat here, cat".into(), 5));
-        assert!(status(&wp).starts_with("Footnote: Press Exit when done"), "{}", status(&wp));
+        assert!(status(&wp).starts_with("Footnote:  Press Exit when done"), "{}", status(&wp));
         // the next one in the same footnote
         ext(&mut wp, Func::SearchFwd, "");
         assert_eq!(here(&wp), ("a cat here, cat".into(), 15));

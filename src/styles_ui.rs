@@ -1265,7 +1265,7 @@ pub fn outline_menu_line() -> Box<MenuLine> {
                 wp.flash("ERROR: No paragraph number found");
                 return None;
             };
-            let els = e.doc.els[s..t].to_vec();
+            let els = e.range_els(s, t);
             if k == 2 {
                 e.delete_range(s, t, false);
             }

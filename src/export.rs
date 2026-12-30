@@ -40,6 +40,8 @@ struct Rtf<'a> {
     lead_num: Option<usize>,
 }
 
+const PAGE_FIELD: &str = "{\\field{\\*\\fldinst{ PAGE }}{\\fldrslt{1}}}";
+
 fn rtf_text(out: &mut String, s: &str) {
     for c in s.chars() {
         match c {
@@ -194,7 +196,7 @@ impl<'a> Rtf<'a> {
                     indent += 1;
                     dbl = true
                 }
-                El::Code(Code::AttrOn(_) | Code::AttrOff(_) | Code::Font(_) | Code::Bookmark(_) | Code::Comment(_) | Code::HeadFoot { .. }) => {}
+                El::Code(Code::AttrOn(_) | Code::AttrOff(_) | Code::Font(_) | Code::Bookmark(_) | Code::Comment(_) | Code::HeadFoot { .. } | Code::Fmt(crate::fmt::Fmt::ParaBorder(_))) => {}
                 _ => break,
             }
             k += 1;
@@ -249,12 +251,16 @@ impl<'a> Rtf<'a> {
                 s.push_str("\\fi-720");
             }
         }
+        // (its line height is that of its text: a [Font] in front of the
+        // first letter counts)
+        let lead = els[i..].iter().take_while(|e| !matches!(e, El::Ch(_) | El::Code(Code::HRt | Code::HPg | Code::TblDef { .. } | Code::Cell | Code::Row | Code::TblOff)));
+        let font = lead.filter_map(|e| if let El::Code(Code::Font(f)) = e { Some(f) } else { None }).last().unwrap_or(&self.font);
         // [First Ln Ind], and [Para Spacing] as room after the paragraph
         if self.par.2 != 0 && indent == 0 && !intbl && list.is_none() {
             s.push_str(&format!("\\fi{}", tw(self.par.2)));
         }
         if self.par.3 > 100 && !intbl {
-            s.push_str(&format!("\\sa{}", self.font.size_cpt as i64 / 5 * self.spacing as i64 / 100 * (self.par.3 as i64 - 100) / 100));
+            s.push_str(&format!("\\sa{}", crate::layout::room_of_spacing(crate::layout::para_line(font, self.spacing, None), self.par.3)));
         }
         // paragraph border and fill (main text only): the border in effect
         // at the end of the paragraph, as in borders.rs
@@ -346,7 +352,8 @@ impl<'a> Rtf<'a> {
                 El::Ch(_) if dropped.as_ref().is_some_and(|d| d.contains(&i)) => leading = false,
                 El::Ch(c) => {
                     leading = false;
-                    rtf_text(&mut self.out, &c.to_string())
+                    // (^B, the page number)
+                    if *c == '\u{2}' { self.out.push_str(PAGE_FIELD) } else { rtf_text(&mut self.out, &c.to_string()) }
                 }
                 El::Code(c) => match c {
                     Code::HRt => {
@@ -392,7 +399,7 @@ impl<'a> Rtf<'a> {
                             None => self.new_list(Some(d), els, i),
                         }
                     }
-                    Code::Tab => {
+                    Code::Tab | Code::Fmt(crate::fmt::Fmt::HardTab(_) | crate::fmt::Fmt::DecTab) => {
                         leading = false;
                         self.out.push_str("\\tab ")
                     }
@@ -492,6 +499,21 @@ impl<'a> Rtf<'a> {
                         rtf_text(&mut t, &crate::counters::file_text(self.doc, *path));
                         self.out.push_str(&format!("{{\\field{{\\*\\fldinst{{FILENAME{}}}}}{{\\fldrslt{{{t}}}}}}}", if *path { " \\\\p" } else { "" }));
                     }
+                    Code::Fmt(crate::fmt::Fmt::InsertPgNum(style)) => {
+                        for (k, t) in style.replace("^B", "\u{2}").split('\u{2}').enumerate() {
+                            if k > 0 {
+                                self.out.push_str(PAGE_FIELD);
+                            }
+                            rtf_text(&mut self.out, t);
+                        }
+                    }
+                    // [Date:…]: a DATE field, the date of today as its result
+                    Code::DateCode(f) => {
+                        let (mut i, mut t) = (String::new(), String::new());
+                        rtf_text(&mut i, &crate::datefmt51::word_instr(f));
+                        rtf_text(&mut t, &crate::menus::format_date(f, crate::datefmt51::german(self.doc)));
+                        self.out.push_str(&format!("{{\\field{{\\*\\fldinst{{ {i} }}}}{{\\fldrslt{{{t}}}}}}}"));
+                    }
                     Code::Bookmark(n) => {
                         let mut t = String::new();
                         rtf_text(&mut t, n);
@@ -499,7 +521,16 @@ impl<'a> Rtf<'a> {
                     }
                     Code::Comment(s) => {
                         let mut t = String::new();
-                        rtf_text(&mut t, s);
+                        for (a, l) in crate::comments::runs(s) {
+                            let on: String = a.iter().map(attr_on).collect();
+                            if on.is_empty() {
+                                rtf_text(&mut t, &l);
+                            } else {
+                                t.push_str(&format!("{{{on} "));
+                                rtf_text(&mut t, &l);
+                                t.push('}');
+                            }
+                        }
                         self.out.push_str(&format!("{{\\*\\atnid BSW}}{{\\*\\atnauthor BSW}}\\chatn {{\\*\\annotation\\pard\\plain {t}}}"));
                     }
                     _ => {}
@@ -562,7 +593,16 @@ impl<'a> Rtf<'a> {
             pre.push_str(&format!("\\trgaph{}\\trpaddl{}\\trpaddr{}\\trpaddt{}\\trpaddb{}\\trpaddfl3\\trpaddfr3\\trpaddft3\\trpaddfb3", tw((l + r) / 2), tw(l), tw(r), tw(tp), tw(b)));
         }
         let mut left = 0;
+        // (between margins that are not the page's: where it stands there)
+        let moved = crate::fmt_build::moved_table(&self.doc.init, (self.left, self.right), opt.pos, cols.iter().sum());
         match opt.pos {
+            _ if moved.is_some() => {
+                if opt.pos == TblPos::Full {
+                    cols = crate::fmt_build::full_widths(&cols, self.doc.init.page_width - self.left - self.right);
+                }
+                left = moved.unwrap_or(0);
+                pre.push_str(&format!("\\trleft{}", tw(left)));
+            }
             TblPos::Left => {}
             TblPos::Right => pre.push_str("\\trqr"),
             TblPos::Center => pre.push_str("\\trqc"),
@@ -744,6 +784,7 @@ fn list_tables(lists: &[(ParNumDef, [bool; 8])]) -> String {
                 NumFmt::UpperLetter => 3,
                 NumFmt::LowerLetter => 4,
                 NumFmt::Bullet => 23,
+                NumFmt::Decimal2 => 22,
             };
             // the pattern: its length, its characters, a level's number as the byte of the level
             let (mut text, mut places, mut len) = (String::new(), String::new(), 0);
@@ -845,8 +886,15 @@ pub fn to_rtf(doc: &Document) -> String {
             }
         }
     }
-    // headers and footers first (RTF wants them at the section start)
+    // headers and footers first (RTF wants them at the section start), one
+    // of a kind for every page or for the odd or even ones.  With
+    // \facingp LibreOffice shows a \header on odd pages only: it stands
+    // only where odd and even pages differ, and one for every page is then
+    // written for both sides
     let mut hf = String::new();
+    let heads = |f: &dyn Fn(u8, Occurrence) -> bool| doc.els.iter().any(|e| matches!(e, El::Code(Code::HeadFoot { which, occ, .. }) if *which < HF_WATERMARK && f(*which, *occ)));
+    let facing = heads(&|_, o| matches!(o, Occurrence::Odd | Occurrence::Even));
+    let mut done: Vec<(bool, &str)> = vec![];
     for e in &doc.els {
         if let El::Code(Code::HeadFoot { which, occ, els }) = e {
             // RTF has no place for a watermark
@@ -854,15 +902,24 @@ pub fn to_rtf(doc: &Document) -> String {
                 continue;
             }
             let kind = if *which < 2 { "header" } else { "footer" };
-            let side = match occ {
-                Occurrence::Odd => "r",
-                Occurrence::Even => "l",
-                _ => "",
+            let sides: &[&str] = match occ {
+                Occurrence::Odd => &["r"],
+                Occurrence::Even => &["l"],
+                _ if facing => &["r", "l"],
+                _ => &[""],
             };
+            let own = heads(&|w, o| o == Occurrence::Even && (w < 2) == (*which < 2));
+            let sides: Vec<&str> = sides.iter().copied().filter(|s| !done.contains(&(*which < 2, *s)) && !(*occ == Occurrence::Every && *s == "l" && own)).collect();
+            if sides.is_empty() {
+                continue;
+            }
+            done.extend(sides.iter().map(|s| (*which < 2, *s)));
             let saved = std::mem::take(&mut w.out);
             w.els(els, false);
             let body = std::mem::replace(&mut w.out, saved);
-            hf.push_str(&format!("{{\\{kind}{side}\\pard\\plain {body}\\par}}\n"));
+            for side in sides {
+                hf.push_str(&format!("{{\\{kind}{side}\\pard\\plain {body}\\par}}\n"));
+            }
         }
     }
     for e in &doc.initial_codes {
@@ -935,13 +992,14 @@ pub fn to_rtf(doc: &Document) -> String {
         }
     }
     s.push_str(&format!(
-        "\\paperw{}\\paperh{}\\margl{}\\margr{}\\margt{}\\margb{}\\facingp{notes}\n",
+        "\\paperw{}\\paperh{}\\margl{}\\margr{}\\margt{}\\margb{}{}{notes}\n",
         tw(i.page_width),
         tw(i.page_height),
         tw(i.left),
         tw(i.right),
         tw(i.top),
-        tw(i.bottom)
+        tw(i.bottom),
+        if facing { "\\facingp" } else { "" }
     ));
     s.push_str(&page_border_rtf(doc));
     s.push_str(&hf);
@@ -1227,7 +1285,7 @@ impl<'a> Html<'a> {
                         leading = false;
                     }
                     El::Code(c) => match c {
-                        Code::Tab => {
+                        Code::Tab | Code::Fmt(crate::fmt::Fmt::HardTab(_) | crate::fmt::Fmt::DecTab) => {
                             emit = "\t".into();
                             leading = false;
                         }
@@ -1244,7 +1302,7 @@ impl<'a> Html<'a> {
                         Code::LinkEnd => next.link = None,
                         Code::Just(x) => *just = *x,
                         Code::Bookmark(b) => emit = format!("<a id=\"{}\"></a>", html_esc(b)),
-                        Code::Comment(s) => emit = format!("<!-- {} -->", s.replace("--", "- -")),
+                        Code::Comment(s) => emit = format!("<!-- {} -->", crate::comments::plain(s).replace("--", "- -")),
                         Code::Note { kind, els: nels } => {
                             let mut nst = Inline { attrs: AttrSet::default(), font: self.base.clone(), rev: None, link: None };
                             let mut nj = Justify::Left;

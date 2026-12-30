@@ -62,7 +62,7 @@ Definition: Figure
 4. Set what you need (see below). Usually: **1**, type the picture's file name, **Enter**.
 5. Press **F7** (Exit). The box is inserted as a code. Reveal Codes shows it with its number and file name, for example **[Fig Box:1;PHOTO.JPG;]**.
 
-On the editing screen, the box is shown as an outline with its type and number (for example `FIG 1`). **View Document** (**Shift-F7**, **6**; *6.2 interface: **Shift-F7**, **7** Print Preview*) and printing show the real picture. So do Page Mode and Graphics Mode, see [Screen Views and Bars](Screen-Views-and-Bars).
+On the editing screen, the box is shown as an outline of the room it takes from the text, with its type and number in the upper line (for example `FIG 1`), as in 5.1 and 6.2. What is in the box is not shown there. A box anchored to a character is a single block (`█`), and a box with Wrap Text Around Box set to No is not shown on the editing screen at all: look for its code in Reveal Codes. **View Document** (**Shift-F7**, **6**; *6.2 interface: **Shift-F7**, **7** Print Preview*) and printing show the real picture. So do Page Mode and Graphics Mode, see [Screen Views and Bars](Screen-Views-and-Bars).
 
 ### The Definition options
 
@@ -71,13 +71,15 @@ On the editing screen, the box is shown as an outline with its type and number (
 | **1 Filename** | The file to put in the box. A picture file (PNG, JPEG, BMP, GIF, WPG, or one of the [older formats](#older-picture-formats)) becomes the box contents; it is stored inside the document, so the document stays complete when you send it. For an Equation box, a text file with the equation; for other boxes, a document file becomes the box text. **F5** at the prompt shows the [built-in pictures](#built-in-pictures). |
 | **2 Contents** | 1 None, 2 Graphic, 3 Text, 4 Equation. |
 | **3 Caption** | Opens an editing screen for the caption. The box number is already there as a **[Box Num]** code; type your text after it and press **F7**. |
-| **4 Anchor Type** | **1 Paragraph**: the box moves with its paragraph. **2 Page**: the box stays at a fixed place on the page. **3 Character**: the box is treated like a (large) character in the line. |
-| **5 Vertical Position** | Paragraph anchor: the distance from the top of the paragraph. Page anchor: Full Page, Top, Center, Bottom or Set Position. Character anchor: Top, Center, Bottom or Baseline of the line. |
-| **6 Horizontal Position** | Left, Right, Center or Full (the width between the margins). Page anchor: first Margins, Columns or Set Position, then (for Margins) Left, Right, Center or Full. |
-| **7 Size** | 1 Set Width/Auto Height, 2 Set Height/Auto Width, 3 Set Both, 4 Auto Both. Then type the width and/or height. |
+| **4 Anchor Type** | **1 Paragraph**: the box moves with its paragraph. **2 Page**: the box stays at a fixed place on the page; first type the number of pages to skip (0: this page). A box of 5.1 whose place the text has passed already goes to the next page. **3 Character**: the box is treated like a (large) character in the line. |
+| **5 Vertical Position** | Paragraph anchor: the distance from the top of the paragraph. For a box from a 5.1 file or made in the 5.1 interface it goes to the space outside the border, as in 5.1, and the lines above the box keep their full width; for other boxes it goes to the border itself, as in 6.2. A box of 5.1 that does not fit on the page with its distance stands as low as it can. Page anchor: Full Page, Top, Center, Bottom or Set Position. Character anchor: Top, Center, Bottom or Baseline of the line. |
+| **6 Horizontal Position** | Left, Right, Center or Full (the width between the margins; in text columns, the width of the column). Page anchor: first Margins, Columns or Set Position, then (for Margins and Columns) Left, Right, Center or Full. Columns asks which: `2`, or `1-2` for the first and the last. In text columns a box of 5.1 stands in the column its code is in, unless you name others. |
+| **7 Size** | 1 Set Width/Auto Height, 2 Set Height/Auto Width, 3 Set Both, 4 Auto Both. Then type the width and/or height. An automatic height is that of the contents with the inside spacing and the lines of the border. With Auto Both a text box is as wide as its text, at most 3.25". |
 | **8 Wrap Text Around Box** | Yes: text flows around the box. No: text runs over or under it. |
 | **9 Edit** | For a picture: opens the [image editor](#the-image-editor). For text: opens an editing screen for the box text. For an equation: opens the [Equation Editor](#the-equation-editor). Press F7 when done. |
 | **A**, **L**, **B**, **N**, **P**, **Y** (extras) | Attach To and position, text flow, border and fill of this box, caption options, content options, box style: see [More settings of one box](#more-settings-of-one-box) and [Box styles](#box-styles). **U** takes a border of the box's own away again. |
+
+**Two boxes in the way of each other.** In 5.1, and here for boxes from a 5.1 file or made in the 5.1 interface, the second box stands beside the first one, and is made narrower when the rest of the line is too short for it. A box is never wider than the margins without the space outside its border.
 
 ## The box editor of the 6.2 interface
 
@@ -279,8 +281,8 @@ Choose on which side of the box the text runs.
 
 | Choice | The text of the document |
 |---|---|
-| **On Larger Side** | goes beside the box where there is more room. This is what 5.1 does when Wrap Text Around Box is Yes |
-| **On Left Side** | goes only to the left of the box |
+| **On Larger Side** | goes beside the box where there is more room |
+| **On Left Side** | goes to the left of the box, or to its right where the left has no room for two letters. This is what 5.1 does when Wrap Text Around Box is Yes; boxes made in the 5.1 interface and boxes from 5.1 files have it |
 | **On Right Side** | goes only to the right of the box |
 | **On Both Sides** | goes on both sides: each line runs up to the box and goes on behind it |
 | **On Neither Side** | skips the height of the box and goes on below it |
@@ -315,7 +317,7 @@ Fix a box to its paragraph, to a page, to a character in the line, or to one fix
 
 A box at a **Fixed Page Position** is measured from the top and left edges of the paper, not from the margins. It stays on its page at that place whatever happens to the text: when you type more text before it, the text moves on and the box does not. The page is the one the cursor is on when you choose Fixed Page Position; you can type another page number in **7**.
 
-**Limits:** **6** Columns is kept but the box is still placed between the margins.
+**Limits:** **6** Columns is kept, but only a box of 5.1 goes by it; other boxes are placed between the margins.
 
 ### Border and fill of one box
 
@@ -419,8 +421,8 @@ Pictures and boxes are saved in the .docx file and appear in Word and LibreOffic
 | Format | What is kept |
 |---|---|
 | `.docx` | Everything, exactly. Word itself shows: the side the text flows on, contour (as a tight wrap with the outline of the picture), a box at a fixed place (measured from the page), brightness and contrast, the border, fill, shadow and round corners of a box, a button (as a bevelled shape). The rest (styles by name, caption options, content options, offsets) is for this program only. Pictures and text boxes made in Word come in with their text flow, fixed place, brightness, contrast, shadow and round corners |
-| WordPerfect 6 (`.wpd`) | Read and written: the side the text flows on, contour, Fixed Page Position, the Button, Watermark Image and Inline Equation styles, content options, caption options. Not kept: the document's own box styles, a border of a single box, brightness and contrast, the counter, offsets from a named position. The program says what was left out when you save |
-| WordPerfect 5.1 | None of it: 5.1 has no such settings. The box is saved as a 5.1 box of its kind, and the program says what was left out |
+| WordPerfect 6 (`.wpd`) | Read and written: the side the text flows on, contour, Fixed Page Position, the Button, Watermark Image and Inline Equation styles, content options, caption options. Not kept: the document's own box styles, a border of a single box, brightness and contrast, the counter, offsets from a named position, the exact place and size of a box made in the 5.1 interface or read from a 5.1 file, where the rules of 5.1 differ. The program says what was left out when you save |
+| WordPerfect 5.1 | Text on the left of the box, for this program only. None of the rest: 5.1 has no such settings. The box is saved as a 5.1 box of its kind, and the program says what was left out |
 | RTF, OpenDocument | Graphics boxes are not written to these formats at all |
 
 ## New number

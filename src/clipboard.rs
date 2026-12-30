@@ -390,7 +390,7 @@ fn get_els_from() -> Result<Option<(Vec<El>, Origin)>, String> {
             let mut els = d.els;
             // keep only text-level codes: page setup from another program
             // should not change this document
-            els.retain(|e| !matches!(e, El::Code(Code::HeadFoot { .. })));
+            els.retain(|e| !matches!(e, El::Code(Code::HeadFoot { .. } | Code::LineSpacing(_))));
             if !els.is_empty() {
                 return Ok(Some((els, Origin { key: 0, lines })));
             }
@@ -417,6 +417,7 @@ pub fn handle(wp: &mut Wp, code: u16) -> bool {
                         wp.ed().delete_block();
                     }
                     if wp.ed_ref().doc.track {
+                        let els = crate::editor::attrs_fitted(&wp.ed_ref().doc, &els, wp.ed_ref().cursor);
                         for e in els {
                             crate::track::insert_tracked(wp.ed(), e);
                         }

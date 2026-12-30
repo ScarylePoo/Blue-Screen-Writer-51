@@ -772,6 +772,13 @@ fn block_on(wp: &mut Wp, a: &Args) -> R {
             e.block_anchor = Some(start);
             e.cursor = end;
         }
+        // the page of the cursor, or the whole text (in a note without its
+        // number), the cursor behind it (as the real 6.2)
+        16 | 128 => {
+            let (start, end) = if mode == 16 { crate::ui::page_bounds(e) } else { (e.doc.els.first().is_some_and(crate::notes::is_num) as usize, e.doc.els.len()) };
+            e.block_anchor = Some(start);
+            e.cursor = end;
+        }
         // a word or sentence: the real 6.2 starts no block by these
         2 | 4 => {}
         // (otherwise the mode only says how the block grows: the command itself blocks nothing)
@@ -1073,10 +1080,13 @@ pub const CMDS: &[(&str, H)] = &[
         if text_hidden(wp) {
             return ok();
         }
-        // behind every attribute that is on at the cursor
+        // behind every attribute that is on at the cursor, the innermost
+        // first: the off-codes keep their order (real 6.2, case S3)
         let on: Vec<Attr> = {
             let e = wp.ed_ref();
-            e.doc.attrs_at(e.cursor).iter().collect()
+            let mut on: Vec<Attr> = e.doc.attrs_at(e.cursor).iter().collect();
+            on.sort_by_key(|a| e.doc.els[e.cursor..].iter().position(|x| matches!(x, El::Code(Code::AttrOff(b)) if b == a)).unwrap_or(usize::MAX));
+            on
         };
         for at in on {
             set_attr(wp, at, Some(false));
@@ -1126,7 +1136,9 @@ pub const CMDS: &[(&str, H)] = &[
     }),
     ("SubstructureCancel", |wp, _| {
         if wp.screens.last().is_some_and(|s| s.kind() == ScreenKind::SubEdit) {
-            wp.input(Input::Func(Func::Exit));
+            // (nothing is made and nothing changed: measured on the real 6.2
+            // with a comment, a footnote, an endnote and a header)
+            crate::comments::cancel_sub(wp);
         }
         ok()
     }),

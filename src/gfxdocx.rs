@@ -147,7 +147,7 @@ fn pos_of(b: &GBox, o: &BoxOpts) -> Pos {
         (Anchor::Page, VPos::Center) => "<wp:positionV relativeFrom=\"margin\"><wp:align>center</wp:align></wp:positionV>".into(),
         (Anchor::Page, VPos::Bottom) => "<wp:positionV relativeFrom=\"margin\"><wp:align>bottom</wp:align></wp:positionV>".into(),
         (Anchor::Page, VPos::Set(y)) => format!("<wp:positionV relativeFrom=\"page\"><wp:posOffset>{}</wp:posOffset></wp:positionV>", emu(y)),
-        (_, VPos::Set(y)) => format!("<wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>{}</wp:posOffset></wp:positionV>", emu(y)),
+        (_, VPos::Set(y)) => format!("<wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>{}</wp:posOffset></wp:positionV>", emu(y + b.room_above(o))),
         _ => "<wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV>".into(),
     };
     use crate::gbox::Flow;
@@ -162,6 +162,7 @@ fn pos_of(b: &GBox, o: &BoxOpts) -> Pos {
         Flow::Neither => "<wp:wrapTopAndBottom/>".into(),
         _ if b.x.contour && b.contents == Contents::Image => format!("<wp:wrapTight wrapText=\"{side}\">{}</wp:wrapTight>", wrap_polygon(b)),
         Flow::Larger if b.hpos == HPos::Full || b.hpos == HPos::Center => "<wp:wrapTopAndBottom/>".into(),
+        Flow::Left if b.x.out && b.hpos == HPos::Full => "<wp:wrapTopAndBottom/>".into(),
         _ => format!("<wp:wrapSquare wrapText=\"{side}\"/>"),
     };
     Pos { h, v, wrap, dist: [emu(o.outside[2]), emu(o.outside[3]), emu(o.outside[0]), emu(o.outside[1])] }
@@ -467,7 +468,7 @@ fn element_end(xml: &str, s: usize, tag: &str) -> Option<usize> {
 }
 
 fn wpu(emu_s: &str) -> i32 {
-    (emu_s.trim().parse::<i64>().unwrap_or(0) / EMU) as i32
+    (emu_s.trim().parse::<i64>().unwrap_or(0) / EMU).clamp(-72_000, 72_000) as i32
 }
 
 struct ReadCtx<'a> {
@@ -637,7 +638,7 @@ fn drawing_to_code(x: &str, cx: &ReadCtx) -> Option<Code> {
 /// Replace drawings (and their VML fallbacks) by `<w:wp51box w:s="…"/>`
 /// placeholders carrying the box code in stream form.
 pub fn convert_drawings(xml: &str, rels: &str, media: &HashMap<String, Vec<u8>>, styles: Option<&str>) -> String {
-    let margin_left = first_tag(xml, "w:pgMar").and_then(|t| attr(t, "w:left")).and_then(|v| v.parse::<i32>().ok()).map(|t| t * 1200 / 1440).unwrap_or(1200);
+    let margin_left = first_tag(xml, "w:pgMar").and_then(|t| attr(t, "w:left")).and_then(|v| v.parse::<i32>().ok()).filter(|t| t.abs() <= 31680).map(|t| t * 1200 / 1440).unwrap_or(1200);
     let cx = ReadCtx { rels, media, styles, margin_left };
     convert(xml, &cx)
 }

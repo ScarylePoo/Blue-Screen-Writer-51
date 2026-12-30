@@ -199,6 +199,9 @@ pub struct Form {
     /// With any the box has the buttons `Directory Tree... F8` and
     /// `QuickList... F6`, as 6.2's boxes under Location of Files.
     pub dirs: Vec<(char, usize)>,
+    /// The other values that are names of files or directories (item, line
+    /// of it): in these and in `dirs` Shift-Ins and Ctrl-V paste.
+    pub files: Vec<(char, usize)>,
     /// These two buttons were drawn (a narrow screen has no room for
     /// them): only then they are places of the focus.
     dirs_drawn: std::cell::Cell<bool>,
@@ -208,7 +211,7 @@ impl Form {
     pub fn new(title: &str, items: Vec<Item>) -> Box<Form> {
         // Setup, Display: the 5.1 menus without the choices from 6.x
         let items: Vec<Item> = items.into_iter().filter(|it| !crate::dlg::hidden(title, it.key)).collect();
-        Box::new(Form { title: title.into(), items, editing: None, caret: None, choice: None, footer: "Selection: 0".into(), value_col: 44, headings: false, focus: usize::MAX, choice_focus: 0, cancel: None, inline: Vec::new(), open: None, inline_edit: None, spin: Vec::new(), inline_typed: false, checks: Vec::new(), buttons: Vec::new(), cancelled: false, value_col62: None, strays_kept: false, dirs: Vec::new(), dirs_drawn: std::cell::Cell::new(true) })
+        Box::new(Form { title: title.into(), items, editing: None, caret: None, choice: None, footer: "Selection: 0".into(), value_col: 44, headings: false, focus: usize::MAX, choice_focus: 0, cancel: None, inline: Vec::new(), open: None, inline_edit: None, spin: Vec::new(), inline_typed: false, checks: Vec::new(), buttons: Vec::new(), cancelled: false, value_col62: None, strays_kept: false, dirs: Vec::new(), files: Vec::new(), dirs_drawn: std::cell::Cell::new(true) })
     }
 }
 
@@ -270,6 +273,14 @@ impl Form {
     /// A value is being typed or a choice is open (Enter belongs to it).
     pub fn busy(&self) -> bool {
         self.editing.is_some() || self.choice.is_some() || self.inline_edit.is_some()
+    }
+
+    /// The value being typed is the name of a file or directory.
+    fn types_file(&self) -> bool {
+        self.editing.as_ref().is_some_and(|(k, s, ..)| {
+            let at = (self.items[*k].key, *s);
+            self.dirs.contains(&at) || self.files.contains(&at)
+        })
     }
 
     /// The directory F8 and F6 are for: the one being typed, else that of
@@ -1273,6 +1284,9 @@ impl Screen for Form {
         crate::dlg::on()
     }
 
+    fn pastes(&self) -> bool {
+        self.types_file()
+    }
     fn takes_file(&self) -> bool {
         crate::dlg::on() && !self.dirs.is_empty()
     }
@@ -1470,6 +1484,7 @@ impl Screen for Form {
             }
             return Outcome::Keep;
         }
+        let file = self.types_file();
         if let Some((it, sub, bufs, fresh)) = &mut self.editing {
             // (the value as it came: a moving key keeps it and edits it in
             // place, as 5.1 and 6.2 do; the first key typed takes its place)
@@ -1494,6 +1509,25 @@ impl Screen for Form {
                             self.caret = Some(k + 1);
                         }
                         None => bufs[*sub].push(*c),
+                    }
+                }
+                // Shift-Ins, Ctrl-V in the name of a file or directory: the
+                // first line of the clipboard, as if typed
+                i if file && crate::screens::is_paste(i) => {
+                    if let Some(s) = crate::fileprompt::paste_name(wp) {
+                        if *fresh {
+                            bufs[*sub].clear();
+                            *fresh = false;
+                            self.caret = None;
+                        }
+                        match self.caret.filter(|&c| c < bufs[*sub].chars().count()) {
+                            Some(k) => {
+                                let b = char_byte(&bufs[*sub], k);
+                                bufs[*sub].insert_str(b, &s);
+                                self.caret = Some(k + s.chars().count());
+                            }
+                            None => bufs[*sub].push_str(&s),
+                        }
                     }
                 }
                 Input::Func(Func::Backspace) => {
@@ -1996,7 +2030,14 @@ pub const DAYS_DE: [&str; 7] = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Do
 /// with a space) and shortens a month or weekday to three letters;
 /// elsewhere (in front of 0, another character or at the end) it is text.
 pub fn format_date(fmt: &str, german: bool) -> String {
-    format_date_of(fmt, german, crate::sys::now_local())
+    // `%s`: the seconds, of 6.2 (5.1 has no character for them)
+    let fmt = crate::datefmt51::with_seconds(fmt, "\u{1}");
+    let s = format_date_of(&fmt, german, crate::sys::now_local());
+    if !s.contains('\u{1}') {
+        return s;
+    }
+    let sec = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() % 60);
+    s.replace('\u{1}', &format!("{sec:02}"))
 }
 
 /// The same for a given (year, month, day, hour, minute, weekday 0=Sunday).
@@ -2261,13 +2302,7 @@ pub fn screen_menu(wp: &mut Wp) {
             // 6.2: the box Window (Minimize, Frame, Move, Size...); 5.1: the split screen
             0 if crate::dlg::on() => return Some(crate::frames::window_box()),
             0 => {
-                let cur = wp.doc_rows();
-                return Some(Prompt::new("Number of lines in this window:", &cur.to_string(), |wp, s| {
-                    if let Some(n) = s.and_then(|s| s.trim().parse::<usize>().ok()) {
-                        wp.set_window(n);
-                    }
-                    None
-                }) as Box<dyn Screen>);
+                return Some(Prompt::for_window(wp) as Box<dyn Screen>);
             }
             1 => return Some(Box::new(crate::linedraw::LineDraw::new()) as Box<dyn Screen>),
             _ => wp.ed().relayout(),
@@ -2310,11 +2345,9 @@ impl Screen for ScreenBox {
 // ============================================================ Text In/Out
 
 /// The Block becomes a comment (Ctrl-F5 with Block on, Yes).
-fn block_to_comment(wp: &mut Wp) {
+pub(crate) fn block_to_comment(wp: &mut Wp) {
     if let Some(els) = wp.ed_ref().block_els() {
-        let mut d = Document::new();
-        d.els = els;
-        let text = d.plain_text(0, d.len());
+        let text = crate::comments::rich_text(&els);
         wp.ed().delete_block();
         wp.ed().insert_code(Code::Comment(text));
         wp.after_edit();

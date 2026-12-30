@@ -225,7 +225,7 @@ fn edit_codes_of_b(wp: &mut Wp, boxes: bool) {
     f(wp, F::Style);
     f(wp, F::Down);
     keys(wp, if boxes { "34" } else { "44" });
-    assert!(wp.in_sub_editor() && screen(wp).contains("Style: Press Exit"), "{boxes}: {}", screen(wp));
+    assert!(wp.in_sub_editor() && screen(wp).contains("Style:  Press "), "{boxes}: {}", screen(wp));
 }
 
 /// The codes of a style go back into that style on Exit, found by its

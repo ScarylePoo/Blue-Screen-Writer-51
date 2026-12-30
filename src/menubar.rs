@@ -434,6 +434,7 @@ const FONT: &[Mi] = &[
     it("C~haracters", "Ctrl-V", &[f(F::Compose)]),
     call("Hidden ~Text...", "", crate::extras::hidden_text),
     Mi { label: "~Drop Cap...", key: "", act: Act::Call(crate::extras::drop_cap), when: When::NoBlock },
+    call("Nu~mber Form", "", crate::extras::number_form),
 ];
 
 // -------------------------------------------------------------- Graphics
@@ -947,6 +948,9 @@ const FONT62: &[Mi] = &[
     it("C~haracters...", "Ctrl+V", &[f(F::Compose)]),
     call("Hidden ~Text...", "", crate::extras::hidden_text),
     Mi { label: "Dro~p Cap...", key: "", act: Act::Call(crate::extras::drop_cap), when: When::NoBlock },
+    // (an addition of this program, behind what 6.2 has)
+    SEP,
+    call("Nu~mber Form...", "", crate::extras::number_form),
 ];
 // The Graphics box of 6.x: Graphics Boxes (Create, Edit, Numbering, Styles
 // as 6.2 has them, gboxdlg.rs; the box options of each kind after them),
@@ -1046,7 +1050,7 @@ fn bar() -> &'static [(&'static str, &'static [Mi])] {
 
 /// The entries of the 5.1 bar that come from 6.x (Help keeps How Do I
 /// and Coaches: help does no harm).
-const EXTRAS_51: [&str; 20] = [
+const EXTRAS_51: [&str; 21] = [
     "~Button Bar",
     "Window ~Frame",
     "~New",
@@ -1063,6 +1067,7 @@ const EXTRAS_51: [&str; 20] = [
     "Outline Ba~r",
     "Hidden ~Text...",
     "~Drop Cap...",
+    "Nu~mber Form",
     "B~orders",
     "T~utorial",
     "~Macros",
@@ -1928,6 +1933,12 @@ impl Screen for MenuBar {
                 wp.hit(row, x + 1, x + w + 1, HitAction::Select(lvl * LEVEL_HIT + k));
             }
         }
+        g.cursor = None;
+        if !crate::dlg::on() && wp.prompt_row() + 1 < wp.rows {
+            // (the line of Reveal Codes keeps the bottom of the screen, the
+            // boxes may cover the status line: as measured on 5.1)
+            return;
+        }
         let row = g.rows - 1;
         g.fill_row(row, 0, g.cols, ' ', st);
         let help = if self.path.is_empty() {
@@ -1936,7 +1947,6 @@ impl Screen for MenuBar {
             "Arrows move; Enter or the highlighted letter chooses; Cancel goes back."
         };
         g.text(0, row, help, st);
-        g.cursor = None;
     }
 }
 

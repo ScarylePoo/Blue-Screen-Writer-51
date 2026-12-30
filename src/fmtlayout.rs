@@ -28,6 +28,18 @@ pub fn paper_size(init: &InitialFormat, paper: &Option<Paper>) -> (i32, i32) {
     }
 }
 
+/// `keep_with_prev` where the caller knows where the codes of `doc` stand
+/// (`layout::code_index`): a document without widow/orphan protection,
+/// block protection, a conditional end of page or a drop cap keeps no row
+/// with the one before it, and its text need not be read to say so.
+pub fn keep_with_prev_ix(doc: &Document, l: &Layout, ix: &[usize]) -> Vec<bool> {
+    let keeps = |e: &El| matches!(e, El::Code(Code::WidowOrphan(true) | Code::Fmt(Fmt::BlockPro(true) | Fmt::CndlEop(_) | Fmt::DropCap { .. })));
+    if doc.initial_codes.iter().any(keeps) || ix.iter().any(|&k| doc.els.get(k).is_some_and(keeps)) {
+        return keep_with_prev(doc, l);
+    }
+    vec![false; l.vrows.len()]
+}
+
 /// For every visual row: must it stay on the same page as the row before?
 pub fn keep_with_prev(doc: &Document, l: &Layout) -> Vec<bool> {
     let nv = l.vrows.len();
@@ -205,7 +217,9 @@ mod tests {
 
     #[test]
     fn soft_hyphen_shows_at_line_end() {
-        let mut d = Document::from_text(&("x".repeat(50) + " Übersetzungsbüro"));
+        // (the word ends three characters past the right margin: two would
+        // be within the hyphenation zone, where 5.1 keeps it whole)
+        let mut d = Document::from_text(&("x".repeat(51) + " Übersetzungsbüro"));
         let k = d.els.iter().rposition(|e| *e == El::Ch('b')).unwrap();
         d.els.insert(k, El::Code(Code::SoftHyphen));
         let l = layout(&d, &MonoMetrics);

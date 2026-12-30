@@ -159,17 +159,38 @@ pub fn detect(p: &Path, bytes: &[u8]) -> Kind {
 
 /// Is the file a password-protected Office or WordPerfect 5.1 document?
 pub fn is_encrypted(p: &Path) -> bool {
-    std::fs::read(p).is_ok_and(|b| crate::agile::is_encrypted_package(&b) || crate::wp5::is_protected(&b))
+    std::fs::read(p).is_ok_and(|b| guarded(|| Ok(crate::agile::is_encrypted_package(&b) || crate::wp5::is_protected(&b))).unwrap_or(false))
+}
+
+/// Reads with `f`; a reader that breaks down on a damaged file is an error
+/// like any other, not the end of the program and of the documents open in
+/// it.  (Nothing half read stays: a reader makes a document of its own, and
+/// what the readers share is a count of names and what `docx` notes anew
+/// for every file.)
+pub(crate) fn guarded<T>(f: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "the file is damaged")))
+}
+
+/// The message for a file that `load` did not open.
+pub fn open_error(p: &Path, e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::InvalidData => format!("ERROR: File cannot be read — {} ({e})", p.display()),
+        _ => format!("ERROR: File not found — {} ({e})", p.display()),
+    }
 }
 
 /// Open an encrypted .docx; the password is kept so it is saved encrypted again.
 pub fn load_with_password(p: &Path, password: &str) -> std::io::Result<Document> {
     let bytes = std::fs::read(p)?;
+    guarded(|| decrypted(p, &bytes, password))
+}
+
+fn decrypted(p: &Path, bytes: &[u8], password: &str) -> std::io::Result<Document> {
     // a WordPerfect 5.1 document with a password
-    if crate::wp5::is_protected(&bytes) {
-        return crate::wp5::read_protected(&bytes, password).map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e));
+    if crate::wp5::is_protected(bytes) {
+        return crate::wp5::read_protected(bytes, password).map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, e));
     }
-    let plain = crate::agile::decrypt(&bytes, password).map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, if e.contains("wrong") { "Incorrect password".to_string() } else { e }))?;
+    let plain = crate::agile::decrypt(bytes, password).map_err(|e| std::io::Error::new(std::io::ErrorKind::PermissionDenied, if e.contains("wrong") { "Incorrect password".to_string() } else { e }))?;
     let mut d = load_bytes(p, &plain, 0)?;
     d.password = Some(password.to_string());
     Ok(d)
@@ -178,7 +199,7 @@ pub fn load_with_password(p: &Path, password: &str) -> std::io::Result<Document>
 /// Read a document in any supported format.
 pub fn load(p: &Path) -> std::io::Result<Document> {
     let bytes = std::fs::read(p)?;
-    if crate::agile::is_encrypted_package(&bytes) {
+    if guarded(|| Ok(crate::agile::is_encrypted_package(&bytes)))? {
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "password protected"));
     }
     load_bytes(p, &bytes, 0)
@@ -190,6 +211,14 @@ pub fn load(p: &Path) -> std::io::Result<Document> {
 /// format, or its reader fails on it, it is shown as text (for binary files:
 /// the readable text found in them).
 pub fn load_bytes(p: &Path, bytes: &[u8], depth: u32) -> std::io::Result<Document> {
+    guarded(|| {
+        #[cfg(test)]
+        assert!(!bytes.starts_with(b"BSW: a reader that panics"), "asked for by the test");
+        load_any(p, bytes, depth)
+    })
+}
+
+fn load_any(p: &Path, bytes: &[u8], depth: u32) -> std::io::Result<Document> {
     match load_known(p, bytes, depth) {
         Ok(mut d) => {
             // (text among the codes that start a table: before the table)
@@ -343,7 +372,7 @@ pub fn rescue_text(bytes: &[u8]) -> Document {
 /// Write atomically: to a temporary file next to the target, then rename.
 /// Works the same on local disks, mapped drives and UNC paths.
 /// Setup: Original Document Backup (.BK!).
-pub static ORIGINAL_BACKUP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub static ORIGINAL_BACKUP: crate::doc::Switch = crate::doc::Switch::new(true);
 
 /// Is there a file `p` with the read-only attribute?
 pub fn read_only(p: &Path) -> bool {
@@ -473,12 +502,12 @@ pub fn wp_version(p: &Path) -> Option<u8> {
 /// The formats Setup offers as the default save format: name, extension.
 pub const SAVE_FORMATS: [(&str, &str); 7] = [("Word (.docx)", "docx"), ("WordPerfect 5.1 (.wp5)", "wp5"), ("WordPerfect 6 (.wpd)", "wpd"), ("OpenDocument (.odt)", "odt"), ("RTF (.rtf)", "rtf"), ("Text (.txt)", "txt"), ("Markdown (.md)", "md")];
 
-static DEFAULT_FORMAT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static DEFAULT_FORMAT: crate::doc::Setting = crate::doc::Setting::new(0);
 
 /// Setup, Environment, Default Save Format (anything unknown = docx).
 pub fn set_default_ext(ext: &str) {
     let k = SAVE_FORMATS.iter().position(|f| f.1 == ext).unwrap_or(0);
-    DEFAULT_FORMAT.store(k, std::sync::atomic::Ordering::Relaxed);
+    DEFAULT_FORMAT.set(k);
 }
 
 /// The extension of the default save format.
@@ -487,7 +516,7 @@ pub fn default_ext() -> &'static str {
     if cfg!(test) {
         return "docx";
     }
-    SAVE_FORMATS[DEFAULT_FORMAT.load(std::sync::atomic::Ordering::Relaxed).min(SAVE_FORMATS.len() - 1)].1
+    SAVE_FORMATS[DEFAULT_FORMAT.get().min(SAVE_FORMATS.len() - 1)].1
 }
 
 /// Names typed without extension get the default format's (".docx", the

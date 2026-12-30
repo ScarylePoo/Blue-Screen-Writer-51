@@ -36,7 +36,7 @@ Setup
 
 | Item | Choices | Standard |
 |---|---|---|
-| **1 Colors/Fonts/Attributes** | 1 Standard colours (white on blue, each attribute in its own colour, Doc 2 white on cyan); 2 Classic blue (the factory colours of WordPerfect 5.1); 3 Black & White (the whole screen in black and white, menus, boxes and bars too; the letters that choose are bold, the chosen item reverse, the buttons of the 6.2 boxes in parentheses); 4 Custom… (your own colours, see below); 5 Color Schemes… (named colour sets, see below; *from WordPerfect 6*) | Standard colours |
+| **1 Colors/Fonts/Attributes** | 1 Standard colours (white on blue, each attribute in its own colour, Doc 2 white on cyan); 2 Classic blue (the factory colours of WordPerfect 5.1 and 6.2: light gray on blue, bold white, and each other attribute, size and position in its own pair of colours); 3 Black & White (the whole screen in black and white, menus, boxes and bars too; the letters that choose are bold, the chosen item reverse, the buttons of the 6.2 boxes in parentheses); 4 Custom… (your own colours, see below); 5 Color Schemes… (named colour sets, see below; *from WordPerfect 6*) | Standard colours |
 | **2 Screen Font Attributes** | 1 Real bold/italic/underline (letters are drawn bold, slanted, underlined, on top of the colours); 2 Colours only (as on a DOS screen); 3 Screen Font… (the font of the text screen, see [Screen font](#screen-font-shift-f1-2-2-3) below; *not in 5.1 or 6.2*) | Real bold/italic/underline |
 | **3 Text Screen Type** | 1 80x25; 2 80x43; 3 80x50 (number of lines). The menu shows it as, for example, `80x25 16 Color`. | 80x25 |
 | **4 Menu Options** | See below | |
@@ -111,7 +111,7 @@ The colours are kept in `settings.txt` in the settings folder (**Shift-F1**, **6
 
 *Not in 5.1 or 6.2.* In the 6.2 interface: **Shift-F1**, **2** Display, **2** Text Mode Screen Type/Colors, **3** Screen Font.
 
-The text screen uses the built-in DejaVu Sans Mono. The list shows the monospaced fonts installed on your system (Consolas, Courier New, Menlo …), with a `*` at the one in use.
+The text screen uses the built-in DejaVu Sans Mono. (Japanese and Korean fonts such as MS Gothic draw the sign of the yen or the won in the place of the backslash; the backslash then comes from the built-in font, so that `C:\` stays `C:\`.) The list shows the monospaced fonts installed on your system (Consolas, Courier New, Menlo …), with a `*` at the one in use.
 
 | Key | What it does |
 |---|---|
@@ -182,11 +182,13 @@ In the 6.2 interface the menu bar stays on the top row unless **Shift-F1**, **2*
 | **F Default Save Format** | The format of a document saved without an extension: 1 Word (.docx), 2 WordPerfect 5.1 (.wp5), 3 WordPerfect 6 (.wpd), 4 OpenDocument (.odt), 5 RTF, 6 Text, 7 Markdown. See [Files and Formats](Files-and-Formats). Standard: Word. |
 | **G Language** | *From WordPerfect 6.* The language of text that has no Language code: the Speller, the Thesaurus and hyphenation use it. It is the same choice as the language in the Speller. A Language code in a document (Shift-F8, 4, 4) still wins. A new installation starts with the language of your system if its dictionary is installed (German on a German system), else with US English. |
 | **L Leave Block On After Formatting** | *From WordPerfect 6.* No (as in 5.1): Block goes off after you format the blocked text. Yes (as in WordPerfect 6.2): Block stays on, so you can give the same text a second attribute, for example Bold and then Small Caps. The next cursor movement turns Block off. |
+| **N Check for a New Version at Start** | Yes / No: the answer you gave at the first start; No until you say Yes. See [Checking for a new version](#checking-for-a-new-version) below. *Not in 5.1 or 6.2.* Kept as `check_version`. |
 | **O Formula Order in Tables** | *From WordPerfect 6.* 1 Left to right (5.1): 1+2*2 = 6; 2 Multiplication first (6.x): 1+2*2 = 5. The same setting as row **F** of [Work Like](#o-work-like), where it is explained. |
 | **R Typing Replaces Blocked Text** | *From WordPerfect 6.* No (as in 5.1): a character typed with Block on extends the block to that character. Yes (as in 6.2): what you type replaces the blocked text. The replaced text can be brought back with Undelete or Ctrl-Z. |
+| **S Start Screen** | The seconds the start screen stays (the name of the program, its version and its address): 0 to 30, at first 2; 0 shows none. A click or any key ends it at once, and what you type is not lost (**Enter**, **Space** and **Esc** only end it). With a start macro there is none. See [Starting the program](Installation-and-Starting#starting-the-program). *Not in 5.1 or 6.2 as a setting.* Kept as `start_screen`. |
 | **T Typing Aids** | Smart quotes, spell check as you type, autocorrect. See below. |
 
-The items stand on the screen in this order: 1, 2, T, 7, 8, 3, G, D, L, R, O, F, 9. G, D, L, R and O are extras from WordPerfect 6 and are hidden with them (Display, X).
+The items stand on the screen with the numbers first, then the letters by the alphabet. G, D, L, R and O are extras from WordPerfect 6 and are hidden with them (Display, X).
 
 *6.2 interface:* **Shift-F1**, **3** Environment is the box of 6.2: items 1 to 5 open boxes, 6 and 7 are drop-down lists, and the letters are check boxes. The program's own settings that 6.2 does not have are in **X** Extras of This Program.
 
@@ -199,8 +201,17 @@ The items stand on the screen in this order: 1, 2, T, 7, 8, 3, G, D, L, R, O, F,
 | D Delimited Text Options | **5** | | T Typing Aids | **X**, **1** |
 | 3 Cursor Speed | **6** (a drop-down) | | F Default Save Format | **X**, **2** |
 | 7 Prompt for Hyphenation | **7** (a drop-down) | | O Formula Order in Tables | **X**, **3** |
+| S Start Screen | **X**, **4** | | N Check for a New Version at Start | **X**, **5** |
 
 A drop-down opens in place: the arrow keys or the first letter move, **Enter** chooses, **Esc** closes it. **Tab** and the arrow keys move between the items and the buttons; **Enter** or **Space** works the one marked, a click works too. **A** Allow Undo, **F** Format Document for Default Printer on Open, **W** WP 5.1 Cursor Movement and **O** Allow Duplicate Codes are in the box as in 6.2 but dim: the program always undoes, has no printer to format for, and keeps one way of moving the cursor and of placing codes. **OK** (Enter, F7) keeps what you changed, **Cancel** (Esc) puts every setting of the box back as it was when the box opened.
+
+### Checking for a new version
+
+The first time the program starts, it asks `Show notices of new versions?`. The answer is No unless you choose Yes (**Enter**, **Esc**, **F1** and **F7** are No too), it is kept, and the question does not come again. **Check for a New Version at Start** shows the answer and changes it whenever you like. (If the settings folder cannot be written, the program does not ask, and shows no notices.)
+
+Without a Yes the program never asks the network for anything about versions. With Yes, the program asks once a day at most, when it starts, the public releases page of the project on GitHub which version is the latest (the address is `https://api.github.com/repos/ScarylePoo/Blue-Screen-Writer-51/releases/latest`). Nothing about you, your computer, your documents or the version you use is sent; as with every web page you open, GitHub sees the internet address the question comes from. The program does not wait for the answer, downloads nothing and installs nothing, and says nothing when there is no connection. It uses the `curl` of your system (part of Windows 10 and later, macOS and most Linux systems); without it nothing happens.
+
+When a newer version is out, the status line of an empty document without a name says so at the left: `Version … is available (click here)`. A click opens the releases page in your browser. The line goes as soon as you type, open a menu or open a document. The same is said in Help, in System Information. The day of the last question and the version found are kept in `version_check.txt` in the settings folder.
 
 **T** Auto Code Placement (Yes or No) is the same setting as row **A** of [Work Like](#o-work-like), where it is explained.
 

@@ -175,7 +175,7 @@ fn options_list_the_system_styles_select_copies_one_in_and_delete_resets_it() {
     assert!(wp.ed_ref().doc.els.contains(&El::Code(Code::StyleOn("Heading 2".into()))), "the codes stay");
     // InitialCodes: the document's initial codes
     keys(&mut wp, "63\nnInit\n3");
-    assert!(screen(&wp).contains("Initial Codes: Press Exit when done"), "{}", screen(&wp));
+    assert!(screen(&wp).contains("Initial Codes:  Press "), "{}", screen(&wp));
     crate::dlg::set(false);
     std::fs::remove_dir_all(&d).ok();
 }
@@ -320,7 +320,7 @@ fn the_outline_style_list_selects_creates_and_finds_again() {
     for w in ["═ Outline Style List ═", "Bullets      •Outline", "Headings", "Legal", "Numbers", "Outline", "Paragraph", "1.→Select", "2. Create...", "In use at the cursor: Paragraph"] {
         assert!(s.contains(w), "no {w} in\n{s}");
     }
-    assert!(!s.contains("Legal 2"));
+    assert!(s.contains("Legal 2      •Outline"), "{s}");
     // Legal: the third row
     keys(&mut wp, "~~~~~~");
     wp.input(Input::Func(Func::Down));
@@ -344,7 +344,8 @@ fn the_outline_style_list_selects_creates_and_finds_again() {
     let s = screen(&wp);
     assert!(s.contains("═ Outline Style List ═") && s.contains("Mine          Outline"), "{s}");
     keys(&mut wp, "~~~~~~~~");
-    for _ in 0..3 {
+    // (behind Bullets, Headings, Legal and Legal 2)
+    for _ in 0..4 {
         wp.input(Input::Func(Func::Down));
     }
     keys(&mut wp, "1");

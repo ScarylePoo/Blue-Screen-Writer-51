@@ -235,7 +235,7 @@ fn exit_from_a_header_opened_by_a_double_click() {
     wp.ed().insert_code(Code::HeadFoot { which: 0, occ: Occurrence::Every, els: vec![El::Ch('h')] });
     wp.after_edit();
     wp.edit_code_at(0);
-    assert!(screen(&wp).contains("Header A: Press Exit when done"), "{}", screen(&wp));
+    assert!(screen(&wp).contains("Header A:  Press Exit when done"), "{}", screen(&wp));
     keys(&mut wp, "x");
     f(&mut wp, F::Exit);
     assert!(screen(&wp).contains("Format: Page") && format_page_line(&wp, "3 - Headers").ends_with("HA Every page"), "{}", screen(&wp));

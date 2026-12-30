@@ -2099,6 +2099,20 @@ pub(crate) fn overstrike_do(wp: &mut Wp, k: usize) -> Option<Box<dyn Screen>> {
     crate::ovrstk::menu_do(wp, k)
 }
 
+/// "Expanded to" as typed: a number from 1000 on, or 0, is no limit, as
+/// in 5.1 (measured; the field there takes digits only, here the word
+/// `Unlimited` or its first letters do the same).
+fn expand_limit(s: &str) -> Option<u16> {
+    let t = s.trim().to_lowercase();
+    if !t.is_empty() && "unlimited".starts_with(&t) {
+        return Some(0);
+    }
+    match parse_pct(&t)? {
+        0 | 1000.. => Some(0),
+        x => Some(x.max(100) as u16),
+    }
+}
+
 fn spacing_parse(s: &str, cur: Spacing) -> Spacing {
     let t = s.trim().to_lowercase();
     if t.starts_with('n') {
@@ -2106,8 +2120,71 @@ fn spacing_parse(s: &str, cur: Spacing) -> Spacing {
     } else if t.starts_with('o') {
         Spacing::Optimal
     } else {
-        parse_pct(&t).map(|p| Spacing::Percent(p.clamp(50, 250) as u16)).unwrap_or(cur)
+        // (`80% of Optimal`, as the field shows it)
+        parse_pct(t.split("of").next().unwrap_or(&t)).map(|p| Spacing::Percent(p.clamp(50, 250) as u16)).unwrap_or(cur)
     }
+}
+
+/// The pitch (characters to the inch) of the spaces of the font at the
+/// cursor.
+fn space_pitch(wp: &Wp) -> f64 {
+    let e = wp.ed_ref();
+    let font = e.doc.els[..e.cursor.min(e.doc.els.len())].iter().rev().find_map(|x| if let El::Code(Code::Font(f)) = x { Some(f.clone()) } else { None }).unwrap_or_else(|| e.doc.init.font.clone());
+    1200.0 / (e.metrics().width(&font, font.size_cpt, ' ').max(1) as f64)
+}
+
+/// Word Spacing and Letter Spacing as 5.1 asks for them: a menu line for
+/// the one, then (`word`: what was chosen there) for the other; 3 asks for
+/// the percentage, 4 for a pitch, which is kept as the percentage it
+/// comes to, rounded up (measured in 5.1: 15 pitch in a 10 pitch font is
+/// 67 %, 12 pitch 84 %).  The digit offered is the setting in force.
+fn spacing_line(wp: &Wp, word: Option<Spacing>) -> Box<dyn Screen> {
+    let now = fx(wp).wrd_ltr;
+    let cur = if word.is_none() { now.0 } else { now.1 };
+    let pitch = space_pitch(wp);
+    let done = move |wp: &mut Wp, v: Spacing| -> Next {
+        match word {
+            None => Some(spacing_line(wp, Some(v))),
+            Some(w) => {
+                if (w, v) != fx(wp).wrd_ltr {
+                    ins(wp, Fmt::WrdLtr { word: w, letter: v });
+                    wp.after_edit();
+                }
+                None
+            }
+        }
+    };
+    let mut line = MenuLine::new(&["~Normal", "~Optimal", "~Percent of Optimal", "~Set Pitch"], move |wp, k| match k {
+        0 => done(wp, Spacing::Normal),
+        1 => done(wp, Spacing::Optimal),
+        2 => {
+            let shown = if let Spacing::Percent(p) = cur { p.to_string() } else { "0".into() };
+            Some(Prompt::new("Percent of Optimal: ", &shown, move |wp, s| {
+                let v = s.and_then(|s| parse_pct(&s)).filter(|p| *p > 0).map_or(cur, |p| Spacing::Percent(p.clamp(50, 250) as u16));
+                done(wp, v)
+            }) as Box<dyn Screen>)
+        }
+        _ => {
+            let at = match cur {
+                Spacing::Percent(p) => pitch * 100.0 / p.max(1) as f64,
+                _ => pitch,
+            };
+            let shown = format!("{at:.2}").trim_end_matches('0').trim_end_matches('.').to_string();
+            Some(Prompt::new("Pitch: ", &shown, move |wp, s| {
+                let typed = s.and_then(|s| s.trim().parse::<f64>().ok()).filter(|p| *p > 0.0 && (*p - at).abs() > 0.005);
+                let v = typed.map_or(cur, |p| Spacing::Percent(((100.0 * pitch / p - 1e-6).ceil() as u32).clamp(50, 250) as u16));
+                done(wp, v)
+            }) as Box<dyn Screen>)
+        }
+    });
+    line.prefix = if word.is_none() { "Word Spacing: " } else { "Letter Spacing: " }.into();
+    line.default = match cur {
+        Spacing::Normal => "1",
+        Spacing::Optimal => "2",
+        _ => "3",
+    }
+    .into();
+    line
 }
 
 pub(crate) fn printer_functions() -> Box<dyn Screen> {
@@ -2134,27 +2211,34 @@ pub(crate) fn printer_functions() -> Box<dyn Screen> {
             vec!["~Word Spacing", "    Letter Spacing"],
             |wp| {
                 let s = fx(wp).wrd_ltr;
-                vec![s.0.name(), s.1.name()]
+                vec![s.0.shown(), s.1.shown()]
             },
-            fields(|wp, v| {
-                let s = fx(wp).wrd_ltr;
-                let n = (spacing_parse(&v[0], s.0), spacing_parse(&v[1], s.1));
-                if n != s {
-                    ins(wp, Fmt::WrdLtr { word: n.0, letter: n.1 });
-                }
-            }),
+            // (5.1: two menu lines, Word Spacing and then Letter Spacing;
+            // 6.x: the fields of its box)
+            if crate::dlg::on() {
+                fields(|wp, v| {
+                    let s = fx(wp).wrd_ltr;
+                    let n = (spacing_parse(&v[0], s.0), spacing_parse(&v[1], s.1));
+                    if n != s {
+                        ins(wp, Fmt::WrdLtr { word: n.0, letter: n.1 });
+                    }
+                })
+            } else {
+                Edit::Sub(Rc::new(|wp| spacing_line(wp, None)))
+            },
         ),
         item2(
             '4',
             vec!["Word Spacing ~Justification Limits", "      Compressed to (0% - 100%)", "      Expanded to (100% - unlimited)"],
             |wp| {
                 let j = fx(wp).just_lim;
-                vec![String::new(), format!("{}%", j.0), format!("{}%", j.1)]
+                // (0: no limit; 5.1 writes the word)
+                vec![String::new(), format!("{}%", j.0), if j.1 == 0 { "Unlimited".into() } else { format!("{}%", j.1) }]
             },
             fields(|wp, v| {
                 let j = fx(wp).just_lim;
                 let c = parse_pct(&v[1]).map(|x| x.min(100) as u16).unwrap_or(j.0);
-                let e = parse_pct(&v[2]).map(|x| x.min(9999) as u16).unwrap_or(j.1);
+                let e = expand_limit(&v[2]).unwrap_or(j.1);
                 if (c, e) != j {
                     ins(wp, Fmt::JustLim { compress: c, expand: e });
                 }
@@ -2200,6 +2284,9 @@ pub(crate) fn printer_functions() -> Box<dyn Screen> {
     };
     let mut f = Form::new(title, items);
     f.value_col = 50;
+    // (5.1: 4 and 6 have a line of their own name over their two values;
+    // typing starts on the first value, not on that line)
+    f.headings = !crate::dlg::on();
     f
 }
 
@@ -2309,13 +2396,12 @@ pub fn tab_align(wp: &mut Wp) {
 /// The language code in effect at the cursor, if a `[Lang]` code set one.
 pub fn doc_lang_at_cursor(wp: &Wp) -> Option<String> {
     let e = wp.ed_ref();
-    let mut l = None;
-    for el in e.doc.initial_codes.iter().chain(e.doc.els[..e.cursor.min(e.doc.els.len())].iter()) {
-        if let El::Code(Code::Fmt(Fmt::Lang(x))) = el {
-            l = Some(x.clone());
-        }
-    }
-    l
+    let lang = |c: &Code| match c {
+        Code::Fmt(Fmt::Lang(x)) => Some(x.clone()),
+        _ => None,
+    };
+    // (the last one in front of the cursor, else the last of the initial codes)
+    crate::layout::rfind_code(&e.doc.els, e.cursor, crate::layout::K_LANG, lang).or_else(|| e.doc.initial_codes.iter().rev().find_map(|el| el.code().and_then(lang)))
 }
 
 /// German month/day names for the date: from `[Lang]` when present,
@@ -2352,11 +2438,11 @@ pub fn maybe_ask_hyph(wp: &mut Wp) {
     wp.push(Box::new(HyphPrompt { a, letters, pos }));
 }
 
-struct HyphPrompt {
-    a: usize,
-    letters: Vec<usize>,
+pub(crate) struct HyphPrompt {
+    pub(crate) a: usize,
+    pub(crate) letters: Vec<usize>,
     /// break before letters[pos]
-    pos: usize,
+    pub(crate) pos: usize,
 }
 
 impl HyphPrompt {
@@ -2411,7 +2497,9 @@ impl Screen for HyphPrompt {
         let row = g.rows - 1;
         let st = wp.theme.normal;
         g.fill_row(row, 0, g.cols, ' ', st);
-        let c = g.text(0, row, "Position hyphen; Press ESC  ", st);
+        // (5.1: one space, the line bold, measured; 6.2 interface as before)
+        let hi = wp.strong();
+        let c = g.text(0, row, if crate::dlg::on() { "Position hyphen; Press ESC  " } else { "Position hyphen; Press ESC " }, hi);
         let e = wp.ed_ref();
         let mut word = String::new();
         let mut cur = c;
@@ -2424,7 +2512,7 @@ impl Screen for HyphPrompt {
                 word.push(ch);
             }
         }
-        g.text(c, row, &word, st);
+        g.text(c, row, &word, hi);
         g.cursor = Some((cur, row));
     }
 }

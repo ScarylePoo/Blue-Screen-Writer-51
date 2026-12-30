@@ -6,16 +6,28 @@
 
 use crate::doc::*;
 
+// (the layout after a character typed, made from the one before: issue 66)
+#[path = "layinc.rs"]
+mod inc;
+#[allow(unused_imports)] // some are for the test build only
+pub use inc::{code_index, codes_scope, differ, each_code_before, rfind_code, rfind_code_from, scope_gen, CodeCur, CodeIx, CodesScope, IncSlot, Splice};
+#[allow(unused_imports)]
+pub use inc::{kind_of, K_ATTR, K_COLOR, K_FORMAT, K_LANG, K_MATH, K_NUM, K_OUTLINE, K_UNKNOWN};
+#[cfg(test)]
+pub use inc::VERIFY_SCOPE;
+pub use inc::{ordinary_el, relayout_edit, simple_el};
+
 /// Supplies character advance widths in WPU.
 pub trait Metrics {
     fn width(&self, font: &FontSpec, size_cpt: u32, ch: char) -> i32;
-    /// The width of `ch` in small capitals (`smallcaps.rs`).
+    /// The width of `ch` in small capitals or with other figures than the
+    /// font's usual ones (`smallcaps.rs`).
     fn small_cap(&self, font: &FontSpec, size_cpt: u32, _attrs: AttrSet, ch: char) -> i32 {
         self.width(font, size_cpt, ch)
     }
     /// The width of `ch` as these attributes draw it.
     fn width_in(&self, font: &FontSpec, size_cpt: u32, attrs: AttrSet, ch: char) -> i32 {
-        if attrs.has(Attr::SmallCaps) { self.small_cap(font, size_cpt, attrs, ch) } else { self.width(font, size_cpt, ch) }
+        if attrs.shaped() { self.small_cap(font, size_cpt, attrs, ch) } else { self.width(font, size_cpt, ch) }
     }
     /// A typewriter font: every letter as wide as the next (automatic
     /// line height gives it no leading, `auto_height`).
@@ -76,12 +88,14 @@ pub enum DRow {
     V(usize),
     Break(PageBreak),
     /// One screen row of the double-line box showing the comment at
-    /// element `el` (edit screen only; comments are not printed).
-    Comment { el: usize, row: u16 },
+    /// element `el` (edit screen only; comments are not printed); `left`:
+    /// the column of the box, `width`: the columns for its text
+    /// (`comments::place`).
+    Comment { el: usize, row: u16, left: u16, width: u16 },
     /// One of the three screen rows of the box that shows the subdocument
     /// code at element `el` (edit screen only, as the comment boxes).
     Subdoc { el: usize, row: u16 },
-    /// What follows the subdocument code at `el` in its line: the text
+    /// What follows the comment or subdocument code at `el` in its line: the text
     /// line of visual row `v` goes on below the box, in the same column.
     Rest { v: usize, el: usize },
     /// Line spacing on the editing screen (`rowspace.rs`): a screen row of
@@ -90,7 +104,23 @@ pub enum DRow {
 }
 
 /// Setup: Display → Comments Display (show comment boxes on the edit screen).
-pub static COMMENTS_DISPLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub static COMMENTS_DISPLAY: crate::doc::Switch = crate::doc::Switch::new(true);
+
+#[cfg(test)]
+thread_local! {
+    /// A test that turns the comments off does so for itself alone (the
+    /// tests run at the same time in one process).
+    pub static COMMENTS_HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Are comments and the boxes of subdocuments shown on the text screen?
+pub fn comments_shown() -> bool {
+    #[cfg(test)]
+    if COMMENTS_HIDDEN.with(|c| c.get()) {
+        return false;
+    }
+    COMMENTS_DISPLAY.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 #[derive(Clone, Debug)]
 pub struct TableGeom {
@@ -140,6 +170,19 @@ impl TableGeom {
     /// Horizontal rule below column `c` of row `r`?
     pub fn rule_h(&self, r: usize, c: usize) -> bool {
         self.style_h(r, c) != LineStyle::None
+    }
+    /// The screen column of the line at boundary `k`: 5.1 puts it in front
+    /// of the column the text of the cell starts in, 1/300" less than its
+    /// place rounded down (measured with eight columns of 0.8" and
+    /// 0.8008" to 0.805"), the right line of the table one column in front
+    /// of its place (tables 4.5" to 6.5" wide); 6.2 all at their places.
+    pub fn rule_col(&self, k: usize) -> i32 {
+        let at = |s: i32| (self.x[k] - s).div_euclid(COL_WPU);
+        match k {
+            _ if k == 0 || crate::dlg::on() => at(0),
+            _ if k + 1 == self.x.len() => (at(0) - 1).max(self.rule_col(k - 1) + 1),
+            _ => at(4),
+        }
     }
     /// The line at boundary `k` beside row `r`.
     pub fn style_v(&self, r: usize, k: usize) -> LineStyle {
@@ -687,6 +730,14 @@ pub struct Layout {
     /// indices, `fmt::page_num_at`), found the first time it is asked
     /// for this layout.
     pub num_codes: std::cell::OnceCell<Vec<usize>>,
+    /// What the next layout can be made from after a character was typed
+    /// (`relayout_edit`), and where the codes of the document stand, when
+    /// the layout knows.
+    pub inc: IncSlot,
+    pub codes: CodeIx,
+    /// The tables with cells joined downwards or a vertical alignment
+    /// (`joined.rs`).
+    pub tall: Vec<crate::joined::Tall>,
 }
 
 impl Layout {
@@ -716,6 +767,42 @@ impl Layout {
         let below = self.drows[d + 1..].iter().take_while(|r| !matches!(r, DRow::V(_) | DRow::Break(_) | DRow::Part { .. }));
         let to = below.filter_map(|r| if let DRow::Rest { el, .. } = r { Some(*el) } else { None }).next().unwrap_or(usize::MAX);
         Some((v, from, to))
+    }
+
+    /// Visual row `v` holds nothing but codes in front of a table: it has
+    /// no height and no screen row (`tables::takes_no_room`).
+    pub fn codes_row(&self, v: usize) -> bool {
+        matches!(self.vrows.get(v), Some(VRow::Lines(ls)) if ls.len() == 1 && matches!(self.lines.get(ls[0]), Some(x) if x.height == 0 && x.term == LineEnd::Cell && x.cells.is_empty()))
+            && matches!(self.vrows.get(v + 1), Some(VRow::Border { kind: BorderKind::Top, .. }))
+    }
+
+    /// The cursor among such codes stands in the row of the table's top
+    /// line (5.1 and 6.2).
+    pub fn codes_rows_to_border(&mut self) {
+        for v in 0..self.vrows.len().saturating_sub(1) {
+            if self.codes_row(v) {
+                let d = self.vrow_drow[v + 1];
+                self.vrow_drow[v] = d;
+                if let VRow::Lines(ls) = &self.vrows[v] {
+                    if let Some(x) = self.line_drow.get_mut(ls[0]) {
+                        *x = d;
+                    }
+                }
+            }
+        }
+    }
+
+    /// A page that ends between two rows of a table: 5.1 draws the line of
+    /// the page break above the line between them, not below it (on the
+    /// text screen only: that line is still the foot of the last page).
+    pub fn breaks_above_borders(&mut self) {
+        for d in 1..self.drows.len() {
+            let (DRow::V(v), DRow::Break(_)) = (self.drows[d - 1], self.drows[d]) else { continue };
+            if matches!(self.vrows.get(v), Some(VRow::Border { kind: BorderKind::Mid, .. })) && !self.line_drow.contains(&(d - 1)) {
+                self.drows.swap(d - 1, d);
+                self.vrow_drow[v] = d;
+            }
+        }
     }
 
     /// Display row of a line.
@@ -828,6 +915,19 @@ struct State {
 }
 
 /// Line height for the state, for text of `size_cpt`.
+/// Full justification: how far behind the right margin `rm` a word may end
+/// that begins at `begins`, on a line from `lm` holding `cells`: the right
+/// hyphenation zone, `right` percent of the line (kept in 256ths, as a 5.1
+/// file has it: 4 % is 10/256), when the line has a space to shrink and
+/// the word begins at the margin or before it; else nothing.
+fn just_zone(els: &[El], cells: &[LCell], begins: i32, lm: i32, rm: i32, right: u8) -> i32 {
+    // (a hard space is none that shrinks: print keeps its width)
+    if begins > rm || !cells.iter().any(|c| c.ch == ' ' && !matches!(els.get(c.el), Some(El::Code(Code::HardSpace)))) {
+        return 0;
+    }
+    (rm - lm).max(0) * (right as i32 * 256 / 100).min(255) / 256
+}
+
 fn st_line_height(st: &State, m: &dyn Metrics, size_cpt: u32) -> i32 {
     match st.fx.ln_height {
         Some(h) => (h as i64 * st.spacing as i64 / 100) as i32,
@@ -865,6 +965,35 @@ pub fn auto_height(size_cpt: u32, fixed: bool) -> i32 {
 /// `auto_height` of a font as these metrics know it.
 pub fn auto_line_height(m: &dyn Metrics, font: &FontSpec) -> i32 {
     auto_height(font.size_cpt, m.fixed_pitch(font))
+}
+
+thread_local! {
+    static FONTS: crate::fonts::TtfMetrics = crate::fonts::TtfMetrics::new();
+}
+
+/// How high a line of `font` is (`height`: its `[Ln Height]`): what
+/// `[Para Spacing]` is a multiple of, for files that count the room behind
+/// a paragraph in points.
+pub fn para_line(font: &FontSpec, spacing: u32, height: Option<i32>) -> i32 {
+    let h = height.unwrap_or_else(|| FONTS.with(|m| auto_line_height(m, font)));
+    (h as i64 * spacing as i64 / 100).clamp(1, 1_000_000) as i32
+}
+
+/// `[Para Spacing]` for a room of `twips` behind lines of `line`.
+pub fn spacing_of_room(line: i32, twips: i32) -> u32 {
+    let line = line.max(1) as i64;
+    (100 + (twips.max(0) as i64 * 500 + 3 * line) / (6 * line)).clamp(100, 2000) as u32
+}
+
+/// The other way round, in twips: of all rooms that are this spacing the
+/// roundest, so that the 8 points of a file are written as 8 points.
+pub fn room_of_spacing(line: i32, spacing: u32) -> i32 {
+    if spacing <= 100 {
+        return 0;
+    }
+    let exact = line.max(1) as i64 * 6 * (spacing as i64 - 100);
+    let near = |step: i64| ((exact + 250 * step) / (500 * step) * step).min(i32::MAX as i64) as i32;
+    [100, 20, 10, 5].into_iter().map(near).find(|t| spacing_of_room(line, *t) == spacing).unwrap_or_else(|| near(1))
 }
 
 fn size_for(attrs: AttrSet, base: u32) -> u32 {
@@ -944,6 +1073,7 @@ fn apply_code(st: &mut State, c: &Code) {
         Code::Hyphenation(h) => st.hyph = *h,
         Code::Fmt(f) => {
             st.fx.apply(f);
+            st.attrs.follow(f);
             if let crate::fmt::Fmt::Paper(p) = f {
                 match &p.labels {
                     Some(l) => {
@@ -968,9 +1098,23 @@ fn apply_code(st: &mut State, c: &Code) {
 
 /// Lay out the whole document.
 pub fn layout(doc: &Document, m: &dyn Metrics) -> Layout {
+    let mut l = layout_whole(doc, m);
+    // (a layout made of a changed copy of the text: nothing to go on
+    // from, no list of the codes of this text)
+    if !l.codes.is_of(&doc.els) {
+        l.inc = Default::default();
+        l.codes = Default::default();
+    }
+    l
+}
+
+fn layout_whole(doc: &Document, m: &dyn Metrics) -> Layout {
     // delayed codes, binding width: laid out on a copy that has them in
     // place (pagex.rs)
-    if let Some(l) = crate::pagex::layout(doc, m) {
+    if let Some(mut l) = crate::pagex::layout(doc, m) {
+        // (made of a copy of the text: nothing to go on from)
+        l.inc = Default::default();
+        l.codes = Default::default();
         return l;
     }
     // Styles and paragraph numbers: lay out the expanded copy and map it
@@ -978,6 +1122,7 @@ pub fn layout(doc: &Document, m: &dyn Metrics) -> Layout {
     let styled = |v: &crate::styles::Virtual| {
         let hints = std::collections::HashMap::new();
         let mut l = layout_lines(&v.doc, m, &hints);
+        l.inc = Default::default();
         crate::styles::remap_layout(&mut l, v);
         paginate(doc, &mut l, m, Some(v));
         crate::gfx::finish(&mut l);
@@ -1026,12 +1171,21 @@ fn layout_pass(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::Ha
 /// Pass 1: lines and visual rows.  `col_hints` maps the first element of a
 /// line in newspaper columns to the column it is wrapped for.
 fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::HashMap<usize, usize>) -> Layout {
+    layout_lines_from(doc, m, col_hints, None)
+}
+
+/// `layout_lines`; `resume`: started again in the middle of the text, with
+/// the lines in front as they were, up to where the old lines fit again
+/// (`inc::relayout_edit`; such a document has no right-to-left text, no
+/// merge codes, no counters, no graphics boxes and nothing folded away).
+fn layout_lines_from(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::HashMap<usize, usize>, mut resume: Option<inc::Resume>) -> Layout {
     use crate::columns::{ColBlock, ColRun, LineCol};
     let init = &doc.init;
+    let resumed = resume.is_some();
     // right-to-left text anywhere? (otherwise the bidi pass costs nothing)
-    let doc_rtl = doc.els.iter().any(|e| matches!(e, El::Ch(c) if crate::bidi::is_rtl_char(*c)));
+    let doc_rtl = !resumed && doc.els.iter().any(|e| matches!(e, El::Ch(c) if crate::bidi::is_rtl_char(*c)));
     // how merge codes are shown (None: as they are)
-    let mroles = crate::merge::roles(&doc.els);
+    let mroles = if resumed { None } else { crate::merge::roles(&doc.els) };
     let mut rtl_para_cache: Option<(usize, bool)> = None;
     let mut st = State {
         left: init.left,
@@ -1062,7 +1216,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
     // hidden text is not shown: it takes no room (its codes stay in the stream)
     let hide = doc.opts.hide_hidden;
     // … and so is what a collapsed outline folds away on the edit screen (outline.rs)
-    let folded = crate::outline::hidden_for(els);
+    let folded = if resumed { None } else { crate::outline::hidden_for(els) };
     // drop cap: the code met on this line; the lines still beside the
     // letter and how far it pushes them in; the letter is on this line
     let mut drop_pending: Option<(u8, bool)> = None;
@@ -1079,7 +1233,8 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
     // page each was met on (for the numbers shown in the text)
     let mut num_codes: std::collections::BTreeMap<usize, u32> = Default::default();
     // what the counters (and file names) show, each where it stands
-    let counted = if crate::counters::any(els) { crate::counters::shown(doc, els) } else { Default::default() };
+    let any_counters = !resumed && crate::counters::any(els);
+    let counted = if any_counters { crate::counters::shown(doc, els) } else { Default::default() };
     let mut y = st.top;
     let mut i = 0usize;
     // Temporary indent state (F4 / Shift-F4) lasts until HRt.
@@ -1087,7 +1242,10 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
     let mut indent_right: Option<i32> = None;
     // note numbers and the reference marks in the text ([New Ftn Num],
     // [Ftn Opt]: numbering method, style for the number in text)
-    let crate::notes::Numbering { nums: note_nums, marks: note_marks } = crate::notes::numbering(doc);
+    let crate::notes::Numbering { nums: note_nums, marks: note_marks } = match resume.as_mut() {
+        Some(r) => crate::notes::Numbering { nums: std::mem::take(&mut r.nums), marks: std::mem::take(&mut r.marks) },
+        None => crate::notes::numbering(doc),
+    };
     let mut vrows: Vec<VRow> = Vec::new();
     let mut tables: Vec<TableGeom> = Vec::new();
     let mut line_vrow: Vec<usize> = Vec::new();
@@ -1103,7 +1261,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
     let mut line_col: Vec<Option<LineCol>> = Vec::new();
     let mut math_on = false;
     let mut hyph_ask: Vec<(usize, usize, usize)> = Vec::new();
-    let mut gx = crate::gfx::LayoutState::for_doc(doc, m);
+    let mut gx = if resumed { crate::gfx::LayoutState::without_boxes(doc) } else { crate::gfx::LayoutState::for_doc(doc, m) };
     // text on both sides of a graphics box: the right part of a line
     // still to come (left, right, its row, height of the left part)
     let mut gx_second: Option<(i32, i32, usize, i32)> = None;
@@ -1124,11 +1282,67 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         }
     };
 
+    // checkpoints for the next layout (inc.rs): kept as long as nothing
+    // is met that makes a line depend on more than the state and the text
+    // from a checkpoint on
+    let mut plain = resumed || (!doc_rtl && mroles.is_none() && folded.is_none() && !any_counters && col_hints.is_empty() && inc::body(doc));
+    let mut cps: Vec<inc::Cp> = Vec::new();
+    if let Some(r) = resume.as_mut() {
+        st = r.a.st.clone();
+        page = r.a.page;
+        y = r.a.y;
+        i = r.a.i;
+        lines = std::mem::take(&mut r.pre_lines);
+        vrows = std::mem::take(&mut r.pre_vrows);
+        line_vrow = std::mem::take(&mut r.pre_line_vrow);
+        tables = std::mem::take(&mut r.pre_tables);
+        hyph_ask = std::mem::take(&mut r.pre_hyph);
+        cps = std::mem::take(&mut r.pre_cps);
+        line_col = vec![None; lines.len()];
+        next_vrow = vrows.len();
+    }
+    let lines_before = lines.len();
+
     loop {
         let line_start = i;
+        // (the start of a paragraph with nothing open: a checkpoint, or
+        // the place where the old lines go on)
+        if plain
+            && i < n
+            && tbl.is_none()
+            && colrun.is_none()
+            && coldef.is_none()
+            && gx_second.is_none()
+            && drop_pending.is_none()
+            && drop_run.is_none()
+            && drop_rows.0 == 0
+            && !drop_new
+            && para_first
+            && indent_left.is_none()
+            && indent_right.is_none()
+            && !math_on
+            && next_vrow == vrows.len()
+            && match lines.last() {
+                None => i == 0,
+                Some(p) => i > 0 && p.end == i && matches!(p.term, LineEnd::Hard | LineEnd::HardPage) && matches!(els[i - 1], El::Code(Code::HRt | Code::HPg)),
+            }
+        {
+            if resume.as_mut().is_some_and(|r| r.joins(i, &st)) {
+                break;
+            }
+            if inc::due(&cps, lines.len()) {
+                cps.push(inc::Cp { i, st: st.clone(), page, y, lines: lines.len(), vrows: next_vrow, tables: tables.len(), hyph: hyph_ask.len() });
+            }
+        }
         // Table codes at the start of a line set up the cell first.
         let mut pre_end = i;
-        while pre_end < n {
+        let blocks_were = col_blocks.len();
+        // (a cell that ends in a hard return has an empty line there, as in
+        // 5.1 and 6.2: its row is that much higher, issue 67)
+        let cell_end = tbl.as_ref().is_some_and(|t| t.col.is_some())
+            && matches!(els.get(i), Some(El::Code(Code::Cell | Code::Row | Code::TblOff)))
+            && lines.last().is_some_and(|l| l.end == i && l.term == LineEnd::Hard && l.start < i);
+        while pre_end < n && !cell_end {
             match &els[pre_end] {
                 El::Code(Code::TblDef { cols }) => {
                     if let Some(mut t) = tbl.take() {
@@ -1137,6 +1351,9 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                     }
                     let opt = crate::tables::opt_at(els, pre_end);
                     let fx = crate::tables::parse(els, pre_end).map(|t| crate::tables::tblx::Info::of(els, &t)).unwrap_or_default();
+                    // (a table without columns, from a damaged file: one)
+                    let one = [(st.page_w - st.right - st.left).max(600)];
+                    let cols: &[i32] = if cols.is_empty() { &one } else { cols };
                     let x = table_columns(cols, opt.pos, st.left, st.page_w - st.right);
                     let (rows, top, spans, top_pen) = table_rules(els, pre_end, cols.len());
                     tables.push(TableGeom { x: x.clone(), rows, top, pad: opt.pad, gray: opt.gray, header_rows: opt.header_rows as usize, fx, top_pen });
@@ -1217,7 +1434,9 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         // labels, delayed margins) already sets this line's margins
         {
             let mut k = pre_end.max(i);
-            while k < n && crate::editor::is_invisible(&els[k]) {
+            // (as far as the cell goes: the codes of the next one are its
+            // own, and an empty table is not read to its end from every cell)
+            while k < n && crate::editor::is_invisible(&els[k]) && !matches!(els[k], El::Code(Code::TblDef { .. } | Code::Row | Code::Cell | Code::TblOff)) {
                 if let El::Code(
                     c @ (Code::Fmt(
                         crate::fmt::Fmt::Paper(_)
@@ -1242,11 +1461,14 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                 (t.x[c], t.x[(c + span).min(t.x.len() - 1)])
             })
         });
+        // (… and the screen columns of its lines)
+        let cell_cols = tbl.as_ref().and_then(|t| t.col.map(|c| (tables[t.id].rule_col(c), tables[t.id].rule_col(t.x.partition_point(|x| *x < in_cell.map_or(0, |b| b.1)).clamp(c + 1, t.x.len() - 1)))));
         if in_cell.is_some() {
             indent_left = None;
             indent_right = None;
         }
         let in_col = colrun.as_mut().map(|r| r.edges(line_start, col_hints));
+        gx.column(colrun.as_ref(), page, y, (st.top, st.page_h - st.bottom));
         // spacing between text and lines (Table Options)
         let mut cell_pad = tbl.as_ref().map(|t| tables[t.id].pad).unwrap_or([0; 4]);
         // (5.1: the text of a cell starts behind the line on its left)
@@ -1267,6 +1489,9 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         // paragraph margins ([Lft Mar Adj], [Rgt Mar Adj], [First Ln Ind])
         let par_l = st.fx.par_left + if para_first { st.fx.first_indent } else { 0 };
         let par_r = st.fx.par_right;
+        // (tab stops relative to the margin count from the edge of the text
+        // in a table cell: 5.1 and 6.2, measured)
+        let tab_base = in_cell.map_or(st.left, |(a, _)| a + cell_pad[0]);
         let mut lm = match (in_cell, in_col) {
             (Some((a, _)), _) => a + cell_pad[0],
             (None, Some((a, _))) => indent_left.unwrap_or((a + par_l).max(0)),
@@ -1277,10 +1502,16 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
             (None, Some((_, b))) => b - par_r - indent_right.unwrap_or(0),
             (None, None) => st.page_w - st.right - par_r - indent_right.unwrap_or(0),
         };
+        // (how far the right indent of [→Indent←] holds this line's end in)
+        let mut right_in = if in_cell.is_none() { indent_right.unwrap_or(0) } else { 0 };
         if in_cell.is_none() && rm_limit < lm + 4 * COL_WPU {
             // (adjustments wider than the line: keep room for a few characters)
+            right_in = (right_in - (lm + 4 * COL_WPU - rm_limit)).max(0);
             rm_limit = lm + 4 * COL_WPU;
         }
+        // (the line's end by margins and indents alone: a line a box makes
+        // narrower keeps the end the box gives it)
+        let mut rm_plain = rm_limit;
         // graphics boxes: text wraps around them (or continues below)
         // (this line is the right part of a row / the left part, with
         // the right part to come)
@@ -1296,9 +1527,14 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                 gx.consume(h0, page);
             }
         }
-        if tbl.is_none() && pre_end == i && i < n && gx_right.is_none() {
-            let cx = crate::gfx::Ctx { left: st.left, right: st.right, top: st.top, bottom: st.bottom, page_w: st.page_w, page_h: st.page_h, page, y, vrow: Some(next_vrow), line: lines.len() };
-            gx.activate_leading(doc, i, &cx, m);
+        // (the first line of columns goes round a box as any other: real 5.1)
+        let cols_here = pre_end > i && els[i..pre_end].iter().all(|e| !matches!(e, El::Code(Code::TblDef { .. } | Code::TblOpt(_) | Code::Row | Code::Cell | Code::TblOff)));
+        // (… with a box of 5.1; one of another format begins below that line,
+        // as before 2.0.14)
+        let cols_here = cols_here && gx.only_five(doc, pre_end);
+        if tbl.is_none() && (pre_end == i || cols_here) && i < n && gx_right.is_none() {
+            let cx = crate::gfx::Ctx { col: in_col, left: st.left, right: st.right, top: st.top, bottom: st.bottom, page_w: st.page_w, page_h: st.page_h, page, y, vrow: Some(next_vrow), line: lines.len() };
+            gx.activate_leading(doc, pre_end, &cx, m);
             if gx.has_zones() {
                 let lh = line_height(m, &st.font, st.spacing);
                 match gx.narrow2(lm, rm_limit, page, y, lh) {
@@ -1323,6 +1559,11 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                         next_vrow += 1;
                         y += lh;
                         gx.consume(lh, page);
+                        if cols_here {
+                            // (the columns start below the box)
+                            colrun = None;
+                            col_blocks.truncate(blocks_were);
+                        }
                         continue;
                     }
                 }
@@ -1330,8 +1571,8 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         }
         let mut pos = lm; // current x in WPU
         // (on screen the text of a cell never stands on its left line)
-        let first_col = match in_cell {
-            Some((a, _)) => (lm / COL_WPU).max(a / COL_WPU + 1),
+        let first_col = match cell_cols {
+            Some((a, _)) => (lm / COL_WPU).max(a + 1),
             None => lm / COL_WPU,
         };
         // beside a drop cap the text starts right of the letter (on paper;
@@ -1346,6 +1587,14 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         let mut max_h = st_line_height(&st, m, st.font.size_cpt);
         let mut max_sz = 0u32;
         let mut hyph_end = false;
+        // (what a line that ends in the hyphen of a broken word prints
+        // behind its last place: the hyphen, and the word's last letter
+        // where the program broke the word itself)
+        let mut hyph_w = 0;
+        // (a line that wrapped at its last opportunity: the caret entry
+        // of its end and the place the text that stays ends at; `pos`
+        // keeps the end of the word that went on, as 2.0.9 had it)
+        let mut wrap_end: Option<(usize, i32)> = None;
         // last break opportunity: (element index to start next line, cells len, caret len, state snapshot)
         let mut last_break: Break = None;
         let mut term = LineEnd::Eof;
@@ -1361,7 +1610,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                 let (target, tcol) = match dp {
                     // (so many digits after the decimal point: the point
                     // and the digits fit before the right margin of the cell)
-                    crate::tables::tblx::DecPos::Digits(n) => (rm_limit - n as i32 * m.width(&st.font, st.font.size_cpt, '0') - m.width(&st.font, st.font.size_cpt, st.fx.dec), rm_limit / COL_WPU - n as i32),
+                    crate::tables::tblx::DecPos::Digits(n) => (rm_limit - n as i32 * m.width(&st.font, st.font.size_cpt, '0') - m.width(&st.font, st.font.size_cpt, st.fx.dec), (rm_limit / COL_WPU).min(cell_cols.map_or(i32::MAX, |c| c.1 - 1)) - n as i32),
                     crate::tables::tblx::DecPos::Dist(d) => (rm_limit + cell_pad[1] - d, (rm_limit + cell_pad[1] - d) / COL_WPU),
                 };
                 seg = Some(Seg { fc: 0, fk: 0, start_pos: pos, start_col: col, kind: SegKind::Decimal, target: target.max(pos), tcol: tcol.max(col), dec: None, leader: false, dots: None, el: line_start });
@@ -1383,7 +1632,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         // code later on the line applies from the next line)
         let mut first_just: Option<Justify> = None;
         let lm_col = first_col;
-        let rm_col = rm_limit / COL_WPU;
+        let mut rm_col = (rm_limit / COL_WPU).min(cell_cols.map_or(i32::MAX, |c| c.1));
 
         while i < n {
             match &els[i] {
@@ -1471,12 +1720,24 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                             last_break = Some((i, cells.len(), caret.len(), st.clone()));
                         }
                     }
-                    // full justification: the spaces of the line may
-                    // shrink down to the compression limit to take in more
-                    // ([Just Lim], 60 % unless changed), as 5.1 fits text
-                    let squeeze = if seg.is_none() && matches!(first_just.unwrap_or(st.just), Justify::Full | Justify::FullAll) && st.fx.just_lim.0 < 100 {
-                        let spaces = cells.iter().filter(|c| c.ch == ' ').count() as i32;
-                        spaces * m.width(&st.font, sz, ' ') * (100 - st.fx.just_lim.0 as i32) / 100
+                    // full justification: a word that begins at the right
+                    // margin or before it stays on the line when it ends
+                    // within the right hyphenation zone ([HZone], 4 % of
+                    // the line unless changed) behind the margin; the
+                    // spaces of the line then shrink for it.  So 5.1 fits
+                    // text, measured (round 2.0.14): the limits of
+                    // [Just Lim] have no part in where a line ends, they
+                    // say how it prints.  (2.0.13 and before let every
+                    // space of the line shrink to the compression limit,
+                    // which took in more than 5.1 does on a line of many
+                    // words, and everything at a limit of 0 %.)
+                    let squeeze = if !is_space && pos + w > rm_limit && seg.is_none() && matches!(first_just.unwrap_or(st.just), Justify::Full | Justify::FullAll) {
+                        // (the zone is a part of the line as its indents leave it,
+                        // on the line of the indent codes too: measured in 5.1,
+                        // an entry of a generated table at the third level, 45
+                        // columns wide behind its indents, takes one column
+                        // past its end, not two)
+                        just_zone(els, &cells, last_break.as_ref().and_then(|b| caret.get(b.2)).map_or(pos, |k| k.1), if in_cell.is_none() { indent_left.map_or(lm, |l| l.max(lm)) } else { lm }, rm_limit, st.fx.hzone.1)
                     } else {
                         0
                     };
@@ -1484,7 +1745,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                         if st.hyph && in_cell.is_none() {
                             let ws = last_break.as_ref().map(|b| b.0).unwrap_or(line_start);
                             let hw = m.width(&st.font, sz, '-');
-                            let hz = crate::hyph::Zone { lm, rm: rm_limit, left_pct: st.fx.hzone.0 };
+                            let hz = crate::hyph::Zone { lm, rm: rm_limit, left_pct: st.fx.hzone.0, over: squeeze };
                             match crate::hyph::decide(els, line_start, ws, i, &caret, pos, hw, &hz, &st.fx.lang) {
                                 crate::hyph::Decision::Break(e) => {
                                     let hcol = if e < i { caret[e - line_start].0 } else { col };
@@ -1493,7 +1754,20 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                                     // front of the word's last letter: print
                                     // measures the hyphen behind that letter)
                                     cells.truncate(cut);
+                                    let behind = caret.get(e - line_start).map_or(pos, |k| k.1);
                                     caret.truncate(e - line_start);
+                                    // (the hyphen in the size in force at the
+                                    // break, as print measures it: a size
+                                    // attribute may change inside the word)
+                                    let mut at_break = st.attrs;
+                                    for x in els[e.min(i)..i].iter().rev() {
+                                        match x {
+                                            El::Code(Code::AttrOn(a)) => at_break.set(*a, false),
+                                            El::Code(Code::AttrOff(a)) => at_break.set(*a, true),
+                                            _ => {}
+                                        }
+                                    }
+                                    hyph_w = behind - caret.last().map_or(behind, |k| k.1) + m.width(&st.font, size_for(at_break, st.font.size_cpt), '-');
                                     cells.push(LCell { col: hcol, ch: '-', attrs: shown_attrs(&st), el: e.saturating_sub(1) });
                                     col = hcol;
                                     pos = caret.last().map(|k| k.1).unwrap_or(pos);
@@ -1528,6 +1802,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                             }
                             // wrap at last opportunity
                             let back = caret.get(kl).copied();
+                            wrap_end = back.map(|b| (kl, b.1));
                             cells.truncate(cl);
                             caret.truncate(kl);
                             st = snap;
@@ -1603,6 +1878,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                 }
                 El::Code(c) => {
                     caret.push((col, pos));
+                    plain = plain && !inc::spoils(c);
                     if crate::fmt::NumState::cares(c) {
                         num_codes.insert(i, page);
                     }
@@ -1611,6 +1887,15 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                             // a new cell/row starts: end this line before it
                             caret.pop();
                             term = LineEnd::Cell;
+                            break;
+                        }
+                        Code::Just(_) if i >= pre_end && i > line_start && seg.is_none() && cells.iter().any(|x| x.el >= line_start && x.el < i) => {
+                            // (measured in 5.1: a justification code behind
+                            // text ends the line in front of it, with a
+                            // return that goes when the code goes; the line
+                            // is one that wrapped, and stretches under Full)
+                            caret.pop();
+                            term = LineEnd::Soft;
                             break;
                         }
                         Code::TblDef { .. } | Code::Row | Code::Cell | Code::TblOff => {}
@@ -1647,10 +1932,21 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                             col += 1;
                         }
                         Code::SoftHyphen | Code::Fmt(crate::fmt::Fmt::ISRt) => {
-                            // break opportunity, invisible unless at line end
-                            // (as 2.0.9: also where the hyphen stands a little
-                            // past the right edge; print shrinks the spaces)
-                            last_break = Some((i + 1, cells.len(), caret.len(), st.clone()));
+                            // break opportunity, invisible unless at line end.
+                            // (The hyphen has to fit: measured in 5.1, a line
+                            // ends at a soft hyphen only when the hyphen ends
+                            // at the margin or before it, in a fully justified
+                            // line within the right zone behind it.  Up to
+                            // 2.0.13 the hyphen could stand past the edge.)
+                            let hw = if matches!(c, Code::SoftHyphen) { m.width(&st.font, size_for(st.attrs, st.font.size_cpt), '-') } else { 0 };
+                            let over = if matches!(first_just.unwrap_or(st.just), Justify::Full | Justify::FullAll) {
+                                just_zone(els, &cells, last_break.as_ref().and_then(|b| caret.get(b.2)).map_or(pos, |k| k.1).min(pos), if in_cell.is_none() { indent_left.map_or(lm, |l| l.max(lm)) } else { lm }, rm_limit, st.fx.hzone.1)
+                            } else {
+                                0
+                            };
+                            if pos + hw <= rm_limit + over || cells.is_empty() {
+                                last_break = Some((i + 1, cells.len(), caret.len(), st.clone()));
+                            }
                         }
                         Code::Fmt(crate::fmt::Fmt::Adv(a, v)) if matches!(a, crate::fmt::Adv::Left | crate::fmt::Adv::Right | crate::fmt::Adv::ToPos) => {
                             let np = match a {
@@ -1767,7 +2063,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                             if let Some(sg) = seg.take() {
                                 finish_seg(&sg, &mut cells, &mut caret, &mut pos, &mut col, &mut last_break);
                             }
-                            let base = if st.tabs.relative { st.left } else { 0 };
+                            let base = if st.tabs.relative { tab_base } else { 0 };
                             let stop = st.tabs.stops.iter().map(|t| (t.pos + base, t.kind, t.dot_leader)).find(|&(p, _, _)| p > pos);
                             let (next, kind, leader) = stop.unwrap_or((pos + 600, TabKind::Left, false));
                             let next = next.min(rm_limit.max(pos));
@@ -1812,15 +2108,29 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                                 });
                             }
                             if matches!(c, Code::Indent | Code::DblIndent) && indent_left.is_none_or(|l| l < next) {
+                                let from = indent_left.unwrap_or(lm);
                                 indent_left = Some(next);
                                 if matches!(c, Code::DblIndent) {
-                                    indent_right = Some(next - lm.min(next));
+                                    // (measured in 5.1: the right margin comes in by this
+                                    // indent's own step, so [→Indent][→Indent←] takes one
+                                    // tab stop from it, not two; and it does so on the
+                                    // line of the code already, not from the next one)
+                                    let before = indent_right.unwrap_or(0);
+                                    let now = before + next - from.min(next);
+                                    indent_right = Some(now);
+                                    if in_cell.is_none() && rm_limit == rm_plain {
+                                        let to = (rm_limit - (now - before)).max(lm + 4 * COL_WPU).min(rm_limit);
+                                        right_in += rm_limit - to;
+                                        rm_limit = to;
+                                        rm_plain = to;
+                                        rm_col = rm_col.min(rm_limit / COL_WPU);
+                                    }
                                 }
                             }
                             last_break = Some((i + 1, cells.len(), caret.len() + 0, st.clone()));
                         }
                         Code::MarRel => {
-                            let base = if st.tabs.relative { st.left } else { 0 };
+                            let base = if st.tabs.relative { tab_base } else { 0 };
                             let prev = st
                                 .tabs
                                 .stops
@@ -1846,7 +2156,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                                     break;
                                 }
                             }
-                            let lab: Vec<char> = format!("[{label}]").chars().collect();
+                            let lab: Vec<char> = label.chars().collect();
                             for k in 0..ncols as usize {
                                 let ch = if k + 1 == ncols as usize && ncols > 1 { ']' } else { lab.get(k).copied().unwrap_or(' ') };
                                 cells.push(LCell { col: col + k as i32, ch, attrs: st.attrs, el: i });
@@ -1858,8 +2168,49 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                         }
                         Code::GBox(_) | Code::BoxOpt(_) | Code::BoxNewNum(..) | Code::Fmt(crate::fmt::Fmt::Counter { .. }) => gx.visit(i, c),
                         Code::Center | Code::CenterDot | Code::FlushRight | Code::FlushRightDot => {
+                            let plain_before = seg.is_none();
                             if let Some(sg) = seg.take() {
                                 finish_seg(&sg, &mut cells, &mut caret, &mut pos, &mut col, &mut last_break);
+                            }
+                            if right_in > 0 && rm_limit == rm_plain && plain_before && matches!(c, Code::FlushRight | Code::FlushRightDot) {
+                                // (measured in 5.1: the text in front of Flush Right
+                                // has to end before the indented end of the line,
+                                // with room for a character of the flushed text; a
+                                // word that ends at it or past it goes to the next
+                                // line with the flushed text)
+                                let first = els[i + 1..].iter().find(|e| !matches!(e, El::Ch(' ')));
+                                let w1 = match first {
+                                    Some(El::Ch(ch)) => m.width_in(&st.font, size_for(st.attrs, st.font.size_cpt), st.attrs, *ch),
+                                    _ => 0,
+                                };
+                                if pos + w1 > rm_limit && last_break.as_ref().is_some_and(|b| b.1 > 0 && b.1 < cells.len()) {
+                                    if let Some((bi, cl, kl, snap)) = last_break.take() {
+                                        cells.truncate(cl);
+                                        caret.truncate(kl);
+                                        st = snap;
+                                        i = bi;
+                                        term = LineEnd::Soft;
+                                        break;
+                                    }
+                                }
+                                // (the text ends in a blank there: the line ends
+                                // behind the blank and the flushed text stands
+                                // alone on the next one, measured in 5.1 with
+                                // entries of a table of contents marked with the
+                                // blank behind them)
+                                if pos + w1 > rm_limit && !cells.is_empty() && last_break.as_ref().is_some_and(|b| b.0 == i && b.1 == cells.len()) {
+                                    term = LineEnd::Soft;
+                                    break;
+                                }
+                            }
+                            if right_in > 0 && rm_limit == rm_plain && matches!(c, Code::FlushRight | Code::FlushRightDot) {
+                                // (measured in 5.1: Flush Right in a paragraph of
+                                // [→Indent←] goes to the right margin itself; 5.1
+                                // ends the indent in front of it)
+                                rm_limit += right_in;
+                                rm_plain = rm_limit;
+                                right_in = 0;
+                                rm_col = (rm_limit / COL_WPU).min(cell_cols.map_or(i32::MAX, |c| c.1));
                             }
                             let (k, target, tcol) = if matches!(c, Code::Center | Code::CenterDot) {
                                 (SegKind::Center, (lm + rm_limit) / 2, (lm_col + rm_col) / 2)
@@ -1982,21 +2333,38 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
             }
         };
         if had_seg {
-        } else if let (true, Some((ca, cb))) = (matches!(line_just, Justify::Center | Justify::Right) && !cells.is_empty(), in_cell) {
+        } else if let (true, Some((ca, cb))) = (matches!(line_just, Justify::Center | Justify::Right) && !cells.is_empty(), cell_cols) {
             // a table cell (real 5.1, round 2.0.13, screen and printed): on
             // paper the text is centred or flush right by its width between
             // the spacing of the cell, whatever the screen columns say; the
             // spaces a line ends in count (a line that wraps: not); on the
             // screen centred text stands in the middle of the columns
-            // between the lines of the cell, the odd column on its left
+            // between the lines of the cell (6.2: the odd column on its left)
             let last = if term == LineEnd::Soft { cells.iter().rev().find(|c| c.ch != ' ') } else { cells.last() };
             if let Some(last) = last {
                 let used_cols = last.col - lm_col + 1;
-                let end = caret.get(last.el + 1 - line_start).map_or(pos, |k| k.1);
+                // (the hyphen of a word broken here prints behind the
+                // line's last place: it is part of the width)
+                // (behind a typed hyphen or another place to break
+                // without a space the line's last caret is its end: the
+                // place where the text that stays ends, not that of the
+                // letters of the next word that had fitted)
+                let at = last.el + 1 - line_start;
+                let end = match wrap_end {
+                    Some((k, p)) if at >= k => p,
+                    _ => caret.get(at).map_or(pos, |k| k.1),
+                } + if hyph_end && hyph_w == 0 { m.width(&st.font, size_for(st.attrs, st.font.size_cpt), '-') } else { hyph_w };
                 let room = (rm_limit - end).max(0);
                 let (d, dp) = if line_just == Justify::Center {
-                    let inner = cb / COL_WPU - ca / COL_WPU - 1 - (lm_col - (ca / COL_WPU + 1));
-                    (((inner - used_cols).max(0) + 1) / 2, room / 2)
+                    let inner = cb - ca - 1 - (lm_col - (ca + 1));
+                    if crate::dlg::on() {
+                        (((inner - used_cols).max(0) + 1) / 2, room / 2)
+                    } else {
+                        // (5.1: the column of the middle between the
+                        // spacing, less half the characters; round 2.0.14,
+                        // 1 to 9 letters in 12 widths of cell)
+                        (((lm + rm_limit) / 2 / COL_WPU - used_cols / 2 - lm_col).max(0), room / 2)
+                    }
                 } else {
                     (((rm_col - lm_col) - used_cols).max(0), room)
                 };
@@ -2009,34 +2377,38 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
                 }
             }
         } else if matches!(line_just, Justify::Center | Justify::Right) && !cells.is_empty() {
-            // trailing spaces don't count, nor the dots of a left tab's
-            // leader (as 2.0.9 placed such a line)
-            let mut used_cols = 0;
-            for c in cells.iter().rev() {
-                if c.ch != ' ' && !leaders.iter().any(|l| l.0 == c.el) {
-                    used_cols = c.col - lm_col + 1;
-                    break;
-                }
-            }
-            let free = (rm_col - lm_col) - used_cols;
-            if free > 0 {
-                let d = if line_just == Justify::Center { free / 2 } else { free };
-                shift_seg(&mut cells, &mut caret, 0, 0, d * COL_WPU, d);
-                // shift caret[0] too
-                if let Some(k) = caret.first_mut() {
-                    k.0 += d;
-                    k.1 += d * COL_WPU;
-                }
-            } else if let Some(last) = cells.iter().rev().find(|c| c.ch != ' ' && !leaders.iter().any(|l| l.0 == c.el)) {
-                // more characters than screen columns (small print, a long
-                // [Date]): centred or flush right by its width on paper
-                let end = caret.get(last.el + 1 - line_start).map_or(pos, |k| k.1);
-                let room = rm_limit - end;
-                if room > 0 {
-                    let d = if line_just == Justify::Center { room / 2 } else { room };
-                    shift_seg(&mut cells, &mut caret, 0, 0, d, 0);
+            // Center and Right justification (real 5.1, round 2.0.14,
+            // printed at 12 pitch, in Times and in Helvetica): on paper the
+            // line stands in the middle between the margins or ends at the
+            // right one by the width of its text, whatever the screen
+            // columns say (up to 2.0.13 it was moved by its free screen
+            // columns, a tenth of an inch each, right at 10 pitch only).
+            // The spaces a line that wraps ends in do not count, the one a
+            // line ends in before its hard return does; nor the dots of a
+            // left tab's leader (as 2.0.9 placed such a line).  On the
+            // screen the line moves by its free columns as before.
+            let hard = term != LineEnd::Soft;
+            let last = cells.iter().rev().enumerate().find(|(k, c)| (c.ch != ' ' || hard && *k == 0) && !leaders.iter().any(|l| l.0 == c.el)).map(|(_, c)| c);
+            if let Some(last) = last {
+                let free = ((rm_col - lm_col) - (last.col - lm_col + 1)).max(0);
+                // (the hyphen of a word broken here prints behind the
+                // line's last place: it is part of the width)
+                // (behind a typed hyphen or another place to break
+                // without a space the line's last caret is its end: the
+                // place where the text that stays ends, not that of the
+                // letters of the next word that had fitted)
+                let at = last.el + 1 - line_start;
+                let end = match wrap_end {
+                    Some((k, p)) if at >= k => p,
+                    _ => caret.get(at).map_or(pos, |k| k.1),
+                } + if hyph_end && hyph_w == 0 { m.width(&st.font, size_for(st.attrs, st.font.size_cpt), '-') } else { hyph_w };
+                let room = (rm_limit - end).max(0);
+                let (d, dp) = if line_just == Justify::Center { (free / 2, room / 2) } else { (free, room) };
+                if d > 0 || dp > 0 {
+                    shift_seg(&mut cells, &mut caret, 0, 0, dp, d);
                     if let Some(k) = caret.first_mut() {
-                        k.1 += d;
+                        k.0 += d;
+                        k.1 += dp;
                     }
                 }
             }
@@ -2056,6 +2428,10 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
             if let Some(h) = bar {
                 max_h = h;
             }
+        }
+        // codes alone in front of a table: no line of their own (5.1, 6.2)
+        if term == LineEnd::Cell && cells.is_empty() && tbl.is_none() && colrun.is_none() && gx_right.is_none() && gx_left.is_none() && matches!(els.get(i), Some(El::Code(Code::TblDef { .. }))) && els[line_start..i].iter().all(crate::tables::takes_no_room) {
+            max_h = 0;
         }
         // Pagination
         // Format: Printer Functions — leading adjustment ([SRt] / [HRt] lines)
@@ -2179,7 +2555,7 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
             gx.consume(h, page);
         }
         if tbl.is_none() {
-            let cx = crate::gfx::Ctx { left: st.left, right: st.right, top: st.top, bottom: st.bottom, page_w: st.page_w, page_h: st.page_h, page, y, vrow: Some(next_vrow), line: lines.len() };
+            let cx = crate::gfx::Ctx { col: in_col, left: st.left, right: st.right, top: st.top, bottom: st.bottom, page_w: st.page_w, page_h: st.page_h, page, y, vrow: Some(next_vrow), line: lines.len() };
             gx.activate_range(doc, line_start..i, &cx, m);
         }
         if term == LineEnd::HardPage {
@@ -2250,11 +2626,11 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
             break;
         }
         // Safety: a line must consume at least one element.
-        if i == line_start {
+        if i == line_start && !cell_end {
             i += 1;
         }
     }
-    if lines.is_empty() {
+    if lines.is_empty() && !resume.as_ref().is_some_and(|r| r.joined.is_some()) {
         let col = st.left / COL_WPU;
         lines.push(Line {
             tall: 0,
@@ -2326,10 +2702,21 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
         tbl_repeats: vec![],
         wide_cols: 0,
         num_codes: Default::default(),
+        tall: vec![],
+        inc: Default::default(),
+        codes: Default::default(),
     };
     let mut l = l;
-    l.wide_cols = l
-        .lines
+    // (started in the middle: the old lines from where the pass stopped;
+    // the lines in front and behind had no wide character)
+    let lines_made = l.lines.len();
+    if let Some(r) = resume {
+        r.finish(&mut l, &mut cps);
+    }
+    if plain && l.boxes.is_empty() && l.col_blocks.is_empty() {
+        l.inc = IncSlot(Some(Box::new(inc::Inc { cps, marks: note_marks, dims: Default::default(), n_els: n, env: inc::env(doc) })));
+    }
+    l.wide_cols = l.lines[if resumed { lines_before.min(lines_made)..lines_made } else { 0..l.lines.len() }]
         .iter()
         .filter(|ln| ln.cells.iter().any(|c| crate::cjk::is_wide(c.ch)))
         .filter_map(|ln| ln.cells.iter().map(|c| c.col + if crate::cjk::is_wide(c.ch) { 2 } else { 1 }).max())
@@ -2342,6 +2729,14 @@ fn layout_lines(doc: &Document, m: &dyn Metrics, col_hints: &std::collections::H
 /// document's page setup.
 pub fn block_height(doc: &Document, els: &[El], m: &dyn Metrics) -> i32 {
     block_line_heights(doc, els, m).iter().sum()
+}
+
+/// Width of its longest line, from the left margin (a line that wraps: the
+/// whole room).
+pub fn block_width(doc: &Document, els: &[El], m: &dyn Metrics) -> i32 {
+    let l = nest_layout(doc, &nest_doc(doc, els), m);
+    let left = doc.init.left;
+    l.lines.iter().map(|x| if x.term == LineEnd::Soft { x.right - left } else { x.caret.last().map_or(0, |c| c.1 - left) }).max().unwrap_or(0)
 }
 
 /// … and the heights of its lines (`line_slots`).
@@ -2424,6 +2819,12 @@ impl Starts {
     /// `new`; `given`: the document with its styles written out
     /// (`styles::virtual_stream`), where the caller has it already.
     pub fn with(doc: &Document, given: Option<&crate::styles::Virtual>) -> Starts {
+        Starts::with_ix(doc, given, None)
+    }
+
+    /// `with`; `ix`: where the codes of `doc` stand (`code_index`), where
+    /// the caller knows.
+    pub fn with_ix(doc: &Document, given: Option<&crate::styles::Virtual>, ix: Option<&[usize]>) -> Starts {
         let mut at = vec![];
         let mut opts = vec![];
         if !crate::compat::is62("headers") {
@@ -2439,11 +2840,18 @@ impl Starts {
             // footers start with stays as it was)
             let own = if noted && given.is_none() { crate::styles::virtual_stream(doc) } else { None };
             let v = if noted { given.or(own.as_ref()) } else { None };
-            let n = v.map_or(doc.els.len(), |v| v.doc.els.len());
+            // (all that counts here is codes: with the list of them, only they are read)
+            let ix = ix.filter(|_| v.is_none());
+            let n = match (v, ix) {
+                (Some(v), _) => v.doc.els.len(),
+                (None, Some(ix)) => ix.len(),
+                (None, None) => doc.els.len(),
+            };
             for k in 0..n {
-                let (i, e, real) = match v {
-                    Some(v) => (v.src[k], &v.doc.els[k], v.real[k]),
-                    None => (k, &doc.els[k], true),
+                let (i, e, real) = match (v, ix) {
+                    (Some(v), _) => (v.src[k], &v.doc.els[k], v.real[k]),
+                    (None, Some(ix)) => (ix[k], &doc.els[ix[k]], true),
+                    (None, None) => (k, &doc.els[k], true),
                 };
                 match e {
                     El::Code(Code::LRMargin { .. }) => {
@@ -2489,9 +2897,10 @@ impl Starts {
     pub fn note_codes(&self, doc: &Document, at: usize, end: bool) -> Vec<El> {
         // (a note has the line spacing of its options, "Spacing
         // Within Footnotes", not that of the Initial Codes: measured
-        // on 5.1, N1e2)
+        // on 5.1, N1e2; `init` has it too in a document read from .wp5.
+        // The options' own, if not single, follows: `notes::foot_block`)
         let spaced = doc.initial_codes.iter().any(|e| matches!(e, El::Code(Code::LineSpacing(_))));
-        let mut v = if spaced { vec![El::Code(Code::LineSpacing(doc.init.line_spacing))] } else { vec![] };
+        let mut v = if spaced { vec![El::Code(Code::LineSpacing(100))] } else { vec![] };
         if let Some(o) = self.opt_before(at, end) {
             v.extend(o.iter().cloned());
         }
@@ -2554,7 +2963,7 @@ pub fn nest_initial(doc: &Document) -> Vec<El> {
                         | Code::Just(_)
                         | Code::TabSet(_)
                         | Code::Hyphenation(_)
-                        | Code::Fmt(Fmt::HZone { .. } | Fmt::LnHeight(_) | Fmt::JustLim { .. } | Fmt::DecAlign { .. } | Fmt::Lang(_) | Fmt::Kern(_) | Fmt::WrdLtr { .. } | Fmt::LeadingAdj { .. } | Fmt::Undrln { .. })
+                        | Code::Fmt(Fmt::HZone { .. } | Fmt::LnHeight(_) | Fmt::JustLim { .. } | Fmt::DecAlign { .. } | Fmt::Lang(_) | Fmt::Kern(_) | Fmt::NumForm { .. } | Fmt::WrdLtr { .. } | Fmt::LeadingAdj { .. } | Fmt::Undrln { .. })
                 )
             )
         })
@@ -2668,27 +3077,86 @@ fn hf_too_high_in(doc: &Document, els: &[El], m: &dyn Metrics, (page_h, top, bot
 /// element `at` of `doc` (its Initial Codes, `[T/B Mar]`, `[Paper Sz/Typ]`
 /// and labels before it), as pagination takes them.
 pub fn page_frame_at(doc: &Document, at: usize) -> (i32, i32, i32) {
-    let init = &doc.init;
-    let mut paper: Option<crate::fmt::Paper> = None;
-    let (mut top, mut bottom) = (init.top, init.bottom);
+    let mut f = FrameState { paper: None, top: doc.init.top, bottom: doc.init.bottom };
     for e in doc.initial_codes.iter().chain(doc.els[..at.min(doc.els.len())].iter()) {
+        f.apply(doc, e);
+    }
+    f.frame(doc)
+}
+
+/// The paper and the margins while `page_frame_at` reads the codes.
+struct FrameState {
+    paper: Option<crate::fmt::Paper>,
+    top: i32,
+    bottom: i32,
+}
+
+impl FrameState {
+    /// Does the element change the frame?
+    fn cares(e: &El) -> bool {
+        matches!(e, El::Code(Code::TBMargin { .. } | Code::Fmt(crate::fmt::Fmt::Paper(_) | crate::fmt::Fmt::Subdivide(_))))
+    }
+    fn apply(&mut self, doc: &Document, e: &El) {
         match e {
             El::Code(Code::TBMargin { top: t, bottom: b }) => {
-                top = *t;
-                bottom = *b;
+                self.top = *t;
+                self.bottom = *b;
             }
             El::Code(Code::Fmt(crate::fmt::Fmt::Paper(p))) => {
                 if let Some(lb) = &p.labels {
-                    top = lb.mt;
-                    bottom = lb.mb;
+                    self.top = lb.mt;
+                    self.bottom = lb.mb;
                 }
-                paper = crate::pagex::set_paper(&paper, p);
+                self.paper = crate::pagex::set_paper(&self.paper, p);
             }
-            El::Code(Code::Fmt(crate::fmt::Fmt::Subdivide(s))) => paper = crate::pagex::subdivide(init, &paper, *s),
+            El::Code(Code::Fmt(crate::fmt::Fmt::Subdivide(s))) => self.paper = crate::pagex::subdivide(&doc.init, &self.paper, *s),
             _ => {}
         }
     }
-    (crate::fmtlayout::paper_height(init, &paper), top, bottom)
+    fn frame(&self, doc: &Document) -> (i32, i32, i32) {
+        (crate::fmtlayout::paper_height(&doc.init, &self.paper), self.top, self.bottom)
+    }
+}
+
+/// `page_frame_at` for every place of a document, its codes read once (a
+/// long document with many footnotes asked for each note from the start
+/// of the text: issue 66).
+pub struct Frames {
+    /// The frame in front of the text, and behind each code that changes it.
+    first: (i32, i32, i32),
+    at: Vec<(usize, (i32, i32, i32))>,
+}
+
+impl Frames {
+    pub fn new(doc: &Document) -> Frames {
+        let mut f = FrameState { paper: None, top: doc.init.top, bottom: doc.init.bottom };
+        for e in &doc.initial_codes {
+            f.apply(doc, e);
+        }
+        let first = f.frame(doc);
+        let mut at = vec![];
+        for (i, e) in doc.els.iter().enumerate() {
+            if FrameState::cares(e) {
+                f.apply(doc, e);
+                at.push((i, f.frame(doc)));
+            }
+        }
+        Frames { first, at }
+    }
+
+    /// `page_frame_at(doc, at)`.
+    pub fn frame_at(&self, at: usize) -> (i32, i32, i32) {
+        match self.at.partition_point(|x| x.0 < at) {
+            0 => self.first,
+            k => self.at[k - 1].1,
+        }
+    }
+
+    /// `note_room(doc, at)`.
+    pub fn note_room(&self, at: usize) -> i32 {
+        let (h, top, bottom) = self.frame_at(at);
+        h - top - bottom - NOTE_SEP
+    }
 }
 
 fn is_vadv(e: &El) -> bool {
@@ -2841,12 +3309,13 @@ fn slots_of(l: &Layout, n: usize, rows: Option<i32>) -> Vec<(i32, i32)> {
 pub const HF_GAP: i32 = 192;
 /// Setup: German month and day names in `[Date]` codes (where no
 /// `[Lang]` says otherwise).
-pub static GERMAN_DATES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static GERMAN_DATES: crate::doc::Switch = crate::doc::Switch::new(false);
 
 /// Footnote separator: blank line + 2" rule.
 pub const NOTE_SEP: i32 = 300;
 
 /// What pagination knows of a footnote.
+#[derive(Clone)]
 struct NoteDim {
     /// Heights of its lines as it prints.
     lines: Vec<i32>,
@@ -2987,16 +3456,135 @@ fn paginate(doc: &Document, l: &mut Layout, m: &dyn Metrics, v: Option<&crate::s
     // rows that must stay on the page of the row before them.  A pass that
     // would separate them reports where the page should break instead, and
     // pagination is redone with that break forced.
-    let keep = crate::fmtlayout::keep_with_prev(doc, l);
+    // (where the codes stand: what pagination looks for in the text is
+    // codes, and a long text is mostly characters)
+    #[cfg(test)]
+    let (tall_was, ix_was) = (l.tall.clone(), l.codes.0.is_some());
+    let ix = match l.codes.0.take() {
+        Some(ix) => ix,
+        None => code_index(&doc.els),
+    };
+    let mut keep = crate::fmtlayout::keep_with_prev_ix(doc, l, &ix);
+    // cells joined downwards: their rows share their height (joined.rs)
+    l.tall = crate::joined::find(&doc.els, l, &ix);
+    // (the room on the page in force where each such table is)
+    let frames_at = (!l.tall.is_empty()).then(|| Frames::new(doc));
+    let defs: Vec<usize> = if l.tall.is_empty() { vec![] } else { ix.iter().copied().filter(|&k| matches!(doc.els.get(k), Some(El::Code(Code::TblDef { .. })))).collect() };
+    let room = |t: &crate::joined::Tall| match (&frames_at, defs.get(t.table)) {
+        (Some(f), Some(&k)) => {
+            let (h, top, bottom) = f.frame_at(k);
+            h - top - bottom
+        }
+        _ => doc.init.page_height - doc.init.top - doc.init.bottom,
+    };
+    let mut shares: Vec<Vec<(usize, i32)>> = l
+        .tall
+        .iter()
+        .map(|t| {
+            let (h, kept) = crate::joined::heights(l, t, room(t));
+            kept.into_iter().for_each(|v| keep[v] = true);
+            h
+        })
+        .collect();
+    shares.push(crate::joined::own_heights(l));
+    // the first row of a table goes to the next page whole when not all of
+    // its lines have room (5.1 and 6.2, measured with rows of 2, 3 and 5
+    // lines, in either column) — one that is no higher than a page
+    let mut first_frames: Option<Frames> = None;
+    let defs_all: Vec<usize> = if l.tables.is_empty() { vec![] } else { ix.iter().copied().filter(|&k| matches!(doc.els.get(k), Some(El::Code(Code::TblDef { .. })))).collect() };
+    for v in 0..l.vrows.len() {
+        let VRow::Border { table, kind: BorderKind::Top, .. } = l.vrows[v] else { continue };
+        let mut end = v + 1;
+        let mut high = l.tables[table].page_lead(0);
+        while let Some(VRow::Lines(ls)) = l.vrows.get(end) {
+            high += ls.iter().map(|&li| l.lines[li].height).max().unwrap_or(0);
+            end += 1;
+        }
+        if end < v + 3 {
+            continue;
+        }
+        // (the paper and margins in force there)
+        let at = defs_all.get(table).copied().unwrap_or(0);
+        let (h, top, bottom) = first_frames.get_or_insert_with(|| Frames::new(doc)).frame_at(at);
+        let full = h - top - bottom;
+        if high <= full * 9 / 10 {
+            keep[v + 1..end].fill(true);
+        }
+    }
+    // (the codes in front of a table go with it to the next page)
+    for v in 1..l.vrows.len() {
+        if l.codes_row(v - 1) {
+            keep[v] = true;
+        }
+    }
     let mut forced: std::collections::HashSet<usize> = Default::default();
     // (what headers, footers and notes start with: `Starts`; once for all
     // passes, with the styles written out that `layout` already has)
-    let starts = Starts::with(doc, v);
+    let starts = Starts::with_ix(doc, v, Some(&ix));
+    // (the paper and margins at each note and header: read once, when the
+    // first of them asks)
+    let frames: std::cell::OnceCell<Frames> = Default::default();
+    // (the heights of the footnotes: once for all passes, and from the
+    // layout before where this one goes on from it, `inc::relayout_edit`)
+    let mut dims = l.inc.0.as_mut().map(|i| std::mem::take(&mut i.dims)).unwrap_or_default();
+    // (under test: the layout as it came here, for the old way; only rows
+    // that stay together or an advance can make a pass go back)
+    #[cfg(test)]
+    let before = (rewind_on() && REWIND_CHECK.with(|c| c.get()) && (keep.contains(&true) || ix.iter().any(|&k| doc.els.get(k).is_some_and(is_vadv)))).then(|| {
+        let mut c = l.clone();
+        c.tall = tall_was;
+        c.codes.0 = ix_was.then(|| ix.clone());
+        if let Some(i) = c.inc.0.as_mut() {
+            i.dims = dims.clone();
+        }
+        c
+    });
+    #[cfg(test)]
+    let mut passes = 0usize;
     for _ in 0..l.vrows.len() + 1 {
-        match paginate_pass(doc, l, m, &keep, &forced, &starts) {
+        #[cfg(test)]
+        {
+            passes += 1;
+        }
+        match paginate_pass(doc, l, m, (&keep, &shares), &mut forced, &starts, &frames, &ix, &mut dims) {
             Some(b) if forced.insert(b) => {}
             _ => break,
         }
+    }
+    for (t, h) in std::mem::take(&mut l.tall).into_iter().zip(&shares) {
+        crate::joined::place(l, &t, h);
+        l.tall.push(t);
+    }
+    crate::joined::own_lines(l);
+    if let Some(i) = l.inc.0.as_mut() {
+        i.dims = dims;
+    }
+    // (of the codes, the kinds the screen asks about: kept from the layout
+    // before where this one goes on from it)
+    let rare = l.codes.1.take().unwrap_or_else(|| inc::rare_index(&doc.els, &ix));
+    l.codes = CodeIx(Some(ix), Some(rare), inc::stamp(&doc.els));
+    // (under test: where a pass went back to the start of a page, the old
+    // way, a whole pass again for every break moved, gives the same layout
+    // and the same forced breaks)
+    #[cfg(test)]
+    {
+        // (every pass but the last one ended with one break more to force)
+        let rewinds = (forced.len() + 1).saturating_sub(passes);
+        REWINDS.with(|r| r.set(r.get() + rewinds));
+        let mut mine: Vec<usize> = forced.iter().copied().collect();
+        mine.sort_unstable();
+        if rewinds > 0 && REWIND_CHECK.with(|c| c.get()) {
+            let mut c = before.expect("a pass of pagination went back where nothing stays together");
+            let was = REWIND.with(|r| r.replace(false));
+            paginate(doc, &mut c, m, v);
+            REWIND.with(|r| r.set(was));
+            let old = FORCED.with(|f| f.take());
+            assert_eq!(mine, old, "pagination: the breaks forced, going back to the start of the page and the old way");
+            if let Some(x) = inc::differ(l, &c) {
+                panic!("pagination that goes back to the start of the page differs from the old way ({rewinds} times back): {x}");
+            }
+        }
+        FORCED.with(|f| *f.borrow_mut() = mine);
     }
 }
 
@@ -3064,7 +3652,78 @@ thread_local! {
     static NEST_PAGE: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
 }
 
-fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool], forced: &std::collections::HashSet<usize>, starts: &Starts) -> Option<usize> {
+#[cfg(test)]
+thread_local! {
+    /// Under test: false asks for the old way of `paginate`, a whole pass
+    /// again for every break that rows staying together move (`PageStart`).
+    pub static REWIND: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Under test: is every pagination that went back compared with the
+    /// old way?  (Off where time is measured.)
+    pub static REWIND_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Under test: how often a pass went back to the start of its page.
+    pub static REWINDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Under test: how often of those for a row with an advanced cell.
+    pub static REWINDS_ROW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Under test: the breaks the last pagination forced.
+    static FORCED: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Does a pass of pagination go back to the start of its page (`PageStart`)?
+/// (Under test the old way can be asked for: `REWIND`, or for every thread
+/// `BSW51_NO_REWIND` in the environment.)
+fn rewind_on() -> bool {
+    #[cfg(test)]
+    if !rewind_asked() {
+        return false;
+    }
+    true
+}
+
+#[cfg(test)]
+fn rewind_asked() -> bool {
+    static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    REWIND.with(|r| r.get()) && *ENV.get_or_init(|| std::env::var_os("BSW51_NO_REWIND").is_none())
+}
+
+/// What a pass of pagination has behind the first row `v` of a page:
+/// everything its rows change.  Rows that must stay together and would be
+/// parted move the break of the page; the pass then goes on from here with
+/// that break forced, not from the first row of the text: the rows up to
+/// this one ask only for breaks forced at themselves or before, so they
+/// come out as they did.  (The lists by row are written again row by row;
+/// the heights of the notes, `FootArea::dims`, do not depend on the place.)
+struct PageStart {
+    v: usize,
+    paper: Option<crate::fmt::Paper>,
+    top: i32,
+    bottom: i32,
+    page_h: i32,
+    hf: [Option<(usize, Occurrence, i32)>; HF_KINDS],
+    hf_cache: std::collections::HashMap<usize, i32>,
+    hf_sep: [i32; 2],
+    /// `FootArea`: h, full, carry, the number of pages and the last of them.
+    foot: (i32, bool, Vec<(usize, usize)>, usize, Vec<NotePiece>),
+    page: u32,
+    /// (their number and the last of them)
+    page_hf: (usize, Option<[Option<usize>; HF_KINDS]>),
+    page_paper: (usize, Option<Option<crate::fmt::Paper>>),
+    tbl_repeats: usize,
+    drows: usize,
+    y: i32,
+    first_on_page: bool,
+    adv_group: Option<(usize, usize, usize)>,
+    adv_off: std::collections::HashMap<i32, i32>,
+    adv_bottom: i32,
+    adv_group_v: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, (keep, shares): (&[bool], &[Vec<(usize, i32)>]), forced: &mut std::collections::HashSet<usize>, starts: &Starts, frames: &std::cell::OnceCell<Frames>, ix: &[usize], dims: &mut std::collections::HashMap<usize, NoteDim>) -> Option<usize> {
+    // (the codes of a line: `CodeCur`; the lines come in the order of the text)
+    let cur = CodeCur::new(ix);
+    let codes_in = |s: usize, e: usize| cur.range(s, e.min(doc.els.len()));
+    // (`adv_place`, which is None for a line without an advance up, down or to a line)
+    let advp = |s: usize, e: usize, y: i32, lo: i32, hi: i32| if codes_in(s, e).iter().any(|&k| is_vadv(&doc.els[k])) { adv_place(&doc.els, s, e, y, lo, hi) } else { None };
     let init = &doc.init;
     let mut paper: Option<crate::fmt::Paper> = None;
     let mut top = init.top;
@@ -3091,11 +3750,11 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
     type Hf = [Option<(usize, Occurrence, i32)>; HF_KINDS];
     let mut hf: Hf = [None; HF_KINDS];
     let mut hf_cache: std::collections::HashMap<usize, i32> = Default::default();
-    let note_ctx = crate::notes::Ctx::new(doc);
+    let note_ctx = crate::notes::Ctx::with_ix(doc, ix);
     // (the height of the continued message: by the line spacing and by
     // the options code in the text the note stands behind, whose font it has)
     let mut msg_cache: std::collections::HashMap<(u32, Option<usize>), i32> = Default::default();
-    let mut foot = FootArea { pages: vec![vec![]], ..Default::default() };
+    let mut foot = FootArea { pages: vec![vec![]], dims: std::mem::take(dims), ..Default::default() };
     let mut page: u32 = 1;
     let mut page_hf: Vec<[Option<usize>; HF_KINDS]> = vec![];
     // [Header Sep], [Footer Sep]: the room between header and text, text
@@ -3134,7 +3793,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                       top: &mut i32,
                       bottom: &mut i32,
                       paper: &mut Option<crate::fmt::Paper>| {
-        for k in range {
+        for &k in codes_in(range.start, range.end) {
             if let El::Code(c) = &doc.els[k] {
                 match c {
                     Code::HeadFoot { which, occ, els } => {
@@ -3145,7 +3804,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                             // a watermark takes no room: it lies behind the text
                             let h = if w >= HF_WATERMARK as usize { 0 } else { *hf_cache.entry(k).or_insert_with(|| {
                                 // (on the paper and margins in force there)
-                                let (ph, t, b) = page_frame_at(doc, k);
+                                let (ph, t, b) = frames.get_or_init(|| Frames::new(doc)).frame_at(k);
                                 // (an advanced one may keep less: `hf_room`;
                                 // it prints where its advances take it, as
                                 // 5.1 prints a footer over the text)
@@ -3232,8 +3891,12 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             v += n;
         }
     }
+    // (rows of cells joined downwards: `joined::heights`)
+    for &(v, h) in shares.iter().flatten() {
+        fixed_h[v] = Some(h);
+    }
     let mut vrow_h = vec![0; nv];
-    let border_pads = crate::borders::vrow_pads(doc, l);
+    let border_pads = crate::borders::vrow_pads_ix(doc, l, ix);
     let mut tbl_repeats: Vec<TblRepeat> = vec![];
     let mut vrow_y = vec![0; nv];
     let mut vrow_page = vec![1; nv];
@@ -3264,7 +3927,62 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
     let mut adv_bottom = i32::MIN;
     // (the first visual row of that row or group)
     let mut adv_group_v = 0usize;
-    for v in 0..nv {
+    // (rows that must stay together: back to the start of the page, with
+    // the break forced, `PageStart`; a page that begins inside newspaper
+    // columns has none, there a whole pass follows as before)
+    let rewind = rewind_on();
+    let mut page_start: Option<PageStart> = None;
+    let mut back: Option<usize> = None;
+    let mut next_v = 0usize;
+    while back.is_some() || next_v < nv {
+        if let (Some(reached), Some(p)) = (back.take(), page_start.as_ref()) {
+            next_v = p.v + 1;
+            paper = p.paper.clone();
+            top = p.top;
+            bottom = p.bottom;
+            page_h = p.page_h;
+            hf = p.hf;
+            hf_cache = p.hf_cache.clone();
+            // (a pass from the first row has asked for no message by now:
+            // the notes up to the row reached have their heights)
+            msg_cache.clear();
+            hf_sep.set(p.hf_sep);
+            foot.h = p.foot.0;
+            foot.full = p.foot.1;
+            foot.carry = p.foot.2.clone();
+            foot.pages.truncate(p.foot.3);
+            if let Some(x) = foot.pages.last_mut() {
+                *x = p.foot.4.clone();
+            }
+            page = p.page;
+            page_hf.truncate(p.page_hf.0);
+            if let (Some(x), Some(was)) = (page_hf.last_mut(), p.page_hf.1) {
+                *x = was;
+            }
+            page_paper.truncate(p.page_paper.0);
+            if let (Some(x), Some(was)) = (page_paper.last_mut(), p.page_paper.1.as_ref()) {
+                *x = was.clone();
+            }
+            tbl_repeats.truncate(p.tbl_repeats);
+            drows.truncate(p.drows);
+            y = p.y;
+            first_on_page = p.first_on_page;
+            flow = None;
+            page_first_v = p.v;
+            adv_group = p.adv_group;
+            adv_off = p.adv_off.clone();
+            adv_bottom = p.adv_bottom;
+            adv_group_v = p.adv_group_v;
+            // (the rows after it: as a pass begins with them)
+            for k in p.v + 1..(reached + 1).min(nv) {
+                vrow_h[k] = 0;
+                vrow_y[k] = 0;
+                vrow_page[k] = 1;
+                vrow_drow[k] = 0;
+            }
+        }
+        let v = next_v;
+        next_v += 1;
         // (the row ended: what comes next stands below its lowest text)
         let group = match &l.vrows[v] {
             VRow::Lines(ls) if ls.len() > 1 || vrow_tbl[v].is_some() => match vrow_tbl[v] {
@@ -3311,14 +4029,14 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
         }
         let mut row_notes: Vec<(usize, usize)> = vec![];
         for &li in &line_ids {
-            for k in l.lines[li].start..l.lines[li].end {
+            for &k in codes_in(l.lines[li].start, l.lines[li].end) {
                 if let El::Code(Code::Note { kind: NoteKind::Foot, els }) = &doc.els[k] {
                     // the note as it prints (its number in front, its line
                     // spacing) and the room up to the next note
                     foot.dims.entry(k).or_insert_with(|| {
                         let o = note_ctx.foot(k);
                         let msg = if o.continued { *msg_cache.entry((o.within, starts.opt_before(k, false).map(|v| v.as_ptr() as usize))).or_insert_with(|| with_start(starts.codes(doc, k, false), || block_height(doc, &crate::notes::cont_block(o, false), m))) } else { 0 };
-                        let lines = with_start(starts.codes(doc, k, false), || note_line_heights(doc, &crate::notes::foot_block(o, l.note_nums.get(&k).copied().unwrap_or(0), els), m, note_room(doc, k)));
+                        let lines = with_start(starts.codes(doc, k, false), || note_line_heights(doc, &crate::notes::foot_block(o, l.note_nums.get(&k).copied().unwrap_or(0), els), m, frames.get_or_init(|| Frames::new(doc)).note_room(k)));
                         NoteDim { lines, between: o.between, keep: o.keep, msg }
                     });
                     row_notes.push((k, 0));
@@ -3338,7 +4056,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             _ => None,
         };
         // (never so low that the line's foot is off the paper)
-        let place = |y: i32, page_h: i32| span.and_then(|(s, e)| adv_place(&doc.els, s, e, y, NEST_TOP.with(|t| t.get()).unwrap_or(top), adv_hi(page_h).min(page_h - height)));
+        let place = |y: i32, page_h: i32| span.and_then(|(s, e)| advp(s, e, y, NEST_TOP.with(|t| t.get()).unwrap_or(top), adv_hi(page_h).min(page_h - height)));
         let mut adv = place(y, page_h);
         if let Some((t, _)) = &adv {
             y = *t;
@@ -3379,7 +4097,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                 };
                 let h = l.lines[li].height;
                 let base = y + pad.0 + adv_off.get(&key).copied().unwrap_or(0);
-                match adv_place(&doc.els, l.lines[li].start, l.lines[li].end, base, top, adv_hi(page_h).min(page_h - h)) {
+                match advp(l.lines[li].start, l.lines[li].end, base, top, adv_hi(page_h).min(page_h - h)) {
                     Some((t, moves)) => low = low.max(adv_low(t, &moves) + h),
                     None if adv_off.contains_key(&key) => low = low.max(base + h),
                     None => {}
@@ -3391,10 +4109,31 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
         if in_group && !first_on_page && adv_group_v > page_first_v && adv_group_v < v && !forced.contains(&adv_group_v) && flow.is_none() {
             // (the whole row to the next page, as 5.1 moves a row with an
             // advanced cell, measured: x6celladv)
-            return Some(adv_group_v);
+            if page_start.as_ref().is_none_or(|p| p.v != page_first_v) {
+                *dims = std::mem::take(&mut foot.dims);
+                return Some(adv_group_v);
+            }
+            #[cfg(test)]
+            REWINDS_ROW.with(|r| r.set(r.get() + 1));
+            forced.insert(adv_group_v);
+            back = Some(v);
+            continue;
         }
+        // (a first row of one line stays on the page when the line the table
+        // starts in has room there: 5.1, measured, its text then 0.14"
+        // below the bottom margin; 6.2 moves it)
+        let first_stays = v > 0
+            && flow.is_none()
+            && foot.h == 0
+            && row_notes.is_empty()
+            && !in_group
+            && matches!(l.vrows[v], VRow::Lines(_))
+            && matches!(l.vrows[v - 1], VRow::Border { kind: BorderKind::Top, .. })
+            && !matches!(l.vrows.get(v + 1), Some(VRow::Lines(_)))
+            && vrow_page[v - 1] == page
+            && vrow_y[v - 1] + height <= limit;
         // (a line with advances: its lowest text must fit, not only the last)
-        let overflow = (adv.as_ref().map_or(y, |a| adv_low(a.0, &a.1)) + height > limit || in_group) && !adv_stays;
+        let overflow = !first_stays && (adv.as_ref().map_or(y, |a| adv_low(a.0, &a.1)) + height > limit || in_group) && !adv_stays;
         if overflow && !first_on_page && flow.is_none() {
             // keep-together rows: break before the first of them instead
             let mut b = v;
@@ -3402,7 +4141,13 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                 b -= 1;
             }
             if b > page_first_v && b < v && !forced.contains(&b) {
-                return Some(b);
+                if page_start.as_ref().is_none_or(|p| p.v != page_first_v) {
+                    *dims = std::mem::take(&mut foot.dims);
+                    return Some(b);
+                }
+                forced.insert(b);
+                back = Some(v);
+                continue;
             }
         }
         let mut brk = (overflow || forced.contains(&v)) && !first_on_page;
@@ -3416,7 +4161,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
         // foot of the column)
         let news_hi = |page_h: i32| adv_hi(page_h).min(limit - height).min(page_h - height);
         if let (Some((s, e)), false) = (news_span, brk) {
-            adv = adv_place(&doc.els, s, e, y, top, news_hi(page_h));
+            adv = advp(s, e, y, top, news_hi(page_h));
             if let Some((t, _)) = &adv {
                 y = *t;
             }
@@ -3444,7 +4189,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             // (on the new page the advance is made again: 5.1 puts the
             // line at its place there, measured)
             adv = match news_span {
-                Some((s, e)) => adv_place(&doc.els, s, e, y, top, news_hi(page_h)),
+                Some((s, e)) => advp(s, e, y, top, news_hi(page_h)),
                 None => place(y, page_h),
             };
             // (a row of cells or columns going on on the new page: from
@@ -3525,13 +4270,23 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
         vrow_y[v] = y;
         vrow_page[v] = page;
         vrow_drow[v] = drows.len();
-        drows.push(DRow::V(v));
-        if COMMENTS_DISPLAY.load(std::sync::atomic::Ordering::Relaxed) {
+        // (codes alone in front of a table: shown in the row of its top line)
+        let codes_only = l.codes_row(v);
+        if !codes_only {
+            drows.push(DRow::V(v));
+        }
+        if comments_shown() {
             for &li in &line_ids {
-                for k in l.lines[li].start..l.lines[li].end.min(doc.els.len()) {
+                for &k in codes_in(l.lines[li].start, l.lines[li].end) {
                     if let El::Code(Code::Comment(t)) = &doc.els[k] {
-                        let n = crate::comments::box_rows(doc, t);
-                        drows.extend((0..n).map(|r| DRow::Comment { el: k, row: r as u16 }));
+                        if let Some((left, width)) = crate::comments::place(doc, l, li, k, vrow_tbl[v].is_some()) {
+                            let n = crate::comments::box_lines(t, width as usize).len() + 2;
+                            drows.extend((0..n).map(|r| DRow::Comment { el: k, row: r as u16, left, width }));
+                            // (the text behind the comment goes on below its box)
+                            if !codes_only && line_ids.len() == 1 && l.line_col.get(li).is_none_or(|c| c.is_none()) {
+                                drows.push(DRow::Rest { v, el: k });
+                            }
+                        }
                     }
                     if let El::Code(Code::Mark(Mark::Subdoc(_) | Mark::SubdocStart(_) | Mark::SubdocEnd(_))) = &doc.els[k] {
                         drows.extend((0..3).map(|row| DRow::Subdoc { el: k, row }));
@@ -3561,7 +4316,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
                 let (s, e) = (l.lines[li].start, l.lines[li].end);
                 let line = &mut l.lines[li];
                 let h = line.height;
-                match adv_place(&doc.els, s, e, base, top, adv_hi(page_h).min(page_h - h)) {
+                match advp(s, e, base, top, adv_hi(page_h).min(page_h - h)) {
                     Some((t, moves)) => {
                         let end = adv_end(t, &moves);
                         line.y = t;
@@ -3610,6 +4365,31 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
             page_paper.push(paper.clone());
             first_on_page = true;
         }
+        // (the first row of a page is placed: where a pass goes back to)
+        if rewind && page_first_v == v && flow.is_none() {
+            page_start = Some(PageStart {
+                v,
+                paper: paper.clone(),
+                top,
+                bottom,
+                page_h,
+                hf,
+                hf_cache: hf_cache.clone(),
+                hf_sep: hf_sep.get(),
+                foot: (foot.h, foot.full, foot.carry.clone(), foot.pages.len(), foot.pages.last().cloned().unwrap_or_default()),
+                page,
+                page_hf: (page_hf.len(), page_hf.last().copied()),
+                page_paper: (page_paper.len(), page_paper.last().cloned()),
+                tbl_repeats: tbl_repeats.len(),
+                drows: drows.len(),
+                y,
+                first_on_page,
+                adv_group,
+                adv_off: adv_off.clone(),
+                adv_bottom,
+                adv_group_v,
+            });
+        }
     }
     // what is left of the last footnotes: pages of their own
     while !foot.carry.is_empty() {
@@ -3619,6 +4399,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
         page_paper.push(paper.clone());
         foot.start_page(body_bottom(&hf, page, top, bottom, page_h) - body_top(&hf, page, top, bottom, page_h));
     }
+    *dims = std::mem::take(&mut foot.dims);
     l.pages = page;
     l.page_hf = page_hf;
     l.page_notes = foot.pages;
@@ -3629,6 +4410,7 @@ fn paginate_pass(doc: &Document, l: &mut Layout, m: &dyn Metrics, keep: &[bool],
     l.page_paper = page_paper;
     l.tbl_repeats = tbl_repeats;
     crate::columns::regroup(l);
+    l.codes_rows_to_border();
     None
 }
 

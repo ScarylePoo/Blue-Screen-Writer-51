@@ -251,6 +251,9 @@ impl Screen for OkCancel {
     fn closing(&mut self, wp: &mut Wp) {
         self.after(wp, Outcome::Close);
     }
+    fn pastes(&self) -> bool {
+        self.form.pastes()
+    }
     fn takes_file(&self) -> bool {
         self.form.takes_file()
     }
@@ -284,6 +287,9 @@ pub fn guard(inner: Box<dyn Screen>, cancelled: Rc<Cell<bool>>) -> Box<dyn Scree
 impl Screen for Guard {
     fn kind(&self) -> ScreenKind {
         self.inner.kind()
+    }
+    fn pastes(&self) -> bool {
+        self.inner.pastes()
     }
     fn full_screen(&self) -> bool {
         self.inner.full_screen()

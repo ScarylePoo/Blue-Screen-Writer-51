@@ -224,7 +224,7 @@ pub(crate) fn write_asking(wp: &mut Wp, path: PathBuf, bytes: Vec<u8>) -> Next {
             write(wp);
         }
         None
-    }))
+    }).names_file())
 }
 
 /// A macro-name prompt of Edit Keyboard, as a file prompt (`name_prompt`).

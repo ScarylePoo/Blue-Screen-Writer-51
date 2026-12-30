@@ -216,6 +216,7 @@ You never need the mouse. But if you want it:
 - **Ctrl-Ins**: copies the marked Block to the Windows clipboard.
 - **Shift-Del**: cuts it.
 - **Shift-Ins**: pastes text from any Windows program, such as an e-mail, a web page or Word.
+- **Ctrl-V** (or Shift-Ins) where a file name is asked for (F5, F10, Shift-F10): pastes a path copied in Windows Explorer.
 
 The classic Ctrl-F4 Move/Copy still works inside the program.
 

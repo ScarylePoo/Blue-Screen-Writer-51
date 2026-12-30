@@ -106,6 +106,7 @@ mod blockextra;
 mod search62;
 mod search62_box;
 mod srchval62;
+mod srchmenu51;
 mod screen62;
 #[cfg(test)]
 mod r211s1_tests;
@@ -175,6 +176,7 @@ mod pdfw;
 mod password;
 mod pcolor;
 mod palette;
+mod newversion;
 mod notes;
 mod dlg;
 mod dlg_font;
@@ -228,6 +230,7 @@ mod present;
 mod render;
 mod register;
 mod reveal;
+mod joined;
 mod rowspace;
 mod rtf;
 mod screens;
@@ -391,8 +394,27 @@ mod r213s2_tests;
 mod r213t1_tests;
 #[cfg(test)]
 mod r213t2_tests;
+#[cfg(test)]
+mod r214pf_tests;
+#[cfg(test)]
+mod r214cm_tests;
+#[cfg(test)]
+mod r214rv_tests;
+#[cfg(test)]
+mod r214tb_tests;
+#[cfg(test)]
+mod r214bx_tests;
+#[cfg(test)]
+mod r214st_tests;
+#[cfg(test)]
+mod r214xr_tests;
+#[cfg(test)]
+mod r214wd_tests;
+#[cfg(test)]
+mod r214ms_tests;
 mod screenfont;
 mod smallcaps;
+mod startscreen;
 mod winsize;
 
 use keys::{Func, Input, K, KeyIn, Mods};
@@ -478,6 +500,8 @@ pub fn dispatch_key(wp: &mut Wp, ki: KeyIn) {
         keys::default_map(ki)
     };
     let Some(input) = input else { return };
+    // (Ctrl-V where a file name is asked for: the path copied elsewhere)
+    let input = fileprompt::ctrl_v(wp, ki, input);
     if wpm::feed_key(wp, &input) || mac6_vm::feed_key(wp, &input) {
         return;
     }
@@ -501,6 +525,52 @@ pub fn note_recovered() {
 
 fn recovered() -> usize {
     RECOVERED.with(|r| r.get())
+}
+
+/// An ordinary start of the `window` shows the start screen, and the first
+/// one asks about notices of new versions before anything is opened.  A
+/// start macro is held back by neither: a start that names one has no start
+/// screen, and the question comes at the next start without one.
+fn begin(wp: &mut Wp, window: bool, file: Option<PathBuf>, recover: Option<PathBuf>, start_macro: Option<String>) {
+    let greets = window && start_macro.is_none();
+    if greets && newversion::must_ask(wp) {
+        newversion::ask(wp, move |wp| open_at_start(wp, file, recover, start_macro));
+    } else {
+        open_at_start(wp, file, recover, start_macro);
+    }
+    if greets {
+        startscreen::start(wp);
+    }
+}
+
+/// What the start opens: the file of the command line, the recovery
+/// copies, and then the start macro.
+fn open_at_start(wp: &mut Wp, file: Option<PathBuf>, recover: Option<PathBuf>, start_macro: Option<String>) {
+    if let Some(p) = file {
+        if p.exists() {
+            wp.retrieve(&p);
+        } else {
+            wp.ed().path = Some(p);
+        }
+    }
+
+    // A window started for one recovery copy leaves the other copies to
+    // the window that started it.
+    let recovered_before = recovered();
+    match &recover {
+        Some(f) => wp.recover_file(f),
+        None => wp.offer_recoveries(),
+    }
+    // (it starts once the questions above are answered: see `pump`)
+    // (a window opened for a recovery copy gives that copy to no macro;
+    // what the recovery said stays on the status line with it)
+    match start_macro {
+        Some(m) if recovered() > recovered_before => {
+            let said = wp.message.clone();
+            not_played(wp, &m, said);
+        }
+        m => queue_start_macro(wp, m),
+    }
 }
 
 /// `/m-NAME`: play this macro as soon as the editing screen is free.
@@ -540,7 +610,15 @@ fn start_macro_when_free(wp: &mut Wp) -> bool {
 
 /// Let a running macro make progress.  Returns true if anything happened.
 pub fn pump(wp: &mut Wp) -> bool {
-    let mut any = start_macro_when_free(wp);
+    // (the start screen first: no macro plays unseen behind it)
+    if startscreen::showing() {
+        return false;
+    }
+    // (the question of the first start is answered: the file of the
+    // command line, the recovery copies, the start macro)
+    let mut any = newversion::go_on(wp);
+    any |= wp.repeat_on();
+    any |= start_macro_when_free(wp);
     // (`/saveto…` with the window: after the start macro)
     if batch::when_free(wp, START_MACRO.with(|m| m.borrow().is_some())) {
         any = true;
@@ -834,35 +912,13 @@ fn main() {
         let code = batch::run_silent(&mut wp, &files, start_macro, &bopts);
         std::process::exit(code);
     }
+    // (an ordinary start of the window: no conversion, no window opened for
+    // a recovery copy)
+    let window = !bopts.any() && recover.is_none() && script.is_none() && dump.is_none() && png_out.is_none();
     if bopts.any() {
         batch::queue(bopts);
     }
-    if let Some(f) = files.first() {
-        let p = PathBuf::from(f);
-        if p.exists() {
-            wp.retrieve(&p);
-        } else {
-            wp.ed().path = Some(p);
-        }
-    }
-
-    // A window started for one recovery copy leaves the other copies to
-    // the window that started it.
-    let recovered_before = recovered();
-    match &recover {
-        Some(f) => wp.recover_file(f),
-        None => wp.offer_recoveries(),
-    }
-    // (it starts once the questions above are answered: see `pump`)
-    // (a window opened for a recovery copy gives that copy to no macro;
-    // what the recovery said stays on the status line with it)
-    match start_macro {
-        Some(m) if recovered() > recovered_before => {
-            let said = wp.message.clone();
-            not_played(&mut wp, &m, said);
-        }
-        m => queue_start_macro(&wp, m),
-    }
+    begin(&mut wp, window, files.first().map(PathBuf::from), recover, start_macro);
 
     if let Some(s) = script {
         // Headless mode for automated testing.
@@ -928,7 +984,11 @@ fn main() {
         history::shutdown();
         return;
     }
+    if window {
+        newversion::start(&wp);
+    }
     app::run(wp);
+    newversion::shutdown();
     grammar::shutdown();
     history::shutdown();
 }

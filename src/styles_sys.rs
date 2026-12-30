@@ -379,10 +379,11 @@ pub fn set_based(styles: &mut Vec<StyleDef>, name: &str, base: &str) -> Result<(
 // ------------------------------------------------------ outline styles
 
 /// The predefined outline styles, in the order of their list.
-pub const OUTLINES: [(&str, &str); 6] = [
+pub const OUTLINES: [(&str, &str); 7] = [
     ("Bullets", "Bullets at every level"),
     ("Headings", "Headings without numbers"),
     ("Legal", "1  1.1  1.1.1 ..."),
+    ("Legal 2", "1  1.01  1.01.01 ..."),
     ("Numbers", "Numbers only, text not indented"),
     ("Outline", "I.  A.  1.  a. ..."),
     ("Paragraph", "1.  a.  i.  (1) ..."),
@@ -395,6 +396,7 @@ pub fn outline_def(name: &str) -> Option<ParNumDef> {
         "Paragraph" => preset(0),
         "Outline" => preset(1),
         "Legal" => preset(2),
+        "Legal 2" => crate::styles::legal_2(),
         "Bullets" => preset(3),
         "Numbers" => ParNumDef { outline_style: "Numbers".into(), ..preset(0) },
         "Headings" => {
@@ -413,6 +415,7 @@ pub fn outline_def(name: &str) -> Option<ParNumDef> {
 pub fn outline_name(d: &ParNumDef) -> String {
     match d.outline_style.as_str() {
         "Heading" => "Headings".into(),
+        "" if d.levels.iter().zip(&crate::styles::legal_2().levels).all(|(a, b)| a.fmt == b.fmt && a.text == b.text) => "Legal 2".into(),
         "" => ["Paragraph", "Outline", "Legal", "Bullets"].get(d.preset_index().unwrap_or(9)).unwrap_or(&"User-defined").to_string(),
         n => n.into(),
     }

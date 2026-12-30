@@ -315,8 +315,13 @@ struct Writer {
     notes: [i32; 2],
     /// The footnote and endnote options in effect.
     note_opt: [crate::notes::NoteOpts; 2],
+    /// The line spacing of the initial format, which the text of the
+    /// footnotes has here but would not have in 5.1.
+    note_spacing: Option<u32>,
     tables: i32,
     boxes: [i32; 5],
+    /// The box options in effect, by kind.
+    box_opts: [crate::gfx::BoxOpts; 5],
     /// The format a text field (header, note, box) starts with.
     base: St,
     /// The paragraph numbers as they count (for the number a code shows).
@@ -522,10 +527,20 @@ impl Writer {
             Code::Comment(s) => {
                 // an empty comment is only a placeholder of ours
                 if !s.is_empty() {
-                    Pay::new(7).w(4, 10).b(6, s.lines().count().clamp(1, 255) as u8).tail(&wps(s)).put(o, 0xD9, 2);
+                    // (its attributes and tabs as in the text)
+                    let rich = s.chars().any(|c| c == '\t' || crate::comments::attr_mark(c).is_some());
+                    let text = if rich { self.nested(&crate::comments::rich_els(s), depth) } else { wps(s) };
+                    Pay::new(7).w(4, 10).b(6, s.lines().count().clamp(1, 255) as u8).tail(&text).put(o, 0xD9, 2);
                 }
             }
-            Code::DateCode(f) => Pay::new(68).s(4, &wps(f), 63).put(o, 0xD8, 0),
+            Code::DateCode(f) => {
+                // (5.1 has no character for the seconds of 6.2)
+                let g = crate::datefmt51::with_seconds(f, "\u{1}");
+                if g.contains('\u{1}') {
+                    self.lose("the seconds of a date code");
+                }
+                Pay::new(68).s(4, &wps(&g.replace(":\u{1}", "").replace('\u{1}', "")), 63).put(o, 0xD8, 0)
+            }
             Code::Hyphenation(on) => o.push(if *on { 0x9F } else { 0x9E }),
             Code::WidowOrphan(on) => o.push(if *on { 0x8A } else { 0x8B }),
             Code::PageNumber(n) => Pay::new(10).w(6, (*n).min(0x7FFF) as i32).put(o, 0xD3, 4),
@@ -545,7 +560,14 @@ impl Writer {
                 let k = (*kind == NoteKind::End) as usize;
                 self.notes[k] += 1;
                 let mut t = if crate::notes::own_number(els) { vec![] } else { vec![0x8D] };
-                t.extend(self.nested(els, depth));
+                // (5.1 spaces a note by its options, not by the initial codes)
+                match self.note_spacing {
+                    Some(n) if *kind == NoteKind::Foot && self.note_opt[k].within == 100 && !els.iter().take_while(|e| !e.is_char()).any(|e| matches!(e, El::Code(Code::LineSpacing(_)))) => {
+                        let own: Vec<El> = std::iter::once(El::Code(Code::LineSpacing(n))).chain(els.iter().cloned()).collect();
+                        t.extend(self.nested(&own, depth));
+                    }
+                    _ => t.extend(self.nested(els, depth)),
+                }
                 // numbered with letters or characters: 0x80 + how many,
                 // and the character in place of the number
                 let label = self.note_opt[k].label(self.notes[k] as u32);
@@ -630,7 +652,13 @@ impl Writer {
                 t.extend(self.nested(&crate::marktext::full_els(full), depth));
                 Pay::new(6).b(4, if *section == 0 { 0x20 } else { (*section - 1).min(15) }).tail(&t).put(o, 0xD7, 4);
             }
-            Code::Mark(m) => mark(m, o),
+            Code::Mark(m) => {
+                // (`mark` writes the nearest style 5.1 has for such a level)
+                if matches!(m, Mark::DefToc { levels, wrap_last: true, styles } if *levels > 1 && styles[(*levels).min(5) as usize - 1] > 2) {
+                    self.lose("flush right page numbers of a wrapped last level (written behind the text, in parentheses)");
+                }
+                mark(m, o)
+            }
             Code::Fmt(f) => self.fmt(f, st, o),
             Code::Unknown { name, data } => {
                 if name == crate::notes::NUM_NAME {
@@ -678,6 +706,7 @@ impl Writer {
             }
             Code::MathDef(_) => self.lose("math definitions"),
             Code::BoxOpt(b) => {
+                self.box_opts[b.kind.idx()] = (**b).clone();
                 // the new values at +66: flags (numbers, as 5.1 has them
                 // by default), shading, the four borders in one word,
                 // spacing, and the caption number style with its
@@ -729,9 +758,11 @@ impl Writer {
         let pair = |o: &mut Vec<u8>, c: u8, sub: u8, new: u8| Pay::new(6).b(5, new).put(o, c, sub);
         // a WP character word: set in the high byte
         let chw = |c: char| unicode_to_wp(c).map_or(c as i32 & 0x7F, |(set, idx)| (set as i32) << 8 | idx as i32 & 0xFF);
+        // (5.1: 0 is Normal, 100 is Optimal, measured)
         let pct = |s: Spacing| match s {
             Spacing::Percent(p) => p as i32,
-            _ => 0,
+            Spacing::Optimal => 100,
+            Spacing::Normal => 0,
         };
         match f {
             Fmt::HZone { left, right } => {
@@ -788,6 +819,7 @@ impl Writer {
                 }
                 Pay::new(6).b(5, 1).tail(&t).put(o, 0xD8, 2)
             }
+            Fmt::NumForm { .. } => self.lose("number forms (lining, old style, proportional and tabular figures)"),
             Fmt::Kern(on) => pair(o, 0xD9, 3, *on as u8),
             Fmt::PtrCmnd(s) => {
                 let (file, s) = match s.strip_prefix("File=") {
@@ -923,11 +955,17 @@ impl Writer {
         use crate::gfx::*;
         let k = b.kind.idx();
         self.boxes[k] += 1;
+        if b.x.hcol && matches!(b.hpos, HPos::Set(_)) {
+            self.lose("boxes at a set position in a text column (written as a position on the page)");
+        }
+        // (a box of 5.1 has the text on its left; one of another format there
+        // or on the larger side, `wp5::gbox`)
+        use crate::gbox::Flow;
+        if b.wrap && (b.x.contour || b.x.flow != Flow::Left && (b.x.out || b.x.flow != Flow::Larger)) {
+            self.lose("text flow around a box on one side, both sides, neither, along the contour (written as wrap on)");
+        }
         // what 6.x adds to a box is not in a 5.1 file
         if !b.x.is_plain() || b.img.bright != 0 || b.img.contrast != 0 || b.img.fill != 0 {
-            if b.wrap && (b.x.flow != crate::gbox::Flow::Larger || b.x.contour) {
-                self.lose("text flow around a box on one side, both sides, neither, along the contour (written as wrap on)");
-            }
             if b.x.fixed {
                 self.lose("boxes at a fixed page position (written as page boxes at a set position)");
             }
@@ -941,6 +979,7 @@ impl Writer {
                 self.lose("brightness, contrast and fill of pictures");
             }
         }
+        let skip = if b.anchor == Anchor::Page { b.x.skip.min(255) } else { 0 };
         let pos = match (b.anchor, b.vpos) {
             (Anchor::Para, _) => 0,
             (Anchor::Char, _) => 2,
@@ -949,7 +988,7 @@ impl Writer {
             (Anchor::Page, VPos::Center) => 1 | 2 << 2,
             (Anchor::Page, VPos::Bottom) => 1 | 3 << 2,
             (Anchor::Page, _) => 1 | 4 << 2,
-        };
+        } | if skip > 0 { 0x40 } else { 0 };
         let al = match b.hpos {
             HPos::Left => 0,
             HPos::Right => 1,
@@ -957,8 +996,9 @@ impl Writer {
             HPos::Full => 3,
             HPos::Set(_) => 2 << 2,
         } | if b.wrap { 0 } else { 0x80 }
-            | if b.auto & 1 == 0 { 0x10 } else { 0 }
-            | if b.auto & 2 == 0 { 0x20 } else { 0 };
+            | if b.x.hcol && !matches!(b.hpos, HPos::Set(_)) { 1 << 2 } else { 0 }
+            | if b.auto & 1 != 0 { 0x20 } else { 0 }
+            | if b.auto & 2 != 0 { 0x10 } else { 0 };
         let cap = if b.caption.is_empty() { Vec::new() } else { self.nested(&b.caption, depth) };
         let wpg = b.data.as_ref().filter(|d| d.starts_with(b"\xFFWPC") && d.get(9) == Some(&0x16));
         let (ty, image, body) = match b.contents {
@@ -983,7 +1023,15 @@ impl Writer {
             },
             Contents::Empty => (0, 0, Vec::new()),
         };
-        let (x, y) = (if let HPos::Set(x) = b.hpos { x } else { 0 }, if let VPos::Set(y) = b.vpos { y } else { 0 });
+        let (x, y) = (if let HPos::Set(x) = b.hpos { x } else { 0 }, match b.vpos {
+            // (5.1 counts to the space around the border)
+            VPos::Set(y) if b.anchor == Anchor::Para && y > 0 && !b.x.out => {
+                let b = GBox { x: crate::gbox::BoxX { out: true, ..Default::default() }, ..b.clone() };
+                if let VPos::Set(y) = b.vpos_for(&self.box_opts[k], y) { y } else { 0 }
+            }
+            VPos::Set(y) => y,
+            _ => 0,
+        });
         // where the box stands, from the left paper edge (5.1 works it out again)
         let room = st.page_w - st.left - st.right;
         let edge = match b.hpos {
@@ -993,8 +1041,23 @@ impl Writer {
             HPos::Set(x) => x,
         };
         let rot = b.img.rot.rem_euclid(360) | if b.img.invert { 0x4000 } else { 0 } | if b.img.mirror { 0x8000 } else { 0 };
-        Pay::new(121)
-            .w(4, self.boxes[k].min(2047) << 5 | 1)
+        // (the place of the frame, the size of the contents and the page:
+        // 5.1 works them out again.  Only a box of 5.1 has them, `wp5::gbox`
+        // knows it by them; the others have a mark of this program)
+        let mut p = Pay::new(121);
+        if b.x.out {
+            p = p
+                .w(14, if y > 0 && b.anchor == Anchor::Page { y } else { st.top }.max(1))
+                .b(36, b.x.cols.0.max(1) - 1)
+                .b(37, b.x.cols.1.max(1) - 1)
+                .w(38, b.width.max(1))
+                .w(40, b.height.max(1))
+                .w(103, 1 + skip as i32);
+        } else {
+            let down = if let (Anchor::Para, VPos::Set(y)) = (b.anchor, b.vpos) { y } else { 0 };
+            p = p.s(74, b"BSW", 3).b(77, (b.x.flow == Flow::Left) as u8).w(78, down);
+        }
+        p.w(4, self.boxes[k].min(2047) << 5 | 1)
             .b(6, pos)
             .b(7, al)
             .w(8, b.width)
@@ -1007,7 +1070,10 @@ impl Writer {
             .w(46, b.img.sy)
             .b(52, ty)
             .s(53, &wps(&b.file), 20)
-            .w(107, b.width)
+            // (the size that was typed; with an automatic width the most
+            // 5.1 takes for it, 3.25" unless the box is wider)
+            .b(106, skip as u8)
+            .w(107, if b.auto & 2 != 0 { b.width.max(3900) } else { b.width })
             .w(109, b.height)
             .w(113, image as i32)
             .w(119, cap.len() as i32)
@@ -1225,11 +1291,6 @@ impl Writer {
                 Pay::new(15).b(4, own_j as u8 | if attrs != attr_word(fx.col(c).attrs) { 2 } else { 0 }).b(5, c as u8).b(6, if hidden { 0x80 | cs.min(63) as u8 } else { cs.min(63) as u8 }).b(7, if hidden { 1 } else { rs.min(255) as u8 }).w(12, attrs).b(14, digits(c) << 4 | j).put(o, 0xDC, 0);
                 st.line_tabs = 0;
                 o.extend(self.stream(&body, st, depth));
-                // the reader takes one hard return at the end of a cell
-                // as part of the next cell code (see `wp5::Parser::decode`)
-                if matches!(body.last(), Some(El::Code(Code::HRt))) {
-                    o.push(0x0A);
-                }
             }
             if r + 1 < nrows {
                 y += height(r);
@@ -1302,9 +1363,19 @@ fn mark(m: &Mark, o: &mut Vec<u8>) {
         // the short form and the full form: written where this is called)
         Mark::ToA { .. } => {}
         // definitions: kind and level, then the page number style of five levels
-        Mark::DefToc { levels, styles, .. } => Pay::new(10).b(4, levels.clamp(&1, &5) - 1).s(5, styles, 5).put(o, 0xD7, 2),
-        Mark::DefList { n, style } => Pay::new(10).b(4, 0x20 | n.clamp(&1, &16) - 1).s(5, &[*style; 5], 5).put(o, 0xD7, 2),
-        Mark::DefIndex { style, concordance } => Pay::new(10).b(4, 0x10).s(5, &[*style; 5], 5).tail(&wps(concordance)).tail(&[0]).put(o, 0xD7, 2),
+        // (the last level wrapped: 0x10 in its style, which is never one
+        // of the flush right styles then)
+        Mark::DefToc { levels, wrap_last, styles } => {
+            let n = *levels.clamp(&1, &5);
+            let mut st = *styles;
+            if *wrap_last && n > 1 {
+                st[n as usize - 1] = 0x10 | st[n as usize - 1].min(2);
+            }
+            Pay::new(10).b(4, n - 1).s(5, &st, 5).put(o, 0xD7, 2)
+        }
+        // (a list and an index have one style: one byte, the rest 0, as 5.1)
+        Mark::DefList { n, style } => Pay::new(10).b(4, 0x20 | n.clamp(&1, &16) - 1).b(5, *style).put(o, 0xD7, 2),
+        Mark::DefIndex { style, concordance } => Pay::new(10).b(4, 0x10).b(5, *style).tail(&wps(concordance)).tail(&[0]).put(o, 0xD7, 2),
         // (one byte: 1 underlining allowed, 2 dot leaders, 0x10 a blank line)
         Mark::DefToA { section, dots, underline, blank } => Pay::new(10).b(4, 0x30 | section.clamp(&1, &16) - 1).b(5, *underline as u8 | (*dots as u8) << 1 | (*blank as u8) << 4).put(o, 0xD7, 2),
         Mark::EndDef => o.push(0x9B),
@@ -1510,6 +1581,16 @@ pub fn write(doc: &Document) -> Vec<u8> {
     report(doc).0
 }
 
+/// A code with text of its own that 5.1 lays out by the initial codes.
+fn has_nested_text(e: &El) -> bool {
+    match e {
+        El::Code(Code::HeadFoot { which, occ, els }) => *which < HF_WATERMARK && *occ != Occurrence::Discontinue && !els.is_empty(),
+        El::Code(Code::Note { .. }) => true,
+        El::Code(Code::GBox(b)) => !b.text.is_empty() || !b.caption.is_empty(),
+        _ => false,
+    }
+}
+
 /// The file, and what could not be written into it (`hyperlinks (the
 /// text is kept) ×3` …).
 pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
@@ -1527,7 +1608,7 @@ pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
     let counter_losses = crate::counters::losses(els);
     let counted = (!counter_losses.is_empty()).then(|| crate::counters::flatten(doc, els).0);
     let els = counted.as_ref().unwrap_or(els);
-    let mut w = Writer { fonts: vec![doc.init.font.clone()], images: vec![], lost: BTreeMap::new(), notes: [0; 2], note_opt: [crate::notes::NoteOpts::new(false), crate::notes::NoteOpts::new(true)], tables: 0, boxes: [0; 5], base: St::wp_default(), num: crate::styles::Numberer::default() };
+    let mut w = Writer { fonts: vec![doc.init.font.clone()], images: vec![], lost: BTreeMap::new(), notes: [0; 2], note_opt: [crate::notes::NoteOpts::new(false), crate::notes::NoteOpts::new(true)], note_spacing: None, tables: 0, boxes: [0; 5], box_opts: std::array::from_fn(|k| crate::gfx::BoxOpts::default_for(crate::gfx::BoxKind::from_idx(k))), base: St::wp_default(), num: crate::styles::Numberer::default() };
     for l in counter_losses {
         w.lose(l);
     }
@@ -1551,36 +1632,50 @@ pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
         w.lose("the merge file kind (form, data file or data table)");
     }
 
-    // Document initial codes (packet 3).  What else the initial format
-    // differs in from 5.1's own goes to the top of the text, the paper
-    // size first: a 5.1 document without one is on Letter paper.
+    // What the initial format differs in from 5.1's own goes to the top of
+    // the text, the paper size first: a 5.1 document without one is on
+    // Letter paper.  A setting that the document initial codes (packet 3)
+    // have too is theirs.
     let mut st = St::wp_default();
-    let initial = w.stream(&doc.initial_codes, &mut st, 0);
     let is_paper = |c: &Code| matches!(c, Code::Fmt(Fmt::Paper(_))) || matches!(c, Code::Unknown { data, .. } if data.starts_with(&[0xD0, 0x0B]));
     let has_paper = doc.initial_codes.iter().chain(els.iter().take_while(|e| !e.is_char())).any(|e| e.code().is_some_and(is_paper));
     let i = &doc.init;
-    let mut top: Vec<El> = Vec::new();
+    let own = |f: fn(&Code) -> bool| doc.initial_codes.iter().filter_map(|e| e.code()).any(f);
+    let mut paper: Vec<El> = Vec::new();
     if !has_paper {
-        top.push(El::Code(Code::Fmt(Fmt::Paper(crate::fmt::Paper { w: i.page_width, h: i.page_height, ty: "Standard".into(), labels: None }))));
+        paper.push(El::Code(Code::Fmt(Fmt::Paper(crate::fmt::Paper { w: i.page_width, h: i.page_height, ty: "Standard".into(), labels: None }))));
     }
     st.page_w = i.page_width;
-    if (i.left, i.right) != (st.left, st.right) {
-        top.push(El::Code(Code::LRMargin { left: i.left, right: i.right }));
+    let mut set: Vec<El> = Vec::new();
+    if (i.left, i.right) != (st.left, st.right) && !own(|c| matches!(c, Code::LRMargin { .. })) {
+        set.push(El::Code(Code::LRMargin { left: i.left, right: i.right }));
     }
-    if (i.top, i.bottom) != (st.top, st.bottom) {
-        top.push(El::Code(Code::TBMargin { top: i.top, bottom: i.bottom }));
+    if (i.top, i.bottom) != (st.top, st.bottom) && !own(|c| matches!(c, Code::TBMargin { .. })) {
+        set.push(El::Code(Code::TBMargin { top: i.top, bottom: i.bottom }));
     }
-    if i.justify != st.just {
-        top.push(El::Code(Code::Just(i.justify)));
+    if i.justify != st.just && !own(|c| matches!(c, Code::Just(_))) {
+        set.push(El::Code(Code::Just(i.justify)));
     }
-    if i.line_spacing != st.spacing {
-        top.push(El::Code(Code::LineSpacing(i.line_spacing)));
+    let spaced = i.line_spacing != st.spacing && !own(|c| matches!(c, Code::LineSpacing(_)));
+    if spaced {
+        set.push(El::Code(Code::LineSpacing(i.line_spacing)));
     }
-    if i.tabs != st.tabs {
-        top.push(El::Code(Code::TabSet(i.tabs.clone())));
+    if i.tabs != st.tabs && !own(|c| matches!(c, Code::TabSet(_))) {
+        set.push(El::Code(Code::TabSet(i.tabs.clone())));
     }
+    // Headers, footers, notes and the text in boxes follow the initial codes
+    // but not the codes of the text (measured on 5.1): where there are any,
+    // these settings go into the initial codes, before those of the document.
+    let mut initial = Vec::new();
+    if els.iter().any(has_nested_text) {
+        initial = w.stream(&std::mem::take(&mut set), &mut st, 0);
+    }
+    initial.extend(w.stream(&doc.initial_codes, &mut st, 0));
+    // (a footnote alone does not take its line spacing from them)
+    w.note_spacing = spaced.then_some(i.line_spacing);
     w.base = st.clone();
-    let mut body = w.stream(&top, &mut st, 0);
+    let mut body = w.stream(&paper, &mut st, 0);
+    body.extend(w.stream(&set, &mut st, 0));
     body.extend(w.stream(els, &mut st, 0));
 
     // The prefix, as in WPCorp's printer test (a document for no printer

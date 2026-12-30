@@ -79,7 +79,7 @@ pub fn history(which: usize) -> Vec<String> {
 const NAMES: &[&str] = &[
     "AdvDn", "AdvLft", "AdvRgt", "AdvToLn", "AdvToPos", "AdvUp", "Binding Width", "Bline", "Block Pro", "Bookmark", "Box Num", "Brdr Opt", "Cell", "Center Pg", "Cndl EOP", "Col Def", "Col Off", "Col On", "Color", "Comment", "Date", "Dbl-Sided Print", "Dec Tab", "Decml/Algn Char", "Def Mark", "Delay", "Dot Flsh Rgt", "Drop Cap", "End Def", "End Mark", "End Opt",
     "Endnote", "Endnote Placement", "Equ Box", "Equ Opt", "Fig Box", "Fig Opt", "Flt Cell Begin", "Flt Cell End", "Font", "Footer A", "Footer B", "Footnote", "Force", "Formula", "Ftn Opt", "HLine", "HZone", "Header A", "Header B", "Hyph Off", "Hyph On", "Index", "Insert Pg Num", "Just", "Just Lim", "Kern", "L/R Mar", "Lang", "Leading Adj", "Link", "Link End", "Ln Height",
-    "Ln Num", "Ln Spacing", "Mark", "Math Def", "Math Off", "Math On", "Mrg", "New End Num", "New Ftn Num", "Open Style", "Outline Off", "Outline On", "Ovrstk", "Page Border", "Paper Sz/Typ", "Par Num", "Par Num Def", "Para Border", "Pg Num", "Pg Num Style", "Pg Numbering", "Ptr Cmnd", "Ref", "Row", "Style Off", "Style On", "Subdivide Page", "Subdoc", "Suppress", "T/B Mar",
+    "Ln Num", "Ln Spacing", "Mark", "Math Def", "Math Off", "Math On", "Mrg", "New End Num", "New Ftn Num", "Num Form", "Open Style", "Outline Off", "Outline On", "Ovrstk", "Page Border", "Paper Sz/Typ", "Par Num", "Par Num Def", "Para Border", "Pg Num", "Pg Num Style", "Pg Numbering", "Ptr Cmnd", "Ref", "Row", "Style Off", "Style On", "Subdivide Page", "Subdoc", "Suppress", "T/B Mar",
     "Tab Set", "Target", "Tbl Box", "Tbl Def", "Tbl Off", "Tbl Opt", "Text Box", "ToA", "Undrln", "Usr Box", "Usr Opt", "VLine", "W/O Off", "W/O On", "Watermark A", "Watermark B", "Wrd/Ltr Spacing",
 ];
 
@@ -222,7 +222,9 @@ pub fn token(kind: &str, v: &str) -> Option<String> {
 /// The pattern a bracketed name of the search text stands for.
 fn pattern(name: &str) -> Option<El> {
     match name.split_once(':') {
-        None => NAMES.contains(&name).then(|| pat(name)),
+        None => (NAMES.contains(&name) || crate::srchmenu51::NAMES.contains(&name)).then(|| pat(name)),
+        // (the values are extras; 5.1 has the names of its menus)
+        Some((k, _)) if !crate::dlg::extras() && k != "Mrg" => None,
         Some((k, v)) if spec(k).is_some() => {
             let t = token(k, v)?;
             Some(pat(&t[1..t.len() - 1]))
@@ -231,12 +233,36 @@ fn pattern(name: &str) -> Option<El> {
     }
 }
 
+/// In the text of a search prompt: a bracket that was typed, where a typed
+/// name in brackets is text.
+pub const TYPED: char = '\u{F05B}';
+
+/// Does a name in brackets that is typed at the prompt stand for a code?
+/// In 5.1 it is text (measured: `[Bold]` finds these six characters; the
+/// codes come from their keys and menus); here it is a code as long as the
+/// extras are shown.
+fn brackets_are_text() -> bool {
+    !crate::dlg::on() && !crate::dlg::extras()
+}
+
+/// A character typed at the prompt.
+pub fn typed(c: char) -> char {
+    if c == '[' && brackets_are_text() { TYPED } else { c }
+}
+
+/// What a search prompt shows for `els`, the search before.
+pub fn prompt_text(els: &[El]) -> String {
+    els.iter()
+        .map(|e| match e {
+            El::Ch('[') => typed('[').to_string(),
+            e => crate::ui::els_to_prompt(std::slice::from_ref(e)),
+        })
+        .collect()
+}
+
 /// The text of a search prompt as elements: what `prompt_to_els` knows,
-/// and the patterns (those not with the extras hidden).
+/// and the patterns (those with a value not with the extras hidden).
 pub fn parse(s: &str) -> Vec<El> {
-    if !crate::dlg::extras() {
-        return prompt_to_els(s);
-    }
     let (mut out, mut rest) = (Vec::new(), s);
     while !rest.is_empty() {
         let end = if rest.starts_with('[') {
@@ -285,6 +311,9 @@ fn matches(p: &str, c: &Code) -> bool {
     }
     let near = |a: i32, v: &str| parse_measure(v).is_some_and(|m| (m - a).abs() <= 6);
     match p.split_once(':') {
+        // (5.1's menus at the prompt: Advance of any kind, a sign of Math)
+        None if p == "Adv" => code_text(c).starts_with("[Adv"),
+        None if p.starts_with("Math ") && p.chars().count() == 6 => matches!(c, Code::MathOp(o) if p.ends_with(*o)),
         None => code_text(c).strip_prefix('[').and_then(|t| t.strip_prefix(p)).is_some_and(|r| r.starts_with([']', ':', '('])),
         Some((k, v)) => match (k, c) {
             ("Lft Mar", Code::LRMargin { left, .. }) => near(*left, v),
@@ -761,15 +790,18 @@ impl Pick {
 // ------------------------------------------- extras of the 5.1 prompts
 
 /// Is `f` one of the extra keys of a search prompt?  (F5 the codes,
-/// Shift-F5 the codes with a value, Shift-F1 the options.)
+/// Shift-F5 the codes with a value, Shift-F1 the options; the menu keys
+/// of 5.1, `srchmenu51`.)
 pub fn prompt_key(f: Func) -> bool {
-    crate::dlg::extras() && matches!(f, Func::List | Func::DateOutline | Func::Setup)
+    crate::dlg::extras() && matches!(f, Func::List | Func::DateOutline | Func::Setup) || !crate::dlg::on() && crate::srchmenu51::menu(f).is_some()
 }
 
 enum What {
     Pick(Pick),
     /// the options; typing the limit
     Opts(Option<Field>),
+    /// a code menu of 5.1
+    Menu(&'static crate::srchmenu51::Menu),
 }
 
 /// A list or the options over a search prompt, which comes back after it.
@@ -792,6 +824,8 @@ pub fn from_prompt(p: &mut Prompt, f: Func, first: bool) -> Outcome {
     q.alt_letters = p.alt_letters;
     let what = match f {
         Func::Setup => What::Opts(None),
+        Func::DateOutline if crate::dlg::extras() => What::Pick(Pick::new(true)),
+        _ if crate::srchmenu51::menu(f).is_some() && !crate::dlg::on() => What::Menu(crate::srchmenu51::menu(f).unwrap()),
         f => What::Pick(Pick::new(f == Func::DateOutline)),
     };
     Outcome::Replace(Box::new(OverPrompt { clear: first && p.replace_on_type, prompt: Some(q), what }))
@@ -830,6 +864,26 @@ impl Screen for OverPrompt {
             What::Pick(p) => {
                 let r = p.input(i);
                 self.picked(r)
+            }
+            // (a key that is no choice: the menu goes, the key is lost, as
+            // measured on 5.1)
+            What::Menu(m) => {
+                use crate::srchmenu51::Go;
+                let go = if let Input::Char(c) = i { m.pick(*c) } else { None };
+                match go {
+                    Some(Go::M(sub)) => {
+                        self.what = What::Menu(sub);
+                        Outcome::Keep
+                    }
+                    Some(Go::C(name)) => self.back(Some(&format!("[{name}]"))),
+                    Some(Go::A(a)) => {
+                        let (on, off) = (format!("[{}]", a.mnemonic()), format!("[{}]", a.mnemonic().to_lowercase()));
+                        let text: String = self.prompt.as_ref().map(|p| p.text.iter().collect()).unwrap_or_default();
+                        let is_on = !self.clear && text.matches(&on).count() > text.matches(&off).count();
+                        self.back(Some(if is_on { &off } else { &on }))
+                    }
+                    Some(Go::No) | None => self.back(None),
+                }
             }
             What::Opts(Some(f)) => {
                 match i {
@@ -881,6 +935,7 @@ impl Screen for OverPrompt {
         }
         match &self.what {
             What::Pick(p) => p.draw(wp, g),
+            What::Menu(m) => m.draw(wp, g),
             What::Opts(edit) => {
                 let (o, row, st) = (opts(), g.rows - 1, wp.theme.normal);
                 g.fill_row(row, 0, g.cols, ' ', st);

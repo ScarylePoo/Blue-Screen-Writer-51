@@ -1,0 +1,20 @@
+box p1 6600 1200 2400 800
+p1 1200 1200 some.. and
+p1 1400 1200 belo..side
+p1 1600 1200 the ..t to
+p1 1800 1200 go b..ords
+p1 2000 1200 of t..w it
+p1 2200 1200 some..ords
+p1 2400 1200 of t..t to
+p1 2600 1200 go b..side
+p1 2800 1200 the .. and
+p1 3000 1200 belo..w it
+p1 3200 1200 some..ords
+p1 3400 1200 of t..t to
+p1 3600 1200 go b..side
+p1 3800 1200 the .. and
+p1 4000 1200 belo..w it
+p1 4200 1200 some..ords
+p1 4400 1200 of t..t to
+p1 4600 1200 go b..side
+p1 4800 1200 the ..w it

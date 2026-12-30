@@ -12,6 +12,76 @@ In one paragraph: the last gaps against WordPerfect 5.1 were closed. Nearly ever
 
 Unless a line says otherwise, the keys on this page are those of the 5.1 interface. The 6.2 keys are on the page that is linked, and all together in [The 6.2 Interface](The-6.2-Interface).
 
+## New in 2.0.14
+
+Eight new reports, three follow-ups and the posts on the forum: long documents stay quick while you type, the text screen shows tables, graphics boxes and comments as WordPerfect 5.1 does, Reveal Codes keeps its menus above the bar and stays open across Exit, fully justified text ends its lines where 5.1 ends them, Word files keep their indents, sections and line spacing, and the program has a start screen and, if you say Yes, a notice when a new version is out.
+
+**Things to know before you update**
+
+- **Fully justified text ends its lines as WordPerfect 5.1 does** (measured with three printers). A line takes one more word only when that word begins before the right margin and ends within the hyphenation zone behind it (4 % of the line: two characters at 10 pitch on a 6.5" line). Earlier versions squeezed more words in. Documents that looked crowded gain lines, so page breaks can move; indented paragraphs and entries of a table of contents can break one word earlier. In a proportional font the lines are no longer crowded but still do not break where 5.1 breaks them, because 5.1 sets a wider space between words.
+- **A justification code holds for every line of its paragraph on paper** (it held for the first line only), and a justification code placed behind text starts a new line, as in 5.1. A soft hyphen ends a line only if the hyphen itself fits. Hard spaces are no longer stretched.
+- **Center and Right justification are placed by the printed width** (measured): every right-justified line ends at the right margin, every centred one has its middle in the middle, in every pitch and font. Before, only 10-pitch text was right; larger type could print past the paper.
+- **A paragraph indented from both sides with Shift-F4 is narrow on its first line too,** as 5.1 prints it; up to 2.0.13 the first line ran to the right margin, so such paragraphs may break differently.
+- **A short fully justified line** is spread as 5.1 spreads it: more between the words, less between the letters.
+- **Footnotes and endnotes stay single spaced** when a line spacing is set in the Initial Codes of a document, as 5.1 prints them. Notes of Word documents keep the spacing they had.
+- **Generate again before printing.** Generated tables show roman page numbers as roman, and numbers behind dot leaders stand in three columns, as 5.1 sets them.
+- **Tables:** codes that stand alone in front of a table (margins, a font) no longer add an empty line above it; empty lines at the end of a cell are kept; tab stops in a cell count from the cell; a first row of several lines that does not fit at the foot of a page moves to the next page whole. Rows and the text below a table can stand a line higher or lower than before.
+- **Graphics boxes of WordPerfect 5.1** (in a 5.1 file, or made in the 5.1 interface) are placed as 5.1 places them: text also runs on the left of a box, a box stands in the column of its code, two boxes of one paragraph stand side by side. Boxes of other documents stay where 2.0.13 put them.
+- **Table Edit, Format** (Alt-F7 in a table, 2) has the menus of 5.1 in 5.1's order. Keys learned or recorded for the earlier menus change: right-justifying a cell is 2, 1, 3, 3.
+- **In the 5.1 interface ← and → take one key press for each attribute code** such as `[BOLD]`, as in the real 5.1, also with Reveal Codes closed. A macro recorded in 2.0.13 or before that moves through bold or underlined text with the arrow keys can stop a few characters earlier. Other codes are still passed together with their character.
+- **Turning off one attribute leaves the others on,** as in 5.1 and 6.2: Bold, a, Underline, b, Bold, c gives an underlined c. Before, the underline ended too.
+- **A block takes its attributes along as whole pairs** (measured): a moved, copied or undeleted piece of bold text is bold where it arrives, and the text around it stays as it was; plain text put into bold text becomes bold. Sort and a moved outline family keep the attributes of every letter too (sorting lines with bold running across them could turn the rest of the document bold). Bold on a block that is partly bold makes all of it bold. Pairs of style, column and outline codes are not completed in this way.
+- **6.2 interface:** Delete and Backspace beside attribute codes delete the character and ask nothing, as in 6.2; the cursor rests in front of the codes after End, Up and Down as after the arrows.
+- **List Files with marked files** asks first (`Copy marked files? No (Yes)`, likewise for Move, Delete and Print), as 5.1 does. A macro made in 2.0.13 or before that copies, moves, deletes or prints marked files needs a Y in front of the destination.
+- **Reveal Codes stays open after Exit** (F7) when you go on working, as in 5.1 and 6.2. It is closed when the program starts.
+- **Word files open longer.** Line spacing and the space after a paragraph are now read from a Word file and its styles; a standard document of Word 2016 has 1.08 lines and 8 points after each paragraph. Page counts come closer to Word's. Line spacing is read from RTF files too.
+- **The first start asks one question:** `Show notices of new versions?` The answer is No unless you choose Yes. It is kept and can be changed in Setup, Environment. With Yes, the program asks the project's releases page on GitHub at most once a day, when it starts, which version is the latest; nothing about you, your computer or your documents is sent, and nothing is downloaded. A newer version is named on the status line of an empty document ([Setup](Setup#checking-for-a-new-version)). A start with a macro on the command line asks nothing, so whoever always starts with a macro sets it in Setup, Environment.
+- **Colours:** "Classic blue" now has the factory colours of 5.1 for every attribute. "Standard colours" and "Black & White" are as they were, except that Redline is bold in Black & White, as on a monochrome 5.1.
+- **Going back to 2.0.13** with files saved by 2.0.14: a file in the program's own format opens, without bold and underline in comments, Number Form, the settings of 5.1 boxes, the Legal 2 outline and an unlimited justification limit. In a 5.1 file a text box with a fixed height shrinks to the height of its text, a box with automatic width opens 3.25" wide, and a cell that ends with empty lines has one fewer.
+
+**Both interfaces**
+
+- **Long documents.** After a typed character the layout starts again at the edit, not at the top of the document. In a document of 480 pages a typed character takes about 10 to 20 milliseconds, also with Widow/Orphan Protection on (it took about half a second); the first key after an edit, PgUp and PgDn answer at once. Documents of up to about ten pages are laid out whole, as before. Still slow in a very long document: Undo and deleting a block with codes in it (about a quarter of a second at 480 pages), and Page Mode after each edit.
+- **Compare Documents** has no size limit.
+- **Tables on the text screen as 5.1** (measured): joined cells, the height of rows, the lines of the table; **Enter in a cell** starts a new line in the cell. Rows under a joined cell break across pages; deleting or inserting rows and columns under a joined cell changes its size as 5.1 does. Very large tables are laid out quickly. Still different: 5.1 moves every row that does not fit to the next page whole; this program does so for the first row and splits later ones ([Tables, Columns and Math](Tables-Columns-and-Math)).
+- **Graphics boxes on the text screen as 5.1:** the outline with its number, text beside it. 5.1's questions for the pages to skip and for the columns of a box are there ([Graphics](Graphics)).
+- **Newspaper columns with Block Protect, Conditional End of Page or Widow/Orphan Protection behind them:** the second column could be set far to the right, off the paper. Put right.
+- **Justification:** the limits of Word Spacing Justification Limits count, with Unlimited; Word and Letter Spacing are kept in 5.1 files ([Formatting](Formatting)).
+- **Cross-references** to paragraph numbers and to graphics boxes; generated tables carry the codes 5.1 writes, and "last level in wrapped format" is kept in a 5.1 file. Generate is one step for Undo ([Mark Text](Mark-Text)).
+- **Number Form** (Font, Ctrl-F8, 6 Other, 5): lining or old style figures, proportional or tabular, where the font has them. *Not in 5.1 or 6.2.*
+- **Outline:** the Legal 2 style (1, 1.01, 1.01.01); Hide Family leaves the text that stands directly under the item.
+- **Date format** with seconds; date codes go to Word, OpenDocument and RTF files as date fields and come back as codes; 6.x files keep the format.
+- **Paste at file prompts:** Ctrl-V and Shift-Ins put the first line of the clipboard into a prompt for a file or directory name (List Files, Save, Retrieve, Location of Files, the file boxes of 6.2); quotes around a path are left out. Compose there is Ctrl-2, as in 5.1.
+- **The backslash** shows as a backslash when the screen font chosen has a yen or won sign in its place (some Japanese and Korean fonts): the built-in font's is used.
+- **Start screen:** the name of the program, its version and its address, for 2 seconds; Enter, Space, Esc or a click end it at once, and what you type is not lost. Setup, Environment sets the seconds; 0 shows none. Not shown when a macro is started from the command line.
+- **Repeat** (Esc) counts as 5.1 does (a count above 65,535 starts again from 0), shows how many are left during a long repetition and stops at Cancel; the mouse waits meanwhile.
+- **Redo** after Undo, a cursor movement and typing could spoil the text. Put right.
+- **Still different from 5.1 in print:** a hard hyphen at the end of a line, and a line with a decimal or other aligned tab, can stand a little past the right margin; a table row after the first is split at a page break.
+- **A damaged file cannot stop the program:** it says `ERROR: File cannot be read` and the document on the screen stays. Word, OpenDocument and RTF files with absurd numbers of columns or cells no longer use up the memory.
+
+**Files**
+
+- **Word (.docx), read:** fonts of the theme, styles, sections, paragraph indents (an indent that ends at a tab stop becomes an Indent code, another one a margin change), hanging indents, line spacing, space after a paragraph, date fields. **Written:** page numbering, forced odd and even pages and headers that change become sections; a first-page header with its own text; bold and other attributes no longer spread to the text behind a table; tables behind changed margins stand where they should; a decimal tab in a cell; Line Height. A margin change that Word would read as an indent is marked with a hidden bookmark, so it comes back as it was. What is new here was checked with LibreOffice, not in Microsoft Word itself.
+- **OpenDocument and RTF:** attributes carry through table cells; the page number in a header or footer is a page number field; an RTF header for every page shows on every page. These two formats carry one set of headers and one page numbering: saving says what is left out (headers that change, page numbers set in the text, Force, Suppress, Center Page).
+- **WordPerfect 6.x files, read:** a footnote inside text that 6.2 keeps for its Undo no longer takes the rest of the document with it.
+- **WordPerfect 5.1 files, written:** when a document has headers, footers, notes or box texts, its initial margins, justification, line spacing and tabs are written as Initial Codes, because 5.1 takes them from there for such texts; before, text in a box, a header or a note could come back fully justified. Initial Codes you set yourself come first. Boxes of 5.1 keep automatic width and height. Saving a document with boxes of 5.1 as a 6.x file says so when a box or the text beside it would move.
+- **Word files with tracked changes of formatting:** the old formatting kept in the change is no longer taken for the present one.
+
+**5.1 interface**
+
+- **Comments as 5.1:** the comment screen of 5.1 (`Document Comment`, `Press Exit when done`), the box across the whole width where its code stands, Bold (F6) and Underline (F8) inside a comment, shown in the box, kept in 5.1, 6.x, Word and OpenDocument files and brought back as codes by Convert to Text. Keys that do nothing on 5.1's comment screen do nothing here; Help opens, and a macro runs there. Still different: Center inside a comment is not kept.
+- **Reveal Codes** (measured again): menus, questions and messages appear above the bar, in place of the status line, and the bottom line reads `Press Reveal Codes to restore screen`. Screens that need all the room cover it, and it comes back. With two windows (Ctrl-F3, 1) each has its own status line with its menus and questions; the arrows change the size at the prompt ([Reveal Codes](Reveal-Codes)).
+- **The status line is bold** where 5.1's is; in a table it shows `Cell A1` in front of `Doc 1`; a header or footer shows only Ln and Pos.
+- **At the Search prompt** the keys that give a menu in 5.1 give it here, to choose a code to search for. With the additional features hidden, a name typed in brackets is searched as text.
+- **Two blanks behind the colon** of the titles of editing screens (`Footnote:  Press Exit when done`), as 5.1.
+
+**6.2 interface**
+
+- **Parameter Entry** for merge codes, with **List Field Names** (F5) for FIELD, which takes the names from a data file.
+- **Reveal Codes** is kept for each document, and what is switched inside a footnote holds for the document after F7.
+- **Go To in Table Edit** has the box of 6.2.
+- **Macros:** `SubstructureCancel` leaves a new comment, note or header uncreated and an existing one as it was; `BlockOn(DocMode!)` blocks the whole text and `BlockOn(PageMode!)` the page; `AttributeNormal` ends the innermost attribute first. The shipped macro that converts footnotes to endnotes keeps the text of each note. Nothing is saved or printed from inside a comment.
+
 ## New in 2.0.13
 
 Ten new reports, two follow-ups and four points from the forum: lines of a proportional font stand as far apart as in WordPerfect, Table Edit works on cells as 5.1 and 6.2 do, tables and page numbering go to Word properly, line spacing shows on the text screen, the 5.1 menus are bold where 5.1 is, small capitals are set by their own width and can be the font's true ones, and the 6.2 interface has its Exit, Outline, Merge Codes and Date Formats boxes.

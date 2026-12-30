@@ -15,6 +15,8 @@ use std::cell::RefCell;
 
 #[path = "mergebox62.rs"]
 mod boxes;
+#[path = "mergeparam62.rs"]
+pub(super) mod param;
 
 // ================================================================ file kind
 
@@ -470,6 +472,7 @@ fn run_items() -> Vec<Item> {
 pub fn run_box(_wp: &mut Wp) -> Box<dyn Screen> {
     let items = run_items();
     let mut f = Form::new("Run Merge", items);
+    f.files = vec![('1', 0), ('2', 0)];
     f.footer = "Selection: 0   (Enter = Merge; Cancel leaves)".into();
     // (6.2: 1 to 5 in their places, the files in fields to the frame,
     // the options of the data file and the envelopes behind buttons; OK
@@ -526,6 +529,9 @@ struct RunBox(Box<Form>);
 impl Screen for RunBox {
     fn kind(&self) -> crate::ui::ScreenKind {
         self.0.kind()
+    }
+    fn pastes(&self) -> bool {
+        self.0.pastes()
     }
     fn full_screen(&self) -> bool {
         self.0.full_screen()
@@ -1722,8 +1728,9 @@ mod tests {
             assert!(s.contains(want), "no {want} in\n{s}");
         }
         // each number does what it names
-        keys(&mut wp, "1name\n");
-        for (key, typed_in) in [("2", "Type it\n"), ("3", ""), ("4", "a note\n"), ("5", "v\n")] {
+        // (Enter in the field goes to OK, Enter there puts it in)
+        keys(&mut wp, "1name\n\n");
+        for (key, typed_in) in [("2", "Type it\n\n"), ("3", ""), ("4", "a note\n\n"), ("5", "v\n\n")] {
             f(&mut wp, Func::MergeCodes);
             keys(&mut wp, key);
             keys(&mut wp, typed_in);

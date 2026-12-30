@@ -91,6 +91,32 @@ impl Attr {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct AttrSet(pub u32);
 
+/// The number forms in force (`[Num Form]`), kept in the high bits of an
+/// `AttrSet` so that they go wherever the attributes of a character go;
+/// they are no attributes: no `Attr` has these bits.
+impl AttrSet {
+    pub const LINING: u32 = 1 << 24;
+    pub const OLD_STYLE: u32 = 1 << 25;
+    pub const PROPORTIONAL: u32 = 1 << 26;
+    pub const TABULAR: u32 = 1 << 27;
+    pub const FORMS: u32 = 15 << 24;
+
+    pub fn forms(self) -> u32 {
+        self.0 & AttrSet::FORMS
+    }
+    /// What a `[Num Form]` changes (other codes: nothing).
+    pub fn follow(&mut self, f: &crate::fmt::Fmt) {
+        if let crate::fmt::Fmt::NumForm { figures, width } = f {
+            self.0 = self.0 & !AttrSet::FORMS | crate::fmt::num_forms(*figures, *width);
+        }
+    }
+    /// Can characters be drawn with other glyphs than their own (small
+    /// capitals, number forms: smallcaps.rs)?
+    pub fn shaped(self) -> bool {
+        self.0 & (AttrSet::FORMS | 1 << Attr::SmallCaps as u32) != 0
+    }
+}
+
 impl AttrSet {
     pub fn has(self, a: Attr) -> bool {
         self.0 & a.bit() != 0
@@ -103,7 +129,7 @@ impl AttrSet {
         }
     }
     pub fn is_empty(self) -> bool {
-        self.0 == 0
+        self.0 & !AttrSet::FORMS == 0
     }
     pub fn iter(self) -> impl Iterator<Item = Attr> {
         Attr::ALL.into_iter().filter(move |a| self.has(*a))
@@ -814,6 +840,8 @@ pub enum NumFmt {
     LowerRoman,
     UpperRoman,
     Bullet,
+    /// 01, 02 … 09, 10 ("Legal 2" of 6.2; Word's `decimalZero`)
+    Decimal2,
 }
 
 /// One level of a paragraph number definition.  `text` is a pattern in
@@ -993,7 +1021,7 @@ impl Document {
                 El::Code(Code::TblOff) => s.push('\n'),
                 El::Code(Code::HRt) => s.push('\n'),
                 El::Code(Code::HPg) => s.push('\u{c}'),
-                El::Code(Code::Tab | Code::Indent | Code::DblIndent) => s.push('\t'),
+                El::Code(Code::Tab | Code::Indent | Code::DblIndent | Code::Fmt(crate::fmt::Fmt::HardTab(_) | crate::fmt::Fmt::DecTab)) => s.push('\t'),
                 El::Code(Code::HardSpace) => s.push('\u{a0}'),
                 El::Code(Code::HardHyphen) => s.push('-'),
                 _ => {}
@@ -1013,13 +1041,11 @@ impl Document {
     /// Attribute state in effect *before* element `idx`.
     pub fn attrs_at(&self, idx: usize) -> AttrSet {
         let mut a = AttrSet::default();
-        for e in &self.els[..idx.min(self.els.len())] {
-            if let El::Code(c) = e {
-                if let Some((at, on)) = c.attr() {
-                    a.set(at, on);
-                }
+        crate::layout::each_code_before(&self.els, idx, crate::layout::K_ATTR, |c| {
+            if let Some((at, on)) = c.attr() {
+                a.set(at, on);
             }
-        }
+        });
         a
     }
 
@@ -1086,8 +1112,43 @@ impl Document {
                 }
             }
             let mut j = 0;
+            // (in a style that has an attribute its off-code means
+            // something: `ended` are those that such a code ended)
+            let mut open: Vec<(String, AttrSet)> = vec![];
+            let mut ended = AttrSet::default();
             while j < self.els.len() {
+                match &self.els[j] {
+                    El::Code(Code::StyleOn(n)) => {
+                        let (mut has, mut said) = (AttrSet::default(), AttrSet::default());
+                        let mut name = n.as_str();
+                        for _ in 0..32 {
+                            let Some(s) = self.styles.iter().find(|s| s.name == name) else { break };
+                            // (the style itself counts before the one it is based on)
+                            for (a, on) in s.on.iter().filter_map(|e| e.code()?.attr()) {
+                                if !said.has(a) {
+                                    said.set(a, true);
+                                    has.set(a, on);
+                                }
+                            }
+                            name = &s.based;
+                        }
+                        open.push((n.clone(), has));
+                    }
+                    El::Code(Code::StyleOff(n)) => {
+                        if let Some(k) = open.iter().rposition(|o| o.0 == *n) {
+                            // (its off-codes end them in a style around it too)
+                            let had = open.remove(k).1.0;
+                            ended.0 = ended.0 & !had | open.iter().fold(0, |x, o| x | o.1.0) & had;
+                        }
+                    }
+                    _ => {}
+                }
                 if let Some((at, on)) = self.els[j].code().and_then(|c| c.attr()) {
+                    if !state.has(at) && ended.has(at) == on && open.iter().any(|o| o.1.has(at)) {
+                        ended.set(at, !on);
+                        j += 1;
+                        continue;
+                    }
                     if state.has(at) == on {
                         self.els.remove(j);
                         changed = true;
@@ -1106,8 +1167,91 @@ impl Document {
 
 /// Setup → Environment → Units of Measure: '"' inches, 'c' cm, 'p' points,
 /// 'w' 1200ths, 'u' WP 4.2 units.  (entry/display of numbers, status line)
-pub static UNIT_ENTRY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(b'"');
-pub static UNIT_STATUS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(b'"');
+pub static UNIT_ENTRY: Setting = Setting::new(b'"' as usize);
+pub static UNIT_STATUS: Setting = Setting::new(b'"' as usize);
+
+/// A setting of the program that is read far from its window (the units
+/// of measure, Comments Display, …): one for the process.  Under test
+/// each thread has its own, with the value the program starts with: the
+/// tests run at the same time in one process, and one that goes through
+/// Setup changed what the others measured and laid out (found by the
+/// second review of round 2.0.14: tables with "1u" for 0.083").
+pub struct Setting {
+    #[cfg(not(test))]
+    all: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    start: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The settings this thread has changed, by the address of each.
+    static OWN_SETTINGS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl Setting {
+    pub const fn new(start: usize) -> Setting {
+        #[cfg(not(test))]
+        return Setting { all: std::sync::atomic::AtomicUsize::new(start) };
+        #[cfg(test)]
+        Setting { start }
+    }
+
+    pub fn get(&self) -> usize {
+        #[cfg(not(test))]
+        return self.all.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(test)]
+        OWN_SETTINGS.with(|o| o.borrow().iter().find(|x| x.0 == self as *const Setting as usize).map_or(self.start, |x| x.1))
+    }
+
+    /// Sets it; returns what it was.
+    pub fn set(&self, v: usize) -> usize {
+        #[cfg(not(test))]
+        return self.all.swap(v, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(test)]
+        OWN_SETTINGS.with(|o| {
+            let mut o = o.borrow_mut();
+            let me = self as *const Setting as usize;
+            match o.iter_mut().find(|x| x.0 == me) {
+                Some(x) => std::mem::replace(&mut x.1, v),
+                None => {
+                    o.push((me, v));
+                    self.start
+                }
+            }
+        })
+    }
+
+    // (as the atomic types they stand for are used)
+    pub fn load(&self, _: std::sync::atomic::Ordering) -> u8 {
+        self.get() as u8
+    }
+
+    pub fn store(&self, v: u8, _: std::sync::atomic::Ordering) {
+        self.set(v as usize);
+    }
+}
+
+/// A `Setting` that is on or off.
+pub struct Switch(Setting);
+
+impl Switch {
+    pub const fn new(on: bool) -> Switch {
+        Switch(Setting::new(on as usize))
+    }
+
+    pub fn load(&self, _: std::sync::atomic::Ordering) -> bool {
+        self.0.get() != 0
+    }
+
+    pub fn store(&self, on: bool, _: std::sync::atomic::Ordering) {
+        self.0.set(on as usize);
+    }
+
+    pub fn swap(&self, on: bool, _: std::sync::atomic::Ordering) -> bool {
+        self.0.set(on as usize) != 0
+    }
+}
 
 pub fn fmt_unit(wpu: i32, unit: u8) -> String {
     match unit {

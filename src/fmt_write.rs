@@ -447,7 +447,7 @@ impl WriteDoc<'_> {
                         let t = crate::fmt_build::plain(&els);
                         let t = t.trim();
                         if !t.is_empty() {
-                            b.code(Code::Comment(t.to_string()));
+                            b.code(Code::Comment(crate::comments::plain(t)));
                         }
                     } else {
                         b.note(NoteKind::Foot, els);

@@ -112,6 +112,44 @@ pub fn numbered_pages(wp: &mut Wp) -> (Vec<Page>, Vec<[u32; 4]>) {
     (pages, nums)
 }
 
+/// Print the pages `m` of the file `p` (5.1: List Files, Print and Print,
+/// Document on Disk).
+pub fn print_file_51(wp: &mut Wp, p: &std::path::Path, m: &Multi) {
+    if *m == Multi::default() {
+        return crate::print::print_file(wp, p);
+    }
+    let d = match crate::fileio::load(p) {
+        Ok(d) => d,
+        Err(e) => return wp.flash(&format!("ERROR: {e}")),
+    };
+    let metrics = crate::fonts::TtfMetrics::new();
+    let sheets = |d: crate::doc::Document| {
+        let mut ed = crate::editor::Editor::with_doc(d, None);
+        ed.set_metrics(Box::new(crate::fonts::TtfMetrics::new()));
+        let pages = crate::pagex::sheets(&ed.doc, crate::page::build_pages(&ed.doc, &ed.layout, &metrics), &ed.layout);
+        (ed, pages)
+    };
+    let mut out = vec![];
+    if m.summary {
+        let text = crate::summary62::text(&d.summary, &p.display().to_string(), "");
+        out = sheets(crate::doc::Document::from_text(&text)).1;
+    }
+    let (mut ed, pages) = sheets(d);
+    let infos = crate::fmt::page_infos(&ed.doc, &ed.layout);
+    let nums: Vec<[u32; 4]> = if infos.len() == pages.len() { infos.iter().map(|i| i.nums).collect() } else { pages.iter().map(|p| [p.number, p.number, 1, 1]).collect() };
+    let chosen = match keys_of(&mut ed, pages.len()) {
+        Some(k) => select_51(m, &k, &nums),
+        None => select(m, &nums),
+    };
+    let mut pages: Vec<Option<Page>> = pages.into_iter().map(Some).collect();
+    out.extend(chosen.into_iter().filter_map(|k| pages[k].take()));
+    if out.is_empty() {
+        wp.flash("No pages in that range");
+        return;
+    }
+    crate::print::print_job(wp, out, &p.display().to_string());
+}
+
 /// The document summary as pages.
 fn summary_pages(wp: &Wp) -> Vec<Page> {
     let mut ed = crate::editor::Editor::with_doc(crate::summary62::document(wp), None);
@@ -132,7 +170,10 @@ pub struct PageKey {
 /// The keys of the `n` pages of the document on screen; None where a
 /// sheet holds several pages (labels, a booklet).
 pub fn page_keys(wp: &mut Wp, n: usize) -> Option<Vec<PageKey>> {
-    let e = wp.ed();
+    keys_of(wp.ed(), n)
+}
+
+fn keys_of(e: &mut crate::editor::Editor, n: usize) -> Option<Vec<PageKey>> {
     e.ensure_layout();
     let infos = crate::fmt::page_infos(&e.doc, &e.layout);
     if infos.len() != n || crate::pagex::booklet() {

@@ -53,6 +53,9 @@ impl Screen for Then {
     fn full_screen(&self) -> bool {
         self.form.full_screen()
     }
+    fn pastes(&self) -> bool {
+        self.form.pastes()
+    }
     fn takes_file(&self) -> bool {
         self.form.takes_file()
     }

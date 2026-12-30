@@ -545,13 +545,12 @@ fn draw_run(c: Ctx, page_h: i32, run: &Run, fonts: &mut Fonts) {
     };
     // Each character goes where the layout put it.  Arabic arrives already
     // shaped and in visual order, so the glyphs are drawn as they come.
-    let small_caps = run.attrs.has(Attr::SmallCaps);
     let mut x = run.x;
     let mut line_font: Option<Ref> = None;
     for (&ch, &adv) in run.text.iter().zip(&run.adv) {
         let at = Point { x: x as f64 * PT, y: baseline };
         x += adv;
-        let mut form = if small_caps { crate::pagerender::small_form(&run.font, bold, italic, ch) } else { Form::Plain };
+        let mut form = if run.attrs.shaped() { crate::pagerender::shape(&run.font, run.attrs, ch) } else { Form::Plain };
         // (the number of a small capital of the font holds only in the
         // font it was read from)
         if let Form::Glyph(_) = form {

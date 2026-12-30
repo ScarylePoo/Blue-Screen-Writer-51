@@ -229,7 +229,7 @@ pub fn delete(wp: &mut Wp) {
     e.block_anchor = None;
     e.set_els(els);
     e.cursor = cur.min(e.doc.els.len());
-    e.settle();
+    e.settle_kept();
     wp.after_edit();
 }
 
@@ -245,7 +245,7 @@ fn create(wp: &mut Wp, url: &str, button: bool) {
             let c = e.cursor + 1;
             e.set_els(els);
             e.cursor = c.min(e.doc.els.len());
-            e.settle();
+            e.settle_kept();
             wp.after_edit();
         }
     }
@@ -267,7 +267,7 @@ fn change(wp: &mut Wp, at: usize, url: &str, button: bool) {
     }
     e.set_els(els);
     e.cursor = cur.min(e.doc.els.len());
-    e.settle();
+    e.settle_kept();
     wp.after_edit();
 }
 
@@ -491,6 +491,10 @@ impl LinkBox {
 }
 
 impl Screen for LinkBox {
+    /// (the document and the macro are files; a bookmark and a web address not)
+    fn pastes(&self) -> bool {
+        matches!(self.typing, Some(1 | 3))
+    }
     fn takes_file(&self) -> bool {
         true
     }
@@ -541,6 +545,7 @@ impl Screen for LinkBox {
         if let Some(k) = self.typing {
             match i {
                 Input::Char(c) => self.f[k].push(*c),
+                i if matches!(k, 1 | 3) && crate::screens::is_paste(i) => self.f[k].push_str(&crate::fileprompt::paste_name(wp).unwrap_or_default()),
                 Input::Func(Func::Backspace) => {
                     self.f[k].pop();
                 }

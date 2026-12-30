@@ -120,7 +120,7 @@ See [Printing, View Document and PDF](Printing-View-Document-and-PDF) for printi
 
 ## Starting the program
 
-Double-click **bsw51.exe**. The blue editing screen appears, with the status line at the bottom right:
+Double-click **bsw51.exe**. For two seconds the start screen shows the name of the program, its version and its address, as WordPerfect 5.1 showed its own; you need not wait for it: go on typing, or press the key you want, and it is gone; **Enter**, **Space** and **Esc** send it away and do nothing else (**Shift-F1**, **3** Environment, **S** sets the seconds, 0 for no start screen; 6.2 interface: **Shift-F1**, **3**, **X**, **4**). A start with a start macro (`/m-NAME`) has no start screen. The blue editing screen appears, with the status line at the bottom right:
 
 ```
 Doc 1 Pg 1 Ln 1" Pos 1"
@@ -133,6 +133,8 @@ You can also start the program with a document: drag a document file onto `bsw51
 To have one icon that starts the program like WordPerfect 5.1 and another that starts it like WordPerfect 6.2, see [Two icons: one for 5.1, one for 6.2](Two-Interfaces-One-Program#two-icons-one-for-51-one-for-62).
 
 ### The first start
+
+The very first time, and once after an update from a version that did not have this, the program asks whether you want notices of new versions: `Show notices of new versions?`. With Yes it looks once a day at the public releases page of the project on GitHub, and says on the status line when there is a newer version; nothing about you or your documents is sent. **Enter** is No. A start with a start macro (`/m-NAME`) does not ask; the next one without does. You are asked only once; Setup changes the answer later, see [Checking for a new version](Setup#checking-for-a-new-version). A document you started the program with opens after the answer.
 
 On the first start, the program uses its standard settings:
 
@@ -216,6 +218,8 @@ On Linux with `install.sh`, see [Installing on Linux](#installing-on-linux). On 
 3. If you put your own macros or keyboards into the `WPM` folder, make sure they are still there.
 
 Your settings and revision history are in `%APPDATA%\Blue Screen Writer 51` and are not touched by an update.
+
+The program can tell you when a new version is out, if you said Yes to that at the first start or turn it on in Setup: see [Checking for a new version](Setup#checking-for-a-new-version).
 
 ## Uninstalling
 

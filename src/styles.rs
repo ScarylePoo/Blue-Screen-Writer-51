@@ -24,6 +24,7 @@ impl NumFmt {
             NumFmt::LowerRoman => 'i',
             NumFmt::UpperRoman => 'I',
             NumFmt::Bullet => 'b',
+            NumFmt::Decimal2 => '0',
         }
     }
     pub fn from_ch(c: char) -> Option<NumFmt> {
@@ -34,6 +35,7 @@ impl NumFmt {
             'i' => NumFmt::LowerRoman,
             'I' => NumFmt::UpperRoman,
             'b' => NumFmt::Bullet,
+            '0' => NumFmt::Decimal2,
             _ => return None,
         })
     }
@@ -68,6 +70,7 @@ pub fn fmt_number(n: u32, f: NumFmt) -> String {
         NumFmt::LowerRoman => roman(n),
         NumFmt::UpperRoman => roman(n).to_uppercase(),
         NumFmt::Bullet => String::new(),
+        NumFmt::Decimal2 => format!("{n:02}"),
     }
 }
 
@@ -148,6 +151,20 @@ pub fn level_display(l: &NumLevel, k: usize) -> String {
     part.replace(&format!("%{k}"), &l.fmt.ch().to_string())
 }
 
+/// Level `k` (1-based) as it shows for the number `n`, its own part only
+/// (`.3` of a legal number, `(c)`, a bullet).
+pub(crate) fn level_own(l: &NumLevel, k: usize, n: u32) -> String {
+    if l.fmt == NumFmt::Bullet {
+        return l.text.clone();
+    }
+    let ph = placeholders(&l.text);
+    let from = match ph.iter().position(|&(_, m)| m == k) {
+        Some(o) if o > 0 => ph[o - 1].0 + 2,
+        _ => 0,
+    };
+    l.text[from..].replace(&format!("%{k}"), &fmt_number(n, l.fmt))
+}
+
 /// Is level `k` attached to the previous level (legal style)?
 pub fn level_attached(l: &NumLevel, k: usize) -> bool {
     placeholders(&l.text).iter().any(|&(_, m)| m < k)
@@ -219,6 +236,28 @@ pub fn preset(k: usize) -> ParNumDef {
         3 => ParNumDef::from_display(["\u{2022}", "o", "-", "\u{25a0}", "*", "+", "\u{b7}", "x"], false),
         _ => ParNumDef::from_display(["I.", "A.", "1.", "a.", "(1)", "(a)", "i)", "a)"], false),
     }
+}
+
+/// The outline style Legal 2 of 6.2: 1, 1.01, 1.01.01 (measured: 1.09 goes
+/// on with 1.10).
+pub fn legal_2() -> ParNumDef {
+    let mut d = preset(2);
+    for l in d.levels.iter_mut().skip(1) {
+        l.fmt = NumFmt::Decimal2;
+    }
+    d
+}
+
+/// A level of a legal numbering as an outline definition of a 6.x file
+/// shows it, with the numbers of the levels above (`1.1.1`, `1.0.0`: the
+/// 0 stands for numbers with a leading zero); None: it is none.
+pub fn level_from_legal(s: &str, k: usize) -> Option<NumLevel> {
+    let parts: Vec<&str> = s.trim().split('.').collect();
+    if k < 2 || parts.len() != k || parts.iter().any(|p| !matches!(*p, "0" | "1")) {
+        return None;
+    }
+    let text = (1..=k).map(|m| format!("%{m}")).collect::<Vec<_>>().join(".");
+    Some(NumLevel { fmt: if parts[k - 1] == "0" { NumFmt::Decimal2 } else { NumFmt::Decimal }, text, start: 1 })
 }
 
 /// WP 5.1's initial definition: Outline style.
@@ -666,6 +705,28 @@ pub fn numbered_flat_as(doc: &Document, starts: bool) -> Option<Document> {
     Some(d)
 }
 
+/// The paragraph numbers of a document in the order they count: the
+/// element each belongs to (a number that a style brings: the style's
+/// code) and the numberer right after it has counted, level 1..8.
+pub(crate) fn par_numbers(doc: &Document) -> Vec<(usize, u8, Numberer)> {
+    let Some(v) = virtual_with(doc, Some(false)) else { return vec![] };
+    let mut num = Numberer::default();
+    let mut out = vec![];
+    for (i, e) in v.doc.initial_codes.iter().map(|e| (None, e)).chain(v.doc.els.iter().enumerate().map(|(i, e)| (Some(i), e))) {
+        match e {
+            El::Code(Code::ParNumDef(d)) => num.set_def(d),
+            El::Code(Code::ParNum(l)) => {
+                let Some(i) = i else { continue };
+                let lvl = l.unwrap_or(1).clamp(1, 8);
+                num.next(lvl);
+                out.push((v.src[i], lvl, num.clone()));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// `virtual_stream`; with `keep` the numbers stay codes (`numbered_flat`).
 fn virtual_with(doc: &Document, keep: Option<bool>) -> Option<Virtual> {
     // (the numbers stay codes; the definitions say where they start)
@@ -1057,14 +1118,11 @@ pub fn docx_stream_but(doc: &Document, done: &[usize]) -> Vec<El> {
 
 /// Is the cursor in outline mode (after an `[Outline On]`)?
 pub fn outline_mode(doc: &Document, idx: usize) -> bool {
-    doc.els[..idx.min(doc.els.len())]
-        .iter()
-        .rev()
-        .find_map(|e| match e {
-            El::Code(Code::Outline(on)) => Some(*on),
-            _ => None,
-        })
-        .unwrap_or(false)
+    crate::layout::rfind_code(&doc.els, idx, crate::layout::K_OUTLINE, |c| match c {
+        Code::Outline(on) => Some(*on),
+        _ => None,
+    })
+    .unwrap_or(false)
 }
 
 /// The numbering definition in effect at `idx`.

@@ -172,6 +172,18 @@ pub trait Screen {
     fn takes_file(&self) -> bool {
         false
     }
+    /// 5.1 interface: shows the document without the Reveal Codes window,
+    /// which comes back after it (Table Edit, Speller, Thesaurus, Sort, as
+    /// measured on the real 5.1).
+    fn hides_reveal(&self) -> bool {
+        false
+    }
+    /// Text such as a file name is typed here: Ctrl-V pastes (in the 5.1
+    /// interface too: the real 5.1 has no Compose on it at its prompts,
+    /// measured; Ctrl-2 is Compose there).
+    fn pastes(&self) -> bool {
+        false
+    }
     /// A file name chosen in File List or QuickList: `select` is Select
     /// (the answer), else Use as Pattern (the name into the field to edit).
     fn take_file(&mut self, _wp: &mut Wp, _path: &str, _select: bool) -> Outcome {
@@ -214,30 +226,19 @@ pub fn attr_byte(b: u8) -> Style {
 }
 
 impl Theme {
-    /// WordPerfect 5.1's factory colour set.
+    /// The factory colour set of 5.1, the same in both documents and in the
+    /// text mode of 6.2 (measured on both, started without settings).
     pub fn wp_blue() -> Theme {
-        let n = Style::new(pal::LGRAY, pal::BLUE);
-        let mut attr = [n; Attr::ALL.len()];
-        attr[Attr::Bold as usize] = Style::new(pal::WHITE, pal::BLUE);
-        attr[Attr::Underline as usize] = Style::new(pal::LCYAN, pal::BLUE);
-        attr[Attr::DblUnderline as usize] = Style::new(pal::LCYAN, pal::BLUE);
-        attr[Attr::Italic as usize] = Style::new(pal::LMAGENTA, pal::BLUE);
-        attr[Attr::Redline as usize] = Style::new(pal::LRED, pal::BLUE);
-        attr[Attr::Strikeout as usize] = Style::new(pal::LGREEN, pal::BLUE);
-        attr[Attr::Hidden as usize] = Style::new(pal::CYAN, pal::BLUE);
-        Theme {
-            normal: n,
-            bold: Style::new(pal::WHITE, pal::BLUE),
-            block: Style::new(pal::BLUE, pal::LGRAY),
-            code: Style::new(pal::LCYAN, pal::BLUE),
-            code_cursor: Style::new(pal::BLUE, pal::CYAN),
-            page_break: n,
-            ruler: n,
-            screen_bg: pal::BLUE.0,
-            attr,
-            bold_underline: Style::new(pal::WHITE, pal::BLUE),
-            other_combo: Style::new(pal::BLACK, pal::LGRAY),
-        }
+        let mut t = Theme::hers();
+        t.normal = attr_byte(0x17);
+        t.page_break = t.normal;
+        t.ruler = t.normal;
+        t.code = attr_byte(0x1F);
+        t.bold = attr_byte(0x1F);
+        t.attr[Attr::Bold as usize] = t.bold;
+        t.attr[Attr::Underline as usize] = attr_byte(0x71);
+        t.other_combo = attr_byte(0x60);
+        t
     }
 
     /// Black & white (monochrome screen).
@@ -248,6 +249,8 @@ impl Theme {
         let mut attr = [n; Attr::ALL.len()];
         attr[Attr::Bold as usize] = b;
         attr[Attr::Underline as usize] = n;
+        // (as the real 5.1 on a monochrome display: Setup, Attributes)
+        attr[Attr::Redline as usize] = b;
         Theme {
             normal: n,
             bold: b,
@@ -376,6 +379,14 @@ pub struct Wp {
     pub cur: usize,
     /// The document Shift-F3 Switch goes back to (never `cur`).
     pub prev: usize,
+    /// 5.1: the lines typed for the window over Reveal Codes (Ctrl-F3, 1
+    /// with Reveal Codes on); Setup's window size holds when None.
+    pub reveal_lines: Option<usize>,
+    /// A screen that `hides_reveal` is open.
+    pub(crate) reveal_off: std::cell::Cell<bool>,
+    /// 6.2: the documents opened so far (a bit each): Reveal Codes is on or
+    /// off in each of them, a new one starts as the one before it.
+    pub(crate) opened62: u32,
     pub(crate) screens: Vec<Box<dyn Screen>>,
     /// The block last moved or copied (Ctrl-F4): one buffer for all the
     /// documents, as in 5.1, so a block can be retrieved in another one.
@@ -408,7 +419,10 @@ pub struct Wp {
     edit_keys: u32,
     /// Esc repeat value (WP default 8).
     pub repeat_value: u32,
-    pub(crate) pending_repeat: Option<u32>,
+    pub(crate) pending_repeat: Option<u64>,
+    /// A long Repeat goes on between the events of the window: the key,
+    /// how many times more, and the keys pressed meanwhile (`repeat_on`).
+    pub(crate) repeat_rest: Option<(Input, u64, Vec<Input>)>,
     pub last_search: Vec<El>,
     pub last_replace: Vec<El>,
     pub cols: usize,
@@ -498,6 +512,12 @@ pub const BOTH_IN_EDIT: &str = "ERROR: Unable to switch documents while in edit 
 /// Number of documents that can be open in one window.
 pub const NDOCS: usize = 9;
 
+thread_local! {
+    /// A window is open: a long Repeat runs in parts, so that Cancel can
+    /// stop it (without a window all of it runs at once).
+    pub(crate) static REPEAT_IN_STEPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Wp {
     /// Is document `k` in use (has text or a name, or a footnote or header
     /// of it waits to be finished)?
@@ -546,7 +566,14 @@ impl Wp {
         }
         self.prev = self.cur;
         self.cur = k;
-        self.docs[k].reveal = r;
+        // (5.1: one switch for the program; 6.2: each document its own,
+        // both measured)
+        let bit = |k: usize| 1u32.checked_shl(k as u32).unwrap_or(0);
+        self.opened62 |= bit(self.prev);
+        if !crate::dlg::on() || self.opened62 & bit(k) == 0 {
+            self.docs[k].reveal = r;
+        }
+        self.opened62 |= bit(k);
         self.resume();
         self.apply_doc_theme();
         self.after_edit();
@@ -668,6 +695,9 @@ impl Wp {
                 .collect(),
             cur: 0,
             prev: 1,
+            reveal_lines: None,
+            reveal_off: Default::default(),
+            opened62: 0,
             screens: Vec::new(),
             block_buffer: None,
             move_pending: None,
@@ -683,6 +713,7 @@ impl Wp {
             edit_keys: 0,
             repeat_value: 8,
             pending_repeat: None,
+            repeat_rest: None,
             last_search: Vec::new(),
             last_replace: Vec::new(),
             cols,
@@ -761,6 +792,10 @@ impl Wp {
     /// A file dropped on the window: retrieve it into the current document
     /// if that is empty, otherwise into the first document not in use.
     pub fn open_dropped(&mut self, p: &Path) {
+        // (a long Repeat goes on: its keys are for this text)
+        if self.repeat_rest.is_some() {
+            return;
+        }
         if self.refuse_in_sub_editor() {
             return;
         }
@@ -789,7 +824,7 @@ impl Wp {
                         wp.install_settings_file(&src, &dest);
                     }
                     None
-                }) as Box<dyn Screen>)
+                }).names_file() as Box<dyn Screen>)
             }));
             return;
         }
@@ -936,6 +971,14 @@ impl Wp {
         true
     }
 
+    /// The time of a flashed message counts from now on (the start screen
+    /// hid it until now).
+    pub(crate) fn message_from_now(&mut self) {
+        if let Some(f) = &mut self.flashed {
+            f.1 = std::time::Instant::now();
+        }
+    }
+
     /// When the flashed message is to go (the window wakes for it).
     pub fn message_due(&self) -> Option<std::time::Instant> {
         self.passing_message().map(|(m, t)| *t + message_time(m))
@@ -990,6 +1033,21 @@ impl Wp {
 
     /// Process one input (from the keyboard or a macro).
     pub fn input(&mut self, i: Input) {
+        // (a long Repeat goes on: Cancel or Esc stops it, other keys wait)
+        if let Some((_, _, wait)) = self.repeat_rest.as_mut() {
+            if matches!(i, Input::Func(Func::Cancel | Func::Esc)) {
+                let wait = std::mem::take(wait);
+                self.repeat_rest = None;
+                self.message = None;
+                // (the keys pressed before Cancel are not lost)
+                for i in wait {
+                    self.input(i);
+                }
+            } else {
+                wait.push(i);
+            }
+            return;
+        }
         // a flashed message goes at the next key, whatever the key does
         // (not at the keys a menu or another key feeds in)
         if self.input_depth == 0 && self.passing_message().is_some() {
@@ -997,10 +1055,13 @@ impl Wp {
             self.flashed = None;
         }
         self.input_depth += 1;
+        self.note_reveal();
         self.input_nested(i);
         self.input_depth -= 1;
+        self.reveal_back();
         // (the last block, for the macros' ReselectLastBlock)
         self.ed().note_block();
+        crate::newversion::after_key(self);
     }
 
     fn input_nested(&mut self, i: Input) {
@@ -1037,6 +1098,7 @@ impl Wp {
         // footnote, header or other text open in its editor with no menu
         // over it (Block, Shift-F3, 1 Uppercase showed only at the next key)
         if self.screens.is_empty() || self.screens.last().is_some_and(|s| s.sub_edit().is_some()) {
+            crate::comments::sync(self);
             let rows = self.doc_rows();
             let cols = self.doc_cols() as i32;
             let e = self.ed();
@@ -1061,8 +1123,8 @@ impl Wp {
         if let Some(n) = self.pending_repeat.take() {
             match &i {
                 Input::Char(c) if c.is_ascii_digit() && self.screens.is_empty() => {
-                    let v = n.saturating_mul(10).saturating_add(c.to_digit(10).unwrap());
-                    self.pending_repeat = Some(if n == u32::MAX { c.to_digit(10).unwrap() } else { v });
+                    let d = u64::from(c.to_digit(10).unwrap());
+                    self.pending_repeat = Some(if n == u64::MAX { d } else { n.wrapping_mul(10).wrapping_add(d) });
                     self.message = Some(format!("Repeat Value = {}", self.pending_repeat.unwrap()));
                     return;
                 }
@@ -1076,15 +1138,44 @@ impl Wp {
                 }
                 _ => {
                     self.message = None;
-                    let count = if n == u32::MAX { self.repeat_value } else { n };
-                    for _ in 0..count.min(100_000) {
+                    // (5.1 takes any number of digits and counts with the low
+                    // 16 bits: 99999 a's are 34463, 65536 none; measured in
+                    // round 2.0.14, runs MSrp and MSrp2)
+                    let count = if n == u64::MAX { u64::from(self.repeat_value.min(65_535)) } else { n & 0xFFFF };
+                    let steps = REPEAT_IN_STEPS.with(|s| s.get()) && self.input_depth == 1 && self.recording.is_none() && !crate::mac6_ui::recording(self) && !crate::wpm::is_running(self) && !crate::mac6_vm::is_running(self);
+                    let from = std::time::Instant::now();
+                    for k in 1..=count {
                         self.input_one(i.clone());
+                        if self.quit {
+                            break;
+                        }
+                        if steps && k < count && from.elapsed() > std::time::Duration::from_millis(100) {
+                            self.repeat_rest = Some((i, count - k, vec![]));
+                            self.message = Some(format!("Repeat: {} left. Cancel stops it.", count - k));
+                            break;
+                        }
                     }
                     return;
                 }
             }
         }
         self.input_one(i);
+    }
+
+    /// The next part of a long Repeat (from the loop of the window); true:
+    /// there was one.
+    pub(crate) fn repeat_on(&mut self) -> bool {
+        let Some((key, left, mut wait)) = self.repeat_rest.take() else { return false };
+        self.pending_repeat = Some(left);
+        self.input(key);
+        if let Some((_, _, w)) = self.repeat_rest.as_mut() {
+            *w = wait;
+        } else {
+            for i in wait.drain(..) {
+                self.input(i);
+            }
+        }
+        true
     }
 
     fn input_one(&mut self, i: Input) {
@@ -1153,7 +1244,8 @@ impl Wp {
     /// "Leave Block On" the block stays on for the next attribute.
     pub fn attr_block(&mut self, a: Attr) {
         let range = self.ed_ref().block_range();
-        self.ed().attr_block(a);
+        let stays = self.settings.block_stays;
+        self.ed().attr_block_to(a, stays);
         self.keep_block(range);
     }
 
@@ -1406,6 +1498,7 @@ impl Wp {
     }
 
     pub fn after_edit(&mut self) {
+        crate::comments::sync(self);
         let rows = self.doc_rows();
         let cols = self.doc_cols() as i32;
         let e = self.ed();
@@ -1474,20 +1567,32 @@ impl Wp {
 
     /// Columns of the document window (a framed window is narrower).
     pub fn doc_cols(&self) -> usize {
+        if let Some(a) = crate::comments::area(self) {
+            return a.2;
+        }
+        self.window_cols()
+    }
+
+    /// `doc_cols` of the document itself while a comment is on its screen.
+    pub(crate) fn window_cols(&self) -> usize {
         crate::frames::inner(self).map_or(self.cols - crate::bbar::side_cols(self), |r| r.2.max(1))
     }
 
     pub fn doc_rows(&self) -> usize {
+        if let Some(a) = crate::comments::area(self) {
+            return a.3;
+        }
         let top = self.doc_top();
         if let Some(r) = crate::frames::inner(self) {
             return r.3.max(1);
         }
-        if self.ed_ref().reveal {
-            return self.rows.saturating_sub(3 + top + self.reveal_window_rows());
+        if self.reveal_shown() {
+            return self.rows.saturating_sub(3 + top + self.reveal_foot() + self.reveal_window_rows());
         }
-        match self.split {
-            Some(n) if self.cur == self.pair().0 => n,
-            Some(n) => self.rows.saturating_sub(n + 2 + top),
+        match self.windows() {
+            Some((n, _, _)) if self.cur == self.pair().0 => n,
+            Some((_, _, n)) => n,
+            None if self.bar_alone() => self.rows - 2 - top,
             None => self.rows - 1 - top - crate::viewbars::rows(self) - crate::bbar::bottom_rows(self),
         }
     }
@@ -1558,28 +1663,105 @@ impl Wp {
     /// View, Ruler (6.x): the tab ruler stays on top of the document
     /// (Reveal Codes has its own).
     pub fn ruler_rows(&self) -> usize {
-        usize::from(self.settings.ruler && !self.ed_ref().reveal && self.split.is_none())
+        usize::from(self.settings.ruler && !self.reveal_shown() && self.split.is_none())
     }
 
     /// Screen row of the status line below the document window.
     pub fn status_row(&self) -> usize {
-        if self.split.is_some() && !self.ed_ref().reveal {
+        if self.ed_ref().comment_box {
             return self.rows - 1;
         }
         if crate::frames::active(self) {
             return self.rows - 1;
         }
+        if self.windows().is_some() && (crate::dlg::on() || self.cur != self.pair().0) {
+            return self.rows - 1;
+        }
         self.doc_top() + self.doc_rows() + crate::viewbars::rows(self) + crate::bbar::bottom_rows(self)
+    }
+
+    /// The two windows of Ctrl-F3, 1 while both are on the screen: the rows
+    /// of the upper one, the first row of the lower one and its rows.  In
+    /// 5.1 each window has its status line, the upper one's above the tab
+    /// ruler between them (measured); the 6.2 interface has one status line
+    /// at the bottom.
+    pub(crate) fn windows(&self) -> Option<(usize, usize, usize)> {
+        let n = self.split.filter(|_| !self.reveal_shown() && !self.reveal_off.get())?;
+        let between = if crate::dlg::on() { 1 } else { 2 };
+        let low = self.doc_top() + n + between;
+        if !crate::dlg::on() && low + 2 > self.rows {
+            return None;
+        }
+        Some((n, low, self.rows.saturating_sub(low + 1)))
+    }
+
+    /// 5.1: a window one line shorter than the screen: the current document
+    /// alone, and the tab ruler on the bottom line (measured).
+    fn bar_alone(&self) -> bool {
+        !crate::dlg::on() && self.split.is_some() && !self.reveal_shown() && !self.reveal_off.get() && self.windows().is_none()
+    }
+
+    /// 5.1, Up and Down at "Number of lines in this window:": the bar moves
+    /// a line at once, from its last place round to the first one, and back
+    /// (measured).
+    pub(crate) fn move_window_bar(&mut self, up: bool) {
+        let full = self.rows.saturating_sub(1 + self.doc_top());
+        if full < 7 {
+            return;
+        }
+        let now = self.doc_rows();
+        if self.reveal_shown() {
+            let most = full - 4;
+            self.set_window(if up { if now <= 2 { most } else { now - 1 } } else if now >= most { 2 } else { now + 1 });
+            return;
+        }
+        // the places of the bar by the lines above it: 2 to full - 4, the
+        // bottom line, none
+        let low = self.windows().is_some() && self.cur != self.pair().0;
+        let above = if low { full - 2 - now } else { now };
+        let to = match (above, up) {
+            (a, true) if a <= 2 => full,
+            (a, false) if a >= full => 2,
+            (a, true) if a == full - 1 => full - 4,
+            (a, false) if a >= full - 4 && a < full - 1 => full - 1,
+            (a, true) => a - 1,
+            (a, false) => a + 1,
+        };
+        self.set_window(if self.cur != self.pair().0 && to <= full - 4 { full - 2 - to } else { to });
     }
 
     /// Ctrl-F3, 1 Window: "Number of lines in this window:" — split or
     /// restore the screen.
     pub fn set_window(&mut self, lines: usize) {
+        // (5.1 with Reveal Codes on: the line between the text and the
+        // codes, until Setup sets the window size again; 0, or more than
+        // fit: the smallest Reveal Codes window, as measured)
+        if self.reveal_shown() && !crate::dlg::on() {
+            self.reveal_lines = Some(if lines == 0 { usize::MAX } else { lines.max(2) });
+            self.after_edit();
+            return;
+        }
         let full = self.rows - 1;
-        self.split = if lines == 0 || lines >= full - 2 { None } else { Some(lines.max(2)) };
-        if self.split.is_some() && self.cur == self.pair().1 {
-            // the number refers to the current (lower) window
-            self.split = Some(full.saturating_sub(lines + 1).max(2));
+        if crate::dlg::on() {
+            self.split = if lines == 0 || lines >= full - 2 { None } else { Some(lines.max(2)) };
+            if self.split.is_some() && self.cur == self.pair().1 {
+                // the number refers to the current (lower) window
+                self.split = Some(full.saturating_sub(lines + 1).max(2));
+            }
+        } else {
+            // (5.1, measured on 25 lines: 2 to 20 lines, the other window
+            // has the rest; 21 to 23 the bar alone on the bottom line; 24
+            // or more, or 0: one window)
+            let full = full.saturating_sub(self.doc_top());
+            self.split = if lines == 0 || lines >= full || full < 7 {
+                None
+            } else if lines > full - 4 {
+                Some(full - 1)
+            } else if self.cur == self.pair().1 {
+                Some(full - 2 - lines.max(2))
+            } else {
+                Some(lines.max(2))
+            };
         }
         let (a, b) = self.pair();
         for k in [a, b] {
@@ -1590,8 +1772,59 @@ impl Wp {
         }
     }
 
+    /// The Reveal Codes window is on the screen.
+    pub fn reveal_shown(&self) -> bool {
+        self.ed_ref().reveal && !self.reveal_off.get()
+    }
+
+    /// 5.1: the blank line between the codes and "Press Reveal Codes to
+    /// restore screen" on the bottom line (not on a very low screen).
+    fn reveal_foot(&self) -> usize {
+        usize::from(!crate::dlg::on() && self.rows >= self.doc_top() + 7)
+    }
+
+    /// Row of the one-line menus and prompts: the bottom line; 5.1 with
+    /// Reveal Codes on, or in the upper one of two windows, shows them over
+    /// the status line of the text (measured).
+    pub fn prompt_row(&self) -> usize {
+        let last = self.rows - 1;
+        if crate::dlg::on() || !(self.reveal_shown() || self.split.is_some()) || self.screens.iter().any(|s| s.full_screen()) {
+            return last;
+        }
+        self.status_row().min(last)
+    }
+
+    /// Is the Reveal Codes window (or the second window) put away by what
+    /// is open now?
+    fn note_reveal(&self) {
+        self.reveal_off.set(!crate::dlg::on() && self.screens.iter().any(|s| s.hides_reveal()));
+    }
+
+    /// `note_reveal` after a key: where the window of the codes comes back
+    /// (Table Edit was left), the text has fewer lines, and the cursor stays
+    /// among them.
+    fn reveal_back(&mut self) {
+        let off = self.reveal_off.get();
+        self.note_reveal();
+        if off && self.reveal_shown() {
+            let (rows, cols) = (self.doc_rows(), self.doc_cols() as i32);
+            let e = self.ed();
+            e.ensure_layout();
+            scroll_into_view(e, rows.max(1), cols);
+        }
+    }
+
     /// Setup → Display → Reveal Codes Window Size (WP default 10 on 25 lines).
     pub fn reveal_window_rows(&self) -> usize {
+        if !crate::dlg::on() {
+            // (5.1 leaves the text two lines)
+            let most = self.rows.saturating_sub(6 + self.doc_top()).max(1);
+            if let Some(n) = self.reveal_lines {
+                return self.rows.saturating_sub(4 + self.doc_top()).saturating_sub(n).clamp(1, most);
+            }
+            let n = if self.settings.reveal_pct > 0 { (self.settings.reveal_pct * self.rows + 50) / 100 } else { self.settings.reveal_rows * self.rows / 25 };
+            return n.clamp(1, most);
+        }
         // (a Window Percentage typed in 6.2 as it was typed)
         let n = if self.settings.reveal_pct > 0 { (self.settings.reveal_pct * self.rows + 50) / 100 } else { self.settings.reveal_rows * self.rows / 25 };
         n.clamp(1, self.rows.saturating_sub(6).max(1))
@@ -2082,10 +2315,23 @@ impl Wp {
             }
             Backspace => {
                 let e = self.ed();
+                let over = if home == 0 && e.block_anchor.is_none() { e.attrs_beside(false) } else { None };
                 if home > 0 {
                     e.delete_word_left();
                 } else if e.block_anchor.is_some() {
                     self.ask_delete_block();
+                } else if over == Some(0) {
+                } else if let Some(n) = over {
+                    // (6.2 asks nothing about attribute codes: what stands
+                    // in front of them goes, the cursor rests there)
+                    let (c, len) = (e.cursor, e.doc.els.len());
+                    e.cursor -= n;
+                    self.edit_func(Backspace, 0);
+                    if self.ed_ref().doc.els.len() == len {
+                        self.ed().cursor = c;
+                    } else {
+                        self.ed().before_attrs();
+                    }
                 } else if !e.reveal && e.cursor > 0 && is_invisible(&e.doc.els[e.cursor - 1]) {
                     let i = e.cursor - 1;
                     self.ask_delete_code(i, true);
@@ -2094,8 +2340,12 @@ impl Wp {
                     self.ask_delete_code(t, true);
                 } else if let Some(t) = e.backspace_target() {
                     if e.typeover && e.doc.els[t].is_char() {
+                        // (the editor is told: the screen, Undo and the
+                        // layout follow the text)
+                        e.snapshot();
                         e.cursor = t;
                         e.doc.els[t] = El::Ch(' ');
+                        e.dirty();
                     } else {
                         e.delete_at(t);
                     }
@@ -2103,10 +2353,21 @@ impl Wp {
             }
             Del => {
                 let e = self.ed();
+                let over = if home == 0 && e.block_anchor.is_none() { e.attrs_beside(true) } else { None };
                 if home > 0 {
                     e.delete_word_right();
                 } else if e.block_anchor.is_some() {
                     self.ask_delete_block();
+                } else if over == Some(0) {
+                } else if let Some(n) = over {
+                    // (6.2 deletes the character behind the attribute codes)
+                    let (c, len) = (e.cursor, e.doc.els.len());
+                    e.cursor += n;
+                    self.edit_func(Del, 0);
+                    // (a question, or nothing to delete: where it was)
+                    if self.ed_ref().doc.els.len() == len {
+                        self.ed().cursor = c;
+                    }
                 } else if !e.reveal && e.cursor < e.doc.els.len() && is_invisible(&e.doc.els[e.cursor]) {
                     let i = e.cursor;
                     self.ask_delete_code(i, false);
@@ -2128,7 +2389,7 @@ impl Wp {
             })),
             Esc => {
                 if home == 0 {
-                    self.pending_repeat = Some(u32::MAX);
+                    self.pending_repeat = Some(u64::MAX);
                     self.message = Some(format!("Repeat Value = {}", self.repeat_value));
                 }
             }
@@ -2151,11 +2412,14 @@ impl Wp {
                 let e = self.ed();
                 e.block_anchor = if e.block_anchor.is_some() { None } else { Some(e.cursor) };
             }
+            // (5.1: the codes of a style and Initial Codes are always shown
+            // with their codes, the key does nothing there, measured)
+            RevealCodes if !crate::dlg::on() && crate::subedit::style_list_fixed(self) => {}
             RevealCodes => {
                 let e = self.ed();
                 e.reveal = !e.reveal;
                 if !e.reveal {
-                    e.settle();
+                    e.reveal_closed();
                 }
             }
             // (6.2: Home,F7 is Exit All Docs, as its File menu shows)
@@ -2287,6 +2551,7 @@ impl Wp {
             Other(code) if crate::outline::handle(self, code) => {}
             Other(code) if crate::bbar::handle(self, code) => {}
             Other(code) if crate::clipboard::handle(self, code) => {}
+            Other(code) if crate::newversion::handle(self, code) => {}
             Other(code) if crate::move62::handle_key(self, code) => {}
             Other(code) => self.flash(&format!("Key {code:#06x} not available yet")),
         }
@@ -2334,16 +2599,23 @@ impl Wp {
             }));
             return;
         }
+        // (5.1 asks nothing on its comment screen: measured)
+        if self.ed_ref().comment_box {
+            self.ed().delete_at(i);
+            return;
+        }
         let q = format!("Delete {}?", code_text(c));
         self.push(YesNo::new(&q, false, move |wp, yes| {
             let e = wp.ed();
             if yes {
                 e.delete_at(i);
-            } else if backwards {
+            } else if backwards && e.cursor <= i + 1 {
                 e.cursor = i;
-            } else {
+            } else if !backwards && e.cursor >= i {
                 e.cursor = i + 1;
             }
+            // (else 6.2 asked from the other side of attribute codes: the
+            // cursor stays there)
             wp.after_edit();
             None
         }));
@@ -2498,7 +2770,7 @@ impl Wp {
             // Block save: "Block name:"
             let els = self.ed_ref().block_els().unwrap_or_default();
             self.ed().block_anchor = None;
-            self.push(Prompt::new("Block name:", "", move |wp, s| {
+            self.push(Prompt::for_file("Block name:", "", move |wp, s| {
                 if let Some(s) = s.filter(|s| !s.trim().is_empty()) {
                     let p = wp.resolve_path(&s);
                     let d = crate::carry::doc_of(&wp.ed_ref().doc, els);
@@ -2566,7 +2838,7 @@ impl Wp {
                         wp.save_flow(then_exit);
                         None
                     }
-                }));
+                }).names_file());
             }
             wp.save_and_go_on(&p, then_exit)
         }
@@ -2735,15 +3007,22 @@ impl Wp {
                 None => wp.quit = true,
                 Some(k) => {
                     let old = wp.cur;
+                    // (Reveal Codes stays as it is, issue 68)
+                    let reveal = wp.docs[old].reveal;
                     wp.docs[old] = wp.fresh_editor();
+                    wp.docs[old].reveal = reveal;
                     let _ = wp.switch_to(k);
+                    // (6.2: closed; opened again it starts as the one before it)
+                    wp.opened62 &= !1u32.checked_shl(old as u32).unwrap_or(0);
                     // Switch then goes to another document in use,
                     // or back to the one just emptied
                     wp.prev = (0..wp.docs.len()).find(|&j| j != k && wp.doc_in_use(j)).unwrap_or(old);
                 }
             }
         } else {
+            let reveal = wp.ed_ref().reveal;
             wp.docs[wp.cur] = wp.fresh_editor();
+            wp.ed().reveal = reveal;
         }
     }
 
@@ -2777,7 +3056,7 @@ impl Wp {
         }
         match fileio::load(p) {
             Ok(doc) => self.retrieve_loaded(doc, p),
-            Err(e) => self.flash(&format!("ERROR: File not found — {} ({e})", p.display())),
+            Err(e) => self.flash(&fileio::open_error(p, &e)),
         }
     }
 
@@ -2804,7 +3083,11 @@ impl Wp {
                         self.flash(&format!("WARNING: This file is also open as Doc {}", other + 1));
                     }
                     let reveal = self.ed_ref().reveal;
-                    let mut ed = Editor::with_doc(doc, Some(p.to_path_buf()));
+                    // (a damaged file may be read and still not be laid out)
+                    let mut ed = match fileio::guarded(|| Ok(Editor::with_doc(doc, Some(p.to_path_buf())))) {
+                        Ok(ed) => ed,
+                        Err(e) => return self.flash(&fileio::open_error(p, &e)),
+                    };
                     ed.reveal = reveal;
                     ed.disk_stamp = crate::history::file_stamp(p);
                     ed.settle();
@@ -2831,7 +3114,7 @@ impl Wp {
     fn search_prompt(&mut self, forward: bool) {
         if crate::dlg::on() { return crate::search62_box::open(self, false, !forward, false); } // (the box Search)
         let label = if forward { "-> Srch:" } else { "<- Srch:" };
-        let init = els_to_prompt(&self.last_search);
+        let init = crate::search62::prompt_text(&self.last_search);
         let mut p = Prompt::new(label, &init, move |wp, s| {
             let s = s?;
             let needle = crate::search62::parse(&s);
@@ -2936,7 +3219,7 @@ pub fn prompt_to_els(s: &str) -> Vec<El> {
             }
         }
         let c = rest.chars().next().unwrap();
-        out.push(El::Ch(c));
+        out.push(El::Ch(if c == crate::search62::TYPED { '[' } else { c }));
         rest = &rest[c.len_utf8()..];
     }
     out
@@ -3106,6 +3389,10 @@ impl Screen for Undelete {
                 wp.after_edit();
                 Outcome::Close
             }
+            Input::Char('3' | 'd' | 'D') if crate::comments::may_discard(wp) => {
+                crate::comments::discard(wp);
+                Outcome::Close
+            }
             Input::Char('2') | Input::Char('p') | Input::Char('P') | Input::Func(Func::Up) => {
                 self.which = (self.which + 1) % n.max(1);
                 Outcome::Keep
@@ -3137,7 +3424,8 @@ impl Screen for Undelete {
         let row = g.rows - 1;
         g.fill_row(row, 0, g.cols, ' ', wp.theme.normal);
         let mut c = g.text(0, row, "Undelete: ", wp.strong());
-        c = g.text_menu(c, row, "1 ~Restore; 2 ~Previous Deletion: ", wp.theme.normal, wp.theme.bold);
+        let choices = if crate::comments::may_discard(wp) { "1 ~Restore; 2 ~Previous Deletion; 3 ~Discard Changes and Exit: " } else { "1 ~Restore; 2 ~Previous Deletion: " };
+        c = g.text_menu(c, row, choices, wp.theme.normal, wp.theme.bold);
         g.text(c, row, "0", wp.strong());
         g.cursor = Some((c, row));
     }
@@ -3202,7 +3490,9 @@ pub fn scroll_into_view(e: &mut Editor, rows: usize, cols: i32) {
     let lm_col = (e.doc.init.left / COL_WPU - 1).max(0);
     let widest = e.layout.lines.iter().filter_map(|l| l.cells.last().map(|c| c.col + 1)).max().unwrap_or(0);
     let page_cols = (e.doc.init.page_width / COL_WPU + 1).max(widest + lm_col + 1);
-    let base_left = if cols > page_cols { -((cols - page_cols) / 2) } else { ((page_cols - cols) / 2).min(lm_col) };
+    let base_left = if e.comment_box {
+        0
+    } else if cols > page_cols { -((cols - page_cols) / 2) } else { ((page_cols - cols) / 2).min(lm_col) };
     let li = e.layout.line_of(e.cursor);
     let r = e.layout.drow_of(e.cursor);
     if r < e.top_row {
@@ -3251,6 +3541,12 @@ pub fn junction_char(l: LineStyle, r: LineStyle, u: LineStyle, d: LineStyle) -> 
     if l == none && r == none {
         return line_char(if u == none { d } else { u }, false);
     }
+    // (a double line that goes on single: there is no character for it, and
+    // 5.1 and 6.2 show a block, measured)
+    let mixed = |a: LineStyle, b: LineStyle| matches!((a, b), (LineStyle::Double, LineStyle::Single) | (LineStyle::Single, LineStyle::Double));
+    if mixed(l, r) || mixed(u, d) {
+        return '■';
+    }
     let double = |a: LineStyle, b: LineStyle| (a == LineStyle::Double || b == LineStyle::Double) as usize;
     // horizontal single/double × vertical single/double
     let k = double(l, r) + 2 * double(u, d);
@@ -3258,14 +3554,10 @@ pub fn junction_char(l: LineStyle, r: LineStyle, u: LineStyle, d: LineStyle) -> 
     BOX_SETS.iter().find(|(a, _)| *a == arms).map(|(_, set)| set[k]).unwrap_or('┼')
 }
 
-/// Background of a shaded table cell: the normal background, a quarter
-/// of the way to the text colour.
-fn shade_bg(st: Style) -> Rgb {
-    let mix = |sh: u32| {
-        let (b, f) = ((st.bg.0 >> sh) & 255, (st.fg.0 >> sh) & 255);
-        ((b * 3 + f) / 4) << sh
-    };
-    Rgb(mix(16) | mix(8) | mix(0))
+/// The screen column of the line at the right of the table cell line `l`
+/// of text stands in.
+fn clip_at(geom: &crate::layout::TableGeom, l: &crate::layout::Line) -> i32 {
+    geom.rule_col(geom.x.partition_point(|x| *x < l.right).min(geom.x.len() - 1))
 }
 
 impl Wp {
@@ -3292,13 +3584,28 @@ impl Wp {
 
     /// Handle a mouse event at text cell (col, row).
     pub fn mouse(&mut self, kind: MouseKind, col: usize, row: usize) {
+        // (a long Repeat goes on: its keys are for the place where it began)
+        if self.repeat_rest.is_some() {
+            return;
+        }
         // (a click puts the cursor somewhere else: 5.1's place in front of
         // a centre code is forgotten, as by typing)
         if !matches!(kind, MouseKind::Wheel(_)) {
             self.line_home_at = None;
             self.line_lag_at = None;
         }
+        self.note_reveal();
         self.mouse_inner(kind, col, row);
+        self.reveal_back();
+        // (two windows: a click in the other one, or on a line whose own
+        // text stands above the window, leaves the cursor on the screen)
+        if self.split.is_some() && self.screens.is_empty() && !matches!(kind, MouseKind::Wheel(_)) {
+            let (rows, cols) = (self.doc_rows(), self.doc_cols() as i32);
+            let e = self.ed();
+            e.ensure_layout();
+            scroll_into_view(e, rows.max(1), cols);
+        }
+        crate::newversion::after_key(self);
         // (Table Edit of 6.2 keeps its own view of the table)
         crate::tables::table62::hold_view(self);
         crate::tables::tblcells::tidy(self);
@@ -3410,14 +3717,16 @@ impl Wp {
             (_, None) if self.screens.is_empty() => {
                 // split screen: a click in the other window switches to it
                 let mut row = row;
-                if let Some(n) = self.split.filter(|_| !self.ed_ref().reveal) {
+                if let Some((n, low, lines)) = self.windows() {
                     let (upper, lower) = self.pair();
-                    let k = if row < n { upper } else if row > n { lower } else { self.cur };
+                    let top = self.doc_top();
+                    // (a small screen: no room for a line of the lower window)
+                    let k = if row < top + n { upper } else if row >= low && lines > 0 { lower } else { self.cur };
                     if k != self.cur && kind.simple() == MouseKind::Down {
                         let _ = self.switch_to(k);
                     }
                     if self.cur == lower {
-                        row = row.saturating_sub(n + 1);
+                        row = (row + top).saturating_sub(low).max(top);
                     }
                 }
                 if let Some(i) = self.doc_index_at(col, row) {
@@ -3513,6 +3822,7 @@ impl Wp {
                 Fmt::Adv(..) => self.push(crate::fmtmenu::advance_menu()),
                 // (6.x has Baseline Placement in Document Format)
                 Fmt::Bline(_) if crate::dlg::on() => self.push(crate::fmtmenu::format_document()),
+                Fmt::NumForm { .. } => crate::extras::number_form(self),
                 Fmt::Kern(_) | Fmt::PtrCmnd(_) | Fmt::WrdLtr { .. } | Fmt::JustLim { .. } | Fmt::LeadingAdj { .. } | Fmt::Bline(_) => self.push(crate::fmtmenu::printer_functions()),
                 Fmt::BrdrOpt(_) => {
                     let s = crate::fmtmenu::border_options(self);
@@ -3680,13 +3990,96 @@ impl Wp {
             let b = line.caret.last().map(|x| x.0).unwrap_or(a);
             if c < a { a - c } else if c > b { c - b } else { 0 }
         })?;
+        // (in a table beside a higher cell: the cell clicked, not the text of
+        // its neighbour)
+        let li = lay.vrow_at(d).and_then(|v| crate::joined::beside(&e.doc.els, lay, v, li, c)).unwrap_or(li);
         // (a line parted by the box of a subdocument: the part in this row)
         let (_, from, to) = lay.piece(d).unwrap_or((0, 0, usize::MAX));
         Some(lay.idx_at_col(li, c).clamp(from, to))
     }
 
+    /// 5.1, the bottom line of the screen as long as Reveal Codes is on.
+    fn draw_restore_line(&self, g: &mut Grid) {
+        let (row, th) = (g.rows - 1, &self.theme);
+        g.fill_row(row, 0, g.cols, ' ', th.normal);
+        // (a style's codes and Initial Codes always have the window)
+        if crate::subedit::style_list_fixed(self) {
+            return;
+        }
+        self.press_line(g, row, "Press Reveal Codes to restore screen");
+    }
+
+    /// The menus and prompts of the 5.1 interface over the Reveal Codes
+    /// window, or over the lower one of two windows: every screen draws its line at the bottom of the screen;
+    /// here that line goes over the status line, where the real 5.1 shows
+    /// it, and what can be clicked in it goes along.
+    fn draw_over_reveal(&self, screens: &[Box<dyn Screen>], g: &mut Grid) {
+        // (what a macro shows knows its rows itself, `wpm`: the status
+        // line, or the bottom line when it names it)
+        if let Some((over, under)) = screens.split_last().filter(|(s, _)| s.kind() == ScreenKind::Overlay) {
+            self.draw_over_reveal(under, g);
+            return over.draw(self, g);
+        }
+        // (a footnote, header … writes on the status line itself)
+        let own = screens.first().is_some_and(|s| s.kind() == ScreenKind::SubEdit);
+        let (sub, menus) = screens.split_at(usize::from(own));
+        crate::dlg::draw_stack(self, sub, g);
+        let (to, last) = (self.prompt_row(), g.rows - 1);
+        if menus.is_empty() || to >= last {
+            return crate::dlg::draw_stack(self, menus, g);
+        }
+        // the status line for the time being at the bottom, as without
+        // Reveal Codes
+        let foot: Vec<_> = g.cells[last * g.cols..(last + 1) * g.cols].to_vec();
+        for c in 0..g.cols {
+            g.cells[last * g.cols + c] = g.cells[to * g.cols + c];
+        }
+        let before = g.cells.clone();
+        let hits = self.hits.borrow().len();
+        crate::dlg::draw_stack(self, menus, g);
+        let cols = g.cols;
+        let same = |g: &Grid, r: usize| g.cells[r * cols..(r + 1) * cols] == before[r * cols..(r + 1) * cols];
+        // (a menu longer than the screen is wide has two lines; more than
+        // that is a box or a screen of its own and stays where it is)
+        let lines = (0..3.min(last)).take_while(|k| !same(g, last - k)).count();
+        if lines < 3 {
+            for k in 0..lines.min(to + 1) {
+                let (a, b) = ((last - k) * cols, (to - k) * cols);
+                g.cells.copy_within(a..a + cols, b);
+                g.cells[a..a + cols].copy_from_slice(&before[a..a + cols]);
+            }
+            let up = |r: usize| if r <= last && r + lines > last { (r + to).saturating_sub(last) } else { r };
+            let mut h = self.hits.borrow_mut();
+            let mut n = 0;
+            // (nothing of the status line under the menu takes a click)
+            h.retain(|x| {
+                n += 1;
+                n > hits || x.row > to || x.row + lines <= to
+            });
+            let old = h.len() - (n - hits);
+            for x in &mut h[old..] {
+                x.row = up(x.row);
+            }
+            if let Some((_, r)) = &mut g.cursor {
+                *r = up(*r);
+            }
+            g.cells[last * cols..(last + 1) * cols].clone_from_slice(&foot);
+        } else {
+            // (it stays where it is: drawn again over the bottom line as it
+            // was, not over the copy of the status line)
+            g.cells.clone_from(&before);
+            g.cells[last * cols..(last + 1) * cols].clone_from_slice(&foot);
+            self.hits.borrow_mut().truncate(hits);
+            crate::dlg::draw_stack(self, menus, g);
+        }
+    }
+
     pub fn draw(&self, g: &mut Grid) {
+        // (a long document: what stands in front of each line is asked of
+        // the codes the layout knows, not of the whole text)
+        let _codes = self.ed_ref().codes_scope();
         self.hits.borrow_mut().clear();
+        self.note_reveal();
         g.clear(self.theme.normal);
         // a sub-editor (header, note, Initial Codes…) is an editing screen
         // of its own: the menus that opened it wait below it, unseen
@@ -3701,7 +4094,11 @@ impl Wp {
         let start = self.screens[base..].iter().rposition(|s| s.full_screen()).map_or(base, |k| base + k);
         // (6.2: a box under another one is drawn inactive)
         crate::grid::set_menu51((!crate::dlg::on()).then(|| [self.theme.normal, self.theme.bold, self.mnemonic_style()]));
-        crate::dlg::draw_stack(self, &self.screens[start..], g);
+        if !full && self.prompt_row() + 1 < g.rows && !crate::frames::active(self) {
+            self.draw_over_reveal(&self.screens[start..], g);
+        } else {
+            crate::dlg::draw_stack(self, &self.screens[start..], g);
+        }
         crate::grid::set_menu51(None);
         // the box of a running coach floats over it all
         crate::coach::draw(self, g);
@@ -3713,6 +4110,9 @@ impl Wp {
     }
 
     fn draw_editor(&self, g: &mut Grid) {
+        if self.ed_ref().comment_box {
+            return crate::comments::draw_editor(self, g);
+        }
         let doc_rows = self.doc_rows();
         // the menu bar (when it stays visible) takes the top row(s)
         let top = self.doc_top();
@@ -3737,21 +4137,23 @@ impl Wp {
             self.draw_status(g, self.rows - 1);
             return;
         }
-        if let Some(n) = self.split.filter(|_| !self.ed_ref().reveal) {
+        if let Some((h0, t1, h1)) = self.windows() {
             // split screen: Doc 1 on top, a ruler, Doc 2 below
-            let (t0, h0) = (top, n);
-            let (t1, h1) = (top + n + 1, self.rows.saturating_sub(n + 2 + top));
+            let t0 = top;
             let (upper, lower) = self.pair();
             let c0 = self.draw_doc(g, upper, t0, h0, self.cur == upper);
             let c1 = self.draw_doc(g, lower, t1, h1, self.cur == lower);
             // the ruler of the current document; its triangles point at it
             // (up at the upper window, down at the lower one), as in 5.1
-            self.draw_ruler_for(g, top + n, self.cur, self.cur == lower);
+            self.draw_ruler_for(g, t1 - 1, self.cur, self.cur == lower);
             g.cursor = if self.cur == upper { c0 } else { c1 };
-            self.draw_status(g, self.rows - 1);
+            self.draw_status(g, self.status_row());
+            if !crate::dlg::on() {
+                let (k, row) = if self.cur == upper { (lower, self.rows - 1) } else { (upper, t1 - 2) };
+                self.draw_other_status(g, row, k);
+            }
             return;
         }
-        let e = self.ed_ref();
         // Page Mode: marker cells here, the pages are painted over them
         g.cursor = if crate::pagemode::active(self) {
             crate::pagemode::mark(g, top, doc_rows)
@@ -3775,11 +4177,17 @@ impl Wp {
         let status_row = top + doc_rows + crate::viewbars::rows(self) + crate::bbar::bottom_rows(self);
         self.draw_status(g, status_row);
         crate::outline::draw_mark(self, g, status_row);
+        if self.bar_alone() {
+            self.draw_ruler(g, self.rows - 1);
+        }
 
         // ---- reveal codes
-        if e.reveal {
+        if self.reveal_shown() {
             self.draw_ruler(g, status_row + 1);
             self.draw_reveal(g, status_row + 2, status_row + 2 + self.reveal_window_rows());
+            if !crate::dlg::on() {
+                self.draw_restore_line(g);
+            }
         }
     }
 
@@ -3827,7 +4235,7 @@ impl Wp {
                     let ch = if k == PageBreak::Hard { '═' } else { '─' };
                     g.fill_row(row, 0, g.cols, ch, th.page_break);
                 }
-                crate::layout::DRow::Comment { el, row: r } => crate::comments::draw_row(g, &e.doc, el, r as usize, row, left, th.normal),
+                crate::layout::DRow::Comment { el, row: r, left: x, width } => crate::comments::draw_row(g, &e.doc, el, r as usize, row, (x as i32 - left, width), th),
                 crate::layout::DRow::Subdoc { el, row: r } => crate::comments::draw_subdoc_row(g, &e.doc, el, r as usize, row, left, (th.normal, th.bold)),
                 crate::layout::DRow::V(v) | crate::layout::DRow::Part { v, .. } | crate::layout::DRow::Rest { v, .. } => match &lay.vrows[v] {
                     crate::layout::VRow::Border { table, kind, row: trow } => {
@@ -3838,23 +4246,38 @@ impl Wp {
                         // the lines that meet at boundary k: above and
                         // below it, and the piece of this border over
                         // column c (joined cells have no lines inside)
-                        let up = |k: usize| if *kind != BorderKind::Top { geom.style_v(*trow - 1, k) } else { LineStyle::None };
+                        // (6.2: the first line on a page has nothing above it)
+                        let new_page = crate::dlg::on() && d > 0 && matches!(lay.drows[d - 1], crate::layout::DRow::Break(_));
+                        let up = |k: usize| if *kind != BorderKind::Top && !new_page { geom.style_v(*trow - 1, k) } else { LineStyle::None };
                         let down = |k: usize| if *kind != BorderKind::Bottom { geom.style_v(*trow, k) } else { LineStyle::None };
                         let seg = |c: usize| geom.line_above(*trow, c);
                         for c in 0..last {
                             let ch = line_char(seg(c), true);
-                            for col in xs[c] / COL_WPU - left..=xs[c + 1] / COL_WPU - left {
+                            for col in geom.rule_col(c) - left..=geom.rule_col(c + 1) - left {
                                 if col >= 0 && (col as usize) < g.cols {
                                     g.put(col as usize, row, ch, th.normal);
                                 }
                             }
                         }
-                        for (k, x) in xs.iter().enumerate() {
-                            let c = x / COL_WPU - left;
+                        for k in 0..=last {
+                            let c = geom.rule_col(k) - left;
                             if c >= 0 && (c as usize) < g.cols {
                                 let l = if k > 0 { seg(k - 1) } else { LineStyle::None };
                                 let r = if k < last { seg(k) } else { LineStyle::None };
                                 g.put(c as usize, row, junction_char(l, r, up(k), down(k)), th.normal);
+                            }
+                        }
+                        // (the cursor among codes alone in front of the table)
+                        if with_cursor && *kind == BorderKind::Top && v > 0 && lay.codes_row(v - 1) && lay.line_vrow.get(cursor_li) == Some(&(v - 1)) {
+                            cursor_screen = Some(((lay.lines[cursor_li].caret_of(e.cursor).0 - left).clamp(0, g.cols as i32 - 1) as usize, row));
+                        }
+                        // (the text of a cell joined downwards goes on
+                        // beside the line between two of its rows)
+                        for &li in lay.lines_at(d) {
+                            let l = &lay.lines[li];
+                            self.draw_line(g, e, l, row, left, block, th, (0, usize::MAX), clip_at(geom, l) - left);
+                            if li == cursor_li && with_cursor {
+                                cursor_screen = Some(((l.caret_of(e.cursor).0 - left).min(clip_at(geom, l) - left).clamp(0, g.cols as i32 - 1) as usize, row));
                             }
                         }
                     }
@@ -3872,12 +4295,12 @@ impl Wp {
                         let tbl = tbl.filter(|t| t.0 != usize::MAX);
                         if let Some((t, trow)) = tbl {
                             let geom = &lay.tables[t];
-                            for (k, x) in geom.x.iter().enumerate() {
+                            for k in 0..geom.x.len() {
                                 let style = geom.style_v(trow, k);
                                 if style == LineStyle::None {
                                     continue;
                                 }
-                                let c = x / COL_WPU - left;
+                                let c = geom.rule_col(k) - left;
                                 if c >= 0 && (c as usize) < g.cols {
                                     g.put(c as usize, row, line_char(style, false), th.normal);
                                 }
@@ -3887,33 +4310,18 @@ impl Wp {
                         let part = lay.piece(d).map_or((0, usize::MAX), |p| (p.1, p.2));
                         for &li in ls {
                             let l = &lay.lines[li];
-                            self.draw_line(g, e, l, row, left, block, th, part);
+                            // (5.1 cuts the text of a small font off at the
+                            // line of its cell, measured)
+                            let clip = tbl.map_or(i32::MAX, |(t, _)| clip_at(&lay.tables[t], l) - left);
+                            self.draw_line(g, e, l, row, left, block, th, part, clip);
                             if li == cursor_li && with_cursor && (part.0..=part.1).contains(&e.cursor) {
                                 let (cc, _) = l.caret_of(e.cursor);
-                                let x = (cc - left).clamp(0, g.cols as i32 - 1) as usize;
+                                let x = (cc - left).min(clip).clamp(0, g.cols as i32 - 1) as usize;
                                 cursor_screen = Some((x, row));
                             }
                         }
-                        // shaded cells: a lighter background between their lines
-                        if let Some((t, trow)) = tbl {
-                            let geom = &lay.tables[t];
-                            let shade = shade_bg(th.normal);
-                            for c in 0..geom.x.len() - 1 {
-                                if !geom.shaded(trow, c) {
-                                    continue;
-                                }
-                                // (up to its right line, or into the next
-                                // column where a joined cell goes on)
-                                let from = geom.x[c] / COL_WPU - left + geom.rule_v(trow, c) as i32;
-                                let to = geom.x[c + 1] / COL_WPU - left - geom.rule_v(trow, c + 1) as i32;
-                                for col in from.max(0)..=to.min(g.cols as i32 - 1) {
-                                    let cell = &mut g.cells[row * g.cols + col as usize];
-                                    if cell.bg == th.normal.bg {
-                                        cell.bg = shade;
-                                    }
-                                }
-                            }
-                        }
+                        // (the shading of cells is not shown here, as in 5.1
+                        // and 6.2: Page Mode, View Document and paper have it)
                     }
                 },
             }
@@ -3931,7 +4339,7 @@ impl Wp {
     /// `part`: only the elements from the first to in front of the second
     /// (a line parted by the box of a subdocument); else (0, MAX).
     #[allow(clippy::too_many_arguments)]
-    fn draw_line(&self, g: &mut Grid, e: &Editor, l: &crate::layout::Line, row: usize, left: i32, block: Option<(usize, usize)>, th: &Theme, part: (usize, usize)) {
+    fn draw_line(&self, g: &mut Grid, e: &Editor, l: &crate::layout::Line, row: usize, left: i32, block: Option<(usize, usize)>, th: &Theme, part: (usize, usize), clip: i32) {
         let here = |el: usize| el >= part.0 && el < part.1;
         let mut jp: Option<bool> = None;
         // a tabular column or rectangle is highlighted in place of the block
@@ -3944,7 +4352,7 @@ impl Wp {
         let colors = crate::pcolor::colors_for(e, l.start, l.end);
         for c in &l.cells {
             let x = c.col - left;
-            if x < 0 || x as usize >= g.cols || !here(c.el) {
+            if x < 0 || x >= clip || x as usize >= g.cols || !here(c.el) {
                 continue;
             }
             let mut st = th.for_attrs(c.attrs);
@@ -4030,10 +4438,53 @@ impl Wp {
         cols.saturating_sub(right.chars().count() + 3)
     }
 
+    /// A line of the 5.1 screen that names a key to press, at the left of
+    /// `row`: `Footnote:  Press Exit when done`, the key and the name in
+    /// front of the colon bold, the rest plain; any other text bold as a
+    /// whole (measured; the 6.2 interface the same).
+    pub(crate) fn press_line(&self, g: &mut Grid, row: usize, s: &str) {
+        let (st, hi) = (self.theme.normal, self.theme.bold);
+        const KEYS: [&str; 4] = ["Exit when done", "F7 when done", "Enter to retrieve", "Reveal Codes to"];
+        let found = KEYS.iter().find_map(|k| {
+            let at = s.find(&format!("Press {k}")).or_else(|| s.find(&format!("press {k}")))? + 6;
+            Some((at, at + if k.starts_with("Rev") { 12 } else { k.find(' ')? }))
+        });
+        let Some((from, to)) = found else {
+            g.text(0, row, s, hi);
+            return;
+        };
+        let head = &s[..from - 6];
+        let c = g.text(0, row, head, if head.trim_end().ends_with(':') { hi } else { st });
+        let c = g.text(c, row, &s[from - 6..from], st);
+        let c = g.text(c, row, &s[from..to], hi);
+        g.text(c, row, &s[to..], st);
+    }
+
+    /// 5.1, two windows: the status line of document `k`, whose window the
+    /// cursor is not in (measured: name and position as in its own window).
+    fn draw_other_status(&self, g: &mut Grid, row: usize, k: usize) {
+        let th = self.theme_for(k);
+        let e = &self.docs[k];
+        g.fill_row(row, 0, g.cols, ' ', th.normal);
+        let l = &e.layout.lines[e.layout.line_of(e.cursor)];
+        let ps = fmt_status(l.caret_of(e.cursor).1);
+        let col = crate::tables::status_cell(e).unwrap_or_default() + &crate::columns::status_col(e).map(|c| format!("Col {c} ")).unwrap_or_default();
+        let s = format!("{col}Doc {} Pg {} Ln {} Pos ", k + 1, crate::fmt::page_num_at(&e.doc, &e.layout, e.cursor), fmt_status(l.y));
+        let start = g.cols.saturating_sub(s.chars().count() + ps.chars().count() + 1);
+        if let Some(p) = e.path.as_ref().filter(|_| self.settings.filename_on_status) {
+            g.text(0, row, &status_text(&p.display().to_string(), false, start.saturating_sub(2)), th.bold);
+        }
+        let c = g.text(start, row, &s, th.bold);
+        g.text(c, row, &ps, th.normal);
+    }
+
     pub(crate) fn draw_status(&self, g: &mut Grid, row: usize) {
         let th = &self.theme;
         let e = self.ed_ref();
         g.fill_row(row, 0, g.cols, ' ', th.normal);
+        // (both interfaces: all of the line bold but the number behind Pos,
+        // which has the attributes at the cursor, measured)
+        let hi = th.bold;
         // left part
         let left_text: String = if let Some(m) = &self.message {
             m.clone()
@@ -4047,6 +4498,10 @@ impl Wp {
             "Math".into()
         } else if crate::styles::outline_mode(&e.doc, e.cursor) {
             "Outline".into()
+        } else if let Some(n) = crate::newversion::notice(self) {
+            let c = n.chars().count().min(self.status_room(g.cols));
+            self.hit(row, 0, c, HitAction::Input(crate::newversion::click_key()));
+            n
         } else if self.settings.status_font && crate::dlg::on() {
             // (6.2, Screen Setup, Status Line: Font)
             crate::setup::status_font_name(e)
@@ -4062,15 +4517,17 @@ impl Wp {
         let left_text = if e.doc.track && self.message.is_none() { format!("[Track] {left_text}") } else { left_text };
         let mut long = false;
         if e.block_anchor.is_some() && self.message.is_none() {
-            g.text(0, row, "Block on", th.normal.flags(F_BLINK));
+            g.text(0, row, "Block on", hi.flags(hi.flags | F_BLINK));
         } else if self.recording.is_some() && self.message.is_none() {
-            g.text(0, row, "Macro Def", th.normal.flags(F_BLINK));
+            g.text(0, row, "Macro Def", hi.flags(hi.flags | F_BLINK));
         } else {
             // a message longer than the room beside the position has
             // the whole line; one longer than the line ends with "…"
             let room = self.status_room(g.cols);
-            long = self.message.is_some() && left_text.chars().count() > room;
-            g.text(0, row, &status_text(&left_text, self.message.is_some(), if long { g.cols } else { room }), th.normal);
+            // (and 5.1 shows no position beside this one, measured)
+            let alone = !crate::dlg::on() && left_text == "* Not found *";
+            long = self.message.is_some() && (alone || left_text.chars().count() > room);
+            self.press_line(g, row, &status_text(&left_text, self.message.is_some(), if long { g.cols } else { room }));
         }
         if long {
             return;
@@ -4086,18 +4543,24 @@ impl Wp {
         let pos_word = if caps { "POS" } else { "Pos" };
         let col = crate::tables::status_cell(e).unwrap_or_default() + &crate::columns::status_col(e).map(|c| format!("Col {c} ")).unwrap_or_default();
         // (the page as the document numbers it: a New Page Number counts, as in 5.1 and 6.2)
-        // (5.1 Initial Codes: no document and page, only Ln and Pos, as measured)
-        let s1 = if !crate::dlg::on() && crate::subedit::current(self).is_some_and(|s| s.sub_kind() == crate::subedit::SubKind::Initial) {
+        // (5.1, Initial Codes, a header or footer: no document and page, only
+        // Ln and Pos, as measured)
+        let s1 = if !crate::dlg::on() && crate::subedit::current(self).is_some_and(|s| matches!(s.sub_kind(), crate::subedit::SubKind::Initial | crate::subedit::SubKind::HeadFoot)) {
             format!("{col}Ln {ln} {pos_word} ")
         } else {
             format!("{col}Doc {} Pg {} Ln {} {} ", self.cur + 1, crate::fmt::page_num_at(&e.doc, &e.layout, e.cursor), ln, pos_word)
         };
         let total = s1.chars().count() + ps.chars().count();
         let start = g.cols.saturating_sub(total + 1);
-        let c = g.text(start, row, &s1, th.normal);
+        let c = g.text(start, row, &s1, hi);
         let mut pst = th.for_attrs(attrs);
         if attrs.is_empty() {
             pst = th.normal;
+        }
+        // (measured, 6.2 the same: in the colours of the block while the
+        // cursor is at or behind the place Block was pressed)
+        if e.block_anchor.is_some_and(|a| e.cursor >= a) {
+            pst = th.block;
         }
         g.text(c, row, &ps, pst);
     }

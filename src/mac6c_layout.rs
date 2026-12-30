@@ -135,7 +135,10 @@ fn take_page_set(e: &mut crate::editor::Editor) -> (Option<u32>, Option<NumMetho
             El::Code(Code::Fmt(Fmt::PgNum { which: 0, op: NumOp::Method(x) })) if m.is_none() && n.is_none() => m = Some(*x),
             _ => break,
         }
+        // (the step Undo goes back to is taken first: the text with the old codes)
+        e.snapshot();
         e.doc.els.remove(k);
+        e.dirty(); // (the editor is told at once, not only by what is inserted next)
         e.cursor = k;
     }
     (n, m)
@@ -195,6 +198,7 @@ fn para(wp: &mut Wp, f: Fmt) -> R {
             let end = at + e.doc.els[at..e.cursor].iter().take_while(|x| crate::editor::is_invisible(x)).count();
             let c = e.doc.els.remove(at);
             e.doc.els.insert(end - 1, c);
+            e.dirty(); // (the editor is told of every change, also behind one that told it)
         }
     }
     wp.after_edit();
@@ -625,7 +629,7 @@ pub const CMDS: &[(&str, H)] = &[
                 let cur = if e.cursor >= k0 { e.cursor - k0 + k1 } else { k1 };
                 e.set_els(els);
                 e.cursor = cur.min(e.doc.els.len());
-                e.settle();
+                e.settle_kept();
                 wp.after_edit();
                 ok()
             }
@@ -1119,7 +1123,7 @@ mod tests {
     fn other_format_and_printer_functions() {
         // (the command table has no names for the types of Advance: numbers)
         let got = run("Type(\"a\") Advance(4;1\") Type(\"b\") Advance(2;3\") Kerning(On!) Leading(0.1\") BaselinePlacement(On!) WordLetterSpacing(Normal!;80) WordSpacingJustificationLimits(40;300) UnderlineSpaces(No!) UnderlineTabs(Yes!)");
-        assert!(got.starts_with("a[AdvDn:1\"]b[AdvToPos:3\"][Kern:On][Leading Adj:0.1\",0.1\"][Bline:On][Wrd/Ltr Spacing:Normal,80%][Just Lim:40,300]"), "{got}");
+        assert!(got.starts_with("a[AdvDn:1\"]b[AdvToPos:3\"][Kern:On][Leading Adj:0.1\",0.1\"][Bline:On][Wrd/Ltr Spacing:Normal,80% of Optimal][Just Lim:40,300]"), "{got}");
     }
 
     #[test]

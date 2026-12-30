@@ -465,6 +465,8 @@ struct Writer {
     pk: Vec<Pk>,
     /// What could not be written: name → how often.
     lost: BTreeMap<&'static str, usize>,
+    /// The box options in effect, by kind.
+    box_opts: [crate::gfx::BoxOpts; 5],
     /// Footnotes and endnotes so far.
     notes: [u32; 2],
     tables: usize,
@@ -474,6 +476,9 @@ struct Writer {
     /// its hash, and where the piece of the text being written starts (merge codes name places)
     init_hash: [u8; 2],
     text_base: u32,
+    /// a date format was written; the names of months are German
+    date_set: bool,
+    german: bool,
     note_styles: [(u16, [u8; 2]); 4],
     /// The format a text packet (header, note, box) starts with.
     base: St,
@@ -1007,7 +1012,7 @@ impl Writer {
             Code::Comment(s) => {
                 // an empty comment is only a placeholder of ours
                 if !s.is_empty() {
-                    let els: Vec<El> = s.chars().map(|c| if c == '\n' { El::Code(Code::HRt) } else { El::Ch(c) }).collect();
+                    let els: Vec<El> = crate::comments::rich_els(s);
                     let text = self.nested(&[], &els, depth);
                     let mut d = vec![1, 0];
                     d.extend_from_slice(&text.to_le_bytes());
@@ -1018,11 +1023,29 @@ impl Writer {
             }
             // the date as it shows today stands between the two codes
             Code::DateCode(f) => {
-                if f != "3 1, 4" {
-                    self.lose("date formats (written as Month Day, Year)");
+                // its format in front of it, where it is not the one 6.x
+                // starts with (and behind one that is not): the new
+                // format, then the one before it
+                if f != "3 1, 4" || self.date_set {
+                    self.date_set = true;
+                    let words = |f: &str| {
+                        let mut v = if self.german { b"DE".to_vec() } else { b"US".to_vec() };
+                        for p in crate::datefmt51::parts(f) {
+                            match p {
+                                crate::datefmt51::Part::Date(c, pad) => v.extend([crate::datefmt51::code6(c, pad), 0xFA]),
+                                crate::datefmt51::Part::Text(c) => {
+                                    let w = words(&c.to_string());
+                                    v.extend(&w[..w.len() - 2]);
+                                }
+                            }
+                        }
+                        v.extend([0, 0]);
+                        v
+                    };
+                    vg(o, 0xD4, 0x22, 0, &[], &words(f), &words("3 1, 4"));
                 }
                 vg(o, 0xD4, 0x20, 3, &[0], &[], &[]);
-                for ch in crate::menus::format_date("3 1, 4", false).chars() {
+                for ch in crate::menus::format_date(f, self.german).chars() {
                     put_char(o, ch);
                 }
                 mark(o, 0xD4, 0x21);
@@ -1154,7 +1177,12 @@ impl Writer {
             },
             Code::Math(_) | Code::MathOp(_) | Code::MathDef(_) => self.lose("math columns"),
             Code::Outline(_) => self.lose("outline mode"),
-            Code::BoxOpt(_) | Code::BoxNewNum(..) => self.lose("box options and new box numbers"),
+            Code::BoxOpt(_) | Code::BoxNewNum(..) => {
+                if let Code::BoxOpt(b) = c {
+                    self.box_opts[b.kind.idx()] = (**b).clone();
+                }
+                self.lose("box options and new box numbers")
+            }
             Code::Unknown { name, data } => {
                 if let (Some(l), true) = (name.strip_prefix("Lang:"), data.is_empty()) {
                     self.fmt(&Fmt::Lang(l.into()), st, depth, o);
@@ -1437,6 +1465,9 @@ impl Writer {
         if b.x.counter != 0 || b.x.hoff != 0 || b.x.voff != 0 {
             self.lose("the counter and the position offsets of boxes");
         }
+        if b.x.skip != 0 || b.x.cols != (0, 0) {
+            self.lose("pages to skip and numbers of columns of page boxes");
+        }
         if b.img.bright != 0 || b.img.contrast != 0 || b.img.fill != 0 {
             self.lose("brightness, contrast and fill of pictures");
         }
@@ -1494,7 +1525,8 @@ impl Writer {
             HPos::Set(x) => (4, x),
         };
         let (vk, vv) = match (b.anchor, b.vpos) {
-            (Anchor::Para, VPos::Set(y)) => (1, y),
+            // (6.2 counts to the border)
+            (Anchor::Para, VPos::Set(y)) => (1, y + b.room_above(&self.box_opts[b.kind.idx()])),
             (Anchor::Para, _) => (1, 0),
             (Anchor::Page, VPos::Set(y)) => (0, y),
             (_, VPos::Bottom) => (5, 0),
@@ -1884,6 +1916,7 @@ impl Writer {
                 let c = chw(*ch);
                 g(o, 0xD4, 0x1E, &[c[0], c[1], *spaces]);
             }
+            Fmt::NumForm { .. } => self.lose("number forms (lining, old style, proportional and tabular figures)"),
             Fmt::JustLim { .. } | Fmt::WrdLtr { .. } | Fmt::Kern(_) | Fmt::LeadingAdj { .. } => self.lose("word and letter spacing, kerning, leading and justification limits"),
             // `D1/18`: the format is a packet of character words, the
             // numbers `F920`–`F923`
@@ -2442,11 +2475,16 @@ fn summary(s: &Summary) -> Vec<u8> {
 
 /// The document as a WordPerfect 6.x file.
 pub fn write(doc: &Document) -> Vec<u8> {
-    report(doc).0
+    made(doc, false).0
 }
 
 /// The file, and what could not be written into it (`merge codes ×3` …).
 pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
+    made(doc, true)
+}
+
+/// `report`; without `trial` the boxes of 5.1 are not looked at.
+fn made(doc: &Document, trial: bool) -> (Vec<u8>, Vec<String>) {
     // (6.x has no [Ftn Opt] at a place of the text that its notes take
     // their formatting from: it goes into the notes, as for Word)
     let noted = crate::notes::for_export(doc);
@@ -2458,12 +2496,15 @@ pub fn report(doc: &Document) -> (Vec<u8>, Vec<String>) {
     let paired = crate::merge::to_pairs(els);
     let els = paired.as_ref().unwrap_or(els);
     let i = &doc.init;
-    let mut w = Writer { pk: vec![], lost: BTreeMap::new(), notes: [0; 2], tables: 0, init_style: 0, init_hash: [2, 0], text_base: 0, note_styles: [(0, [0; 2]); 4], base: St::wp_default(i), mrg_open: vec![], line_defs: doc.line_defs.clone(), deco_defs: doc.deco_defs.clone(), fill_defs: doc.fill_defs.clone(), cvals: crate::counters::Values::new(doc), counter_pids: vec![], file_path: doc.file_path.clone() };
+    let mut w = Writer { pk: vec![], lost: BTreeMap::new(), box_opts: std::array::from_fn(|k| crate::gfx::BoxOpts::default_for(crate::gfx::BoxKind::from_idx(k))), notes: [0; 2], tables: 0, init_style: 0, init_hash: [2, 0], text_base: 0, date_set: false, german: crate::datefmt51::german(doc), note_styles: [(0, [0; 2]); 4], base: St::wp_default(i), mrg_open: vec![], line_defs: doc.line_defs.clone(), deco_defs: doc.deco_defs.clone(), fill_defs: doc.fill_defs.clone(), cvals: crate::counters::Values::new(doc), counter_pids: vec![], file_path: doc.file_path.clone() };
     if flat.is_some() {
         w.lose("styles and paragraph numbers (written as their codes and text)");
     }
     if doc.password.as_deref().is_some_and(|p| !p.is_empty()) {
         w.lose("the password (the file is not protected)");
+    }
+    if trial && crate::gbox::five_moves(doc, els) {
+        w.lose("the place of boxes of 5.1 or of the text beside them (in a .wpd file they follow the rules of its boxes)");
     }
     // the initial font, the style of the initial codes, the document format
     let font = w.font_pid(&i.font.name);
@@ -3001,10 +3042,10 @@ mod tests {
         // written as something else
         let d = doc([text("a"), vec![c(Code::HardHyphen), c(Code::FlushRightDot)], text("b"), vec![c(Code::Fmt(Fmt::DecTab)), c(Code::Mark(Mark::Ref { name: "n".into(), kind: 0, text: "12".into() })), c(Code::DateCode("2/1/5".into()))]].concat());
         let (f, lost) = report(&d);
-        assert_eq!(lost, ["cross-references (written as their text)", "date formats (written as Month Day, Year)"]);
+        assert_eq!(lost, ["cross-references (written as their text)"]);
         let b = read(&f).unwrap();
         // (the dot leader of a flush right comes back since 2.0.10)
-        assert_eq!(b.els, [text("a-"), vec![c(Code::FlushRightDot)], text("b"), vec![c(Code::Fmt(Fmt::HardTab(TabKind::Decimal)))], text("12"), vec![c(Code::DateCode("3 1, 4".into()))]].concat());
+        assert_eq!(b.els, [text("a-"), vec![c(Code::FlushRightDot)], text("b"), vec![c(Code::Fmt(Fmt::HardTab(TabKind::Decimal)))], text("12"), vec![c(Code::DateCode("2/1/5".into()))]].concat());
         // left out, and said so
         let mut d = doc(vec![
             El::Ch('x'),

@@ -98,6 +98,11 @@ pub struct Settings {
     /// The window when the program starts: "normal", "maximized" or "full"
     /// (the whole screen, no title bar).
     pub window_start: String,
+    /// The start screen: its seconds (0: none).
+    pub start_screen: u32,
+    /// Ask at the start, once a day, whether a newer version is out.
+    /// (None: the program has not asked yet, see `newversion::ask`)
+    pub check_version: Option<bool>,
     /// The edit screen: "text" = the character screen of 5.1; "page" =
     /// Page Mode (6.x), the pages as they print; "graphics" = Graphics
     /// Mode (6.x), the text in its real fonts without the page around it.
@@ -226,6 +231,8 @@ impl Default for Settings {
             screen_font: String::new(),
             window_margin: 4,
             window_start: "normal".into(),
+            start_screen: crate::startscreen::DEFAULT_SECONDS,
+            check_version: None,
             screen_view: "text".into(),
             page_zoom: 0,
             comments_display: true,
@@ -449,6 +456,14 @@ impl Settings {
                 "screen_font" => s.screen_font = v.trim().to_string(),
                 "window_margin" => s.window_margin = v.parse().unwrap_or(4).min(MAX_MARGIN),
                 "window_start" => s.window_start = (if v == "maximized" || v == "full" { v } else { "normal" }).into(),
+                "start_screen" => s.start_screen = v.parse().unwrap_or(crate::startscreen::DEFAULT_SECONDS).min(crate::startscreen::MAX_SECONDS),
+                "check_version" => {
+                    s.check_version = match v {
+                        "yes" => Some(true),
+                        "no" => Some(false),
+                        _ => None,
+                    }
+                }
                 "screen_view" => s.screen_view = if matches!(v, "page" | "graphics") { v.to_string() } else { "text".into() },
                 "page_zoom" => s.page_zoom = v.parse().unwrap_or(0),
                 "comments_display" => s.comments_display = v == "yes",
@@ -577,6 +592,8 @@ impl Settings {
         t.push_str(&format!("screen_font={}\n", self.screen_font));
         t.push_str(&format!("window_margin={}\n", self.window_margin));
         t.push_str(&format!("window_start={}\n", self.window_start));
+        t.push_str(&format!("start_screen={}\n", self.start_screen));
+        t.push_str(&format!("check_version={}\n", self.check_version.map_or("ask", yes)));
         t.push_str(&format!("screen_view={}\n", self.screen_view));
         t.push_str(&format!("page_zoom={}\n", self.page_zoom));
         t.push_str(&format!("comments_display={}\n", yes(self.comments_display)));

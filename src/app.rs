@@ -221,7 +221,12 @@ impl App {
         self.renderer.mono = crate::mono::on(&self.wp);
         self.renderer.fit(wd, ht, self.grid.cols, self.grid.rows);
         crate::help_topics::set_window(wd, ht, self.renderer.cell_w, self.renderer.cell_h);
-        self.wp.draw(&mut self.grid);
+        let greets = crate::startscreen::showing();
+        if greets {
+            crate::startscreen::draw(&self.wp, &mut self.grid);
+        } else {
+            self.wp.draw(&mut self.grid);
+        }
         self.draw_preedit();
         if self.buf.len() != wd * ht {
             self.buf = vec![0; wd * ht];
@@ -229,13 +234,16 @@ impl App {
         let bg = self.wp.theme.screen_bg;
         self.renderer.render(&self.grid, &mut self.buf, wd, ht, self.blink_on, bg);
         let ch = self.renderer.cell_h;
-        if !self.wp.draw_pixels(&mut self.buf, wd, ht, ch) {
+        if !greets && !self.wp.draw_pixels(&mut self.buf, wd, ht, ch) {
             // Page Mode: the pages over the document window's cells
             let r = &self.renderer;
             crate::pagemode::paint(&self.wp, &self.grid, &mut self.buf, wd, ht, (r.off_x, r.off_y, r.cell_w, r.cell_h), self.blink_on);
         }
         let (Some(w), Some(surface)) = (self.window.as_ref(), self.surface.as_mut()) else { return };
         surface.present(&self.buf, wd, ht);
+        if greets {
+            crate::startscreen::drawn(Instant::now());
+        }
         let title = crate::window_title(&self.wp);
         w.set_title(&title);
     }
@@ -514,6 +522,10 @@ impl App {
     }
 
     fn handle_key(&mut self, ki: KeyIn) {
+        // (a key ends the start screen; all but a few then do what they do)
+        if crate::startscreen::key(&mut self.wp, ki) {
+            return;
+        }
         self.blink_on = true;
         self.next_blink = Instant::now() + BLINK;
         crate::dispatch_key(&mut self.wp, ki);
@@ -571,6 +583,7 @@ impl ApplicationHandler for App {
                     el.exit();
                     return;
                 }
+                crate::startscreen::end(&mut self.wp);
                 // (in a footnote or header itself: it says to finish it first)
                 if !self.wp.has_screens() || self.wp.screens.last().is_some_and(|s| s.kind() == crate::ui::ScreenKind::SubEdit) {
                     crate::ui_close_request(&mut self.wp);
@@ -616,6 +629,7 @@ impl ApplicationHandler for App {
                 } else {
                     match self.alt_keys.release(key) {
                         crate::altkeys::Act::MenuBar => {
+                            crate::startscreen::end(&mut self.wp);
                             crate::altkeys::tap(&mut self.wp);
                         }
                         crate::altkeys::Act::Char(c) => self.handle_key(KeyIn { k: K::Char(c), m: Mods::default() }),
@@ -685,6 +699,12 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                if crate::startscreen::click(&mut self.wp, state == ElementState::Pressed) {
+                    if let Some(w) = &self.window {
+                        w.request_redraw();
+                    }
+                    return;
+                }
                 // (a click in the window margin left of the text: the first column)
                 let Some((c, r)) = self.cell_at(self.mouse_px.0, self.mouse_px.1).or_else(|| self.left_margin_cell()) else { return };
                 match (button, state) {
@@ -724,6 +744,12 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::LineDelta(_, y) => y.round() as i32,
                     MouseScrollDelta::PixelDelta(p) => (p.y / 40.0).round() as i32,
                 };
+                if n != 0 && crate::startscreen::end(&mut self.wp) {
+                    if let Some(w) = &self.window {
+                        w.request_redraw();
+                    }
+                    return;
+                }
                 if n != 0 && self.mods.control_key() {
                     self.zoom(n.signum(), true);
                     return;
@@ -743,6 +769,7 @@ impl ApplicationHandler for App {
             // A file dragged onto the window: open it, in an empty
             // document when the current one is in use.
             WindowEvent::DroppedFile(path) => {
+                crate::startscreen::end(&mut self.wp);
                 self.wp.open_dropped(&path);
                 crate::pump(&mut self.wp);
                 if let Some(w) = &self.window {
@@ -764,9 +791,15 @@ impl ApplicationHandler for App {
         }
         self.settled(now);
         self.wp.maybe_backup();
+        // (the start screen goes; a newer version was heard of)
+        if crate::startscreen::tick(&mut self.wp, now) | crate::newversion::poll() {
+            if let Some(w) = &self.window {
+                w.request_redraw();
+            }
+        }
         // a flashed message goes away by itself after a few seconds
         // (the blink tick wakes the loop often enough)
-        if self.wp.expire_message(now) {
+        if !crate::startscreen::showing() && self.wp.expire_message(now) {
             if let Some(w) = &self.window {
                 w.request_redraw();
             }
@@ -787,7 +820,8 @@ impl ApplicationHandler for App {
         };
         let wake = self.settle.due().map_or(wake, |t| wake.min(t));
         // (a flashed message goes on time, not at the next blink)
-        let wake = self.wp.message_due().map_or(wake, |t| wake.min(t));
+        let wake = self.wp.message_due().filter(|_| !crate::startscreen::showing()).map_or(wake, |t| wake.min(t));
+        let wake = crate::startscreen::due().map_or(wake, |t| wake.min(t));
         el.set_control_flow(ControlFlow::WaitUntil(wake));
     }
 }
@@ -798,6 +832,7 @@ pub fn run(wp: Wp) {
         crate::winsize::ask(crate::winsize::Ask { px: wp.settings.window_text, grow: true, start: true });
     }
     let el = EventLoop::new().expect("event loop");
+    crate::ui::REPEAT_IN_STEPS.with(|s| s.set(true));
     let grid = Grid::new(wp.cols, wp.rows, wp.theme.normal);
     let keeps = wp.settings.keep_proportions;
     let mut app = App {

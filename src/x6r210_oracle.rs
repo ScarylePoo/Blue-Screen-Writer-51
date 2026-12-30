@@ -367,10 +367,12 @@ pub const K_PALL: u16 = 256; // print justifies it Full, All Lines and it ends i
 pub const K_CLAMP: u16 = 512; // a space of it printed with no advance or less
 pub const K_OVER: u16 = 1024; // its last character starts less than 1/3" from its right edge (print may squeeze it)
 
-/// Lines whose screen cells may differ from 2.0.9: class (c), a wrapped
-/// line of a Center or Right justified paragraph.
-pub fn allowed_c(k: u16) -> bool {
-    k & K_CR_CONT != 0
+/// Lines left out of the screen digest: none.  (Up to 2.0.13 class (c),
+/// a wrapped line of a Center or Right justified paragraph, was left out
+/// of both digests; since 2.0.14 such a line is placed by its printed
+/// width as real 5.1 prints it, and the reference holds it.)
+pub fn allowed_c(_k: u16) -> bool {
+    false
 }
 
 /// Lines whose printed places may differ from 2.0.9: (c) as `allowed_c`,
@@ -386,15 +388,15 @@ pub fn allowed_x(k: u16) -> bool {
 /// character.
 pub fn checked(k: u16) -> Option<char> {
     // (justified: Full and wrapped, Full, All Lines, or squeezed)
-    let just = k & (K_FULL | K_PFULL) != 0 && k & (K_SOFT | K_PALL | K_OVER) != 0;
+    // (the justification is the one print gives the line, `K_PFULL`: a
+    // line print does not justify stays in the print digest whatever the
+    // layout's own count says)
+    let just = k & K_PFULL != 0 && k & (K_SOFT | K_PALL | K_OVER) != 0;
     // (a hyphen or a font change under Full: print measures the line's
     // end anew, also of one that ends in [HRt] and took in more than fits)
-    if k & K_CR_CONT != 0 {
-        // (class c: placed as a whole by Center or Right)
-        None
-    } else if just && k & K_ATAB != 0 {
+    if just && k & K_ATAB != 0 {
         Some('d')
-    } else if k & (K_FULL | K_PFULL) != 0 && k & (K_AUTO_HYPH | K_SOFT_HYPH | K_FONT) != 0 {
+    } else if k & K_PFULL != 0 && k & (K_AUTO_HYPH | K_SOFT_HYPH | K_FONT) != 0 {
         Some('b')
     } else {
         None
@@ -452,9 +454,9 @@ pub fn kinds(d: &Document, l: &crate::layout::Layout) -> Vec<u16> {
         prev_soft = line.term == LineEnd::Soft;
         out.push(k);
     }
-    // the justification print gives each line (page.rs: codes up to the
-    // start of the line, those inside a line not; a [Just] in front of its
-    // first character)
+    // the justification print gives each line (page.rs, since 2.0.14:
+    // every code in front of the line, those inside an earlier line too; a
+    // [Just] in front of its first character holds for the line itself)
     {
         let mut just = d.init.justify;
         for e in &d.initial_codes {
@@ -477,6 +479,11 @@ pub fn kinds(d: &Document, l: &crate::layout::Layout) -> Vec<u16> {
             }
             if lj == Justify::FullAll && matches!(line.term, LineEnd::Hard | LineEnd::HardPage | LineEnd::Eof) {
                 out[li] |= K_PALL;
+            }
+            for e in &d.els[scan.max(line.start).min(line.end.min(d.els.len()))..line.end.min(d.els.len())] {
+                if let El::Code(Code::Just(j)) = e {
+                    just = *j;
+                }
             }
             scan = scan.max(line.end);
         }

@@ -85,57 +85,57 @@ const NINE: [&str; 9] = ["a1", "b1", "c1", "a2", "b2", "c2", "a3", "b3", "c3"];
 
 #[test]
 fn cell_and_column_attributes_in_5_1() {
-    // 2 Format, 1 Cell, 9 Attributes, 2 Appearance, 1 Bold
+    // 2 Format, 1 Cell, 2 Attributes, 2 Appearance, 1 Bold
     let mut wp = edit(false, &NINE, 1, 1);
-    keys(&mut wp, "219");
-    assert!(screen(&wp).contains("Attributes: 1 Size; 2 Appearance; 3 Normal; 4 Reset; 5 Decimal Align: 0"), "{}", screen(&wp));
+    keys(&mut wp, "212");
+    assert!(screen(&wp).contains("1 Size; 2 Appearance; 3 Normal; 4 Reset: 0"), "{}", screen(&wp));
     keys(&mut wp, "21");
     assert_eq!(info(&wp).attrs(1, 1), Attr::Bold.bit());
     assert!(codes(&wp).contains("[Cell][Cell Attr:Bold]b2"), "{}", codes(&wp));
     // 1 Size, 5 Large: beside the bold
-    keys(&mut wp, "21915");
+    keys(&mut wp, "21215");
     assert_eq!(info(&wp).attrs(1, 1), bits(&[Attr::Bold, Attr::Large]));
     // another size takes the place of the first
-    keys(&mut wp, "21916");
+    keys(&mut wp, "21216");
     assert_eq!(info(&wp).attrs(1, 1), bits(&[Attr::Bold, Attr::VeryLarge]));
     // the text of the cell is shown with them, the other cells are not
     assert!(shown(&mut wp, 1, 1).iter().all(|a| *a == bits(&[Attr::Bold, Attr::VeryLarge])) && shown(&mut wp, 1, 1).len() == 2);
     assert!(shown(&mut wp, 1, 2).iter().all(|a| *a == 0) && shown(&mut wp, 2, 1).iter().all(|a| *a == 0));
-    // the column: 2 Format, 2 Column, 6 Attributes, 2 Appearance, 4 Italic —
+    // the column: 2 Format, 2 Column, 2 Attributes, 2 Appearance, 4 Italic —
     // every cell of the column but the one that has its own (as 5.1 does)
-    keys(&mut wp, "22624");
+    keys(&mut wp, "22224");
     let bv = bits(&[Attr::Bold, Attr::VeryLarge]);
     assert_eq!(info(&wp).col(1).attrs, Attr::Italic.bit());
     assert_eq!((info(&wp).attrs(0, 1), info(&wp).attrs(1, 1), info(&wp).attrs(2, 1), info(&wp).attrs(1, 0)), (Attr::Italic.bit(), bv, Attr::Italic.bit(), 0));
     assert!(codes(&wp).contains("[Col Fmt:Italic]") && codes(&wp).contains("[Cell Attr"), "{}", codes(&wp));
     assert!(shown(&mut wp, 2, 1).iter().all(|a| *a == Attr::Italic.bit()));
     // a cell of its own again, 3 Normal: nothing in this cell
-    keys(&mut wp, "2193");
+    keys(&mut wp, "2123");
     assert_eq!((info(&wp).attrs(1, 1), info(&wp).cell(1, 1).attrs), (0, Some(0)));
     assert!(shown(&mut wp, 1, 1).iter().all(|a| *a == 0));
     // 4 Reset: as the column again
-    keys(&mut wp, "2194");
+    keys(&mut wp, "2124");
     assert_eq!((info(&wp).attrs(1, 1), info(&wp).cell(1, 1).attrs), (Attr::Italic.bit(), None));
     // with Block on: every cell of the block; 5.1 starts from the cell's
     // own attributes (none: Normal), not from the column's
     f(&mut wp, Func::Block);
     f(&mut wp, Func::Right);
-    keys(&mut wp, "21928");
+    keys(&mut wp, "21228");
     assert_eq!((info(&wp).attrs(1, 1), info(&wp).attrs(1, 2)), (Attr::Redline.bit(), Attr::Redline.bit()));
     // a column's attributes leave such a cell as it is
     wp.ed().block_anchor = None;
-    keys(&mut wp, "22621");
+    keys(&mut wp, "22221");
     assert_eq!((info(&wp).attrs(1, 2), info(&wp).attrs(2, 2), info(&wp).col(2).attrs), (Attr::Redline.bit(), Attr::Bold.bit(), Attr::Bold.bit()));
     wp.ed().undo();
     // undo takes one step back
     wp.ed().undo();
     assert_eq!(info(&wp).attrs(1, 2), 0);
-    // without the extras, Attributes is the fifth choice
+    // without the extras: the five choices of 5.1
     crate::dlg::set_extras(false);
     keys(&mut wp, "21");
-    assert!(screen(&wp).contains("Cell: 1 Left; 2 Center; 3 Right; 4 Full; 5 Attributes: 0"), "{}", screen(&wp));
-    keys(&mut wp, "5");
-    assert!(screen(&wp).contains("Attributes: 1 Size; 2 Appearance; 3 Normal; 4 Reset: 0"), "{}", screen(&wp));
+    assert!(screen(&wp).contains("Cell: 1 Type; 2 Attributes; 3 Justify; 4 Vertical Alignment; 5 Lock: 0"), "{}", screen(&wp));
+    keys(&mut wp, "2");
+    assert!(screen(&wp).contains("1 Size; 2 Appearance; 3 Normal; 4 Reset: 0"), "{}", screen(&wp));
     keys(&mut wp, "21");
     assert!(info(&wp).attrs(1, 2) & Attr::Bold.bit() != 0);
     crate::dlg::set_extras(true);
@@ -213,7 +213,7 @@ fn row_height_and_single_line_rows() {
     assert!(auto >= 3, "{auto}");
     // 2 Format, 3 Row Height
     keys(&mut wp, "23");
-    assert!(screen(&wp).contains("Row: 1 Single Fixed; 2 Single Auto; 3 Multi-line Fixed; 4 Multi-line Auto: 0"), "{}", screen(&wp));
+    assert!(screen(&wp).contains("Row Height -- Single line: 1 Fixed; 2 Auto; Multi-line: 3 Fixed; 4 Auto: 4"), "{}", screen(&wp));
     // 2: one line, as high as its text; what does not fit is not shown
     keys(&mut wp, "2");
     assert_eq!(info(&wp).row(0), RowX { height: None, single: true, mar: None });
@@ -359,8 +359,8 @@ fn decimal_alignment_and_its_position() {
     let mut wp = edit(false, &["a1", "1.5", "c1", "a2", "123.456", "c2", "a3", "77", "c3"], 0, 1);
     assert_ne!(point(&mut wp, 0), None);
     let left = point(&mut wp, 0).unwrap();
-    // 2 Format, 2 Column, 7 Decimal Align, 1 On
-    keys(&mut wp, "2271");
+    // 2 Format, 2 Column, 3 Justify, 5 Decimal Align
+    keys(&mut wp, "2235");
     assert!(info(&wp).col(1).dec && codes(&wp).contains("[Col Fmt:Dec Align]"), "{}", codes(&wp));
     let (p0, p1) = (point(&mut wp, 0).unwrap(), point(&mut wp, 1).unwrap());
     assert!(p0 == p1 && p0 > left, "{p0} {p1} {left}");
@@ -378,22 +378,22 @@ fn decimal_alignment_and_its_position() {
         e.layout.lines.iter().flat_map(|l| l.cells.iter()).filter(|x| x.el >= a && x.el < b).map(|x| x.col).max().unwrap()
     };
     assert_eq!(last7 + 1, p0);
-    // 8 Decimal Position, 1 Digits: 4
-    keys(&mut wp, "22814");
+    // 4 # Digits: 4
+    keys(&mut wp, "2244");
     f(&mut wp, Func::Enter);
     assert_eq!(info(&wp).col(1).pos, DecPos::Digits(4));
     assert_eq!(point(&mut wp, 0), Some(right - 1 - 4));
-    // 2 Distance from the right edge: 1"
-    keys(&mut wp, "22821");
+    // 7 Decimal Distance from the right edge: 1"
+    keys(&mut wp, "2271");
     f(&mut wp, Func::Enter);
     assert_eq!(info(&wp).col(1).pos, DecPos::Dist(1200));
     assert_eq!(point(&mut wp, 1), Some(right - 10));
-    // one cell not: 2 Format, 1 Cell, 9 Attributes, 5 Decimal Align, 2 Off
-    keys(&mut wp, "21952");
+    // one cell not: 2 Format, 1 Cell, 3 Justify, 1 Left
+    keys(&mut wp, "2131");
     assert_eq!((info(&wp).cell(0, 1).dec, info(&wp).dec(0, 1), info(&wp).dec(1, 1)), (Some(false), None, Some(DecPos::Dist(1200))));
     assert_eq!(point(&mut wp, 0), Some(left));
     // a justification for the column ends the decimal alignment
-    keys(&mut wp, "223");
+    keys(&mut wp, "2233");
     assert!(!info(&wp).col(1).dec && info(&wp).cell(0, 1).dec.is_none());
     // (the cell with a justification of its own keeps it, as in 5.1)
     assert_eq!(codes(&wp).matches("[Just:Right]").count(), 2, "{}", codes(&wp));
@@ -460,11 +460,11 @@ fn fixed_width_columns_keep_their_width() {
     assert_eq!(sized(&[1000, 1000, 1000, 1000], &i, 1, 1500, 6000), vec![1000, 1500, 1000, 1000]);
     // narrower: nothing else changes
     assert_eq!(sized(&[1000, 1000, 1000, 1000], &i, 1, 500, 4000), vec![1000, 500, 1000, 1000]);
-    // in Table Edit: 2 Format, 2 Column, 9 Fixed Width, 1 On for the last column;
+    // in Table Edit: 2 Format, 2 Column, 6 Fixed Width, 1 On for the last column;
     // Ctrl-Right in the first takes from the second
     let mut wp = edit(false, &NINE, 0, 2);
     let w = table(&wp).cols.clone();
-    keys(&mut wp, "2291");
+    keys(&mut wp, "2261");
     assert!(info(&wp).col(2).fixed && codes(&wp).contains("[Col Fmt:Fixed Width]"), "{}", codes(&wp));
     f(&mut wp, Func::Left);
     f(&mut wp, Func::Left);
@@ -487,7 +487,7 @@ fn fixed_width_columns_keep_their_width() {
 #[test]
 fn settings_stay_with_columns_and_rows() {
     let mut wp = edit(false, &NINE, 0, 1);
-    keys(&mut wp, "22621"); // column B bold
+    keys(&mut wp, "22221"); // column B bold
     keys(&mut wp, "232"); // row 1 single line
     // deleting the first row: the column keeps its attribute, the row setting goes with its row
     f(&mut wp, Func::Del);
@@ -1006,8 +1006,8 @@ fn lines_with_colours_and_fill_styles() {
 #[test]
 fn decimal_aligned_numbers_stay_in_their_cell_on_paper() {
     let mut wp = edit(false, &["a1", "567,845.56", "c1", "a2", "67,887.47", "c2", "a3", "1,5", "c3"], 0, 1);
-    // 2 Format, 2 Column, 7 Decimal Align, 1 On
-    keys(&mut wp, "2271");
+    // 2 Format, 2 Column, 3 Justify, 5 Decimal Align
+    keys(&mut wp, "2235");
     f(&mut wp, Func::Exit);
     let e = wp.ed();
     e.ensure_layout();
@@ -1507,13 +1507,13 @@ fn the_column_justification_keeps_the_cells_own_as_5_1() {
     };
     let mut wp = edit(false, &NINE, 0, 0);
     // Format, Cell, Right; then Format, Column, Center
-    keys(&mut wp, "213");
-    keys(&mut wp, "222");
+    keys(&mut wp, "2133");
+    keys(&mut wp, "2232");
     assert_eq!((just(&wp, 0), just(&wp, 1), just(&wp, 2)), (Justify::Right, Justify::Center, Justify::Center));
     assert_eq!(info(&wp).col(0).just, Some(Justify::Center));
     // the cell set like the column follows it from then on
-    keys(&mut wp, "212");
-    keys(&mut wp, "224");
+    keys(&mut wp, "2132");
+    keys(&mut wp, "2234");
     assert_eq!((just(&wp, 0), just(&wp, 1)), (Justify::Full, Justify::Full));
     // the column's justification goes through the stream and 5.1 files
     let x = TblX::Col(ColX { just: Some(Justify::Right), ..Default::default() });
@@ -1592,10 +1592,10 @@ fn column_justification_leaves_the_cells_set_by_hand() {
         } else {
             // 2 Format, 1 Cell, 2 Center; A2: 1 Left; 2 Format, 2 Column,
             // 3 Right
-            keys(&mut wp, "212");
+            keys(&mut wp, "2132");
             f(&mut wp, Func::Down);
-            keys(&mut wp, &format!("21{other}"));
-            keys(&mut wp, "223");
+            keys(&mut wp, &format!("213{other}"));
+            keys(&mut wp, "2233");
         }
         assert_eq!([just_at(&wp, 0, 0), just_at(&wp, 1, 0), just_at(&wp, 2, 0)], [Justify::Center, other_just, Justify::Right], "{boxes} {}", codes(&wp));
         // (the other columns are as they were)

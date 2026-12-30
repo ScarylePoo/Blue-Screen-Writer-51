@@ -107,8 +107,10 @@ Comment: 1 Create; 2 Edit; 3 Convert to Text: 0
 
 1. Put the cursor where the comment belongs.
 2. Press **Ctrl-F5**, **4**, **1**.
-3. An editing screen titled *Document Comment* opens. Type the comment.
-4. Press **F7** (Exit). The comment box appears in the text, and a **[Comment]** code is placed there.
+3. The screen *Document Comment* opens, as in 5.1: a large box with the cursor inside, and `Press Exit when done` at the bottom. Type the comment. The text wraps in the box and scrolls when it is longer than the box; the arrow keys, Home, Backspace, Del, Ctrl-End and Insert work as usual. Bold (F6) and Underline (F8) work too; the comment keeps them, in its box, in files and when it is converted to text. The other keys that put codes into a text (Tab, Font, Format …) or open a menu do nothing here. Macros run here too, and Help opens.
+4. Press **F7** (Exit). The comment box appears in the text, and a **[Comment]** code is placed there. **F1** (Cancel) leaves without the comment; when something was typed it asks `Cancel changes? No (Yes)`.
+
+*6.2 interface: the comment is typed on an ordinary editing screen, with `Comment:  Press F7 when done.` at the bottom, as in 6.2. **F1**, **3** (Discard Changes and Exit) leaves without the changes when there is something to undelete. With Block on, Create turns the Block into a comment at once. In a table Create does nothing, as in 6.2.*
 
 ### 2 Edit
 
@@ -128,6 +130,10 @@ Turns the nearest comment into ordinary document text at its place. The [Comment
 
 The blocked text is removed from the document and becomes a comment.
 
+### Where the box stands
+
+The box stands exactly where the code is: the text in front of the comment is above the box, the text behind it goes on below it, in the same column. A comment at the beginning of the document is shown before the first line. The box is as wide as the window, as in 5.1; in the 6.2 interface it is as wide as the text between the margins. Comments in tables and in text columns are not shown on the editing screen, as in 5.1 (the codes are there, see Reveal Codes; in the 6.2 interface those in parallel columns are shown).
+
 ### Hiding comments
 
 To hide the comment boxes on the screen, press **Shift-F1** (Setup), **2** (Display), **8** (Comments Display), **N**. The comments are still in the document; set it back to **Y** to see them again.
@@ -138,4 +144,3 @@ To hide the comment boxes on the screen, press **Shift-F1** (Setup), **2** (Disp
 
 Comments are exchanged with Word: comments a client writes in Word appear here, and yours appear in Word.
 
-*Note:* inside newspaper columns, comment boxes are not shown on the editing screen in this version (the comments are still there and visible in Reveal Codes).

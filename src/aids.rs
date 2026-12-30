@@ -156,6 +156,11 @@ impl Ext {
 /// The language of a `[Lang:XX]`-style code (any code whose Reveal Codes
 /// text is `[Lang:XX]` / `[Language:XX]`).
 fn code_lang(c: &Code) -> Option<String> {
+    // (the codes that can read so; not the text of every code of a long
+    // document made for the question)
+    if !matches!(c, Code::Fmt(crate::fmt::Fmt::Lang(_)) | Code::Unknown { .. }) {
+        return None;
+    }
     let t = crate::reveal::code_text(c);
     let rest = t.strip_prefix("[Lang:").or_else(|| t.strip_prefix("[Language:"))?;
     let l = rest.trim_end_matches(']').trim();
@@ -165,7 +170,26 @@ fn code_lang(c: &Code) -> Option<String> {
 
 /// Language in effect at element `idx`: last `[Lang:XX]` code before it.
 pub fn lang_code_at(els: &[El], idx: usize) -> Option<String> {
-    els[..idx.min(els.len())].iter().rev().find_map(|e| e.code().and_then(code_lang))
+    let idx = idx.min(els.len());
+    // (the lines of one screen, one after the other: on from the answer
+    // for the line before)
+    if let Some(g) = crate::layout::scope_gen(els) {
+        let (was, pos, lang) = LANG_LAST.with(|l| l.take());
+        let (from, base) = if was == g && pos <= idx { (pos, lang) } else { (0, None) };
+        let found = crate::layout::rfind_code_from(els, from, idx, LANG_KINDS, code_lang).or(base);
+        LANG_LAST.with(|l| l.replace((g, idx, found.clone())));
+        return found;
+    }
+    crate::layout::rfind_code(els, idx, LANG_KINDS, code_lang)
+}
+
+/// The kinds of codes `code_lang` knows a language of.
+const LANG_KINDS: u8 = crate::layout::K_LANG | crate::layout::K_UNKNOWN;
+
+thread_local! {
+    /// `lang_code_at`: the answer given last while a screen is drawn (the
+    /// drawing it was given in, the place, the language).
+    static LANG_LAST: RefCell<(u64, usize, Option<String>)> = const { RefCell::new((0, 0, None)) };
 }
 
 /// Language for spelling at `idx` (WP code → our dictionary code).

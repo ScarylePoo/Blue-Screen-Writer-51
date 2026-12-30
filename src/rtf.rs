@@ -153,6 +153,8 @@ struct GState {
     fi: i32,
     sa: i32,
     sl: i32,
+    /// `\slmult1`: `sl` is in 240ths of a line
+    slmult: bool,
     intbl: bool,
     dest: Dest,
     /// `\cf`: entry of the colour table
@@ -233,6 +235,7 @@ impl GState {
             fi: 0,
             sa: 0,
             sl: 0,
+            slmult: false,
             intbl: false,
             dest: Dest::Text,
             cf: 0,
@@ -256,7 +259,7 @@ impl GState {
     /// `\pard`: the paragraph properties start again.
     fn pard(&mut self) {
         self.just = Justify::Left;
-        (self.fi, self.sa, self.sl) = (0, 0, 0);
+        (self.fi, self.sa, self.sl, self.slmult) = (0, 0, 0, false);
         self.intbl = false;
         (self.pb, self.pshading, self.pcbpat, self.dropli, self.dropt, self.dropx) = ([None; 4], 0, 0, 0, 0, 0);
         self.pbx = [BrdrX::default(); 4];
@@ -299,7 +302,7 @@ fn brdr_word(cur: LineStyle, word: &str, p: Option<i32>) -> LineStyle {
 enum TKind {
     Main,
     Note(NoteKind),
-    HeadFoot(u8),
+    HeadFoot(u8, Occurrence),
 }
 
 struct Target {
@@ -309,6 +312,8 @@ struct Target {
     just: Justify,
     /// `[First Ln Ind]` and `[Para Spacing]` in effect
     par: (i32, u32),
+    /// `[Ln Spacing]` in effect
+    lines: u32,
     para_started: bool,
     pending_tab: bool,
     depth: usize,
@@ -555,7 +560,7 @@ pub(crate) fn widths_from_bounds(bounds: &[i32], left: i32) -> Vec<i32> {
 
 impl Target {
     fn new(kind: TKind, depth: usize, font: FontSpec) -> Target {
-        Target { els: vec![], attrs: AttrSet::default(), font, just: Justify::Left, par: (0, 100), para_started: false, pending_tab: false, depth, kind, tbl: TableState::default(), rev: None, color: 0, drop_at: None, drop_len: 1, drop_shift: 0, para_at: 0 }
+        Target { els: vec![], attrs: AttrSet::default(), font, just: Justify::Left, par: (0, 100), lines: 100, para_started: false, pending_tab: false, depth, kind, tbl: TableState::default(), rev: None, color: 0, drop_at: None, drop_len: 1, drop_shift: 0, para_at: 0 }
     }
 }
 
@@ -608,6 +613,14 @@ struct Parser<'a> {
     rev_name: String,
     /// written by this program: colour 1 is the red of redlined text
     own: bool,
+    /// the code for the DATE or PAGE field whose instruction was read last,
+    /// and how deep in groups the field stands
+    field_code: Option<Code>,
+    field_at: usize,
+    /// `\facingp`: odd and even pages have headers of their own
+    facing: bool,
+    /// `\deflang`: a German one
+    german: bool,
     brdr_of: BrdrOf,
     /// `[Para Border]` in effect in the main text
     border: Option<Border>,
@@ -630,7 +643,7 @@ const SKIP_DESTS: &[&str] = &[
     "listoverridetable", "rsidtbl", "generator", "xmlnstbl", "mmathPr", "fldinst", "nonshppict", "shp", "shpinst", "pgdsctbl",
     "filetbl", "userprops", "docvar", "wgrffmtfilter", "ftnsep", "ftnsepc", "ftncn", "aftnsep", "aftnsepc", "aftncn", "panose", "falt",
     "bkmkstart", "bkmkend", "template", "comment", "title", "subject", "author", "operator", "keywords", "doccomm", "company", "txe", "xe",
-    "tc", "atnid", "atnauthor", "annotation", "protusertbl", "headerl", "headerf", "footerl", "footerf", "fchars", "lchars", "pn",
+    "tc", "atnid", "atnauthor", "annotation", "protusertbl", "headerf", "footerf", "fchars", "lchars", "pn",
     "listpicture", "blipuid", "macpict", "wmetafile", "dibitmap", "wbitmap", "do", "pnseclvl", "hl", "oldcprops", "oldpprops",
     "oldsprops", "oldtprops", "factoidname", "fontemb", "fontfile", "objdata", "objclass", "objname", "private", "rxe", "tcn",
     "xform", "atrfstart", "atrfend", "atndate", "atnicn", "atnparent", "atnref", "atntime", "category", "manager", "hlinkbase",
@@ -742,8 +755,9 @@ impl<'a> Parser<'a> {
         // first line indent (a hanging one is a list's), and the room after
         // the paragraph as paragraph spacing, of its line height
         let first = if main && !intbl && self.st.fi > 0 { self.st.fi * 1200 / 1440 } else { 0 };
-        let line = (self.st.fs as i64 * 10).max(100) * if self.st.sl > 0 { self.st.sl as i64 } else { 240 } / 240;
-        let space = if main && !intbl && self.st.sa > 0 { (100 + self.st.sa as i64 * 100 / line).clamp(100, 2000) as u32 } else { 100 };
+        // (line spacing of the main text; heights in points are not read)
+        let lines = if self.st.slmult && self.st.sl > 0 { ((self.st.sl * 100 + 120) / 240).clamp(10, 2000) as u32 } else { 100 };
+        let space = if main && !intbl && self.st.sa > 0 { crate::layout::spacing_of_room(crate::layout::para_line(&self.want_font(), lines, None), self.st.sa) } else { 100 };
         let t = self.targets.last_mut().unwrap();
         t.para_started = true;
         // the text behind a drop cap: its codes stand before the cap
@@ -754,12 +768,16 @@ impl<'a> Parser<'a> {
             t.els.insert(at, El::Code(Code::Just(j)));
             t.just = j;
         }
+        if just && main && !drop && lines != t.lines {
+            t.els.push(El::Code(Code::LineSpacing(lines)));
+            t.lines = lines;
+        }
         if just && main && !intbl {
             if first != t.par.0 {
                 t.els.push(El::Code(Code::Fmt(Fmt::FirstIndent(first))));
                 t.par.0 = first;
             }
-            if space.abs_diff(t.par.1) > 2 {
+            if space != t.par.1 {
                 t.els.push(El::Code(Code::Fmt(Fmt::ParaSpacing(space))));
                 t.par.1 = space;
             }
@@ -807,6 +825,51 @@ impl<'a> Parser<'a> {
             c if caps => t.els.extend(c.to_uppercase().map(El::Ch)),
             c => t.els.push(El::Ch(c)),
         }
+    }
+
+    /// The text of the field instruction that starts here, without its
+    /// formatting (the place in the file stays where it is).
+    fn instruction(&self) -> String {
+        let b = self.b;
+        let (mut k, mut depth, mut s) = (self.pos, 0, String::new());
+        while let Some(&c) = b.get(k).filter(|_| s.len() < 500 && k < self.pos + 8000) {
+            k += 1;
+            match c {
+                b'{' => depth += 1,
+                b'}' if depth == 0 => break,
+                b'}' => depth -= 1,
+                b'\r' | b'\n' => {}
+                b'\\' => match b.get(k) {
+                    Some(&x) if x.is_ascii_alphabetic() => {
+                        let w = k;
+                        while b.get(k).is_some_and(|x| x.is_ascii_alphabetic()) {
+                            k += 1;
+                        }
+                        let word = &b[w..k];
+                        let n = k;
+                        while b.get(k).is_some_and(|x| x.is_ascii_digit() || *x == b'-') {
+                            k += 1;
+                        }
+                        if word == b"u" {
+                            let v = std::str::from_utf8(&b[n..k]).ok().and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+                            s.extend(char::from_u32(v as u16 as u32));
+                            // (the character for older readers)
+                            k += 1;
+                        } else if b.get(k) == Some(&b' ') {
+                            k += 1;
+                        }
+                    }
+                    Some(b'\'') => k += 3,
+                    Some(&x) => {
+                        s.push(if x == b'~' { ' ' } else { x as char });
+                        k += 1;
+                    }
+                    None => break,
+                },
+                c => s.push(c as char),
+            }
+        }
+        s
     }
 
     fn emit_code(&mut self, code: Code, sync: bool) {
@@ -960,6 +1023,12 @@ impl<'a> Parser<'a> {
         if let Some(s) = self.stack.pop() {
             self.st = s;
         }
+        // (a field without a result)
+        if self.stack.len() < self.field_at {
+            if let Some(c) = self.field_code.take() {
+                self.emit_code(c, true);
+            }
+        }
         if was_fonttbl && self.st.dest != Dest::FontTbl {
             // font table complete: establish the base font
             if let Some((n, _)) = self.fonts.get(&self.deff) {
@@ -994,13 +1063,13 @@ impl<'a> Parser<'a> {
                     }
                     self.emit_code(Code::Note { kind, els }, false);
                 }
-                TKind::HeadFoot(which) => {
+                TKind::HeadFoot(which, occ) => {
                     let mut els = els;
                     while matches!(els.last(), Some(El::Code(Code::HRt))) {
                         els.pop();
                     }
                     if !els.is_empty() && !self.hf.iter().any(|e| matches!(e, El::Code(Code::HeadFoot { which: w, .. }) if *w == which)) {
-                        self.hf.push(El::Code(Code::HeadFoot { which, occ: Occurrence::Every, els }));
+                        self.hf.push(El::Code(Code::HeadFoot { which, occ, els }));
                     }
                 }
                 TKind::Main => {}
@@ -1020,7 +1089,11 @@ impl<'a> Parser<'a> {
             self.skip_chars -= 1;
             return;
         }
-        let p = param;
+        // (measures no page can have say nothing)
+        let p = match word {
+            "fi" | "sa" | "sl" | "trrh" | "trgaph" | "trpaddl" | "trpaddr" | "trpaddt" | "trpaddb" | "trleft" | "cellx" => param.filter(|v| v.unsigned_abs() <= 60 * 1440),
+            _ => param,
+        };
         let on = p.map(|v| v != 0).unwrap_or(true);
         if word == "bin" {
             let n = p.unwrap_or(0).max(0) as usize;
@@ -1069,6 +1142,7 @@ impl<'a> Parser<'a> {
             "pc" => self.ansicpg = 437,
             "pca" => self.ansicpg = 850,
             "mac" => self.ansicpg = 1252,
+            "deflang" => self.german = p.is_some_and(|l| l & 0x3FF == 7),
             "deff" => self.deff = p.unwrap_or(0),
             "uc" => self.st.uc = p.unwrap_or(1).clamp(0, 10) as u32,
             "revtbl" => {
@@ -1114,14 +1188,31 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            "header" | "headerr" | "footer" | "footerr" => {
-                let which = if word.starts_with("header") { 0 } else { 2 };
-                if self.targets.len() > 1 || self.hf.iter().any(|e| matches!(e, El::Code(Code::HeadFoot { which: w, .. }) if *w == which)) {
+            "facingp" => self.facing = on,
+            // (of the even pages: only where the two sides differ)
+            "header" | "headerr" | "footer" | "footerr" | "headerl" | "footerl" => {
+                let even = word.ends_with('l');
+                let which = if word.starts_with("header") { 0 } else { 2 } + even as u8;
+                if self.targets.len() > 1 || even && !self.facing || self.hf.iter().any(|e| matches!(e, El::Code(Code::HeadFoot { which: w, .. }) if *w == which)) {
                     self.st.dest = Dest::Skip;
                 } else {
-                    self.push_target(TKind::HeadFoot(which));
+                    self.push_target(TKind::HeadFoot(which, if self.facing && word != "header" && word != "footer" { Occurrence::Odd } else { Occurrence::Every }));
                     self.st.pard();
                 }
+            }
+            // (a DATE or PAGE field: a code, its result is not read as text)
+            "fldinst" => {
+                let ins = self.instruction();
+                let page = ins.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("PAGE"));
+                self.field_code = if page { Some(Code::Fmt(Fmt::InsertPgNum("\u{2}".into()))) } else { crate::datefmt51::from_word_in(&ins, self.german).map(Code::DateCode) };
+                self.field_at = self.stack.len().saturating_sub(1);
+                self.st.dest = Dest::Skip;
+            }
+            "fldrslt" if self.field_code.is_some() => {
+                if let Some(c) = self.field_code.take() {
+                    self.emit_code(c, true);
+                }
+                self.st.dest = Dest::Skip;
             }
             "fldrslt" => self.st.in_field = true,
             "field" | "listtext" | "pntext" | "shptxt" => {}
@@ -1188,6 +1279,7 @@ impl<'a> Parser<'a> {
             "fi" => self.st.fi = p.unwrap_or(0),
             "sa" => self.st.sa = p.unwrap_or(0),
             "sl" => self.st.sl = p.unwrap_or(0),
+            "slmult" => self.st.slmult = p == Some(1),
             "intbl" => self.st.intbl = true,
             // ---- special characters
             "par" => self.para_end(Code::HRt),
@@ -1584,6 +1676,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         note_start: [1; 2],
         note_below: false,
         sect_seen: false,
+        field_code: None,
+        field_at: 0,
+        facing: false,
+        german: false,
     };
     p.run();
     // (a last paragraph without \par)
@@ -1635,6 +1731,23 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         }
         if p.note_start[k] > 1 {
             d.els.push(El::Code(Code::Fmt(Fmt::NoteNum { end, n: p.note_start[k] })));
+        }
+    }
+    // a header for the even pages: the other is one for the odd pages, or
+    // both are the same and one for every page
+    for which in [0u8, 2] {
+        let find = |hf: &[El], w: u8| hf.iter().position(|e| matches!(e, El::Code(Code::HeadFoot { which, .. }) if *which == w));
+        let Some(l) = find(&p.hf, which + 1) else { continue };
+        let r = find(&p.hf, which);
+        let text = |k: usize| if let El::Code(Code::HeadFoot { els, .. }) = &p.hf[k] { els.clone() } else { vec![] };
+        let same = r.is_some_and(|r| text(r) == text(l));
+        for (k, side) in [(Some(l), Occurrence::Even), (r, if same { Occurrence::Every } else { Occurrence::Odd })] {
+            if let Some(El::Code(Code::HeadFoot { occ, .. })) = k.map(|k| &mut p.hf[k]) {
+                *occ = side;
+            }
+        }
+        if same {
+            p.hf.remove(l);
         }
     }
     d.els.extend(p.hf);
@@ -1845,7 +1958,11 @@ pub(crate) mod tests {
     #[test]
     fn skips_destinations_and_binary() {
         let r = b"{\\rtf1{\\info{\\title Secret}}{\\*\\generator X;}{\\pict\\bin3 }}}abc}Hi{\\field{\\*\\fldinst PAGE}{\\fldrslt 7}}}";
-        assert_eq!(text(&read(r).unwrap()), "Hi7");
+        // (round 2.0.14: a PAGE field is the page number, as in .docx; the 7
+        // is what it was when the file was saved)
+        let d = read(r).unwrap();
+        assert_eq!(d.els.last(), Some(&El::Code(Code::Fmt(Fmt::InsertPgNum("\u{2}".into())))));
+        assert_eq!(text(&d).chars().take(2).collect::<String>(), "Hi");
     }
 
     #[test]
@@ -1979,13 +2096,14 @@ pub(crate) mod tests {
         d.els.push(El::Code(Code::Note { kind: NoteKind::Foot, els: chars("foot") }));
         d.els.push(El::Code(Code::Note { kind: NoteKind::End, els: chars("end") }));
         let r = crate::export::to_rtf(&d);
-        assert!(r.contains("\\facingp\\ftntj\\aenddoc\\ftnnalc\\aftnnchi\\ftnrstpg\\ftnstart3\\aftnstart2\n"), "{r}");
+        // (without \facingp: no header of odd or even pages; round 2.0.14)
+        assert!(!r.contains("\\facingp") && r.contains("\\margb1440\\ftntj\\aenddoc\\ftnnalc\\aftnnchi\\ftnrstpg\\ftnstart3\\aftnstart2\n"), "{r}");
         assert_eq!(rt(&d).els, d.els);
         // nothing special: as before, and no codes when read
         let mut p = Document::from_text("a");
         p.els.push(El::Code(Code::Note { kind: NoteKind::End, els: chars("end") }));
         let r = crate::export::to_rtf(&p);
-        assert!(r.contains("\\facingp\\ftnbj\\aenddoc\\ftnnar\\aftnnar\n"), "{r}");
+        assert!(r.contains("\\margb1440\\ftnbj\\aenddoc\\ftnnar\\aftnnar\n"), "{r}");
         assert_eq!(fmts(&rt(&p).els), "");
         // another program's file: capital letters, roman endnotes (numbers
         // for us), numbers from 5; words inside a note do not count

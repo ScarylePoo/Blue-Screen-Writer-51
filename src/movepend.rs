@@ -156,10 +156,10 @@ mod tests {
         assert!(screen(&wp).contains("Footnote"));
         keys(&mut wp, "11");
         let s = screen(&wp);
-        assert!(s.contains(PROMPT) && !s.contains("Footnote: Press Exit"), "{s}");
+        assert!(s.contains(PROMPT) && !s.contains("Footnote:  Press "), "{s}");
         f(&mut wp, Func::Enter);
         let s = screen(&wp);
-        assert!(s.contains("Footnote: Press Exit") && s.contains("abc"), "{s}");
+        assert!(s.contains("Footnote:  Press ") && s.contains("abc"), "{s}");
         f(&mut wp, Func::Exit);
         let note = wp.ed_ref().doc.els.iter().find_map(|e| if let El::Code(Code::Note { els, .. }) = e { Some(els.clone()) } else { None }).unwrap();
         assert!(note.contains(&El::Ch('a')) && note.contains(&El::Ch(' ')), "{note:?}");

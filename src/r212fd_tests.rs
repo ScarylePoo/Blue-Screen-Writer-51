@@ -94,8 +94,9 @@ fn the_lists_have_the_letters_of_5_1() {
         (F::Graphics, "114", &["1 ~Paragraph", "2 P~age", "3 ~Character"]),
         (F::Graphics, "116", &across),
         (F::Graphics, "117", &["1 Set ~Width/Auto Height", "2 Set ~Height/Auto Width", "3 Set ~Both", "4 ~Auto Both"]),
-        (F::Graphics, "11425", &page),
-        (F::Graphics, "11426", &["1 ~Margins", "2 ~Columns", "3 ~Set Position"]),
+        // (measured on 5.1, 2.0.14: Page asks for the pages to skip first)
+        (F::Graphics, "1142\n5", &page),
+        (F::Graphics, "1142\n6", &["1 ~Margins", "2 ~Columns", "3 ~Set Position"]),
         (F::Graphics, "11435", &["1 ~Top", "2 ~Center", "3 ~Bottom", "4 B~aseline"]),
         (F::Graphics, "141", &sides),
         (F::Graphics, "144", &num),
